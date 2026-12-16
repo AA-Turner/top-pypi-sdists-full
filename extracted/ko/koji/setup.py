@@ -1,26 +1,11 @@
 #!/usr/bin/env python
-from __future__ import absolute_import
-
 import os.path
 from setuptools import setup
 
-
-def get_install_requires():
-    # To install all build requires:
-    # $ dnf install python-pip git krb5-devel gcc redhat-rpm-config \
-    #               glib2-devel sqlite-devel libxml2-devel python-devel \
-    #               openssl-devel libffi-devel
-
-    requires = [
-        'defusedxml',
-        'python-dateutil',
-        'requests',
-        'requests-gssapi',
-        'six',
-        # 'libcomps',
-        # 'rpm',
-    ]
-    return requires
+# To install all build requires:
+# $ dnf install python-pip git krb5-devel gcc redhat-rpm-config \
+#               glib2-devel sqlite-devel libxml2-devel python-devel \
+#               openssl-devel libffi-devel
 
 
 def get_version():
@@ -44,17 +29,16 @@ setup(
     long_description=get_long_description(),
     long_description_content_type='text/markdown',
     include_package_data=True,
-    license="LGPLv2 and GPLv2+",
-    url="http://pagure.io/koji/",
+    license="LGPL-2.1-only and GPL-2.0-or-later",
+    license_files=["LGPL"],
+    url="https://forge.fedoraproject.org/koji/koji/",
     author='Koji developers',
     author_email='koji-devel@lists.fedorahosted.org',
     classifiers=[
         "Development Status :: 5 - Production/Stable",
         "Environment :: Console",
         "Intended Audience :: Developers",
-        "License :: OSI Approved :: GNU Lesser General Public License v2 or later (LGPLv2+)",
         "Natural Language :: English",
-        "Programming Language :: Python :: 2.7",
         "Programming Language :: Python :: 3",
         "Operating System :: POSIX :: Linux",
         "Topic :: Utilities"
@@ -83,6 +67,14 @@ setup(
         'util/koji-sweep-db',
         'util/kojira',
     ],
-    python_requires='>=2.7',
-    install_requires=get_install_requires(),
+    python_requires='>=3.6',
+    install_requires=[
+        'defusedxml',
+        'python-dateutil',
+        'requests',
+        'six',
+    ],
+    extras_require={
+        'gssapi': ['requests-gssapi'],
+    },
 )

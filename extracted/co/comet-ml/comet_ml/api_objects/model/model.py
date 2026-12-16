@@ -14,12 +14,11 @@
 import functools
 import json
 import logging
-import os
 import pathlib
 import tempfile
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
-from comet_ml import cloud_storage_utils, semantic_version, utils
+from comet_ml import cloud_storage_utils, file_utils, semantic_version, utils
 
 import requests
 
@@ -266,7 +265,7 @@ class Model:
             {
                 'November 16, 2023': [{'actionType': 'MODEL_VERSION_STATUS_REQUEST_APPROVED',
                             'comment': '',
-                            'newValue': {'changedBy': 'lothiraldan',
+                            'newValue': {'changedBy': 'user',
                                         'registryModelStatus': 'Development'},
                             'previousValue': {'changedBy': 'user',
                                             'registryModelStatus': 'None'},
@@ -415,11 +414,12 @@ class Model:
             raw_assets.s3_download_enabled,
         )
 
-        results: List[DownloadResultHolder] = list()
+        # Every download is only started after the whole list was checked, so a
+        # refused asset name leaves nothing written.
+        pending_downloads: List[Callable[[], DownloadResultHolder]] = []
 
         for asset in raw_assets:
             asset_filename = asset.get("fileName", "")
-            local_asset_path = os.path.join(root_path, asset_filename)
 
             asset_id = asset["assetId"]
             asset_type = asset.get("type", ASSET_TYPE_DEFAULT)
@@ -443,14 +443,21 @@ class Model:
                     # skip download because of an empty link
                     continue
 
-                result = self._start_remote_asset_download(
+                if not self._is_remote_asset_downloadable(
+                    asset_metadata=asset_metadata,
+                    asset_filename=asset_filename,
+                    remote_uri=remote_uri,
+                ):
+                    continue
+
+                start_download = functools.partial(
+                    self._start_remote_asset_download,
                     download_manager=download_manager,
                     asset_metadata=asset_metadata,
                     asset_filename=asset_filename,
                     remote_uri=remote_uri,
                     asset_id=asset_id,
                     asset_type=asset_type,
-                    local_asset_path=local_asset_path,
                 )
             elif raw_assets.s3_download_enabled:
                 remote_uri = asset.get("s3Link", None)
@@ -462,7 +469,8 @@ class Model:
                     # skip download because of an empty link
                     continue
 
-                result = self._start_s3_asset_direct_download(
+                start_download = functools.partial(
+                    self._start_s3_asset_direct_download,
                     download_manager=download_manager,
                     download_options=download_options,
                     parts_pool=parts_pool,
@@ -472,7 +480,6 @@ class Model:
                     remote_uri=remote_uri,
                     asset_id=asset_id,
                     asset_type=asset_type,
-                    local_asset_path=local_asset_path,
                 )
             else:
                 # fallback to downloading assets from Comet by link
@@ -484,7 +491,8 @@ class Model:
                     # skip download because of an empty link
                     continue
 
-                result = self._start_asset_download(
+                start_download = functools.partial(
+                    self._start_asset_download,
                     download_manager=download_manager,
                     asset_metadata=asset_metadata,
                     asset_filename=asset_filename,
@@ -492,11 +500,15 @@ class Model:
                     remote_uri=remote_uri,
                     asset_id=asset_id,
                     asset_type=asset_type,
-                    local_asset_path=local_asset_path,
                 )
 
-            if result is not None:
-                results.append(result)
+            # Only the names of assets written to disk are checked
+            local_asset_path = _get_local_asset_path(root_path, asset_filename)
+            pending_downloads.append(
+                functools.partial(start_download, local_asset_path=local_asset_path)
+            )
+
+        results = [start() for start in pending_downloads]
 
         download_manager.close()
 
@@ -617,6 +629,26 @@ class Model:
             asset_remote_uri=remote_uri,
         )
 
+    @staticmethod
+    def _is_remote_asset_downloadable(
+        asset_metadata: Optional[Dict[str, Any]],
+        asset_filename: str,
+        remote_uri: str,
+    ) -> bool:
+        """Raises if the remote asset failed to sync on upload and returns False if
+        its URI points to a storage that downloads are not supported from."""
+        asset_synced, asset_sync_error = _remote_asset_sync_state(asset_metadata)
+        if asset_synced is False and asset_sync_error is not None:
+            raise RemoteModelDownloadException(
+                ASSET_DOWNLOAD_FAILED_WITH_ERROR % (asset_filename, asset_sync_error)
+            )
+
+        if utils.urlparse(remote_uri).scheme not in ["s3", "gs"]:
+            LOGGER.warning(MODEL_REMOTE_ASSET_DOWNLOAD_UNSUPPORTED_URI % remote_uri)
+            return False
+
+        return True
+
     def _start_remote_asset_download(
         self,
         download_manager: FileDownloadManager,
@@ -626,7 +658,7 @@ class Model:
         asset_id: str,
         asset_type: str,
         local_asset_path: str,
-    ) -> Optional[DownloadResultHolder]:
+    ) -> DownloadResultHolder:
         LOGGER.debug(
             "Downloading remote asset, ID: %r, URI: %r, file name: %r, local path: %r, metadata: %r",
             asset_id,
@@ -636,26 +668,8 @@ class Model:
             asset_metadata,
         )
 
-        asset_synced = False
-        asset_sync_error = None
-
-        if asset_metadata is not None:
-            if cloud_storage_utils.META_SYNCED in asset_metadata:
-                asset_synced = asset_metadata[cloud_storage_utils.META_SYNCED]
-            if cloud_storage_utils.META_ERROR_MESSAGE in asset_metadata:
-                asset_sync_error = asset_metadata[
-                    cloud_storage_utils.META_ERROR_MESSAGE
-                ]
-
-        if asset_synced is False and asset_sync_error is not None:
-            raise RemoteModelDownloadException(
-                ASSET_DOWNLOAD_FAILED_WITH_ERROR % (asset_filename, asset_sync_error)
-            )
-
+        asset_synced, _ = _remote_asset_sync_state(asset_metadata)
         parsed_url = utils.urlparse(remote_uri)
-        if parsed_url.scheme not in ["s3", "gs"]:
-            LOGGER.warning(MODEL_REMOTE_ASSET_DOWNLOAD_UNSUPPORTED_URI % remote_uri)
-            return None
 
         if cloud_storage_utils.META_FILE_SIZE in asset_metadata:
             asset_file_size = asset_metadata[cloud_storage_utils.META_FILE_SIZE]
@@ -1128,3 +1142,25 @@ def _enforce_type(name, thing, expected_type):
                 name=name, expected_type=expected_type, actual_type=actual_type
             )
         )
+
+
+def _remote_asset_sync_state(
+    asset_metadata: Optional[Dict[str, Any]],
+) -> Tuple[bool, Optional[str]]:
+    """Returns whether the remote asset was synced on upload and the sync error, if any."""
+    if asset_metadata is None:
+        return False, None
+
+    return (
+        asset_metadata.get(cloud_storage_utils.META_SYNCED, False),
+        asset_metadata.get(cloud_storage_utils.META_ERROR_MESSAGE),
+    )
+
+
+def _get_local_asset_path(
+    root_path: Union[str, pathlib.Path], asset_filename: str
+) -> str:
+    try:
+        return file_utils.safe_join_download_path(root_path, asset_filename)
+    except ValueError as ex:
+        raise RemoteModelDownloadException(str(ex)) from ex

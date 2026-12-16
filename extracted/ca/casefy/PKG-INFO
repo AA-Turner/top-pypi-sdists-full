@@ -1,6 +1,6 @@
-Metadata-Version: 2.4
+Metadata-Version: 2.5
 Name: casefy
-Version: 1.1.0
+Version: 1.1.1
 Summary: Utilities for string case conversion.
 Project-URL: Homepage, https://github.com/dmlls/python-casefy
 Project-URL: Documentation, https://dmlls.github.io/python-casefy/
@@ -44,6 +44,8 @@ Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Topic :: Text Processing
 Classifier: Topic :: Utilities
 Requires-Python: >=3.6

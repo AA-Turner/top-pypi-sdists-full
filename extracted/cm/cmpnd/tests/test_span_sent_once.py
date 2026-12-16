@@ -52,9 +52,7 @@ class _Wire:
             if path.endswith("/spans"):
                 spans = payload.get("spans", [])
             elif path == "/api/v1/traces":
-                spans = payload.get("spans", [])
-            elif path == "/api/v1/traces/batch":
-                for trace in payload:
+                for trace in payload if isinstance(payload, list) else [payload]:
                     spans.extend(trace.get("spans", []))
             for span in spans:
                 seen.setdefault(str(span["span_id"]), []).append(path)

@@ -161,6 +161,7 @@ class _map_schema_uproot(_map_schema_base):
         from coffea.nanoevents.mapping.uproot import _lazify_form
 
         branch_forms = {}
+        branch_typenames = {}
         record_fields = set()
         for ifield, field in enumerate(form.fields):
             iform = form.contents[ifield].to_dict()
@@ -171,11 +172,13 @@ class _map_schema_uproot(_map_schema_base):
             )
             if is_record:
                 record_fields.add(field)
+            typestr = iform["parameters"].get("typename")
+            branch_typenames[field] = "unknown" if typestr is None else typestr
             branch_forms[field] = _lazify_form(
                 iform,
                 f"{field},!load",
                 docstr=iform["parameters"].get("__doc__"),
-                typestr=iform["parameters"].get("typename"),
+                typestr=typestr,
                 path=field if is_record else None,
             )
         self._record_fields = frozenset(record_fields)
@@ -189,9 +192,7 @@ class _map_schema_uproot(_map_schema_base):
             },
             "form_key": None,
         }
-        typenames = form.parameters.get("typenames")
-        if typenames is not None:
-            lform["typenames"] = typenames
+        lform["typenames"] = form.parameters.get("typenames") or branch_typenames
         lform.update(self.base_form_extras)
 
         return (
@@ -244,7 +245,7 @@ class _map_schema_uproot(_map_schema_base):
         def add_source(key, array):
             if isinstance(array.layout, awkward.contents.ListOffsetArray):
                 # an RNTuple read past entry 0 keeps the skipped entries' offsets
-                array = awkward.Array(array.layout.to_ListOffsetArray64(True))
+                array = awkward.Array(array.layout.to_packed(True))
             source_arrays[key] = _OnlySliceableAs(array, slice(start, stop))
             for subfield in array.fields:
                 add_source(f"{key}.{subfield}", array[subfield])
@@ -782,7 +783,13 @@ class NanoEventsFactory:
             buffer_cache=buffer_cache,
         )
 
-        shim = TrivialParquetOpener.UprootLikeShim(table_file, None, openfile=fs_file)
+        shim = TrivialParquetOpener.UprootLikeShim(
+            table_file,
+            None,
+            openfile=fs_file,
+            entry_start=entry_start,
+            entry_stop=entry_stop,
+        )
 
         mapping.preload_column_source(partition_key[0], partition_key[1], shim)
 

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: lusid-sdk
-Version: 2.3.376
+Version: 2.3.377
 Summary: LUSID API
 License: MIT
 Keywords: OpenAPI,OpenAPI-Generator,LUSID API,lusid-sdk
@@ -2598,6 +2598,7 @@ Class | Method | HTTP request | Description
  - [QuoteDependency](docs/QuoteDependency.md)
  - [QuoteId](docs/QuoteId.md)
  - [QuoteInstrumentIdType](docs/QuoteInstrumentIdType.md)
+ - [QuoteMetadataFilter](docs/QuoteMetadataFilter.md)
  - [QuoteSeriesId](docs/QuoteSeriesId.md)
  - [QuoteType](docs/QuoteType.md)
  - [RankMarginCallRequest](docs/RankMarginCallRequest.md)

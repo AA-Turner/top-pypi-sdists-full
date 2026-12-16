@@ -1270,6 +1270,56 @@ fn the_functor_and_the_traversal_describe_the_same_children() {
     }
 }
 
+/// A node rebuilt with its own children is the node, and rebuilt by two steps in
+/// turn is rebuilt by the two composed: so a rewrite split into passes over one
+/// level reads as the one pass it is, and the rebuild adds nothing of its own.
+#[test]
+fn the_functor_keeps_the_identity_and_composition() {
+    let listed = |s: &Schema| Schema::list(SeqShape::homogeneous(s.clone()));
+    let set = |s: &Schema| Schema::set(s.clone());
+    let named = |_: &Schema| Schema::Str;
+    let steps: [&dyn Fn(&Schema) -> Schema; 4] = [&listed, &set, &named, &Schema::clone];
+    for schema in every_variant() {
+        assert_eq!(schema.map_children(&Schema::clone), schema);
+        for first in steps {
+            for then in steps {
+                assert_eq!(
+                    schema.map_children(&first).map_children(&then),
+                    schema.map_children(&|child| then(&first(child))),
+                    "{schema:?}"
+                );
+            }
+        }
+    }
+}
+
+/// A rewrite that moves one child of a node leaves the others and the payloads where
+/// they stand: the node it gives is the node built with that child moved. A record's
+/// clauses are kept where only a field moves, and its fields where only a clause does.
+#[test]
+fn a_rewrite_of_one_child_keeps_the_rest_of_its_node() {
+    let class = |index| Schema::Instance(ClassIx::new(index));
+    for schema in every_variant() {
+        for moved in 0..schema.children().count() {
+            let holding = |index| {
+                let at = Cell::new(0);
+                schema.map_children(&|child| {
+                    if at.replace(at.get() + 1) == moved {
+                        class(index)
+                    } else {
+                        child.clone()
+                    }
+                })
+            };
+            assert_eq!(
+                holding(0).reindexed(&[1], DefShift::new(0)),
+                holding(1),
+                "{schema:?}"
+            );
+        }
+    }
+}
+
 /// Both size measures read the same child set and differ only in what each
 /// node contributes on its own: a node is always one level, and always one
 /// node plus the constraints a refinement carries, which are payloads rather
@@ -1866,6 +1916,59 @@ fn an_unfolding_builds_one_body_a_definition_depth_and_polarity() {
     let unfolded = reference().unfolded(&defs, 2, Polarity::Widen);
     let built = crate::ir::BODIES_UNFOLDED.with(std::cell::Cell::get);
     assert_eq!(built, 3, "{built} bodies built for {unfolded:?}");
+}
+
+/// The bodies unfolded of one table of definitions stand while it is the one asked under,
+/// equal tables being one wherever they are held, and another's are its own.
+#[test]
+fn an_unfolded_body_is_read_back_under_its_own_definitions() {
+    let reference = Schema::Ref(DefIx::new(0));
+    let defs = |of: Schema| {
+        vec![Schema::Union(
+            vec![of, Schema::list(SeqShape::homogeneous(reference.clone()))].into(),
+        )]
+    };
+    let built = |defs: &[Schema], unfolds| {
+        crate::ir::BODIES_UNFOLDED.with(|built| built.set(0));
+        let unfolded = reference.unfolded(defs, unfolds, Polarity::Widen);
+        let count = crate::ir::BODIES_UNFOLDED.with(std::cell::Cell::get);
+        (unfolded, count)
+    };
+    let once = |of: &Schema| {
+        Schema::Union(
+            vec![
+                of.clone(),
+                Schema::list(SeqShape::homogeneous(Schema::ANYTHING)),
+            ]
+            .into(),
+        )
+    };
+    let (int, text) = (defs(Schema::Int), defs(Schema::Str));
+    assert_eq!(built(&int, 1), (once(&Schema::Int), 1));
+    assert_eq!(built(&int, 1), (once(&Schema::Int), 0));
+    assert_eq!(
+        built(&defs(Schema::Int), 1).1,
+        0,
+        "an equal table's are the same"
+    );
+    assert_eq!(built(&int, 2).1, 1, "one level more is one body more");
+    assert_eq!(
+        built(&text, 1),
+        (once(&Schema::Str), 1),
+        "another's are not"
+    );
+    assert_eq!(built(&int, 1), (once(&Schema::Int), 1));
+    assert_eq!(
+        reference.unfolded(&int, 1, Polarity::Narrow),
+        Schema::Union(
+            vec![
+                Schema::Int,
+                Schema::list(SeqShape::homogeneous(Schema::Nothing))
+            ]
+            .into()
+        ),
+        "nor is the other polarity's"
+    );
 }
 
 /// A reference is found under every variant that holds a child, so the caller

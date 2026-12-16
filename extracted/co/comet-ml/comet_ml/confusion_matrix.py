@@ -212,7 +212,7 @@ class ConfusionMatrix(object):
         # you can reuse a ConfusionMatrix instance. You might want to
         # do this if you are creating a series of confusion matrices
         # during the training of a model.
-        # See https://staging.comet.com/docs/quick-start/ for a tutorial.
+        # See https://www.comet.com/docs/v2/guides/experiment-management/log-data/confusion-matrix/ for a tutorial.
 
         >>> cm = ConfusionMatrix()
         >>> y_predicted = model.predict(x_test)

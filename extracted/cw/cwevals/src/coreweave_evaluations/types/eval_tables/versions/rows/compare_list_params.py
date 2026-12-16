@@ -15,20 +15,26 @@ class CompareListParams(TypedDict, total=False):
     """Namespace that assigned the scope reference."""
 
     scope_id: str
-    """Project reference assigned by the namespace.
+    """For wandb, use the internal W&B project ID.
 
-    For wandb, use the internal W&B project ID, not the project name or
-    entity/project path.
-
+    Resolve an entity/project path with GET /v1/namespaces/wandb/projects/resolve.
     Percent-encode reserved characters so the reference occupies one URL path
-    segment. Only printable ASCII is accepted. References are compared exactly,
-    without parsing.
+    segment. Only printable ASCII is accepted.
     """
 
     compare_to: Required[Optional[SequenceNotStr[str]]]
     """
-    Comma-separated EvaluationVersion IDs to compare with the reference, in result
+    Comma-separated evaluation version IDs to compare with the reference, in result
     order.
+    """
+
+    columns: str
+    """
+    Comma-separated i.<name>, o.<name>, or s.<name> selectors with
+    input/output/score aliases and JSON-quoted names, such as i."two words". Omit,
+    leave blank, or use _ for all dynamic columns. Use none for zero. Unknown names,
+    duplicate selectors after alias normalization, and lists combining selectors
+    with _ or none are rejected.
     """
 
     cursor: str
@@ -39,7 +45,8 @@ class CompareListParams(TypedDict, total=False):
 
     Parentheses group expressions. NOT and - bind tighter than AND and OR, and
     mixing AND and OR at one level needs parentheses. Parentheses nest at most 32
-    deep.
+    deep. A number compares numerically with an integer input, output, or score
+    column.
 
     For string comparisons with = or !=, use these patterns:
 
@@ -47,12 +54,22 @@ class CompareListParams(TypedDict, total=False):
 
     - matches a literal asterisk \\ matches a literal backslash
 
+    When rows are cases, the predicate tags:"<name>" matches a case that has that
+    tag.
+
     A filter can contain at most 100 predicates and 65,536 bytes of normalized JSON
     literals in total.
 
-    Example for an evaluation with an accuracy score column:
+    Example:
 
-        variant = "model-a" AND s.accuracy >= 0.8
+        variant = "model-a" AND i.split = "test"
+    """
+
+    include_score_attributes: bool
+    """Include each score's attributes object in the response, such as judge
+    rationales.
+
+    Omit or set to false to leave score attributes out.
     """
 
     limit: int
@@ -61,5 +78,6 @@ class CompareListParams(TypedDict, total=False):
     order_by: str
     """Column to sort by, optionally followed by desc for descending order.
 
-    Without desc, sorting is ascending. Omit to use the operation's standard order.
+    Without desc, sorting is ascending. Rows cannot be sorted by tags. Omit to use
+    the operation's standard order.
     """

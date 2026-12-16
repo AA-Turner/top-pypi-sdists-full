@@ -35,8 +35,10 @@ class TestRows:
             evaluation_version_id="182bd5e5-6e1a-4fe4-a799-aa6d9a6ab26e",
             namespace="wandb",
             scope_id="scope_id",
+            columns="columns",
             cursor="cursor",
             filter="filter",
+            include_score_attributes=True,
             limit=1,
             order_by="order_by",
         )
@@ -108,8 +110,14 @@ class TestRows:
             evaluation_version_id="182bd5e5-6e1a-4fe4-a799-aa6d9a6ab26e",
             namespace="wandb",
             scope_id="scope_id",
+            columns={
+                "input": ["string"],
+                "output": ["string"],
+                "score": ["string"],
+            },
             cursor="cursor",
             filter="filter",
+            include_score_attributes=True,
             limit=1,
             order_by="order_by",
         )
@@ -187,8 +195,10 @@ class TestAsyncRows:
             evaluation_version_id="182bd5e5-6e1a-4fe4-a799-aa6d9a6ab26e",
             namespace="wandb",
             scope_id="scope_id",
+            columns="columns",
             cursor="cursor",
             filter="filter",
+            include_score_attributes=True,
             limit=1,
             order_by="order_by",
         )
@@ -260,8 +270,14 @@ class TestAsyncRows:
             evaluation_version_id="182bd5e5-6e1a-4fe4-a799-aa6d9a6ab26e",
             namespace="wandb",
             scope_id="scope_id",
+            columns={
+                "input": ["string"],
+                "output": ["string"],
+                "score": ["string"],
+            },
             cursor="cursor",
             filter="filter",
+            include_score_attributes=True,
             limit=1,
             order_by="order_by",
         )

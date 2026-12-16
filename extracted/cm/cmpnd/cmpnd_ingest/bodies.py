@@ -5,7 +5,7 @@ route reads and returns that route's JSON body, as ``docs/ingest-api.yaml`` stat
 
 * ``trace_start_body``: ``POST /traces/{id}/start``
 * ``span_body``: one element of ``POST /traces/{id}/spans``
-* ``completed_trace_body``: ``POST /traces``, and one element of ``/traces/batch``
+* ``completed_trace_body``: ``POST /traces``, alone or as one element of a list
 * ``trace_finalize_body``: ``POST /traces/{id}/finalize``
 
 ``span_start_body`` is the body of a span that is still open, which a worker reports so

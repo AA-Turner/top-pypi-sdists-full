@@ -8,7 +8,7 @@ backend-path = ["."]
 
 [project]
 name = "lintro"
-version = "0.189.0"
+version = "0.190.0"
 description = "A unified CLI tool for code formatting, linting, and quality assurance"
 keywords = [
   "linting",
@@ -46,6 +46,7 @@ dependencies = [
   "pyyaml>=6.0",
   "rich>=14.2.0",
   "tabulate>=0.9.0",
+  "tomlkit>=0.13.3",
   "httpx>=0.28.1",
   "defusedxml>=0.7.1",
   "identify>=2.6.19",
@@ -140,7 +141,6 @@ dev = [
   "types-PyYAML>=6.0.12.20250915",
   "types-tabulate>=0.9.0.20241207",
   "types-defusedxml>=0.7.0.20250822",
-  "tomlkit>=0.13.3",
   "click-man>=0.5.1",
   # Kept in the default dev group (not just the optional `mcp` extra) so the
   # MCP server tests really execute in CI, which syncs `--extra full` plus the
@@ -416,7 +416,8 @@ exclude = [
 # GHSA-84m7-p3x7-pcfv / CVE-2026-59951: mcp 1.29.0, pinned exactly by semgrep;
 # see the osv entry. Drop both together once semgrep's pin moves.
 # Additional MCP client/server advisories are unreachable in Semgrep scan;
-# their individual OSV rows carry evidence and the 2027-01-05 expiry.
+# their individual OSV rows carry evidence and the 2027-02-02 expiry
+# (extended 2026-12-14 with owner approval, #2981).
 # GHSA-qx49-fqc8-xw99 / CVE-2026-115563 (OAuth client, mcp.client.auth) joined
 # them on 2026-11-20 with the same expiry; pip-audit reports it as the CVE.
 # GHSA-53pm-wgxf-c6qf / CVE-2026-132276: wcmatch 8.5.2 ReDoS, pinned by
@@ -450,9 +451,7 @@ ignore_vulns = [
 # asserts this value is `<=` the ceiling recorded there, so leaving the ceiling
 # behind would silently allow the baseline to climb back. #2311 drove the count
 # to 0, so the gate is now zero-tolerance: any new clone set in the per-tool
-# packages fails the run. The live guard stays `<=` so a pylint/astroid build
-# that reports a phantom finding is the only way this can move, and the fix is
-# to delete the duplication. See lintro/utils/duplicate_code.py.
+# packages fails the run. See lintro/utils/duplicate_code.py.
 [tool.lintro.pylint]
 include = [
   "lintro/tools/actionlint",
@@ -1096,16 +1095,10 @@ ignore_imports = [
   "lintro.models.core.tool_result -> lintro.parsers.base_issue",    # owned by #2332
 ]
 
-# pylint (#2292). Only the duplicate-code (R0801) checker is enabled: every
-# other pylint check either duplicates ruff/mypy or contradicts this repo's
-# style, so `disable = ["all"]` keeps the tool to the one job lintro has no
-# other checker for. `jobs = 1` runs serially: pylint's parallel mode pickles
-# its state with dill, and dill 0.4.1 reads `code.co_lnotab`, which Python 3.15
-# removed, so `jobs = 0` crashes the run there. Move back to `jobs = 0` (all
-# cores; the similarity checker implements pylint's map/reduce protocol) once
-# dill supports 3.15. pylint is not enabled in
-# `.lintro-config.yaml` yet — that lands with the baseline in #2293, where
-# the intended paths are `lintro` and `tests`.
+# Run only duplicate-code (R0801) on the packages listed in [tool.lintro.pylint].
+# Keep one worker even after dill supports Python 3.15 (#3625). The clone sets
+# must be independent of how a runner partitions files across workers (#2368).
+# This setting covers direct pylint runs. Lintro also pins the gate invocation.
 [tool.pylint.main]
 disable = ["all"]
 enable = ["duplicate-code"]
@@ -1137,6 +1130,7 @@ timeout_method = "thread"
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 markers = [
+  "network: exercises a published service with explicit opt-in",
   "docker_only: mark test as requiring Docker or Docker-specific dependencies",
   "slow: mark test as slow running (use @pytest.mark.timeout(300) if needed)",
   "timeout: override default timeout for slow tests",

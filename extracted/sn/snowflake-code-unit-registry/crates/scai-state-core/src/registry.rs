@@ -16,7 +16,8 @@ use crate::checksum::{
 use crate::dependency_view;
 use crate::error::*;
 use crate::filter::Filter;
-use crate::generated::types::CodeUnit;
+use crate::generated::types::{CodeUnit, Dependencies, Dependency};
+use crate::validation::{needs_postgres_source_write_check, validate_postgres_source_write};
 use snafu::IntoError;
 
 mod graph;
@@ -31,11 +32,20 @@ pub(crate) mod test_helpers;
 #[cfg(test)]
 pub(crate) mod test_hooks;
 mod threads;
+mod unit_edits;
 use in_memory::InMemoryRegistry;
 use storage::index::Prefilter;
 pub use storage::{LockGuard, INDEX_ENV_VAR};
 use storage::{Storage, StorageWrite};
 pub use threads::THREADS_ENV_VAR;
+use unit_edits::PreparedEdit;
+pub use unit_edits::{TargetEdit, TriggerMetadataEdit, UnitEdit, UnitEditInput};
+
+type PreparedBatch<'a> = (
+    Vec<CodeUnitChange>,
+    HashMap<String, PreparedEdit<'a>>,
+    HashSet<String>,
+);
 
 /// ID placeholder used in batch operations when a code unit has no ID.
 pub const UNKNOWN_ID: &str = "unknown";
@@ -146,9 +156,27 @@ impl RegistryHook for ChecksumHook {
 /// changed units' dependency edges are recomputed. Falls back to a full
 /// refresh when any seed unit has `planning == None` (meaning `requiredBy`
 /// is not populated yet and upward traversal cannot be trusted).
+///
+/// Skips the refresh, and the load of every unit that it needs, when no
+/// change can move a derived field ([`Self::leaves_graph_unchanged`]).
 pub(crate) struct DependencyRefreshHook;
 
 impl DependencyRefreshHook {
+    /// True when every change updates a stored unit that has a topological
+    /// rank, and keeps each field that the refresh reads or writes
+    /// ([`graph_fields_equal`]). Then the graph after the write is the graph
+    /// before it, so a refresh of a registry whose derived fields are current
+    /// changes no unit. Creates, deletes and units with no rank yet
+    /// (which force a full refresh) always refresh.
+    fn leaves_graph_unchanged(changes: &[CodeUnitChange]) -> bool {
+        changes.iter().all(|c| match (&c.before, &c.after) {
+            (Some(before), Some(after)) => {
+                topological_rank(before).is_some() && graph_fields_equal(before, after)
+            }
+            _ => false,
+        })
+    }
+
     /// Extract dependency edge IDs from a unit for seeding the graph refresh.
     fn dependency_seeds(unit: &CodeUnit) -> Vec<String> {
         dependency_view::dep_blocks(unit)
@@ -250,15 +278,12 @@ impl DependencyRefreshHook {
         }
         result
     }
-}
 
-impl RegistryHook for DependencyRefreshHook {
-    fn before_persist(
-        &self,
-        _kind: ChangeType,
+    /// Load every unit, apply `changes`, refresh the graph, and append the
+    /// units whose derived fields changed.
+    fn refresh(
         changes: Vec<CodeUnitChange>,
         registry: &CodeUnitRegistry,
-        _options: &WriteOptions,
     ) -> Result<Vec<CodeUnitChange>> {
         let mut in_memory = InMemoryRegistry::build(registry)?;
         let (mut id_to_pos, seed_ids) = Self::apply_changes(&changes, &mut in_memory);
@@ -274,6 +299,68 @@ impl RegistryHook for DependencyRefreshHook {
             &pre_refresh,
         ))
     }
+}
+
+impl RegistryHook for DependencyRefreshHook {
+    fn before_persist(
+        &self,
+        _kind: ChangeType,
+        changes: Vec<CodeUnitChange>,
+        registry: &CodeUnitRegistry,
+        _options: &WriteOptions,
+    ) -> Result<Vec<CodeUnitChange>> {
+        if Self::leaves_graph_unchanged(&changes) {
+            return Ok(changes);
+        }
+        Self::refresh(changes, registry)
+    }
+}
+
+/// The topological rank that the dependency refresh writes, if any.
+fn topological_rank(unit: &CodeUnit) -> Option<i64> {
+    unit.planning.as_ref().and_then(|p| p.topological_rank)
+}
+
+/// True when `a` and `b` agree on every field that the dependency refresh
+/// reads or writes (`registry/graph.rs`): the id, `isMissing`, the
+/// topological rank, and the `dependencies` block of the root and of each
+/// part, each in its place (`dependsOn` ids and `isMissing`, `requiredBy`,
+/// `hasTransitiveMissingDependencies`). A new derived field of the refresh
+/// must be compared here too.
+fn graph_fields_equal(a: &CodeUnit, b: &CodeUnit) -> bool {
+    let same_edge = |x: &Dependency, y: &Dependency| x.id == y.id && x.is_missing == y.is_missing;
+    let same_block = |x: Option<&Dependencies>, y: Option<&Dependencies>| match (x, y) {
+        (None, None) => true,
+        (Some(x), Some(y)) => {
+            x.depends_on.len() == y.depends_on.len()
+                && x.depends_on
+                    .iter()
+                    .zip(&y.depends_on)
+                    .all(|(x, y)| same_edge(x, y))
+                && x.required_by == y.required_by
+                && x.has_transitive_missing_dependencies == y.has_transitive_missing_dependencies
+        }
+        _ => false,
+    };
+    // the refresh writes `requiredBy` and the transitive flag of the root
+    // only, so a block that moves between the root and a part is a change
+    fn part_blocks(u: &CodeUnit) -> Vec<Option<&Dependencies>> {
+        u.parts
+            .iter()
+            .flatten()
+            .map(|p| p.dependencies.as_ref())
+            .collect()
+    }
+    let (a_parts, b_parts) = (part_blocks(a), part_blocks(b));
+    a.id == b.id
+        && a.is_missing == b.is_missing
+        && topological_rank(a) == topological_rank(b)
+        && same_block(a.dependencies.as_ref(), b.dependencies.as_ref())
+        && a_parts.len() == b_parts.len()
+        && a_parts
+            .iter()
+            .zip(&b_parts)
+            .all(|(x, y)| same_block(*x, *y))
 }
 
 /// Built-in hook that sets `updatedAt` timestamps on parent objects
@@ -411,6 +498,8 @@ pub struct FindOptions<'a> {
     /// the projection needs: every document is still checked for JSON
     /// syntax, `schemaVersion`, and id/key match, but a type error in a
     /// field *outside* the projection no longer fails the read.
+    /// A PostgreSQL operator or cast identity is atomic: selecting a present
+    /// child of `source.identity` returns the whole identity.
     pub fields: Option<&'a [&'a str]>,
     /// When true and a filter is active, include transitive dependencies
     /// of matching units even if they do not match the filter.
@@ -503,7 +592,13 @@ fn project_fields(value: &Value, fields: &[&str]) -> Result<Value> {
 
     for field in fields {
         if let Some(v) = value.pointer(&to_json_pointer(field)) {
-            set_path(&mut result, field, v.clone())?;
+            if let Some(atomic) =
+                crate::validation::atomic_postgres_identity_projection(value, field)
+            {
+                set_path(&mut result, atomic, value["source"]["identity"].clone())?;
+            } else {
+                set_path(&mut result, field, v.clone())?;
+            }
         }
     }
 
@@ -529,6 +624,16 @@ fn matches_partial(partial: &Value, target: &Value) -> bool {
         }
         _ => partial == target,
     }
+}
+
+/// Merge a unit patch, replacing a supplied PostgreSQL pair as a whole.
+fn merge_unit_patch(base: &mut Value, patch: &Value) {
+    if crate::validation::supplied_postgres_pair(base, patch) {
+        if let Some(source) = base.get_mut("source").and_then(Value::as_object_mut) {
+            source.remove(crate::validation::IDENTITY_FIELD);
+        }
+    }
+    deep_merge(base, patch);
 }
 
 /// Deep-merge `patch` into `base`.
@@ -740,17 +845,22 @@ impl CodeUnitRegistry {
         kind: ChangeType,
         changes: Vec<CodeUnitChange>,
         options: Option<&WriteOptions>,
+        check: impl Fn(&[CodeUnitChange]) -> Result<()>,
     ) -> Result<Vec<CodeUnitChange>> {
         let default_opts = WriteOptions::default();
         let options = options.unwrap_or(&default_opts);
         let _guard = HookGuard::enter(&self.in_hook);
         self.hooks.iter().try_fold(changes, |acc, hook| {
-            hook.before_persist(kind, acc, self, options)
+            let next = hook.before_persist(kind, acc, self, options)?;
+            check(&next)?;
+            Ok(next)
         })
     }
 
     fn persist_changes(&self, lock: &LockGuard, changes: &[CodeUnitChange]) -> Result<()> {
-        for outcome in self.persist_units(lock, &Self::change_items(changes), true) {
+        for outcome in
+            self.persist_units(lock, &Self::change_items(changes), true, &HashMap::new())?
+        {
             outcome?;
         }
         self.sync()
@@ -762,17 +872,21 @@ impl CodeUnitRegistry {
         changes: &[CodeUnitChange],
         durable: bool,
         result: &mut BatchResult,
-    ) {
-        let outcomes = self.persist_units(lock, &Self::change_items(changes), durable);
+        exact: &HashMap<String, Value>,
+        rejected: &HashSet<String>,
+    ) -> Result<()> {
+        let outcomes = self.persist_units(lock, &Self::change_items(changes), durable, exact)?;
         for (change, outcome) in changes.iter().zip(outcomes) {
             match outcome {
-                Ok(()) => result.success(change.id.clone()),
-                Err(e) => result.failure(change.id.clone(), &e),
+                Ok(()) if !rejected.contains(&change.id) => result.success(change.id.clone()),
+                Ok(()) => (),
+                Err(error) => result.failure(change.id.clone(), &error),
             }
         }
         if let Err(e) = self.sync() {
             result.failure("_sync".to_string(), &e);
         }
+        Ok(())
     }
 
     fn change_items(changes: &[CodeUnitChange]) -> Vec<(&str, Option<&CodeUnit>)> {
@@ -794,42 +908,61 @@ impl CodeUnitRegistry {
         lock: &LockGuard,
         items: &[(&str, Option<&CodeUnit>)],
         durable: bool,
-    ) -> Vec<Result<()>> {
+        exact: &HashMap<String, Value>,
+    ) -> Result<Vec<Result<()>>> {
+        let is_merge =
+            |id: &str, unit: &Option<&CodeUnit>| unit.is_some() && !exact.contains_key(id);
         let put_ids: Vec<String> = items
             .iter()
-            .filter(|(_, unit)| unit.is_some())
+            .filter(|(id, unit)| is_merge(id, unit))
             .map(|(id, _)| (*id).to_string())
             .collect();
         let mut stored = self.storage.read_many(&put_ids).into_iter();
         let stored: Vec<Option<String>> = items
             .iter()
-            .map(|(_, unit)| unit.and_then(|_| stored.next().and_then(|raw| raw.ok().flatten())))
+            .map(|(id, unit)| {
+                is_merge(id, unit)
+                    .then(|| stored.next().and_then(|raw| raw.ok().flatten()))
+                    .flatten()
+            })
             .collect();
 
         let values: Vec<Result<Option<Value>>> = items
             .par_iter()
             .zip(stored.into_par_iter())
-            .map(|((_, unit), raw)| unit.map(|u| merge_onto_stored(u, raw)).transpose())
-            .collect();
-
-        let writes: Vec<StorageWrite<'_>> = items
-            .iter()
-            .zip(&values)
-            .filter_map(|((id, _), value)| match value {
-                Ok(Some(value)) => Some(StorageWrite::Put { id, value }),
-                Ok(None) => Some(StorageWrite::Delete { id }),
-                Err(_) => None,
+            .map(|((id, unit), raw)| {
+                if exact.contains_key(*id) {
+                    return Ok(None);
+                }
+                unit.map(|u| merge_onto_stored(u, raw)).transpose()
             })
             .collect();
+
+        let mut writes = Vec::with_capacity(items.len());
+        for ((id, _), value) in items.iter().zip(&values) {
+            let value = exact.get(*id).or(match value {
+                Ok(value) => value.as_ref(),
+                Err(_) => continue,
+            });
+            if let Some(value) = value {
+                // A hook can add a row or change a previously valid row. Stop
+                // before any write if the final image is invalid; its graph
+                // changes may already have reached other rows in this batch.
+                validate_postgres_source_write(value)?;
+                writes.push(StorageWrite::Put { id, value });
+            } else {
+                writes.push(StorageWrite::Delete { id });
+            }
+        }
         let mut written = self.storage.write_batch(lock, &writes, durable).into_iter();
 
-        values
+        Ok(values
             .into_iter()
             .map(|value| match value {
                 Err(e) => Err(e),
                 Ok(_) => written.next().expect("one outcome per storage write"),
             })
-            .collect()
+            .collect())
     }
 
     // ── Write pipeline helpers ────────────────────────────────────────────
@@ -847,6 +980,28 @@ impl CodeUnitRegistry {
         threads::run(|| f(&lock))
     }
 
+    /// Validate only affected PostgreSQL rows before they can alter the graph.
+    /// Read the same effective JSON that the ordinary write will persist.
+    fn validate_input(&self, change: &CodeUnitChange) -> Result<()> {
+        if let Some(after) = &change.after {
+            if needs_postgres_source_write_check(after)
+                || change
+                    .before
+                    .as_ref()
+                    .is_some_and(needs_postgres_source_write_check)
+            {
+                let raw = if change.before.is_some() {
+                    self.storage.read_raw(&change.id)?
+                } else {
+                    None
+                };
+                let effective = merge_onto_stored(after, raw)?;
+                validate_postgres_source_write(&effective)?;
+            }
+        }
+        Ok(())
+    }
+
     fn write_protected<T: Send>(
         &self,
         kind: ChangeType,
@@ -857,7 +1012,10 @@ impl CodeUnitRegistry {
         self.locked(|lock| {
             self.storage.prepare_write(lock)?;
             let (changes, value) = prepare()?;
-            let changes = self.fire_before_persist(kind, changes, options)?;
+            changes
+                .iter()
+                .try_for_each(|change| self.validate_input(change))?;
+            let changes = self.fire_before_persist(kind, changes, options, |_| Ok(()))?;
             self.persist_changes(lock, &changes)?;
             Ok(value)
         })
@@ -870,50 +1028,164 @@ impl CodeUnitRegistry {
         prepare: impl FnOnce(&mut BatchResult) -> Result<Vec<CodeUnitChange>> + Send,
     ) -> Result<BatchResult> {
         self.guard_reentrant()?;
-        self.locked(|lock| self.write_protected_batch_locked(lock, kind, options, prepare))
+        self.locked(|lock| {
+            self.write_protected_batch_locked(lock, kind, options, |result| {
+                Ok((prepare(result)?, HashMap::new(), HashSet::new()))
+            })
+        })
     }
 
-    fn write_protected_batch_locked(
+    fn write_protected_batch_locked<'a>(
         &self,
         lock: &LockGuard,
         kind: ChangeType,
         options: Option<&WriteOptions>,
-        prepare: impl FnOnce(&mut BatchResult) -> Result<Vec<CodeUnitChange>>,
+        prepare: impl FnOnce(&mut BatchResult) -> Result<PreparedBatch<'a>>,
     ) -> Result<BatchResult> {
         self.storage.prepare_write(lock)?;
         let mut result = BatchResult::new();
-        let changes = prepare(&mut result)?;
-        let input_ids = Self::check_duplicate_ids(&changes)?;
-        let changes = self.fire_before_persist(kind, changes, options)?;
-
+        let (mut changes, mut edits, mut rejected) = prepare(&mut result)?;
+        let input_ids =
+            Self::check_duplicate_ids(changes.iter().map(|change| Some(change.id.as_str())))?;
+        changes.retain(|change| {
+            if edits.contains_key(&change.id) {
+                return true;
+            }
+            match self.validate_input(change) {
+                Ok(()) => true,
+                Err(error) => {
+                    rejected.insert(change.id.clone());
+                    result.failure(change.id.clone(), &error);
+                    false
+                }
+            }
+        });
+        let run_hooks = |changes: Vec<CodeUnitChange>,
+                         edits: &HashMap<String, PreparedEdit<'_>>,
+                         rejected: &HashSet<String>| {
+            let check = |changes: &[CodeUnitChange]| {
+                if edits.is_empty() && rejected.is_empty() {
+                    return Ok(());
+                }
+                let mut seen = HashSet::with_capacity(edits.len());
+                for change in changes {
+                    if rejected.contains(&change.id)
+                        && (change.before.is_none() || change.after.is_none())
+                    {
+                        return Err(Error::validation(format!(
+                            "A hook would create or delete failed batch row '{}'",
+                            change.id
+                        )));
+                    }
+                    if let Some(edit) = edits.get(&change.id) {
+                        if !seen.insert(change.id.as_str()) {
+                            return ValidationSnafu {
+                                message: format!("A hook duplicated exact edit '{}'", change.id),
+                            }
+                            .fail();
+                        }
+                        edit.check(&change.id, change.after.as_ref())?;
+                    }
+                }
+                if seen.len() != edits.len() {
+                    return Err(Error::validation("A hook discarded an exact edit"));
+                }
+                Ok(())
+            };
+            check(&changes)?;
+            self.fire_before_persist(kind, changes, options, check)
+        };
+        let changes = if edits.is_empty() {
+            run_hooks(changes, &edits, &rejected)?
+        } else {
+            loop {
+                let hooked = run_hooks(changes.clone(), &edits, &rejected)?;
+                let mut retry = false;
+                changes.retain(|change| {
+                    let Some(edit) = edits.get(&change.id) else {
+                        return true;
+                    };
+                    match edit.verify_original(self, &change.id) {
+                        Ok(()) => true,
+                        Err(error) => {
+                            result.failure(change.id.clone(), &error);
+                            rejected.insert(change.id.clone());
+                            edits.remove(&change.id);
+                            retry = true;
+                            false
+                        }
+                    }
+                });
+                if !retry {
+                    break hooked;
+                }
+                // Drop the old graph result and any cached view of the changed file.
+                // Each retry removes at least one stale input.
+                self.storage.invalidate_for_write_retry(lock)?;
+            }
+        };
+        let preserve_side_effects = !edits.is_empty() || !rejected.is_empty();
+        let mut exact = HashMap::with_capacity(edits.len());
+        for change in &changes {
+            if let Some(edit) = edits.remove(&change.id) {
+                exact.insert(change.id.clone(), edit.finish(change)?);
+            } else if preserve_side_effects
+                && (!input_ids.contains(&change.id) || rejected.contains(&change.id))
+            {
+                if let Some(value) = self.prepare_side_effect(change)? {
+                    exact.insert(change.id.clone(), value);
+                }
+            }
+        }
         result.side_effect_ids = changes
             .iter()
-            .filter(|c| !input_ids.contains(&c.id))
+            .filter(|c| !input_ids.contains(&c.id) || rejected.contains(&c.id))
             .map(|c| c.id.clone())
             .collect();
 
         let durable = !options.is_some_and(|o| o.skip_flush);
-        self.persist_changes_batch(lock, &changes, durable, &mut result);
+        self.persist_changes_batch(lock, &changes, durable, &mut result, &exact, &rejected)?;
         Ok(result)
+    }
+
+    /// Apply hook changes to a neighbor without rewriting unrelated raw data.
+    fn prepare_side_effect(&self, change: &CodeUnitChange) -> Result<Option<Value>> {
+        let (Some(before), Some(after)) = (&change.before, &change.after) else {
+            return Ok(None);
+        };
+        let text = self.storage.read_raw(&change.id)?.ok_or_else(|| {
+            Error::validation(format!("Side-effect row '{}' disappeared", change.id))
+        })?;
+        let before = serde_json::to_value(before)?;
+        if serde_json::to_value(Self::parse_unit(&text)?)? != before {
+            return Err(Error::validation(format!(
+                "Side-effect row '{}' changed during the write",
+                change.id
+            )));
+        }
+        let mut raw = Self::parse_raw_json(&text)?;
+        unit_edits::overlay_changes(&mut raw, &before, &serde_json::to_value(after)?);
+        Ok(Some(raw))
     }
 
     /// Reject batches containing the same ID more than once.
     /// On success returns the set of input IDs for downstream side-effect detection.
-    fn check_duplicate_ids(
-        changes: &[CodeUnitChange],
-    ) -> Result<std::collections::HashSet<String>> {
-        let mut seen = std::collections::HashMap::with_capacity(changes.len());
-        for (idx, change) in changes.iter().enumerate() {
-            if let Some(&first_index) = seen.get(&change.id) {
+    fn check_duplicate_ids<'a>(
+        ids: impl ExactSizeIterator<Item = Option<&'a str>>,
+    ) -> Result<HashSet<String>> {
+        let batch_size = ids.len();
+        let mut seen = HashMap::with_capacity(batch_size);
+        for (idx, id) in ids.enumerate() {
+            let Some(id) = id else { continue };
+            if let Some(first_index) = seen.insert(id.to_owned(), idx) {
                 return DuplicateBatchIdSnafu {
-                    id: change.id.clone(),
+                    id: id.to_owned(),
                     first_index,
                     duplicate_index: idx,
-                    batch_size: changes.len(),
+                    batch_size,
                 }
                 .fail();
             }
-            seen.insert(change.id.clone(), idx);
         }
         Ok(seen.into_keys().collect())
     }
@@ -997,16 +1269,12 @@ impl CodeUnitRegistry {
 
     // ── Read ─────────────────────────────────────────────────────────────
 
-    /// Load a code unit from disk by ID.
+    /// Load a code unit from disk by ID, with optional projection (see [`FindOptions::fields`]).
     pub fn get_by_id(&self, id: &str, fields: Option<&[&str]>) -> Result<CodeUnit> {
         threads::run(|| {
             let code_unit = self.load_existing(id)?;
             match fields {
-                Some(f) => {
-                    let json_value = serde_json::to_value(&code_unit)?;
-                    let projected = project_fields(&json_value, f)?;
-                    Ok(serde_json::from_value(projected)?)
-                }
+                Some(f) => project_unit(&code_unit, f),
                 None => Ok(code_unit),
             }
         })
@@ -1314,6 +1582,47 @@ impl CodeUnitRegistry {
         })
     }
 
+    /// Apply sparse patches and optional exact edits under the same write lock.
+    /// The effective rows are decoded before checksums and hooks. The patch and
+    /// hooks cannot restore cleared fields or override the exact trigger edit.
+    /// Supply fresh status or signature arrays in the patch if needed; the
+    /// registry does not infer which of those fields belong to the caller.
+    ///
+    /// Persistence is atomic per row, not across the batch. A rejected patch
+    /// does not change its row, but a successful sibling can still update that
+    /// row's derived dependencies. That update is reported as a side effect,
+    /// not a successful patch. Flush failures can be reported after rename.
+    /// A hook conflict stops the batch before persistence.
+    pub fn upsert_batch_edits(&self, batch: &mut [UnitEdit]) -> Result<BatchResult> {
+        self.guard_reentrant()?;
+        Self::check_duplicate_ids(batch.iter().map(UnitEdit::id))?;
+        self.locked(|lock| {
+            self.write_protected_batch_locked(lock, ChangeType::Upsert, None, |result| {
+                let mut changes = Vec::new();
+                let mut edits = HashMap::new();
+                let mut rejected = HashSet::new();
+                for edit in batch {
+                    let prepared = edit
+                        .assign_id()
+                        .and_then(|id| PreparedEdit::prepare(self, id, edit));
+                    match prepared {
+                        Ok((change, edit)) => {
+                            edits.insert(change.id.clone(), edit);
+                            changes.push(change);
+                        }
+                        Err(e) => {
+                            if let Some(id) = edit.id() {
+                                rejected.insert(id.to_owned());
+                            }
+                            result.failure(edit.id().unwrap_or(UNKNOWN_ID).to_owned(), &e);
+                        }
+                    }
+                }
+                Ok((changes, edits, rejected))
+            })
+        })
+    }
+
     /// Prepare an upsert: merge incoming into existing (or use as-is for create).
     /// Returns (id, merged_unit). Does NOT write to disk.
     fn prepare_upsert(
@@ -1321,19 +1630,12 @@ impl CodeUnitRegistry {
         code_unit: &mut CodeUnit,
         existing: Option<&CodeUnit>,
     ) -> Result<(String, CodeUnit)> {
-        let id = match &code_unit.id {
-            Some(id) => id.clone(),
-            None => {
-                let new_id = crate::generate_id();
-                code_unit.id = Some(new_id.clone());
-                new_id
-            }
-        };
+        let id = code_unit.id.get_or_insert_with(crate::generate_id).clone();
 
         if let Some(existing) = existing {
             let mut base_value = serde_json::to_value(existing)?;
             let patch_value = serde_json::to_value(&*code_unit)?;
-            deep_merge(&mut base_value, &patch_value);
+            merge_unit_patch(&mut base_value, &patch_value);
             let merged: CodeUnit = serde_json::from_value(base_value)?;
             Ok((id, merged))
         } else {
@@ -1860,7 +2162,7 @@ impl CodeUnitRegistry {
                 })
                 .collect();
             let mut first_err = None;
-            for outcome in self.persist_units(lock, &items, false) {
+            for outcome in self.persist_units(lock, &items, false, &HashMap::new())? {
                 match outcome {
                     Ok(()) => wrote_any.store(true, std::sync::atomic::Ordering::Relaxed),
                     Err(e) => {
@@ -1970,7 +2272,7 @@ fn merge_onto_stored(unit: &CodeUnit, stored: Option<String>) -> Result<Value> {
     Ok(
         match stored.and_then(|s| serde_json::from_str::<Value>(&s).ok()) {
             Some(mut raw) => {
-                deep_merge(&mut raw, &typed);
+                merge_unit_patch(&mut raw, &typed);
                 raw
             }
             None => typed,

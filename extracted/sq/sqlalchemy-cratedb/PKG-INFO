@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: sqlalchemy-cratedb
-Version: 0.45.0
+Version: 0.46.0
 Summary: SQLAlchemy dialect for CrateDB.
 Author-email: "Crate.io" <office@crate.io>
 License: Apache License 2.0
@@ -8,9 +8,10 @@ Project-URL: changelog, https://github.com/crate/sqlalchemy-cratedb/blob/main/CH
 Project-URL: documentation, https://cratedb.com/docs/sqlalchemy-cratedb/
 Project-URL: homepage, https://cratedb.com/docs/sqlalchemy-cratedb/
 Project-URL: repository, https://github.com/crate/sqlalchemy-cratedb
-Keywords: CrateDB,dask,data io,orm,pandas,PostgreSQL,rdbms,sql,SQLAlchemy
+Keywords: asyncio,CrateDB,dask,data io,orm,pandas,PostgreSQL,psycopg,rdbms,sql,SQLAlchemy
 Classifier: Development Status :: 5 - Production/Stable
 Classifier: Environment :: Plugins
+Classifier: Framework :: AsyncIO
 Classifier: Intended Audience :: Customer Service
 Classifier: Intended Audience :: Developers
 Classifier: Intended Audience :: Education
@@ -72,6 +73,10 @@ Requires-Dist: poethepoet<1; extra == "develop"
 Requires-Dist: pyproject-fmt<3; extra == "develop"
 Requires-Dist: ruff<0.16; extra == "develop"
 Requires-Dist: validate-pyproject<1; extra == "develop"
+Provides-Extra: psycopg
+Requires-Dist: certifi; extra == "psycopg"
+Requires-Dist: psycopg[binary]<4,>=3.3.9; extra == "psycopg"
+Requires-Dist: sqlalchemy[asyncio]<2.2,>=2.0.44; extra == "psycopg"
 Provides-Extra: doc
 Requires-Dist: crate-docs-theme>=0.26.5; extra == "doc"
 Requires-Dist: sphinx<10,>=3.5; extra == "doc"
@@ -80,10 +85,13 @@ Requires-Dist: build<2; extra == "release"
 Requires-Dist: twine<8; extra == "release"
 Provides-Extra: test
 Requires-Dist: dask[dataframe]; extra == "test"
+Requires-Dist: greenlet; extra == "test"
 Requires-Dist: httpx; extra == "test"
 Requires-Dist: pandas<2.4; extra == "test"
+Requires-Dist: psycopg[binary]<4,>=3.3.9; extra == "test"
 Requires-Dist: pueblo>=0.0.7; extra == "test"
 Requires-Dist: pytest<10; extra == "test"
+Requires-Dist: pytest-asyncio<2; extra == "test"
 Requires-Dist: pytest-cov<8; extra == "test"
 Requires-Dist: pytest-mock<4; extra == "test"
 Requires-Dist: testcontainers<5,>=4.15; extra == "test"
@@ -109,12 +117,21 @@ Dynamic: license-file
 The [SQLAlchemy] dialect for [CrateDB], based on the HTTP-based DBAPI client
 library [crate-python].
 
+For SQLAlchemy's asyncio extension, the experimental `crate+psycopg://` dialect
+connects over the PostgreSQL wire protocol with [psycopg] 3. See
+[asyncio and the PostgreSQL wire protocol].
+
 ## Installation
 
 The package is available from [PyPI] at [sqlalchemy-cratedb]. 
 To install the most recent version, run:
 ```shell
 pip install --upgrade sqlalchemy-cratedb
+```
+
+For `crate+psycopg://` and asyncio, install the `psycopg` extra:
+```shell
+pip install --upgrade 'sqlalchemy-cratedb[psycopg]'
 ```
 
 ## Documentation and help
@@ -133,8 +150,10 @@ The SQLAlchemy dialect for CrateDB is an open source project, and is
 appreciate contributions of any kind.
 
 
+[asyncio and the PostgreSQL wire protocol]: https://cratedb.com/docs/sqlalchemy-cratedb/psycopg.html
 [CrateDB]: https://github.com/crate/crate
 [crate-python]: https://github.com/crate/crate-python
+[psycopg]: https://www.psycopg.org/psycopg3/
 [SQLAlchemy]: https://www.sqlalchemy.org
 [sqlalchemy-cratedb]: https://pypi.org/project/sqlalchemy-cratedb/
 [PyPI]: https://pypi.org/

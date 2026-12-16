@@ -6722,6 +6722,7 @@ class Kodiak(
         github: "GitHub",
         *,
         approve: typing.Optional[typing.Union["KodiakApproveOptions", typing.Dict[builtins.str, typing.Any]]] = None,
+        disable_bot_label: typing.Optional[builtins.str] = None,
         merge: typing.Optional[typing.Union["KodiakMergeOptions", typing.Dict[builtins.str, typing.Any]]] = None,
         update: typing.Optional[typing.Union["KodiakUpdateOptions", typing.Dict[builtins.str, typing.Any]]] = None,
         version: typing.Optional[jsii.Number] = None,
@@ -6729,6 +6730,7 @@ class Kodiak(
         '''
         :param github: -
         :param approve: (experimental) Auto-approval settings (``[approve]``). Default: - no auto-approval rules configured
+        :param disable_bot_label: (experimental) Label that disables Kodiak on a pull request. Default: "kodiak:disabled"
         :param merge: (experimental) Merge settings (``[merge]``). Default: - default Kodiak merge behavior
         :param update: (experimental) Branch update settings (``[update]``). Default: - default Kodiak update behavior
         :param version: (experimental) Kodiak configuration format version. Default: 1
@@ -6739,7 +6741,11 @@ class Kodiak(
             type_hints = cached_type_hints(_typecheckingstub__124682c2424d4a9aecce040b1b7953a31df2389614d2e0b0b0f2d450139c9eb0)
             check_type(argname="argument github", value=github, expected_type=type_hints["github"])
         options = KodiakOptions(
-            approve=approve, merge=merge, update=update, version=version
+            approve=approve,
+            disable_bot_label=disable_bot_label,
+            merge=merge,
+            update=update,
+            version=version,
         )
 
         jsii.create(self.__class__, self, [github, options])
@@ -6748,26 +6754,45 @@ class Kodiak(
 @jsii.data_type(
     jsii_type="projen.github.KodiakApproveOptions",
     jsii_struct_bases=[],
-    name_mapping={"auto_approve_usernames": "autoApproveUsernames"},
+    name_mapping={
+        "auto_approve_labels": "autoApproveLabels",
+        "auto_approve_usernames": "autoApproveUsernames",
+    },
 )
 class KodiakApproveOptions:
     def __init__(
         self,
         *,
+        auto_approve_labels: typing.Optional[typing.Sequence[builtins.str]] = None,
         auto_approve_usernames: typing.Optional[typing.Sequence[builtins.str]] = None,
     ) -> None:
         '''(experimental) Options for Kodiak ``[approve]``.
 
+        :param auto_approve_labels: (experimental) Automatically approve pull requests that have any of these labels. Default: - no labels auto-approved
         :param auto_approve_usernames: (experimental) Automatically approve pull requests opened by these usernames. Default: - no usernames auto-approved
 
         :stability: experimental
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__a30dc63db3298de34b6ddcbf598e058937d6a9ca5cc526e51069a00a4959df1a)
+            check_type(argname="argument auto_approve_labels", value=auto_approve_labels, expected_type=type_hints["auto_approve_labels"])
             check_type(argname="argument auto_approve_usernames", value=auto_approve_usernames, expected_type=type_hints["auto_approve_usernames"])
         self._values: typing.Dict[builtins.str, typing.Any] = {}
+        if auto_approve_labels is not None:
+            self._values["auto_approve_labels"] = auto_approve_labels
         if auto_approve_usernames is not None:
             self._values["auto_approve_usernames"] = auto_approve_usernames
+
+    @builtins.property
+    def auto_approve_labels(self) -> typing.Optional[typing.List[builtins.str]]:
+        '''(experimental) Automatically approve pull requests that have any of these labels.
+
+        :default: - no labels auto-approved
+
+        :stability: experimental
+        '''
+        result = self._values.get("auto_approve_labels")
+        return typing.cast(typing.Optional[typing.List[builtins.str]], result)
 
     @builtins.property
     def auto_approve_usernames(self) -> typing.Optional[typing.List[builtins.str]]:
@@ -6880,16 +6905,260 @@ class KodiakDependencyVersion(enum.Enum):
 
 
 @jsii.data_type(
+    jsii_type="projen.github.KodiakMergeMessageOptions",
+    jsii_struct_bases=[],
+    name_mapping={
+        "body": "body",
+        "body_type": "bodyType",
+        "cut_body_after": "cutBodyAfter",
+        "cut_body_and_text": "cutBodyAndText",
+        "cut_body_before": "cutBodyBefore",
+        "include_coauthors": "includeCoauthors",
+        "include_pr_number": "includePrNumber",
+        "include_pull_request_author": "includePullRequestAuthor",
+        "include_pull_request_url": "includePullRequestUrl",
+        "strip_html_comments": "stripHtmlComments",
+        "title": "title",
+    },
+)
+class KodiakMergeMessageOptions:
+    def __init__(
+        self,
+        *,
+        body: typing.Optional["KodiakMessageBody"] = None,
+        body_type: typing.Optional["KodiakMessageBodyType"] = None,
+        cut_body_after: typing.Optional[builtins.str] = None,
+        cut_body_and_text: typing.Optional[builtins.bool] = None,
+        cut_body_before: typing.Optional[builtins.str] = None,
+        include_coauthors: typing.Optional[builtins.bool] = None,
+        include_pr_number: typing.Optional[builtins.bool] = None,
+        include_pull_request_author: typing.Optional[builtins.bool] = None,
+        include_pull_request_url: typing.Optional[builtins.bool] = None,
+        strip_html_comments: typing.Optional[builtins.bool] = None,
+        title: typing.Optional["KodiakMessageTitle"] = None,
+    ) -> None:
+        '''(experimental) Options for Kodiak ``[merge.message]``.
+
+        :param body: (experimental) Body of the merge commit. Default: KodiakMessageBody.GITHUB_DEFAULT
+        :param body_type: (experimental) Format used to render the pull request body in the merge commit. Only applies when ``body`` is ``KodiakMessageBody.PULL_REQUEST_BODY``. Default: KodiakMessageBodyType.MARKDOWN
+        :param cut_body_after: (experimental) Remove all content after this string in the pull request body. Only applies when ``bodyType`` is ``KodiakMessageBodyType.MARKDOWN``. Default: - no content is removed
+        :param cut_body_and_text: (experimental) Also remove the strings set in ``cutBodyBefore`` and ``cutBodyAfter``. Default: false
+        :param cut_body_before: (experimental) Remove all content before this string in the pull request body. Only applies when ``bodyType`` is ``KodiakMessageBodyType.MARKDOWN``. Default: - no content is removed
+        :param include_coauthors: (experimental) Add authors of the pull request's commits as coauthors of the merge commit. Only applies when ``body`` is ``KodiakMessageBody.PULL_REQUEST_BODY``. Default: false
+        :param include_pr_number: (experimental) Add the pull request number to the merge commit title. Only applies when ``title`` is not ``KodiakMessageTitle.GITHUB_DEFAULT``. Default: true
+        :param include_pull_request_author: (experimental) Add the pull request author as a coauthor of the merge commit. Only applies when ``body`` is ``KodiakMessageBody.PULL_REQUEST_BODY``. Default: false
+        :param include_pull_request_url: (experimental) Append the pull request URL to the merge commit body. Only applies when ``body`` is ``KodiakMessageBody.PULL_REQUEST_BODY``. Default: false
+        :param strip_html_comments: (experimental) Strip HTML comments from the merge commit body. Only applies when ``bodyType`` is ``KodiakMessageBodyType.MARKDOWN``. Default: false
+        :param title: (experimental) Title of the merge commit. Default: KodiakMessageTitle.GITHUB_DEFAULT
+
+        :stability: experimental
+        '''
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__8730cafbb5af94c87d4cb4c717429efebac9b1a4ed66f97be163179e9431bfc0)
+            check_type(argname="argument body", value=body, expected_type=type_hints["body"])
+            check_type(argname="argument body_type", value=body_type, expected_type=type_hints["body_type"])
+            check_type(argname="argument cut_body_after", value=cut_body_after, expected_type=type_hints["cut_body_after"])
+            check_type(argname="argument cut_body_and_text", value=cut_body_and_text, expected_type=type_hints["cut_body_and_text"])
+            check_type(argname="argument cut_body_before", value=cut_body_before, expected_type=type_hints["cut_body_before"])
+            check_type(argname="argument include_coauthors", value=include_coauthors, expected_type=type_hints["include_coauthors"])
+            check_type(argname="argument include_pr_number", value=include_pr_number, expected_type=type_hints["include_pr_number"])
+            check_type(argname="argument include_pull_request_author", value=include_pull_request_author, expected_type=type_hints["include_pull_request_author"])
+            check_type(argname="argument include_pull_request_url", value=include_pull_request_url, expected_type=type_hints["include_pull_request_url"])
+            check_type(argname="argument strip_html_comments", value=strip_html_comments, expected_type=type_hints["strip_html_comments"])
+            check_type(argname="argument title", value=title, expected_type=type_hints["title"])
+        self._values: typing.Dict[builtins.str, typing.Any] = {}
+        if body is not None:
+            self._values["body"] = body
+        if body_type is not None:
+            self._values["body_type"] = body_type
+        if cut_body_after is not None:
+            self._values["cut_body_after"] = cut_body_after
+        if cut_body_and_text is not None:
+            self._values["cut_body_and_text"] = cut_body_and_text
+        if cut_body_before is not None:
+            self._values["cut_body_before"] = cut_body_before
+        if include_coauthors is not None:
+            self._values["include_coauthors"] = include_coauthors
+        if include_pr_number is not None:
+            self._values["include_pr_number"] = include_pr_number
+        if include_pull_request_author is not None:
+            self._values["include_pull_request_author"] = include_pull_request_author
+        if include_pull_request_url is not None:
+            self._values["include_pull_request_url"] = include_pull_request_url
+        if strip_html_comments is not None:
+            self._values["strip_html_comments"] = strip_html_comments
+        if title is not None:
+            self._values["title"] = title
+
+    @builtins.property
+    def body(self) -> typing.Optional["KodiakMessageBody"]:
+        '''(experimental) Body of the merge commit.
+
+        :default: KodiakMessageBody.GITHUB_DEFAULT
+
+        :stability: experimental
+        '''
+        result = self._values.get("body")
+        return typing.cast(typing.Optional["KodiakMessageBody"], result)
+
+    @builtins.property
+    def body_type(self) -> typing.Optional["KodiakMessageBodyType"]:
+        '''(experimental) Format used to render the pull request body in the merge commit.
+
+        Only applies when ``body`` is ``KodiakMessageBody.PULL_REQUEST_BODY``.
+
+        :default: KodiakMessageBodyType.MARKDOWN
+
+        :stability: experimental
+        '''
+        result = self._values.get("body_type")
+        return typing.cast(typing.Optional["KodiakMessageBodyType"], result)
+
+    @builtins.property
+    def cut_body_after(self) -> typing.Optional[builtins.str]:
+        '''(experimental) Remove all content after this string in the pull request body.
+
+        Only applies when ``bodyType`` is ``KodiakMessageBodyType.MARKDOWN``.
+
+        :default: - no content is removed
+
+        :stability: experimental
+        '''
+        result = self._values.get("cut_body_after")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    @builtins.property
+    def cut_body_and_text(self) -> typing.Optional[builtins.bool]:
+        '''(experimental) Also remove the strings set in ``cutBodyBefore`` and ``cutBodyAfter``.
+
+        :default: false
+
+        :stability: experimental
+        '''
+        result = self._values.get("cut_body_and_text")
+        return typing.cast(typing.Optional[builtins.bool], result)
+
+    @builtins.property
+    def cut_body_before(self) -> typing.Optional[builtins.str]:
+        '''(experimental) Remove all content before this string in the pull request body.
+
+        Only applies when ``bodyType`` is ``KodiakMessageBodyType.MARKDOWN``.
+
+        :default: - no content is removed
+
+        :stability: experimental
+        '''
+        result = self._values.get("cut_body_before")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    @builtins.property
+    def include_coauthors(self) -> typing.Optional[builtins.bool]:
+        '''(experimental) Add authors of the pull request's commits as coauthors of the merge commit.
+
+        Only applies when ``body`` is ``KodiakMessageBody.PULL_REQUEST_BODY``.
+
+        :default: false
+
+        :stability: experimental
+        '''
+        result = self._values.get("include_coauthors")
+        return typing.cast(typing.Optional[builtins.bool], result)
+
+    @builtins.property
+    def include_pr_number(self) -> typing.Optional[builtins.bool]:
+        '''(experimental) Add the pull request number to the merge commit title.
+
+        Only applies when ``title`` is not ``KodiakMessageTitle.GITHUB_DEFAULT``.
+
+        :default: true
+
+        :stability: experimental
+        '''
+        result = self._values.get("include_pr_number")
+        return typing.cast(typing.Optional[builtins.bool], result)
+
+    @builtins.property
+    def include_pull_request_author(self) -> typing.Optional[builtins.bool]:
+        '''(experimental) Add the pull request author as a coauthor of the merge commit.
+
+        Only applies when ``body`` is ``KodiakMessageBody.PULL_REQUEST_BODY``.
+
+        :default: false
+
+        :stability: experimental
+        '''
+        result = self._values.get("include_pull_request_author")
+        return typing.cast(typing.Optional[builtins.bool], result)
+
+    @builtins.property
+    def include_pull_request_url(self) -> typing.Optional[builtins.bool]:
+        '''(experimental) Append the pull request URL to the merge commit body.
+
+        Only applies when ``body`` is ``KodiakMessageBody.PULL_REQUEST_BODY``.
+
+        :default: false
+
+        :stability: experimental
+        '''
+        result = self._values.get("include_pull_request_url")
+        return typing.cast(typing.Optional[builtins.bool], result)
+
+    @builtins.property
+    def strip_html_comments(self) -> typing.Optional[builtins.bool]:
+        '''(experimental) Strip HTML comments from the merge commit body.
+
+        Only applies when ``bodyType`` is ``KodiakMessageBodyType.MARKDOWN``.
+
+        :default: false
+
+        :stability: experimental
+        '''
+        result = self._values.get("strip_html_comments")
+        return typing.cast(typing.Optional[builtins.bool], result)
+
+    @builtins.property
+    def title(self) -> typing.Optional["KodiakMessageTitle"]:
+        '''(experimental) Title of the merge commit.
+
+        :default: KodiakMessageTitle.GITHUB_DEFAULT
+
+        :stability: experimental
+        '''
+        result = self._values.get("title")
+        return typing.cast(typing.Optional["KodiakMessageTitle"], result)
+
+    def __eq__(self, rhs: typing.Any) -> builtins.bool:
+        return isinstance(rhs, self.__class__) and rhs._values == self._values
+
+    def __ne__(self, rhs: typing.Any) -> builtins.bool:
+        return not (rhs == self)
+
+    def __repr__(self) -> str:
+        return "KodiakMergeMessageOptions(%s)" % ", ".join(
+            k + "=" + repr(v) for k, v in self._values.items()
+        )
+
+
+@jsii.data_type(
     jsii_type="projen.github.KodiakMergeOptions",
     jsii_struct_bases=[],
     name_mapping={
         "automerge_dependencies": "automergeDependencies",
         "automerge_label": "automergeLabel",
+        "blocking_labels": "blockingLabels",
+        "blocking_title_regex": "blockingTitleRegex",
+        "block_on_neutral_required_check_runs": "blockOnNeutralRequiredCheckRuns",
         "delete_branch_on_merge": "deleteBranchOnMerge",
         "do_not_merge": "doNotMerge",
+        "dont_wait_on_status_checks": "dontWaitOnStatusChecks",
+        "message": "message",
         "method": "method",
+        "notify_on_conflict": "notifyOnConflict",
+        "optimistic_updates": "optimisticUpdates",
         "prioritize_ready_to_merge": "prioritizeReadyToMerge",
+        "priority_merge_label": "priorityMergeLabel",
         "require_automerge_label": "requireAutomergeLabel",
+        "show_missing_automerge_label_message": "showMissingAutomergeLabelMessage",
     },
 )
 class KodiakMergeOptions:
@@ -6898,50 +7167,97 @@ class KodiakMergeOptions:
         *,
         automerge_dependencies: typing.Optional[typing.Union["KodiakAutomergeDependencies", typing.Dict[builtins.str, typing.Any]]] = None,
         automerge_label: typing.Optional[builtins.str] = None,
+        blocking_labels: typing.Optional[typing.Sequence[builtins.str]] = None,
+        blocking_title_regex: typing.Optional[builtins.str] = None,
+        block_on_neutral_required_check_runs: typing.Optional[builtins.bool] = None,
         delete_branch_on_merge: typing.Optional[builtins.bool] = None,
         do_not_merge: typing.Optional[builtins.bool] = None,
+        dont_wait_on_status_checks: typing.Optional[typing.Sequence[builtins.str]] = None,
+        message: typing.Optional[typing.Union["KodiakMergeMessageOptions", typing.Dict[builtins.str, typing.Any]]] = None,
         method: typing.Optional["MergeMethod"] = None,
+        notify_on_conflict: typing.Optional[builtins.bool] = None,
+        optimistic_updates: typing.Optional[builtins.bool] = None,
         prioritize_ready_to_merge: typing.Optional[builtins.bool] = None,
+        priority_merge_label: typing.Optional[builtins.str] = None,
         require_automerge_label: typing.Optional[builtins.bool] = None,
+        show_missing_automerge_label_message: typing.Optional[builtins.bool] = None,
     ) -> None:
         '''(experimental) Options for Kodiak ``[merge]``.
 
         :param automerge_dependencies: (experimental) Configure automatic merging for dependency update bots such as Dependabot or Renovate. Default: - dependency auto-merge is not configured
         :param automerge_label: (experimental) Label required on a pull request to trigger auto-merge. Default: "automerge"
+        :param blocking_labels: (experimental) Do not merge pull requests that have any of these labels. Default: - no blocking labels
+        :param blocking_title_regex: (experimental) Do not merge pull requests whose title matches this regex. Set to ``""`` to disable. Default: "^WIP:.*"
+        :param block_on_neutral_required_check_runs: (experimental) Do not merge pull requests when a required check run has a neutral conclusion. Default: false
         :param delete_branch_on_merge: (experimental) Automatically delete the head branch after merging. Default: false
         :param do_not_merge: (experimental) Prevent Kodiak from merging pull requests while still allowing updates. Default: false
+        :param dont_wait_on_status_checks: (experimental) Names of status checks not to wait for when merging. Pull requests with any of these checks still running are skipped. Default: - wait for all status checks
+        :param message: (experimental) Merge commit message settings (``[merge.message]``). Default: - GitHub's default merge commit message
         :param method: (experimental) Merge strategy used when merging pull requests. Default: - the first merge method enabled on the repository (merge, then squash, then rebase)
+        :param notify_on_conflict: (experimental) Comment on the pull request and remove the automerge label when there is a merge conflict. Only applies when ``requireAutomergeLabel`` is enabled. Default: true
+        :param optimistic_updates: (experimental) Update out-of-date pull requests without waiting for running status checks to finish. Default: true
         :param prioritize_ready_to_merge: (experimental) Prioritize pull requests that are already up-to-date and passing checks. Default: false
+        :param priority_merge_label: (experimental) Label that moves a pull request to the front of the merge queue. Default: - no priority label
         :param require_automerge_label: (experimental) Whether pull requests must have ``automergeLabel`` to be merged by Kodiak. Default: true
+        :param show_missing_automerge_label_message: (experimental) Show a status message when the automerge label is required but missing on a pull request. Default: true
 
         :stability: experimental
         '''
         if isinstance(automerge_dependencies, dict):
             automerge_dependencies = KodiakAutomergeDependencies(**automerge_dependencies)
+        if isinstance(message, dict):
+            message = KodiakMergeMessageOptions(**message)
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__7232e0af7ecb8c371be6944dc0dd7c2b6d072637e017f8c883458b6867029aac)
             check_type(argname="argument automerge_dependencies", value=automerge_dependencies, expected_type=type_hints["automerge_dependencies"])
             check_type(argname="argument automerge_label", value=automerge_label, expected_type=type_hints["automerge_label"])
+            check_type(argname="argument blocking_labels", value=blocking_labels, expected_type=type_hints["blocking_labels"])
+            check_type(argname="argument blocking_title_regex", value=blocking_title_regex, expected_type=type_hints["blocking_title_regex"])
+            check_type(argname="argument block_on_neutral_required_check_runs", value=block_on_neutral_required_check_runs, expected_type=type_hints["block_on_neutral_required_check_runs"])
             check_type(argname="argument delete_branch_on_merge", value=delete_branch_on_merge, expected_type=type_hints["delete_branch_on_merge"])
             check_type(argname="argument do_not_merge", value=do_not_merge, expected_type=type_hints["do_not_merge"])
+            check_type(argname="argument dont_wait_on_status_checks", value=dont_wait_on_status_checks, expected_type=type_hints["dont_wait_on_status_checks"])
+            check_type(argname="argument message", value=message, expected_type=type_hints["message"])
             check_type(argname="argument method", value=method, expected_type=type_hints["method"])
+            check_type(argname="argument notify_on_conflict", value=notify_on_conflict, expected_type=type_hints["notify_on_conflict"])
+            check_type(argname="argument optimistic_updates", value=optimistic_updates, expected_type=type_hints["optimistic_updates"])
             check_type(argname="argument prioritize_ready_to_merge", value=prioritize_ready_to_merge, expected_type=type_hints["prioritize_ready_to_merge"])
+            check_type(argname="argument priority_merge_label", value=priority_merge_label, expected_type=type_hints["priority_merge_label"])
             check_type(argname="argument require_automerge_label", value=require_automerge_label, expected_type=type_hints["require_automerge_label"])
+            check_type(argname="argument show_missing_automerge_label_message", value=show_missing_automerge_label_message, expected_type=type_hints["show_missing_automerge_label_message"])
         self._values: typing.Dict[builtins.str, typing.Any] = {}
         if automerge_dependencies is not None:
             self._values["automerge_dependencies"] = automerge_dependencies
         if automerge_label is not None:
             self._values["automerge_label"] = automerge_label
+        if blocking_labels is not None:
+            self._values["blocking_labels"] = blocking_labels
+        if blocking_title_regex is not None:
+            self._values["blocking_title_regex"] = blocking_title_regex
+        if block_on_neutral_required_check_runs is not None:
+            self._values["block_on_neutral_required_check_runs"] = block_on_neutral_required_check_runs
         if delete_branch_on_merge is not None:
             self._values["delete_branch_on_merge"] = delete_branch_on_merge
         if do_not_merge is not None:
             self._values["do_not_merge"] = do_not_merge
+        if dont_wait_on_status_checks is not None:
+            self._values["dont_wait_on_status_checks"] = dont_wait_on_status_checks
+        if message is not None:
+            self._values["message"] = message
         if method is not None:
             self._values["method"] = method
+        if notify_on_conflict is not None:
+            self._values["notify_on_conflict"] = notify_on_conflict
+        if optimistic_updates is not None:
+            self._values["optimistic_updates"] = optimistic_updates
         if prioritize_ready_to_merge is not None:
             self._values["prioritize_ready_to_merge"] = prioritize_ready_to_merge
+        if priority_merge_label is not None:
+            self._values["priority_merge_label"] = priority_merge_label
         if require_automerge_label is not None:
             self._values["require_automerge_label"] = require_automerge_label
+        if show_missing_automerge_label_message is not None:
+            self._values["show_missing_automerge_label_message"] = show_missing_automerge_label_message
 
     @builtins.property
     def automerge_dependencies(self) -> typing.Optional["KodiakAutomergeDependencies"]:
@@ -6966,6 +7282,41 @@ class KodiakMergeOptions:
         return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
+    def blocking_labels(self) -> typing.Optional[typing.List[builtins.str]]:
+        '''(experimental) Do not merge pull requests that have any of these labels.
+
+        :default: - no blocking labels
+
+        :stability: experimental
+        '''
+        result = self._values.get("blocking_labels")
+        return typing.cast(typing.Optional[typing.List[builtins.str]], result)
+
+    @builtins.property
+    def blocking_title_regex(self) -> typing.Optional[builtins.str]:
+        '''(experimental) Do not merge pull requests whose title matches this regex.
+
+        Set to ``""`` to disable.
+
+        :default: "^WIP:.*"
+
+        :stability: experimental
+        '''
+        result = self._values.get("blocking_title_regex")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    @builtins.property
+    def block_on_neutral_required_check_runs(self) -> typing.Optional[builtins.bool]:
+        '''(experimental) Do not merge pull requests when a required check run has a neutral conclusion.
+
+        :default: false
+
+        :stability: experimental
+        '''
+        result = self._values.get("block_on_neutral_required_check_runs")
+        return typing.cast(typing.Optional[builtins.bool], result)
+
+    @builtins.property
     def delete_branch_on_merge(self) -> typing.Optional[builtins.bool]:
         '''(experimental) Automatically delete the head branch after merging.
 
@@ -6988,6 +7339,30 @@ class KodiakMergeOptions:
         return typing.cast(typing.Optional[builtins.bool], result)
 
     @builtins.property
+    def dont_wait_on_status_checks(self) -> typing.Optional[typing.List[builtins.str]]:
+        '''(experimental) Names of status checks not to wait for when merging.
+
+        Pull requests with any of these checks still running are skipped.
+
+        :default: - wait for all status checks
+
+        :stability: experimental
+        '''
+        result = self._values.get("dont_wait_on_status_checks")
+        return typing.cast(typing.Optional[typing.List[builtins.str]], result)
+
+    @builtins.property
+    def message(self) -> typing.Optional["KodiakMergeMessageOptions"]:
+        '''(experimental) Merge commit message settings (``[merge.message]``).
+
+        :default: - GitHub's default merge commit message
+
+        :stability: experimental
+        '''
+        result = self._values.get("message")
+        return typing.cast(typing.Optional["KodiakMergeMessageOptions"], result)
+
+    @builtins.property
     def method(self) -> typing.Optional["MergeMethod"]:
         '''(experimental) Merge strategy used when merging pull requests.
 
@@ -6997,6 +7372,30 @@ class KodiakMergeOptions:
         '''
         result = self._values.get("method")
         return typing.cast(typing.Optional["MergeMethod"], result)
+
+    @builtins.property
+    def notify_on_conflict(self) -> typing.Optional[builtins.bool]:
+        '''(experimental) Comment on the pull request and remove the automerge label when there is a merge conflict.
+
+        Only applies when ``requireAutomergeLabel`` is enabled.
+
+        :default: true
+
+        :stability: experimental
+        '''
+        result = self._values.get("notify_on_conflict")
+        return typing.cast(typing.Optional[builtins.bool], result)
+
+    @builtins.property
+    def optimistic_updates(self) -> typing.Optional[builtins.bool]:
+        '''(experimental) Update out-of-date pull requests without waiting for running status checks to finish.
+
+        :default: true
+
+        :stability: experimental
+        '''
+        result = self._values.get("optimistic_updates")
+        return typing.cast(typing.Optional[builtins.bool], result)
 
     @builtins.property
     def prioritize_ready_to_merge(self) -> typing.Optional[builtins.bool]:
@@ -7010,6 +7409,17 @@ class KodiakMergeOptions:
         return typing.cast(typing.Optional[builtins.bool], result)
 
     @builtins.property
+    def priority_merge_label(self) -> typing.Optional[builtins.str]:
+        '''(experimental) Label that moves a pull request to the front of the merge queue.
+
+        :default: - no priority label
+
+        :stability: experimental
+        '''
+        result = self._values.get("priority_merge_label")
+        return typing.cast(typing.Optional[builtins.str], result)
+
+    @builtins.property
     def require_automerge_label(self) -> typing.Optional[builtins.bool]:
         '''(experimental) Whether pull requests must have ``automergeLabel`` to be merged by Kodiak.
 
@@ -7018,6 +7428,17 @@ class KodiakMergeOptions:
         :stability: experimental
         '''
         result = self._values.get("require_automerge_label")
+        return typing.cast(typing.Optional[builtins.bool], result)
+
+    @builtins.property
+    def show_missing_automerge_label_message(self) -> typing.Optional[builtins.bool]:
+        '''(experimental) Show a status message when the automerge label is required but missing on a pull request.
+
+        :default: true
+
+        :stability: experimental
+        '''
+        result = self._values.get("show_missing_automerge_label_message")
         return typing.cast(typing.Optional[builtins.bool], result)
 
     def __eq__(self, rhs: typing.Any) -> builtins.bool:
@@ -7032,11 +7453,79 @@ class KodiakMergeOptions:
         )
 
 
+@jsii.enum(jsii_type="projen.github.KodiakMessageBody")
+class KodiakMessageBody(enum.Enum):
+    '''(experimental) Merge commit body styles for Kodiak ``merge.message.body``.
+
+    :stability: experimental
+    '''
+
+    GITHUB_DEFAULT = "GITHUB_DEFAULT"
+    '''(experimental) Use GitHub's default body, which combines the titles of the pull request's commits.
+
+    :stability: experimental
+    '''
+    PULL_REQUEST_BODY = "PULL_REQUEST_BODY"
+    '''(experimental) Use the pull request body.
+
+    :stability: experimental
+    '''
+    EMPTY = "EMPTY"
+    '''(experimental) Use an empty body.
+
+    :stability: experimental
+    '''
+
+
+@jsii.enum(jsii_type="projen.github.KodiakMessageBodyType")
+class KodiakMessageBodyType(enum.Enum):
+    '''(experimental) Text formats for Kodiak ``merge.message.body_type``.
+
+    :stability: experimental
+    '''
+
+    MARKDOWN = "MARKDOWN"
+    '''(experimental) Markdown.
+
+    :stability: experimental
+    '''
+    PLAIN_TEXT = "PLAIN_TEXT"
+    '''(experimental) Plain text.
+
+    :stability: experimental
+    '''
+    HTML = "HTML"
+    '''(experimental) HTML.
+
+    :stability: experimental
+    '''
+
+
+@jsii.enum(jsii_type="projen.github.KodiakMessageTitle")
+class KodiakMessageTitle(enum.Enum):
+    '''(experimental) Merge commit title styles for Kodiak ``merge.message.title``.
+
+    :stability: experimental
+    '''
+
+    GITHUB_DEFAULT = "GITHUB_DEFAULT"
+    '''(experimental) Use GitHub's default title for the merge method.
+
+    :stability: experimental
+    '''
+    PULL_REQUEST_TITLE = "PULL_REQUEST_TITLE"
+    '''(experimental) Use the pull request title.
+
+    :stability: experimental
+    '''
+
+
 @jsii.data_type(
     jsii_type="projen.github.KodiakOptions",
     jsii_struct_bases=[],
     name_mapping={
         "approve": "approve",
+        "disable_bot_label": "disableBotLabel",
         "merge": "merge",
         "update": "update",
         "version": "version",
@@ -7047,6 +7536,7 @@ class KodiakOptions:
         self,
         *,
         approve: typing.Optional[typing.Union["KodiakApproveOptions", typing.Dict[builtins.str, typing.Any]]] = None,
+        disable_bot_label: typing.Optional[builtins.str] = None,
         merge: typing.Optional[typing.Union["KodiakMergeOptions", typing.Dict[builtins.str, typing.Any]]] = None,
         update: typing.Optional[typing.Union["KodiakUpdateOptions", typing.Dict[builtins.str, typing.Any]]] = None,
         version: typing.Optional[jsii.Number] = None,
@@ -7054,6 +7544,7 @@ class KodiakOptions:
         '''(experimental) Configure Kodiak (``.kodiak.toml``).
 
         :param approve: (experimental) Auto-approval settings (``[approve]``). Default: - no auto-approval rules configured
+        :param disable_bot_label: (experimental) Label that disables Kodiak on a pull request. Default: "kodiak:disabled"
         :param merge: (experimental) Merge settings (``[merge]``). Default: - default Kodiak merge behavior
         :param update: (experimental) Branch update settings (``[update]``). Default: - default Kodiak update behavior
         :param version: (experimental) Kodiak configuration format version. Default: 1
@@ -7070,12 +7561,15 @@ class KodiakOptions:
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__b8c3f8494d6e4102e99560bcc6da888269a4807c102745887604b904cb6f9585)
             check_type(argname="argument approve", value=approve, expected_type=type_hints["approve"])
+            check_type(argname="argument disable_bot_label", value=disable_bot_label, expected_type=type_hints["disable_bot_label"])
             check_type(argname="argument merge", value=merge, expected_type=type_hints["merge"])
             check_type(argname="argument update", value=update, expected_type=type_hints["update"])
             check_type(argname="argument version", value=version, expected_type=type_hints["version"])
         self._values: typing.Dict[builtins.str, typing.Any] = {}
         if approve is not None:
             self._values["approve"] = approve
+        if disable_bot_label is not None:
+            self._values["disable_bot_label"] = disable_bot_label
         if merge is not None:
             self._values["merge"] = merge
         if update is not None:
@@ -7093,6 +7587,17 @@ class KodiakOptions:
         '''
         result = self._values.get("approve")
         return typing.cast(typing.Optional["KodiakApproveOptions"], result)
+
+    @builtins.property
+    def disable_bot_label(self) -> typing.Optional[builtins.str]:
+        '''(experimental) Label that disables Kodiak on a pull request.
+
+        :default: "kodiak:disabled"
+
+        :stability: experimental
+        '''
+        result = self._values.get("disable_bot_label")
+        return typing.cast(typing.Optional[builtins.str], result)
 
     @builtins.property
     def merge(self) -> typing.Optional["KodiakMergeOptions"]:
@@ -7146,6 +7651,7 @@ class KodiakOptions:
         "always": "always",
         "autoupdate_label": "autoupdateLabel",
         "ignored_usernames": "ignoredUsernames",
+        "require_automerge_label": "requireAutomergeLabel",
     },
 )
 class KodiakUpdateOptions:
@@ -7155,12 +7661,14 @@ class KodiakUpdateOptions:
         always: typing.Optional[builtins.bool] = None,
         autoupdate_label: typing.Optional[builtins.str] = None,
         ignored_usernames: typing.Optional[typing.Sequence[builtins.str]] = None,
+        require_automerge_label: typing.Optional[builtins.bool] = None,
     ) -> None:
         '''(experimental) Options for Kodiak ``[update]``.
 
         :param always: (experimental) Automatically update out-of-date pull requests rather than waiting until queued for merge. Default: false
         :param autoupdate_label: (experimental) Only update pull requests carrying this label. Default: - no label-based auto-update (see ``update.always``)
         :param ignored_usernames: (experimental) Usernames whose pull requests should not be automatically updated. Default: - no usernames ignored
+        :param require_automerge_label: (experimental) Only update pull requests that have the automerge label. Only applies when ``always`` is enabled. Default: true
 
         :stability: experimental
         '''
@@ -7169,6 +7677,7 @@ class KodiakUpdateOptions:
             check_type(argname="argument always", value=always, expected_type=type_hints["always"])
             check_type(argname="argument autoupdate_label", value=autoupdate_label, expected_type=type_hints["autoupdate_label"])
             check_type(argname="argument ignored_usernames", value=ignored_usernames, expected_type=type_hints["ignored_usernames"])
+            check_type(argname="argument require_automerge_label", value=require_automerge_label, expected_type=type_hints["require_automerge_label"])
         self._values: typing.Dict[builtins.str, typing.Any] = {}
         if always is not None:
             self._values["always"] = always
@@ -7176,6 +7685,8 @@ class KodiakUpdateOptions:
             self._values["autoupdate_label"] = autoupdate_label
         if ignored_usernames is not None:
             self._values["ignored_usernames"] = ignored_usernames
+        if require_automerge_label is not None:
+            self._values["require_automerge_label"] = require_automerge_label
 
     @builtins.property
     def always(self) -> typing.Optional[builtins.bool]:
@@ -7209,6 +7720,19 @@ class KodiakUpdateOptions:
         '''
         result = self._values.get("ignored_usernames")
         return typing.cast(typing.Optional[typing.List[builtins.str]], result)
+
+    @builtins.property
+    def require_automerge_label(self) -> typing.Optional[builtins.bool]:
+        '''(experimental) Only update pull requests that have the automerge label.
+
+        Only applies when ``always`` is enabled.
+
+        :default: true
+
+        :stability: experimental
+        '''
+        result = self._values.get("require_automerge_label")
+        return typing.cast(typing.Optional[builtins.bool], result)
 
     def __eq__(self, rhs: typing.Any) -> builtins.bool:
         return isinstance(rhs, self.__class__) and rhs._values == self._values
@@ -12405,7 +12929,11 @@ __all__ = [
     "KodiakApproveOptions",
     "KodiakAutomergeDependencies",
     "KodiakDependencyVersion",
+    "KodiakMergeMessageOptions",
     "KodiakMergeOptions",
+    "KodiakMessageBody",
+    "KodiakMessageBodyType",
+    "KodiakMessageTitle",
     "KodiakOptions",
     "KodiakUpdateOptions",
     "MergeMethod",
@@ -13189,6 +13717,7 @@ def _typecheckingstub__124682c2424d4a9aecce040b1b7953a31df2389614d2e0b0b0f2d4501
     github: GitHub,
     *,
     approve: typing.Optional[typing.Union[KodiakApproveOptions, typing.Dict[builtins.str, typing.Any]]] = None,
+    disable_bot_label: typing.Optional[builtins.str] = None,
     merge: typing.Optional[typing.Union[KodiakMergeOptions, typing.Dict[builtins.str, typing.Any]]] = None,
     update: typing.Optional[typing.Union[KodiakUpdateOptions, typing.Dict[builtins.str, typing.Any]]] = None,
     version: typing.Optional[jsii.Number] = None,
@@ -13198,6 +13727,7 @@ def _typecheckingstub__124682c2424d4a9aecce040b1b7953a31df2389614d2e0b0b0f2d4501
 
 def _typecheckingstub__a30dc63db3298de34b6ddcbf598e058937d6a9ca5cc526e51069a00a4959df1a(
     *,
+    auto_approve_labels: typing.Optional[typing.Sequence[builtins.str]] = None,
     auto_approve_usernames: typing.Optional[typing.Sequence[builtins.str]] = None,
 ) -> None:
     """Type checking stubs"""
@@ -13211,15 +13741,41 @@ def _typecheckingstub__8d38315a0edc7ed32ba90e972998b5620721a41f86df6e6e2ea1addcd
     """Type checking stubs"""
     pass
 
+def _typecheckingstub__8730cafbb5af94c87d4cb4c717429efebac9b1a4ed66f97be163179e9431bfc0(
+    *,
+    body: typing.Optional[KodiakMessageBody] = None,
+    body_type: typing.Optional[KodiakMessageBodyType] = None,
+    cut_body_after: typing.Optional[builtins.str] = None,
+    cut_body_and_text: typing.Optional[builtins.bool] = None,
+    cut_body_before: typing.Optional[builtins.str] = None,
+    include_coauthors: typing.Optional[builtins.bool] = None,
+    include_pr_number: typing.Optional[builtins.bool] = None,
+    include_pull_request_author: typing.Optional[builtins.bool] = None,
+    include_pull_request_url: typing.Optional[builtins.bool] = None,
+    strip_html_comments: typing.Optional[builtins.bool] = None,
+    title: typing.Optional[KodiakMessageTitle] = None,
+) -> None:
+    """Type checking stubs"""
+    pass
+
 def _typecheckingstub__7232e0af7ecb8c371be6944dc0dd7c2b6d072637e017f8c883458b6867029aac(
     *,
     automerge_dependencies: typing.Optional[typing.Union[KodiakAutomergeDependencies, typing.Dict[builtins.str, typing.Any]]] = None,
     automerge_label: typing.Optional[builtins.str] = None,
+    blocking_labels: typing.Optional[typing.Sequence[builtins.str]] = None,
+    blocking_title_regex: typing.Optional[builtins.str] = None,
+    block_on_neutral_required_check_runs: typing.Optional[builtins.bool] = None,
     delete_branch_on_merge: typing.Optional[builtins.bool] = None,
     do_not_merge: typing.Optional[builtins.bool] = None,
+    dont_wait_on_status_checks: typing.Optional[typing.Sequence[builtins.str]] = None,
+    message: typing.Optional[typing.Union[KodiakMergeMessageOptions, typing.Dict[builtins.str, typing.Any]]] = None,
     method: typing.Optional[MergeMethod] = None,
+    notify_on_conflict: typing.Optional[builtins.bool] = None,
+    optimistic_updates: typing.Optional[builtins.bool] = None,
     prioritize_ready_to_merge: typing.Optional[builtins.bool] = None,
+    priority_merge_label: typing.Optional[builtins.str] = None,
     require_automerge_label: typing.Optional[builtins.bool] = None,
+    show_missing_automerge_label_message: typing.Optional[builtins.bool] = None,
 ) -> None:
     """Type checking stubs"""
     pass
@@ -13227,6 +13783,7 @@ def _typecheckingstub__7232e0af7ecb8c371be6944dc0dd7c2b6d072637e017f8c883458b686
 def _typecheckingstub__b8c3f8494d6e4102e99560bcc6da888269a4807c102745887604b904cb6f9585(
     *,
     approve: typing.Optional[typing.Union[KodiakApproveOptions, typing.Dict[builtins.str, typing.Any]]] = None,
+    disable_bot_label: typing.Optional[builtins.str] = None,
     merge: typing.Optional[typing.Union[KodiakMergeOptions, typing.Dict[builtins.str, typing.Any]]] = None,
     update: typing.Optional[typing.Union[KodiakUpdateOptions, typing.Dict[builtins.str, typing.Any]]] = None,
     version: typing.Optional[jsii.Number] = None,
@@ -13239,6 +13796,7 @@ def _typecheckingstub__47e2262cac055d11fc244929b7256d2f235f9d3bf84aa401626156051
     always: typing.Optional[builtins.bool] = None,
     autoupdate_label: typing.Optional[builtins.str] = None,
     ignored_usernames: typing.Optional[typing.Sequence[builtins.str]] = None,
+    require_automerge_label: typing.Optional[builtins.bool] = None,
 ) -> None:
     """Type checking stubs"""
     pass

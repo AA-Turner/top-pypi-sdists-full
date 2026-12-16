@@ -10,12 +10,13 @@
 #  Copyright (C) 2015-2025 Comet ML INC
 #  This source code is licensed under the MIT license.
 # *******************************************************
+import functools
 import json
 import os
 import tempfile
 from collections import namedtuple
 from logging import getLogger
-from typing import Any, Dict, List, Optional, Sequence, Union
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 from urllib.parse import urlparse
 
 import semantic_version
@@ -56,7 +57,7 @@ from .artifact_assets_downloader import (
     download_cloud_storage_artifact_asset,
     is_remote_uri_downloadable,
 )
-from .helpers import validate_overwrite_strategy
+from .helpers import get_local_asset_path, validate_overwrite_strategy
 from .logged_artifact_asset import LoggedArtifactAsset
 
 LOGGER = getLogger(__name__)
@@ -300,7 +301,9 @@ class LoggedArtifact:
                 "asset_remote_uri",
             ],
         )
-        results: List[download_result_holder] = list()
+        # Every download is only started after the whole list was checked, so a
+        # refused asset name leaves nothing written.
+        pending_downloads: List[Tuple[Callable[[], Any], download_result_holder]] = []
 
         self_repr = repr(self)
         self_str = str(self)
@@ -320,7 +323,6 @@ class LoggedArtifact:
             remote_uri = asset.get("link", None)
             asset_filename = asset["fileName"]
             asset_id = asset["assetId"]
-            asset_path = os.path.join(root_path, asset_filename)
             asset_synced = False
             asset_sync_error = None
             asset_type = asset.get("type", ASSET_TYPE_DEFAULT)
@@ -378,7 +380,9 @@ class LoggedArtifact:
                                 gs_uri=remote_uri, version_id=version_id
                             )
 
-                        result = download_manager.download_file_async(
+                        asset_path = get_local_asset_path(root_path, asset_filename)
+                        start_download = functools.partial(
+                            download_manager.download_file_async,
                             download_cloud_storage_artifact_asset,
                             data_writer=data_writer,
                             estimated_size=asset_file_size,
@@ -389,17 +393,20 @@ class LoggedArtifact:
                             asset_path=asset_path,
                             overwrite=overwrite_strategy,
                         )
-                        results.append(
-                            download_result_holder(
-                                download_result=result,
-                                asset_filename=asset_filename,
-                                asset_path=asset_path,
-                                asset_metadata=asset_metadata,
-                                asset_id=asset_id,
-                                asset_synced=asset_synced,
-                                asset_type=asset_type,
-                                asset_overwrite_strategy=overwrite_strategy,
-                                asset_remote_uri=remote_uri,
+                        pending_downloads.append(
+                            (
+                                start_download,
+                                download_result_holder(
+                                    download_result=None,
+                                    asset_filename=asset_filename,
+                                    asset_path=asset_path,
+                                    asset_metadata=asset_metadata,
+                                    asset_id=asset_id,
+                                    asset_synced=asset_synced,
+                                    asset_type=asset_type,
+                                    asset_overwrite_strategy=overwrite_strategy,
+                                    asset_remote_uri=remote_uri,
+                                ),
                             )
                         )
                     else:
@@ -416,8 +423,9 @@ class LoggedArtifact:
                     )
                 )
 
-                # register asset to be downloaded
-                result = download_manager.download_file_async(
+                asset_path = get_local_asset_path(root_path, asset_filename)
+                start_download = functools.partial(
+                    download_manager.download_file_async,
                     download_artifact_asset,
                     prepared_request=prepared_request,
                     timeout=file_download_timeout,
@@ -430,20 +438,28 @@ class LoggedArtifact:
                     overwrite=overwrite_strategy,
                     estimated_size=asset["fileSize"],
                 )
-
-                results.append(
-                    download_result_holder(
-                        download_result=result,
-                        asset_filename=asset_filename,
-                        asset_path=asset_path,
-                        asset_metadata=asset_metadata,
-                        asset_id=asset_id,
-                        asset_synced=asset_synced,
-                        asset_type=asset_type,
-                        asset_overwrite_strategy=overwrite_strategy,
-                        asset_remote_uri=remote_uri,
+                pending_downloads.append(
+                    (
+                        start_download,
+                        download_result_holder(
+                            download_result=None,
+                            asset_filename=asset_filename,
+                            asset_path=asset_path,
+                            asset_metadata=asset_metadata,
+                            asset_id=asset_id,
+                            asset_synced=asset_synced,
+                            asset_type=asset_type,
+                            asset_overwrite_strategy=overwrite_strategy,
+                            asset_remote_uri=remote_uri,
+                        ),
                     )
                 )
+
+        # register assets to be downloaded
+        results = [
+            result._replace(download_result=start())
+            for start, result in pending_downloads
+        ]
 
         # Forbid new usage
         download_manager.close()

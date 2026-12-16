@@ -40,6 +40,22 @@ from .versions import (
     VersionsResourceWithStreamingResponse,
     AsyncVersionsResourceWithStreamingResponse,
 )
+from .trajectories import (
+    TrajectoriesResource,
+    AsyncTrajectoriesResource,
+    TrajectoriesResourceWithRawResponse,
+    AsyncTrajectoriesResourceWithRawResponse,
+    TrajectoriesResourceWithStreamingResponse,
+    AsyncTrajectoriesResourceWithStreamingResponse,
+)
+from .trajectory_rows import (
+    TrajectoryRowsResource,
+    AsyncTrajectoryRowsResource,
+    TrajectoryRowsResourceWithRawResponse,
+    AsyncTrajectoryRowsResourceWithRawResponse,
+    TrajectoryRowsResourceWithStreamingResponse,
+    AsyncTrajectoryRowsResourceWithStreamingResponse,
+)
 
 __all__ = [
     "MetricsResource",
@@ -66,6 +82,18 @@ __all__ = [
     "AsyncRowsResourceWithRawResponse",
     "RowsResourceWithStreamingResponse",
     "AsyncRowsResourceWithStreamingResponse",
+    "TrajectoryRowsResource",
+    "AsyncTrajectoryRowsResource",
+    "TrajectoryRowsResourceWithRawResponse",
+    "AsyncTrajectoryRowsResourceWithRawResponse",
+    "TrajectoryRowsResourceWithStreamingResponse",
+    "AsyncTrajectoryRowsResourceWithStreamingResponse",
+    "TrajectoriesResource",
+    "AsyncTrajectoriesResource",
+    "TrajectoriesResourceWithRawResponse",
+    "AsyncTrajectoriesResourceWithRawResponse",
+    "TrajectoriesResourceWithStreamingResponse",
+    "AsyncTrajectoriesResourceWithStreamingResponse",
     "VersionsResource",
     "AsyncVersionsResource",
     "VersionsResourceWithRawResponse",

@@ -1,17 +1,18 @@
+import errno
 import fcntl
-import os
 import logging
+import os
 import pty
 import re
 import select
 import subprocess
-import errno
-from socket import socket, AF_INET, SOCK_STREAM
 from contextlib import closing
+from socket import AF_INET, SOCK_STREAM, socket
 
 import attr
 
 from ..step import step
+from .timeout import Timeout
 
 re_vt100 = re.compile(r"(\x1b\[|\x9b)[^@-_a-z]*[@-_a-z]|\x1b[@-_a-z]")
 
@@ -39,9 +40,35 @@ class ProcessWrapper:
     callbacks = attr.ib(default=attr.Factory(list))
     loglevel = logging.INFO
 
+    def check_wrapped_output(self, res, command: list, **kwargs):
+        """
+
+        Args:
+            res (Resource): resource used for command wrapping
+            command (list): list of commands to run in the ProcessWrapper
+        """
+        return self.check_output(res.wrap_command(command), **kwargs)
+
     @step(args=['command'], result=True, tag='process')
-    def check_output(self, command, *, print_on_silent_log=False, input=None, stdin=None): # pylint: disable=redefined-builtin
+    def check_output(
+        self,
+        command,
+        *,
+        print_on_silent_log=False,
+        input=None,
+        stdin=None,
+        stderr=subprocess.STDOUT,
+        timeout=None,
+        loglevel=None,
+    ):  # pylint: disable=redefined-builtin
         """Run a command and supply the output to callback functions"""
+
+        if stderr not in (None, subprocess.STDOUT, subprocess.DEVNULL):
+            raise NotImplementedError(f"{stderr=} not supported")
+
+        if loglevel is None:
+            loglevel = ProcessWrapper.loglevel
+
         logger = logging.getLogger("Process")
         res = []
         mfd, sfd = pty.openpty()
@@ -58,16 +85,15 @@ class ProcessWrapper:
         elif stdin is not None:
             kwargs['stdin'] = stdin
 
-        process = subprocess.Popen(command, stderr=sfd,
-                                   stdout=sfd, bufsize=0, **kwargs)
+        process = subprocess.Popen(command, stderr=stderr, stdout=sfd, bufsize=0, **kwargs)
 
-        logger.log(ProcessWrapper.loglevel, "[%d] command: %s", process.pid, " ".join(command))
+        logger.log(loglevel, "[%d] command: %s", process.pid, " ".join(command))
 
         # do not register/unregister already registered print_callback
         if ProcessWrapper.print_callback in self.callbacks:
             print_on_silent_log = False
 
-        if print_on_silent_log and logger.getEffectiveLevel() > ProcessWrapper.loglevel:
+        if print_on_silent_log and logger.getEffectiveLevel() > loglevel:
             self.enable_print()
 
         if stdin_r is not None:
@@ -81,6 +107,9 @@ class ProcessWrapper:
         write_fds = []
         if stdin_w is not None:
             write_fds.append(stdin_w)
+
+        if timeout is not None:
+            timeout = Timeout(timeout)
 
         while True:
             ready_r, ready_w, _ = select.select(read_fds, write_fds, [], 0.1)
@@ -103,7 +132,7 @@ class ProcessWrapper:
                     res.extend(parts)
                     for part in parts:
                         for callback in self.callbacks:
-                            callback(part, process)
+                            callback(part, process, loglevel)
 
             if stdin_w in ready_w:
                 if input:
@@ -127,6 +156,10 @@ class ProcessWrapper:
             if process.returncode is not None and len(ready_r) == 0:
                 break
 
+            if timeout is not None and timeout.expired:
+                process.kill()
+                break
+
         if stdin_w is not None:
             os.close(stdin_w)
 
@@ -138,10 +171,15 @@ class ProcessWrapper:
             if not buf.endswith(b'\n'):
                 buf += b'\n'
             for callback in self.callbacks:
-                callback(buf, process)
+                callback(buf, process, loglevel)
 
-        if print_on_silent_log and logger.getEffectiveLevel() > ProcessWrapper.loglevel:
+        if print_on_silent_log and logger.getEffectiveLevel() > loglevel:
             self.disable_print()
+
+        if timeout is not None and timeout.expired:
+            raise TimeoutError(
+                f"Timeout of {timeout.timeout} seconds exceeded while waiting for process: [{process.pid}] command: {command}"
+            )
 
         if process.returncode != 0:
             raise subprocess.CalledProcessError(process.returncode,
@@ -164,15 +202,15 @@ class ProcessWrapper:
         self.callbacks.remove(callback)
 
     @staticmethod
-    def log_callback(message, process):
+    def log_callback(message, process, loglevel):
         """Logs process output message along with its pid."""
         logger = logging.getLogger("Process")
         message = message.decode(encoding="utf-8", errors="replace").strip("\n")
         if message:
-            logger.log(ProcessWrapper.loglevel, "[%d] %s", process.pid, message)
+            logger.log(loglevel, "[%d] %s", process.pid, message)
 
     @staticmethod
-    def print_callback(message, _):
+    def print_callback(message, _process, _loglevel):
         """Prints process output message."""
         message = message.decode(encoding="utf-8", errors="replace")
         print(f"\r{message}", end='')

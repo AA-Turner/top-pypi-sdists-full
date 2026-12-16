@@ -20,11 +20,16 @@ from loguru import logger
 from lintro.exceptions.errors import UnsafeCommandError
 from lintro.models.core.subprocess_result import SubprocessResult as SubprocessResult
 from lintro.plugins.subprocess_failure import format_subprocess_failure
-from lintro.utils.npx_call import npx_child_env, npx_shell_safe_command
+from lintro.utils.npx_call import (
+    child_timeout,
+    npx_child_env,
+    npx_shell_safe_command,
+)
 from lintro.utils.npx_integrity import NpxExit
+from lintro.utils.url_redaction import redact_argv, safe_preview
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Sequence
 
 # Cache for compiled binary detection
 _IS_COMPILED_BINARY: bool | None = None
@@ -362,6 +367,7 @@ def run_subprocess(
     *,
     decode_errors: str | None = None,
     input_bytes: bytes | None = None,
+    redact_urls: Sequence[str] = (),
 ) -> SubprocessResult:
     r"""Run a subprocess command safely.
 
@@ -381,6 +387,10 @@ def run_subprocess(
             given, before it is closed. The pipe is binary, so newlines,
             ``\r\n`` and a trailing newline reach the tool unchanged (#3620).
             Cannot be combined with ``stdin``.
+        redact_urls: URLs the tool reads that may carry credentials or a
+            signed token, kept out of the failure log even when they are not
+            on the command line (an environment variable, for example). URL
+            arguments are always kept out.
 
     Returns:
         SubprocessResult with the return code and separated stdout/stderr
@@ -395,7 +405,7 @@ def run_subprocess(
     if stdin is not None and input_bytes is not None:
         raise ValueError("stdin and input_bytes cannot both be given")
 
-    cmd_str = " ".join(cmd[:5]) + ("..." if len(cmd) > 5 else "")
+    cmd_str = " ".join(redact_argv(cmd[:5])) + ("..." if len(cmd) > 5 else "")
     logger.debug(f"Running subprocess: {cmd_str} (timeout={timeout}s, cwd={cwd})")
 
     # Merge custom env with os.environ to preserve PATH, HOME, etc.
@@ -412,15 +422,18 @@ def run_subprocess(
     # The context sees any exception from the run, so a timeout is reported
     # as a timeout rather than checked as a finished install (#3530).
     npx_exit = NpxExit()
+    started = time.monotonic()
     try:
         with npx_shell_safe_command(
             cmd,
             timeout=timeout,
             npx_exit=npx_exit,
         ) as spawn_cmd:
+            # The cache checks counted against the timeout; the child gets
+            # only what is left (#3548).
             result = _run_captured(
                 spawn_cmd,
-                timeout=timeout,
+                timeout=child_timeout(cmd, timeout, started),
                 cwd=cwd,
                 env=effective_env,
                 stdin=stdin,
@@ -431,7 +444,8 @@ def run_subprocess(
 
         combined = (result.stdout or "") + (result.stderr or "")
         if result.returncode != 0:
-            stderr_preview = (result.stderr or "")[:500]
+            # Scrub before cutting, so no part of a secret survives the cut.
+            stderr_preview = safe_preview(result.stderr or "", cmd, redact_urls)
             if stderr_preview:
                 logger.debug(
                     f"Subprocess {cmd[0]} exited with code {result.returncode}, "
@@ -493,6 +507,8 @@ def run_subprocess_streaming(
     cwd: str | None = None,
     env: dict[str, str] | None = None,
     line_handler: Callable[[str], None] | None = None,
+    *,
+    redact_urls: Sequence[str] = (),
 ) -> SubprocessResult:
     """Run a subprocess command with optional line-by-line streaming.
 
@@ -513,6 +529,8 @@ def run_subprocess_streaming(
         env: Environment variables for the subprocess. These are merged with
             os.environ to preserve PATH and other essential variables.
         line_handler: Optional callback called for each line of output.
+        redact_urls: URLs kept out of the failure log, as for
+            :func:`run_subprocess`.
 
     ``subprocess.TimeoutExpired`` (on timeout) and ``FileNotFoundError`` (when
     the executable is missing) propagate from :func:`_stream_subprocess`.
@@ -523,7 +541,7 @@ def run_subprocess_streaming(
     """
     validate_subprocess_command(cmd)
 
-    cmd_str = " ".join(cmd[:5]) + ("..." if len(cmd) > 5 else "")
+    cmd_str = " ".join(redact_argv(cmd[:5])) + ("..." if len(cmd) > 5 else "")
     logger.debug(
         f"Running subprocess (streaming): {cmd_str} (timeout={timeout}s, cwd={cwd})",
     )
@@ -540,6 +558,7 @@ def run_subprocess_streaming(
     # npx runs the tool through ``sh -c``; quote its arguments, and keep any
     # script file the long form needs until the process has finished (#3439).
     npx_exit = NpxExit()
+    started = time.monotonic()
     with npx_shell_safe_command(
         cmd,
         timeout=timeout,
@@ -548,10 +567,11 @@ def run_subprocess_streaming(
         result = _stream_subprocess(
             cmd=cmd,
             spawn_cmd=spawn_cmd,
-            timeout=timeout,
+            timeout=child_timeout(cmd, timeout, started),
             cwd=cwd,
             env=effective_env,
             line_handler=line_handler,
+            redact_urls=redact_urls,
         )
         npx_exit.record(result.returncode, result.stdout)
     return result
@@ -565,6 +585,7 @@ def _stream_subprocess(
     cwd: str | None,
     env: dict[str, str] | None,
     line_handler: Callable[[str], None] | None,
+    redact_urls: Sequence[str] = (),
 ) -> SubprocessResult:
     """Spawn *spawn_cmd* and stream its merged output.
 
@@ -575,6 +596,7 @@ def _stream_subprocess(
         cwd: Working directory for command execution.
         env: Full environment for the subprocess, or None to inherit.
         line_handler: Optional callback called for each line of output.
+        redact_urls: URLs kept out of the failure log.
 
     Returns:
         SubprocessResult with the merged stream in ``stdout``.
@@ -653,7 +675,7 @@ def _stream_subprocess(
         raw_output = "\n".join(output_lines)
         output = raw_output
         if returncode != 0:
-            output_preview = output[:500]
+            output_preview = safe_preview(output, cmd, redact_urls)
             if output_preview:
                 logger.debug(
                     f"Subprocess {cmd[0]} exited with code {returncode}, "

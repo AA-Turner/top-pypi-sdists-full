@@ -86,6 +86,7 @@ class EvalTablesResource(SyncAPIResource):
         scope_id: str | None = None,
         name: str,
         attributes: Dict[str, object] | Omit = omit,
+        evaluation_version_id: str | Omit = omit,
         uri: Optional[str] | Omit = omit,
         # Use the following arguments if you need to pass additional parameters to the API that aren't available via kwargs.
         # The extra values given here take precedence over values defined on the client or passed to this method.
@@ -102,18 +103,27 @@ class EvalTablesResource(SyncAPIResource):
         Use the returned `evaluation_id` for this table's column, row, and version
         operations. The returned `dataset_id` identifies the underlying dataset.
 
-        Request bodies must be smaller than 1 MiB. Larger bodies are rejected with 413
-        Request Entity Too Large.
+        Supply `evaluation_version_id` to know the ID of the table's first version
+        before the service responds, such as to reference a table that a client logs
+        offline and uploads later. A retry with the same `Idempotency-Key` and ID
+        replays the first response.
+
+        Request bodies must be at most 1 MiB. Bodies larger than the limit are rejected
+        with 413 Request Entity Too Large.
 
         Args:
           namespace: Namespace that assigned the scope reference.
 
-          scope_id: Project reference assigned by the namespace. For wandb, use the internal W&B
-              project ID, not the project name or entity/project path.
+          scope_id: For wandb, use the internal W&B project ID. Resolve an entity/project path with
+              GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+              the reference occupies one URL path segment. Only printable ASCII is accepted.
 
-              Percent-encode reserved characters so the reference occupies one URL path
-              segment. Only printable ASCII is accepted. References are compared exactly,
-              without parsing.
+          attributes: Metadata object that both the dataset and the evaluation store, of at most 16384
+              canonical JSON bytes. Every number must fit in a 64-bit float.
+
+          evaluation_version_id: ID of the version that the table's first create-eval-table-version call freezes,
+              as a UUIDv7. Omit it for a generated ID. An ID that another evaluation version
+              already has returns 409.
 
           uri: Location of externally stored data, such as s3://bucket/prefix/ or
               hf://datasets/org/name. The service stores this URI as metadata and does not
@@ -146,6 +156,7 @@ class EvalTablesResource(SyncAPIResource):
                 {
                     "name": name,
                     "attributes": attributes,
+                    "evaluation_version_id": evaluation_version_id,
                     "uri": uri,
                 },
                 eval_table_create_params.EvalTableCreateParams,
@@ -200,6 +211,7 @@ class AsyncEvalTablesResource(AsyncAPIResource):
         scope_id: str | None = None,
         name: str,
         attributes: Dict[str, object] | Omit = omit,
+        evaluation_version_id: str | Omit = omit,
         uri: Optional[str] | Omit = omit,
         # Use the following arguments if you need to pass additional parameters to the API that aren't available via kwargs.
         # The extra values given here take precedence over values defined on the client or passed to this method.
@@ -216,18 +228,27 @@ class AsyncEvalTablesResource(AsyncAPIResource):
         Use the returned `evaluation_id` for this table's column, row, and version
         operations. The returned `dataset_id` identifies the underlying dataset.
 
-        Request bodies must be smaller than 1 MiB. Larger bodies are rejected with 413
-        Request Entity Too Large.
+        Supply `evaluation_version_id` to know the ID of the table's first version
+        before the service responds, such as to reference a table that a client logs
+        offline and uploads later. A retry with the same `Idempotency-Key` and ID
+        replays the first response.
+
+        Request bodies must be at most 1 MiB. Bodies larger than the limit are rejected
+        with 413 Request Entity Too Large.
 
         Args:
           namespace: Namespace that assigned the scope reference.
 
-          scope_id: Project reference assigned by the namespace. For wandb, use the internal W&B
-              project ID, not the project name or entity/project path.
+          scope_id: For wandb, use the internal W&B project ID. Resolve an entity/project path with
+              GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+              the reference occupies one URL path segment. Only printable ASCII is accepted.
 
-              Percent-encode reserved characters so the reference occupies one URL path
-              segment. Only printable ASCII is accepted. References are compared exactly,
-              without parsing.
+          attributes: Metadata object that both the dataset and the evaluation store, of at most 16384
+              canonical JSON bytes. Every number must fit in a 64-bit float.
+
+          evaluation_version_id: ID of the version that the table's first create-eval-table-version call freezes,
+              as a UUIDv7. Omit it for a generated ID. An ID that another evaluation version
+              already has returns 409.
 
           uri: Location of externally stored data, such as s3://bucket/prefix/ or
               hf://datasets/org/name. The service stores this URI as metadata and does not
@@ -260,6 +281,7 @@ class AsyncEvalTablesResource(AsyncAPIResource):
                 {
                     "name": name,
                     "attributes": attributes,
+                    "evaluation_version_id": evaluation_version_id,
                     "uri": uri,
                 },
                 eval_table_create_params.EvalTableCreateParams,

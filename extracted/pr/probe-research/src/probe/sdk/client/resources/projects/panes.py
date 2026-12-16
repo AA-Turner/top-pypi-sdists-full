@@ -174,10 +174,41 @@ class PanesMixin:
             raise _make_previews_off()
 
     def delete_pane(self, scope: str, slug: str) -> None:
-        """``DELETE .../panes/{slug}``: for good (panes keep no versions and no trash)."""
+        """``DELETE .../panes/{slug}``: remove a pane. A server with pane history keeps its versions,
+        so :meth:`restore_pane_version` brings it back; an older one deletes it for good."""
         scope_id = self._resolve_pane_scope(scope)
         with _explain_old_server():
             self.transport.delete(f"/v1/projects/{scope_id}/panes/{_quote(slug)}")
+
+    # -- a pane's history: every push, restore and delete, and putting one back --
+
+    def list_pane_versions(self, scope: str, slug: str) -> dict:
+        """``GET .../panes/{slug}/versions``: ``{slug, has_pane, versions: [{version, change, title,
+        changed_by, changed_via, changed_at, restored_from, is_current}]}``, newest first (at most 30
+        kept). A deleted pane's history stays (``has_pane`` false). A server without history raises
+        ``CapabilityUnavailable``."""
+        scope_id = self._resolve_pane_scope(scope)
+        with _explain_old_history():
+            return self.transport.get(f"/v1/projects/{scope_id}/panes/{_quote(slug)}/versions") or {}
+
+    def get_pane_version(self, scope: str, slug: str, version: int) -> dict:
+        """``GET .../panes/{slug}/versions/{version}``: one version with its ``html`` and ``recipe``
+        (None for a delete)."""
+        scope_id = self._resolve_pane_scope(scope)
+        with _explain_old_history():
+            return self.transport.get(f"/v1/projects/{scope_id}/panes/{_quote(slug)}/versions/{int(version)}")
+
+    def restore_pane_version(self, scope: str, slug: str, version: int) -> dict:
+        """``POST .../panes/{slug}/versions/{version}/restore``: put an earlier version back, as a new
+        version (so a restore is undone the same way); a deleted pane comes back. The answer is the
+        pane as saved, with its new ``version`` and ``restored_from``. 422
+        ``pane_version_not_restorable`` for a deletion; 409 ``too_many_panes`` when a deleted
+        pane's scope is full."""
+        scope_id = self._resolve_pane_scope(scope)
+        with _explain_old_history():
+            return self.transport.post(
+                f"/v1/projects/{scope_id}/panes/{_quote(slug)}/versions/{int(version)}/restore", {}
+            )
 
     def read_pane_data(
         self,
@@ -249,6 +280,21 @@ def _quote(segment: str) -> str:
     if not str(segment).strip():
         raise errors.ValidationError("name the project or experiment and the pane: an id or slug can't be empty")
     return quote(str(segment), safe="")
+
+
+#: What a server without pane history (a route-absent 404) is told.
+_PREDATES_HISTORY = "this Probe server keeps no pane history yet; upgrade the server"
+
+
+@contextmanager
+def _explain_old_history() -> Iterator[None]:
+    """A route-absent 404 on a versions route said as a server older than pane history."""
+    try:
+        yield
+    except errors.NotFoundError as exc:
+        if _route_absent(exc):
+            raise CapabilityUnavailable("pane history", _PREDATES_HISTORY) from None
+        raise
 
 
 @contextmanager

@@ -24,7 +24,7 @@ from .artifact_assets_downloader import (
     download_cloud_storage_artifact_asset,
     is_remote_uri_downloadable,
 )
-from .helpers import validate_overwrite_strategy
+from .helpers import get_local_asset_path, validate_overwrite_strategy
 
 
 class LoggedArtifactAsset:
@@ -236,11 +236,12 @@ class LoggedArtifactAsset:
             root_path = local_path
 
         if logical_path is None:
+            # The name comes from the server, so it must stay inside root_path
             asset_filename = self._logical_path
+            result_asset_path = get_local_asset_path(root_path, asset_filename)
         else:
             asset_filename = logical_path
-
-        result_asset_path = os.path.join(root_path, asset_filename)
+            result_asset_path = os.path.join(root_path, asset_filename)
 
         if self.is_remote_and_synced() and is_remote_uri_downloadable(self._link):
             # download remote synced asset from cloud storage

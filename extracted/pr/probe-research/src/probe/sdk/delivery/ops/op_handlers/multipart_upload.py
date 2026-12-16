@@ -41,12 +41,18 @@ def execute_op(journal: Any, client: Any, op_path: Path, op: dict) -> dict | Non
 
 
 def _is_adopted(op: dict) -> bool:
-    """Whether ``op``'s credential was adopted by the stored login: a DELETE never goes out with it (E6)."""
+    """Whether ``op``'s credential was adopted by the stored login: a DELETE never goes out with it (E6). True while
+    the home cannot say (its read is bounded: `home_look.use_bounded_home_reads`)."""
+    from .....foundation.durable.home_look import HomeNotAnswering, use_bounded_home_reads
     from ...outbox.drain.adoption import adopted_account
     from ...outbox.drain.credentials import op_credential
 
     fingerprint = op_credential(op)[0]
-    return bool(fingerprint) and adopted_account(fingerprint) is not None
+    try:
+        with use_bounded_home_reads():
+            return bool(fingerprint) and adopted_account(fingerprint) is not None
+    except HomeNotAnswering:
+        return True
 
 
 def _check_server_takes_parts(client: Any, op: dict) -> None:

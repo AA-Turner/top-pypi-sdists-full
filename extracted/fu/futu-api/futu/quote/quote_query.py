@@ -10696,7 +10696,7 @@ class GetEventContractComboRfqQuery:
         return combo_leg
 
     @classmethod
-    def pack_req(cls, combo_leg_list, mvc, conn_id, security_firm=SecurityFirm.NONE):
+    def pack_req(cls, combo_leg_list, mvc, qty, conn_id, security_firm=SecurityFirm.NONE):
         from ..common.pb.Qot_GetEventContractComboRfq_pb2 import Request
         req = Request()
         req.c2s.SetInParent()
@@ -10706,6 +10706,7 @@ class GetEventContractComboRfqQuery:
             if ret_code != RET_OK:
                 return ret_code, msg, None, 0, 0
         req.c2s.mvc = mvc
+        req.c2s.qty = 1 if qty is None else float(qty)
         return pack_pb_req(req, ProtoId.Qot_GetEventContractComboRfq, conn_id)
 
     @classmethod

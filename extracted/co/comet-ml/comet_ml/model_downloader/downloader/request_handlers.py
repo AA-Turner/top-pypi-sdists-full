@@ -12,10 +12,12 @@
 # *******************************************************
 
 import pathlib
+from typing import Any, Dict, List
 
 import comet_ml.api
 import comet_ml.exceptions
 
+from ...file_utils import safe_join_download_path
 from ..uri import parse
 
 
@@ -101,8 +103,7 @@ def from_experiment_by_key(MODEL_URI: str, dirpath: str) -> None:
     if len(assets) == 0:
         _raise_model_not_found_in_experiment_by_key(model_name, experiment_key)
 
-    for asset in assets:
-        output_path = pathlib.Path(dirpath, asset["fileName"])
+    for asset, output_path in zip(assets, _get_output_paths(assets, dirpath)):
         output_path.parent.mkdir(parents=True, exist_ok=True)
 
         comet_api.download_experiment_asset(
@@ -130,8 +131,7 @@ def from_experiment_by_workspace(MODEL_URI: str, dirpath: str) -> None:
             model_name, workspace, project_name, experiment_name
         )
 
-    for asset in assets:
-        output_path = pathlib.Path(dirpath, asset["fileName"])
+    for asset, output_path in zip(assets, _get_output_paths(assets, dirpath)):
         output_path.parent.mkdir(parents=True, exist_ok=True)
 
         comet_api.download_experiment_asset(
@@ -139,3 +139,12 @@ def from_experiment_by_workspace(MODEL_URI: str, dirpath: str) -> None:
             asset_id=asset["assetId"],
             output_path=output_path,
         )
+
+
+def _get_output_paths(assets: List[Dict[str, Any]], dirpath: str) -> List[pathlib.Path]:
+    """Checks every asset name before anything is downloaded, so a name that
+    could put the file outside dirpath leaves nothing written."""
+    return [
+        pathlib.Path(safe_join_download_path(dirpath, asset["fileName"]))
+        for asset in assets
+    ]

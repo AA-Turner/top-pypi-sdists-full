@@ -1439,9 +1439,9 @@ def processing_item_detail(item_id: str, kind: str = None, id: int = None, view_
 def _queued_info(q):
     """The card's hover text for a held-back dispatch: what it waits for, and why."""
     if not q: return None
-    from . import general, sandboxsetup
+    from . import blackboard, general, sandboxsetup
     b = q.get('BehindTaskId')
-    return {'behind': task_ref(b) if b else None, 'value': q.get('Value'), 'why': q.get('Why'),
+    return {'wait': blackboard.dispatch_wait(store, q), 'behind': task_ref(b) if b else None, 'value': q.get('Value'), 'why': q.get('Why'),
             'behindTitle': (store.get_task(b) or {}).get('Title') if b else None,
             'reason': q.get('Reason'), 'since': q.get('CreatedAt'),
             # the retry budget (PW-085..087): waiting | retrying | failed, how many tries, the last error and the next one
@@ -2674,6 +2674,30 @@ def _cut_messages(d: dict, keep: set) -> None:
     d['messagesCut'] = sum(1 for m in d['messages'] if m.get('stub'))
 
 def _task_detail(task_id: int, rev: str = '', whole: bool = False):
+    "The task's read (_task_read), kept by what it stands on (_stood): a step its agent streams reads none of it again."
+    return _revisioned(_task_read(task_id, True) if whole else _stood('task', task_id, lambda: _task_read(task_id)), rev)
+
+# WHAT A TASK'S CHAT STANDS ON BESIDE ITS ROWS IS READ ONCE A NAME (_open_name, not `steps`): the task's read and its agent's state were made
+# again at every step an agent streamed - on a 1,300-row task, 2-3 s a read while it worked (his live app, 2026-12-15). What no table holds (a
+# file on disk, a setting, a session's screen) is read again after CHAT_KEPT s.
+_STOOD_LOCK = threading.Lock()
+def _stood(what: str, task_id: int, make):
+    kept = store.__dict__.setdefault('_stood', collections.OrderedDict())
+    # ...named and read apart from what this answer has read so far (store.request_reads), as _open_kept is: never a read from before a
+    # write kept under a name from after it
+    with _read_afresh():
+        name = _open_name(task_id, steps=False)
+        if name and (k := kept.get((what, task_id))) and k[0] == name and time.monotonic() - k[1] < CHAT_KEPT: return k[2]
+        got = make()
+    # ...kept only where the name stood through the whole read (_open_kept's rule): a start or a write that began under it is read again
+    with _read_afresh(): stood = bool(name) and name == _open_name(task_id, steps=False)
+    with _STOOD_LOCK:
+        kept.pop((what, task_id), None)
+        if stood: kept[(what, task_id)] = (name, time.monotonic(), got)
+        while len(kept) > 64: kept.popitem(last=False)
+    return got
+
+def _task_read(task_id: int, whole: bool = False):
     # ...A CARD THAT IS OVER IS SENT AS ITS CHAT KEEPS IT (card.kept_rows: the owner, 2026-12-02, "the chat is a straight transcript; past cards
     # mean nothing"): its review as it settled, with its view - never read again. Only the reviews of cards still open are read (`live`)
     d = store.task_detail(task_id, live=True)
@@ -2841,7 +2865,7 @@ def _task_detail(task_id: int, rev: str = '', whole: bool = False):
             # stays here: the page needs to know a conversation is waiting, not how to address it.
             'resumable': {'sid': rs['Sid'], 'agent': rs['Agent'], 'cwd': rs['Cwd'], 'at': rs['CreatedAt']} if rs else None,
             # ...and a coding task running on an AI card is a chat, as a general task's is (general.on_card)
-            'onCard': _gen_on_card(task_id)}, rev)
+            'onCard': _gen_on_card(task_id)})
 
 
 def _task_status(task_id: int, d: dict):
@@ -3072,10 +3096,11 @@ def _chat_read(task_id: int, level: str = '', rev: str = '') -> dict:
     if rev and (kept := names.get((task_id, level))) and kept[:2] == (name, rev) and time.monotonic() - kept[2] < CHAT_KEPT: return {'rev': rev, 'same': True}
     with once():
         # ...a poll's name checked first; a first read waits for the pass the writes before it queued (chatlog.serve), then reads the state
-        chat = rev and _revisioned(_assistant_payload(task_id))
+        state = lambda: _stood('chat', task_id, lambda: _revisioned(_assistant_payload(task_id)))
+        chat = rev and state()
         if chat and rev == f"{name}~{chat['rev']}": return {'rev': rev, 'same': True}
         got = chatlog.serve(store, task_id, level or None, rev.split('~')[0])
-        chat = chat or _revisioned(_assistant_payload(task_id))
+        chat = chat or state()
         if got['rev'] == name: names[(task_id, level)] = (name, f"{name}~{chat['rev']}", time.monotonic())
         got = {**got, 'chat': chat, 'rev': f"{got['rev']}~{chat['rev']}"}
     return funnel_presentation.since(store, got, rev or None, ('chat', task_id), 'rev', lambda o: o.get('id') if isinstance(o, dict) else None, ())
@@ -3129,19 +3154,25 @@ def _opens() -> tuple:
     "This store's kept opens and their names' salts: ({task id: (name, when read, its chat's `n`, bytes)}, {task id: looks that found it changed})."
     return store.__dict__.setdefault('_opens', (collections.OrderedDict(), {}))
 
-def _open_name(task_id: int) -> str | None:
-    "The name of what task `task_id`'s open answers now, in two statements - '' while anything of it is live, None for no such task."
+def _open_name(task_id: int, steps: bool = True) -> str | None:
+    """THE ONE NAME A TASK'S KEPT READS ARE KEPT BY - '' while anything of it is in flight (nothing is kept), None for no such task. `steps`:
+    what its open answers (its whole chat, chatlog.stamp), kept only at rest. Not `steps`: what its chat stands on beside its rows - the task's
+    read, its agent's state (_stood) - by its log but for the steps of the turn at work (chatlog.stood), so a streamed step moves none of it.
+    Every table either reads of a task moves its name (store.CHAT_INPUTS; beside the chat, store.BESIDE_INPUTS)."""
     from . import chatlog, writeup
-    if (n := chatlog.stamp(store, task_id)) is None: return None
-    # ...live: its session's moment or a routine at work (chatlog._moment), a start behind its turn, a write-up running, a start that waits its turn
-    if not n.endswith('.') or turnend.starting(store, task_id) or writeup.running(task_id): return ''
+    if (n := (chatlog.stamp if steps else chatlog.stood)(store, task_id)) is None: return None
+    # ...in flight: a start behind its turn, a write-up running, a start that waits its turn - a read kept across one said "agent done" while it
+    # worked (Fable, 2026-12-15: locked rule 6). An open, also its session's moment or a routine at work (chatlog._moment)
+    if (steps and not n.endswith('.')) or turnend.starting(store, task_id) or writeup.running(task_id): return ''
     # ...but a start that FAILED for good waits on nothing but his Retry: its queue row, as it stands, is part of the name
     r = store._one("SELECT (SELECT Gen FROM change_gen WHERE Tbl='connector') AS g, (SELECT QId || '.' || IFNULL(State, '') || '.' || IFNULL(Attempts, 0) || '.' "
                    "|| IFNULL(NextAt, '') || '.' || IFNULL(BehindTaskId, '') FROM dispatchq WHERE TaskId=?) AS q", (int(task_id),)) or {}
     if (q := r.get('q')) and (q.split('.')[1] != 'failed' or q.split('.')[3:] != ['', '']): return ''
-    # ...and a session of it that ended and is still listed (hub_term.for_task `ended`: what Done and Pause need) is no row of any table
-    ended = ','.join(str(k) for k, x in list(hub_term.SESSIONS.items()) if x.task_id == task_id)
-    return f"{n}{r.get('g') or 0}.{_opens()[1].get(task_id, 0)}.{q or ''}.{ended}"
+    # ...and a session of it that ended and is still listed (hub_term.for_task `ended`: what Done and Pause need) is no row of any table -
+    # nor is a live terminal's phase (working, parked on a prompt): what stands beside the chat of a task with one is read afresh (Fable, 2026-12-15)
+    ts = [(k, x) for k, x in list(hub_term.SESSIONS.items()) if x.task_id == task_id]
+    if not steps and any(getattr(x, 'alive', False) for _, x in ts): return ''
+    return f"{n}{r.get('g') or 0}.{_opens()[1].get(task_id, 0)}.{q or ''}.{','.join(str(k) for k, _ in ts)}"
 
 def _open_old(task_id: int) -> bool:
     "Is the read kept of task `task_id` old enough to be looked at again for what no write names."
@@ -8371,7 +8402,7 @@ def review_by_email(rid: int):
 def _owners(rid: int):
     "The owner's hand is on this draft (an edit, a readdress, a file): theirs now, never held as an earlier agent session's (wrapup.stale_draft)."
     from .wrapup import OWNER_SID
-    store.set_review_sid(rid, OWNER_SID)
+    if (store.get_review(rid) or {}).get('DraftSid') != OWNER_SID: store.set_review_sid(rid, OWNER_SID)     # ...once: not again at every pause
 
 class HeldBody(BaseModel): edit: dict | None = None
 @app.post('/api/reviews/{rid}/held')

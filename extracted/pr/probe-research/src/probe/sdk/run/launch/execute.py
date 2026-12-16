@@ -266,6 +266,9 @@ class ExecuteMixin:
                     self._client._kick_drainer(force=True)
                 except Exception:  # noqa: BLE001
                     pass
+            failed_attributes = {"argv": scrubbed_argv, "cwd": os.path.abspath(cwd or os.getcwd())}
+            if _program.is_refused_start(exc):
+                failed_attributes["error"] = str(exc)  # X3: why the program never started
             self.span(
                 "process",
                 id=span_id,
@@ -273,7 +276,7 @@ class ExecuteMixin:
                 status="failed",
                 started_at=started_at,
                 ended_at=_now(),
-                attributes={"argv": scrubbed_argv, "cwd": os.path.abspath(cwd or os.getcwd())},
+                attributes=failed_attributes,
             )
             # Ctrl-C reaches the whole foreground process group, so the LAUNCHER
             # takes it too and lands here. The run was never closed: it sat

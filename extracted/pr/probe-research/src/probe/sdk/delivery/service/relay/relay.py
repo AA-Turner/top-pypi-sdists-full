@@ -38,6 +38,11 @@ CHUNK_BYTES = 1 << 20
 PROGRESS_EVERY_S = 1.0
 #: httpx clients kept, one per set of network settings, at most.
 MAX_CLIENTS = 8
+#: What a call's path loads at its first use (a client's TLS and proxies, an answer's storage grant, the API
+#: origins), loaded as the relay starts, on a lane thread: never on the event loop (L6), never mid-call from a venv on
+#: a home that stopped answering (cluster smoke S6).
+WARM_MODULES = ("httpx", "http.cookiejar", "probe.foundation.tls.tls", "probe.sdk.delivery.transport.relay",
+                "probe.sdk.routes", "probe.sdk.settings.hosted", "probe.sdk.settings.settings")
 
 
 class Relay:
@@ -63,7 +68,8 @@ class Relay:
         #: Calls from a fenced caller (D25): they reach only the API and its storage.
         self.fenced = 0
         self._in_flight = 0
-        self._lanes["bulk"].submit(importlib.import_module, "httpx")  # L6: never on the event loop
+        self._lanes["bulk"].submit(_import_all, WARM_MODULES)
+        self.targets.start_reads()
 
     def submit(self, call: ApiCall, progress: Callable[[int], bool] = lambda done: True) -> concurrent.futures.Future:
         with self._lock:
@@ -269,6 +275,11 @@ class Relay:
             entry = self._clients.get(key)
             if entry is not None:
                 entry[1] = max(0, entry[1] - 1)
+
+
+def _import_all(names: tuple[str, ...]) -> None:
+    for name in names:
+        importlib.import_module(name)
 
 
 def _write_all(fd: int, data: bytes, offset: int) -> int:

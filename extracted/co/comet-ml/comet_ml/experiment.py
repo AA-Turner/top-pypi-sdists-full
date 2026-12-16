@@ -12,8 +12,6 @@
 # *******************************************************
 
 """
-Author: Boris Feld and Douglas Blank
-
 This module contains comet base Experiment code
 
 """
@@ -954,7 +952,7 @@ class CometExperiment(CommonExperiment):
             clean_result = self._clean_experiment(wait)
             cleaned_successfully = clean_result.is_experiment_cleaned_successfully()
             if not cleaned_successfully:
-                # https://comet-ml.atlassian.net/browse/CM-10746?focusedCommentId=34445
+                # Cleanup can fail without harming the run; log it for debugging only.
                 LOGGER.debug("Failed to clean up the experiment: %s", clean_result)
 
         except Exception as e:

@@ -20,6 +20,9 @@ class Case(BaseModel):
 
     output: object
 
+    tags: List[str]
+    """Tag names on this case, sorted."""
+
     variant: Optional[str] = None
 
 

@@ -3,6 +3,7 @@ them available to other clients on the same coordinator"""
 
 import argparse
 import asyncio
+import contextlib
 import logging
 import sys
 import os
@@ -15,15 +16,21 @@ from urllib.parse import urlsplit
 import warnings
 from pathlib import Path
 from typing import Dict, Type
-from socket import gethostname, getfqdn
+from socket import create_connection, gethostname, getfqdn
+import pathlib
 
 import attr
 import grpc
 
+from labgrid.remote.grpc.interceptor.client import (
+    IdentityClientStreamStreamInterceptor,
+    IdentityClientUnaryUnaryInterceptor,
+)
+
 from .config import ResourceConfig
-from .common import ResourceEntry, queue_as_aiter
+from .common import ResourceEntry, get_client_credentials, queue_as_aiter
 from .generated import labgrid_coordinator_pb2, labgrid_coordinator_pb2_grpc
-from ..util import get_free_port, labgrid_version
+from ..util import Timeout, get_free_port, labgrid_version
 
 
 exports: Dict[str, Type[ResourceEntry]] = {}
@@ -181,8 +188,15 @@ class ResourceExport(ResourceEntry):
     def release(self, *args, **kwargs):
         if self.broken:
             raise BrokenResourceError(f"cannot release broken resource (original reason): {self.broken}")
+        acquired = self.acquired
         super().release(*args, **kwargs)
-        self.poll()
+        try:
+            self.poll()
+        except Exception:
+            # Preserve a state set by poll(), for example "<broken>".
+            if self.acquired is None:
+                self.data["acquired"] = acquired
+            raise
 
 
 @attr.s(eq=False)
@@ -238,49 +252,29 @@ class SerialPortExport(ResourceExport):
         assert start_params["path"].startswith("/dev/")
         self.port = get_free_port()
 
-        # Ser2net has switched to using YAML format at version 4.0.0.
-        result = subprocess.run([self.ser2net_bin, "-v"], capture_output=True, text=True)
-        _, _, version = str(result.stdout).split(" ")
-        version = tuple(map(int, version.strip().split(".")))
-
-        # There is a bug in ser2net between 4.4.0 and 4.6.1 where it
-        # returns 1 on a successful call to 'ser2net -v'. We don't want
-        # a failure because of this, so raise an error only if ser2net
-        # is not one of those versions.
-        if version not in [(4, 4, 0), (4, 5, 0), (4, 5, 1), (4, 6, 0), (4, 6, 1)] and result.returncode == 1:
-            raise ExporterError(f"ser2net {version} returned a nonzero code during version check.")
-
-        if version >= (4, 2, 0):
-            cmd = [
-                self.ser2net_bin,
-                "-d",
-                "-n",
-                "-Y",
-                f"connection: &con01#  accepter: telnet(rfc2217,mode=server),tcp,{self.port}",
-                "-Y",
-                f"  connector: serialdev(nouucplock=true),{start_params['path']},{self.local.speed}n81,local",  # pylint: disable=line-too-long
-                "-Y",
-                "  options:",
-                "-Y",
-                "    max-connections: 10",
-            ]
-        else:
-            cmd = [
-                self.ser2net_bin,
-                "-d",
-                "-n",
-                "-u",
-                "-C",
-                f"{self.port}:telnet:0:{start_params['path']}:{self.local.speed} NONE 8DATABITS 1STOPBIT LOCAL",  # pylint: disable=line-too-long
-            ]
+        cmd = [
+            self.ser2net_bin,
+            "-d",
+            "-n",
+            "-Y",
+            f"connection: &con01#  accepter: telnet(rfc2217,mode=server),tcp,{self.port}",
+            "-Y",
+            f"  connector: serialdev(nouucplock=true),{start_params['path']},{self.local.speed}n81,local",  # pylint: disable=line-too-long
+            "-Y",
+            "  options:",
+            "-Y",
+            "    max-connections: 10",
+        ]
         self.logger.info("Starting ser2net with: %s", " ".join(cmd))
         self.child = subprocess.Popen(cmd)
-        try:
-            self.child.wait(timeout=0.5)
-            raise ExporterError(f"ser2net for {start_params['path']} exited immediately")
-        except subprocess.TimeoutExpired:
-            # good, ser2net didn't exit immediately
-            pass
+        timeout = Timeout(0.5)
+        while not timeout.expired:
+            try:
+                create_connection(("127.0.0.1", self.port)).close()
+                break
+            except ConnectionRefusedError:
+                if self.child.poll() is not None:
+                    raise ExporterError(f"ser2net for {start_params['path']} exited immediately")
         self.logger.info("started ser2net for %s on port %d", start_params["path"], self.port)
 
     def _stop(self, start_params):
@@ -550,6 +544,26 @@ class USBHIDRelayExport(USBGenericExport):
 
 
 @attr.s(eq=False)
+class USBFTDIGPIOExport(USBGenericExport):
+    """ResourceExport for GPIOs on FTDI data-bus bit-bang interfaces"""
+
+    def _get_params(self):
+        """Helper function to return parameters"""
+        return {
+            "host": self.host,
+            "busnum": self.local.busnum,
+            "devnum": self.local.devnum,
+            "path": self.local.path,
+            "vendor_id": self.local.vendor_id,
+            "model_id": self.local.model_id,
+            "index": self.local.index,
+            "interface": self.local.interface,
+            "invert": self.local.invert,
+            "direction": self.local.direction,
+        }
+
+
+@attr.s(eq=False)
 class USBFlashableExport(USBGenericExport):
     """ResourceExport for Flashable USB devices"""
 
@@ -563,18 +577,33 @@ class USBFlashableExport(USBGenericExport):
 
 
 @attr.s(eq=False)
+class USBSFEmulatorExport(USBGenericExport):
+    """ResourceExport for SPI-flash emulators"""
+
+    def __attrs_post_init__(self):
+        super().__attrs_post_init__()
+
+    def _get_params(self):
+        p = super()._get_params()
+        p["chip"] = self.local.chip
+        return p
+
+
+@attr.s(eq=False)
 class USBGenericRemoteExport(USBGenericExport):
     def __attrs_post_init__(self):
         super().__attrs_post_init__()
         self.data["cls"] = f"Remote{self.cls}".replace("Network", "")
 
 
-exports["AndroidFastboot"] = USBGenericExport
 exports["AndroidUSBFastboot"] = USBGenericRemoteExport
 exports["DFUDevice"] = USBGenericExport
 exports["IMXUSBLoader"] = USBGenericExport
 exports["MXSUSBLoader"] = USBGenericExport
 exports["RKUSBLoader"] = USBGenericExport
+exports["SamsungUSBLoader"] = USBGenericExport
+exports["SunxiUSBLoader"] = USBGenericExport
+exports["TegraUSBLoader"] = USBGenericExport
 exports["AlteraUSBBlaster"] = USBGenericExport
 exports["SigrokUSBDevice"] = USBSigrokExport
 exports["SigrokUSBSerialDevice"] = USBSigrokExport
@@ -591,8 +620,10 @@ exports["SiSPMPowerPort"] = SiSPMPowerPortExport
 exports["USBPowerPort"] = USBPowerPortExport
 exports["DeditecRelais8"] = USBDeditecRelaisExport
 exports["HIDRelay"] = USBHIDRelayExport
+exports["FTDIGPIO"] = USBFTDIGPIOExport
 exports["USBFlashableDevice"] = USBFlashableExport
 exports["LXAUSBMux"] = USBGenericExport
+exports["SFEmulator"] = USBSFEmulatorExport
 
 
 @attr.s(eq=False)
@@ -685,16 +716,19 @@ class GPIOSysFSExport(ResourceExport):
         return {
             "host": self.host,
             "index": self.local.index,
+            "invert": self.local.invert,
         }
 
     def _get_start_params(self):
         return {
             "index": self.local.index,
+            "invert": self.local.invert,
         }
 
     def _start(self, start_params):
         """Start a GPIO export to userspace"""
         index = start_params["index"]
+        invert = start_params["invert"]  # pylint: disable=unused-variable
 
         if self.export_path.exists():
             self.system_exported = True
@@ -739,9 +773,14 @@ class NetworkServiceExport(ResourceExport):
 
     def _get_params(self):
         """Helper function to return parameters"""
-        return {
+        params = {
             **self.local_params,
         }
+        # Keep username string-typed on the wire so older clients can still
+        # reconstruct the resource.
+        if params.get("username") is None:
+            params["username"] = ""
+        return params
 
 
 exports["NetworkService"] = NetworkServiceExport
@@ -824,6 +863,85 @@ class YKUSHPowerPortExport(ResourceExport):
 exports["YKUSHPowerPort"] = YKUSHPowerPortExport
 
 
+@attr.s(eq=False)
+class ADBExport(ResourceExport):
+    """ResourceExport for Android Debug Bridge Devices."""
+
+    def __attrs_post_init__(self):
+        super().__attrs_post_init__()
+        local_cls_name = self.cls
+        self.data["cls"] = f"Remote{local_cls_name}"
+        from ..resource import adb
+
+        local_cls = getattr(adb, local_cls_name)
+        self.local = local_cls(target=None, name=None, **self.local_params)
+        self.child = None
+        self.port = None
+
+    def __del__(self):
+        if getattr(self, "child", None) is not None:
+            self.stop()
+
+    def _get_params(self):
+        """Helper function to return parameters"""
+        return {
+            "host": self.host,
+            "port": self.port,
+            "serialno": self.local.serialno,
+        }
+
+    def _start(self, start_params):
+        """Start `adb server` subprocess"""
+        assert self.local.avail
+        self.port = get_free_port()
+
+        # If the exporter is run on the same machine as clients, and the client uses ADB to connect to TCP
+        # clients it will latch onto USB devices. This prevents the exporter from ever starting adb servers
+        # for USB devices.
+        # This will kill the global server to work around this but won't affect the --one-device servers
+        # started by the exporter
+        subprocess.run(["adb", "kill-server"], timeout=10, check=True)
+
+        cmd = [
+            "adb",
+            "server",
+            "nodaemon",
+            "-a",
+            "-P",
+            str(self.port),
+            "--one-device",
+            self.local.serialno,
+        ]
+        self.logger.info("Starting adb server with: %s", " ".join(cmd))
+        self.child = subprocess.Popen(cmd)
+        try:
+            self.child.wait(timeout=0.5)
+            raise ExporterError(f"adb for {self.local.serialno} exited immediately")
+        except subprocess.TimeoutExpired:
+            # good, adb didn't exit immediately
+            pass
+        self.logger.info("started adb for %s on port %s", self.local.serialno, self.port)
+
+    def _stop(self, start_params):
+        assert self.child
+        child = self.child
+        self.child = None
+        port = self.port
+        self.port = None
+        child.terminate()
+        try:
+            child.wait(2.0)  # Give adb a chance to close
+        except subprocess.TimeoutExpired:
+            self.logger.warning("adb for %s still running after SIGTERM", self.local.serialno)
+            log_subprocess_kernel_stack(self.logger, child)
+            child.kill()
+            child.wait(1.0)
+        self.logger.info("stopped adb for %s on port %d", self.local.serialno, port)
+
+
+exports["USBADBDevice"] = ADBExport
+
+
 class Exporter:
     def __init__(self, config) -> None:
         """Set up internal datastructures on successful connection:
@@ -850,10 +968,24 @@ class Exporter:
         if urlsplit(f"//{config['coordinator']}").port is None:
             config["coordinator"] += ":20408"
 
-        self.channel = grpc.aio.insecure_channel(
-            target=config["coordinator"],
-            options=channel_options,
-        )
+        identity = (None, self.name, f"labgrid-exporter {labgrid_version()}")
+        interceptors = [
+            IdentityClientUnaryUnaryInterceptor(*identity),
+            IdentityClientStreamStreamInterceptor(*identity),
+        ]
+        if config["credentials"]:
+            self.channel = grpc.aio.secure_channel(
+                target=config["coordinator"],
+                credentials=config["credentials"],
+                options=channel_options,
+                interceptors=interceptors,
+            )
+        else:
+            self.channel = grpc.aio.insecure_channel(
+                target=config["coordinator"],
+                options=channel_options,
+                interceptors=interceptors,
+            )
         self.stub = labgrid_coordinator_pb2_grpc.CoordinatorStub(self.channel)
         self.out_queue = asyncio.Queue()
         self.pump_task = None
@@ -895,6 +1027,9 @@ class Exporter:
                     if self.pump_task.done():
                         await self.pump_task
                         logging.debug("pump task exited, shutting down exporter")
+
+                        global reexec
+                        reexec = True
                         return
 
         logging.info("creating poll task")
@@ -945,11 +1080,22 @@ class Exporter:
                             )
                         success = True
                     except (BrokenResourceError, InvalidResourceRequestError, UnknownResourceError) as e:
-                        reason = e.args[0]
+                        reason = str(e)
                         logging.warning("set_acquired_request failed: %s", reason)
+                    except Exception as e:
+                        reason = str(e) or repr(e)
+                        logging.exception("failed to handle set_acquired_request: %s", reason)
                     finally:
                         in_message = labgrid_coordinator_pb2.ExporterInMessage()
                         in_message.response.success = success
+                        if success:
+                            logging.info(
+                                "%s/%s %s by %s",
+                                out_message.set_acquired_request.group_name,
+                                out_message.set_acquired_request.resource_name,
+                                "acquired" if out_message.set_acquired_request.place_name else "released",
+                                out_message.set_acquired_request.client_identity.id,
+                            )
                         if reason:
                             in_message.response.reason = reason
                         logging.debug("queuing %s", in_message)
@@ -984,7 +1130,7 @@ class Exporter:
 
         if resource.acquired:
             raise InvalidResourceRequestError(
-                f"Resource {group_name}/{resource_name} is already acquired by {resource.acquired}"
+                f"Resource {group_name}/{resource_name} is already in use by {resource.acquired}"
             )
 
         try:
@@ -997,11 +1143,9 @@ class Exporter:
         if resource is None:
             raise UnknownResourceError(f"release request for unknown resource {group_name}/{resource_name}")
 
-        if not resource.acquired:
-            raise InvalidResourceRequestError(f"Resource {group_name}/{resource_name} is not acquired")
-
         try:
-            resource.release()
+            if resource.acquired is not None:
+                resource.release()
         finally:
             await self.update_resource(group_name, resource_name)
 
@@ -1032,10 +1176,6 @@ class Exporter:
             except Exception:  # pylint: disable=broad-except
                 traceback.print_exc(file=sys.stderr)
 
-    async def stop(self):
-        if self.poll_task is not None:
-            self.poll_task.cancel()
-
     async def add_resource(self, group_name, resource_name, cls, params):
         """Add a resource to the exporter and update status on the coordinator"""
         print(f"add resource {group_name}/{resource_name}: {cls}/{params}")
@@ -1048,14 +1188,13 @@ class Exporter:
             "params": params,
         }
         proxy_req = self.isolated
+        proxy = self.hostname if self.isolated else getfqdn()
         if issubclass(export_cls, ResourceExport):
-            res = group[resource_name] = export_cls(
-                config, host=self.hostname, proxy=getfqdn(), proxy_required=proxy_req
-            )
+            res = group[resource_name] = export_cls(config, host=self.hostname, proxy=proxy, proxy_required=proxy_req)
             res.poll()
         else:
             config["params"]["extra"] = {
-                "proxy": getfqdn(),
+                "proxy": proxy,
                 "proxy_required": proxy_req,
             }
             group[resource_name] = export_cls(config)
@@ -1077,15 +1216,15 @@ async def amain(config) -> bool:
 
     if inspect:
         inspect.exporter = exporter
+        inspect.loop = asyncio.get_running_loop()
 
-    def _stop():
-        asyncio.ensure_future(exporter.stop())
-
+    task = asyncio.current_task()
     loop = asyncio.get_event_loop()
-    loop.add_signal_handler(signal.SIGINT, _stop)
-    loop.add_signal_handler(signal.SIGTERM, _stop)
+    loop.add_signal_handler(signal.SIGINT, task.cancel)
+    loop.add_signal_handler(signal.SIGTERM, task.cancel)
 
-    await exporter.run()
+    with contextlib.suppress(asyncio.CancelledError):
+        await exporter.run()
 
 
 def main():
@@ -1097,6 +1236,12 @@ def main():
         type=str,
         default=os.environ.get("LG_COORDINATOR", "127.0.0.1:20408"),
         help="coordinator host and port",
+    )
+    parser.add_argument("--tls", action="store_true", default=False, help="enable TLS gRPC channel")
+    parser.add_argument(
+        "--cacert",
+        type=pathlib.PurePath,
+        help="path to CA certificate or CA bundle for verifying the coordinator (in PEM format)",
     )
     parser.add_argument(
         "-n",
@@ -1111,7 +1256,8 @@ def main():
         dest="hostname",
         type=str,
         default=None,
-        help="hostname (or IP) published for accessing resources (defaults to the system hostname)",
+        help="hostname (or IP) published for accessing resources "
+        "(defaults to the system hostname, or FQDN if --fqdn or --isolated is given)",
     )
     parser.add_argument(
         "--fqdn", action="store_true", default=False, help="Use fully qualified domain name as default for hostname"
@@ -1122,7 +1268,7 @@ def main():
         "--isolated",
         action="store_true",
         default=False,
-        help="enable isolated mode (always request SSH forwards)",
+        help="enable isolated mode (always request SSH forwards, implies --fqdn)",
     )
     parser.add_argument("--pystuck", action="store_true", help="enable pystuck")
     parser.add_argument(
@@ -1136,9 +1282,10 @@ def main():
 
     config = {
         "name": args.name or gethostname(),
-        "hostname": args.hostname or (getfqdn() if args.fqdn else gethostname()),
+        "hostname": args.hostname or (getfqdn() if args.fqdn or args.isolated else gethostname()),
         "resources": args.resources,
         "coordinator": args.coordinator,
+        "credentials": get_client_credentials(args.tls, args.cacert),
         "isolated": args.isolated,
     }
 
@@ -1146,15 +1293,11 @@ def main():
     print(f"exporter hostname: {config['hostname']}")
     print(f"resource config file: {config['resources']}")
 
-    loop = asyncio.new_event_loop()
-    asyncio.set_event_loop(loop)
-
     global inspect
     if args.pystuck:
         from types import SimpleNamespace
 
         inspect = SimpleNamespace()
-        inspect.loop = loop
 
         import pystuck
 

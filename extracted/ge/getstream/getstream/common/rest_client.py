@@ -385,6 +385,7 @@ class CommonRestClient(BaseClient):
         id: str,
         push_provider: str,
         hardware_id: Optional[str] = None,
+        id_type: Optional[str] = None,
         push_provider_name: Optional[str] = None,
         user_id: Optional[str] = None,
         voip_token: Optional[bool] = None,
@@ -394,6 +395,7 @@ class CommonRestClient(BaseClient):
             id=id,
             push_provider=push_provider,
             hardware_id=hardware_id,
+            id_type=id_type,
             push_provider_name=push_provider_name,
             user_id=user_id,
             voip_token=voip_token,
@@ -514,6 +516,13 @@ class CommonRestClient(BaseClient):
     def create_guest(self, user: UserRequest) -> StreamResponse[CreateGuestResponse]:
         json = CreateGuestRequest(user=user).to_dict()
         return self.post("/api/v2/guest", CreateGuestResponse, json=json)
+
+    @telemetry.operation_name("getstream.api.common.refresh_guest")
+    def refresh_guest(
+        self, token: Optional[str] = None
+    ) -> StreamResponse[CreateGuestResponse]:
+        json = RefreshGuestRequest(token=token).to_dict()
+        return self.post("/api/v2/guest/refresh", CreateGuestResponse, json=json)
 
     @telemetry.operation_name("getstream.api.common.get_hook_events")
     def get_hook_events(

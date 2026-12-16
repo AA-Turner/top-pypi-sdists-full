@@ -1,10 +1,11 @@
+import subprocess
 from urllib.parse import urlparse
 
 import pytest
 
 from labgrid.driver import ExecutionError
 from labgrid.driver.power.poe_netgear_plus import _get_hostname_and_password
-from labgrid.resource import NetworkPowerPort, YKUSHPowerPort
+from labgrid.resource import NetworkPowerPort, PDUDaemonPort, YKUSHPowerPort
 from labgrid.driver.powerdriver import (
     ExternalPowerDriver,
     ManualPowerDriver,
@@ -81,7 +82,7 @@ class TestExternalPowerDriver:
         d.on()
 
         popen.assert_called_once_with(['set', '-1', 'foo-board'], bufsize=0,
-                                      stderr=2, stdout=2)
+                                      stderr=subprocess.STDOUT, stdout=2)
 
     def test_off(self, target, mocker):
         pty = mocker.patch('pty.openpty')
@@ -107,7 +108,7 @@ class TestExternalPowerDriver:
         d.off()
 
         popen.assert_called_once_with(['set', '-0', 'foo-board'], bufsize=0,
-                                      stderr=2, stdout=2)
+                                      stderr=subprocess.STDOUT, stdout=2)
 
     def test_cycle(self, target, mocker):
         pty = mocker.patch('pty.openpty')
@@ -135,10 +136,8 @@ class TestExternalPowerDriver:
         d.cycle()
 
         assert popen.call_args_list == [
-            mocker.call(['set', '-0', 'foo-board'], bufsize=0, stderr=2,
-                        stdout=2),
-            mocker.call(['set', '-1', 'foo-board'], bufsize=0, stderr=2,
-                        stdout=2),
+            mocker.call(['set', '-0', 'foo-board'], bufsize=0, stderr=subprocess.STDOUT, stdout=2),
+            mocker.call(['set', '-1', 'foo-board'], bufsize=0, stderr=subprocess.STDOUT, stdout=2),
         ]
         m_sleep.assert_called_once_with(2.0)
 
@@ -171,7 +170,7 @@ class TestExternalPowerDriver:
         d.cycle()
 
         popen.assert_called_once_with(['set', '-c', 'foo-board'], bufsize=0,
-                                      stderr=2, stdout=2)
+                                      stderr=subprocess.STDOUT, stdout=2)
         m_sleep.assert_not_called()
 
 class TestNetworkPowerDriver:
@@ -248,6 +247,40 @@ class TestNetworkPowerDriver:
 
         get.assert_called_with(expected_host)
 
+    @pytest.mark.parametrize("proxy", (None, "exporter"))
+    def test_create_tplink_backend(self, target, mocker, proxy):
+        pytest.importorskip("kasa")
+        from labgrid.util.proxy import proxymanager
+
+        request_forward = mocker.patch(
+            "labgrid.util.proxy.sshmanager.request_forward", return_value=40000
+        )
+        mocker.patch.object(type(proxymanager), "_force_proxy", proxy)
+        strip = mocker.patch("labgrid.driver.power.tplink.IotStrip")
+        strip.return_value.update = mocker.AsyncMock()
+        socket = mocker.MagicMock(is_on=True)
+        socket.turn_on = mocker.AsyncMock()
+        strip.return_value.children = [socket]
+
+        NetworkPowerPort(target, "power", model="tplink", host="192.0.2.1", index="0")
+        d = NetworkPowerDriver(target, "power")
+        target.activate(d)
+
+        d.on()
+        assert d.get() is True
+        socket.turn_on.assert_awaited_once()
+
+        # the strip is reached via a port forward if a proxy is used
+        if proxy:
+            request_forward.assert_called_with(proxy, "192.0.2.1", 9999)
+            host, port = "localhost", 40000
+        else:
+            request_forward.assert_not_called()
+            host, port = "192.0.2.1", 9999
+        config = strip.call_args.kwargs["config"]
+        assert strip.call_args.args == (host,)
+        assert (config.host, config.port_override) == (host, port)
+
     def test_create_ubus_backend(self, target, mocker):
         post = mocker.patch("requests.post")
         post.return_value.json.return_value = {
@@ -289,12 +322,14 @@ class TestNetworkPowerDriver:
         import labgrid.driver.power.digitalloggers_restapi
         import labgrid.driver.power.eth008
         import labgrid.driver.power.gude
+        import labgrid.driver.power.gude8210
         import labgrid.driver.power.gude24
         import labgrid.driver.power.netio
         import labgrid.driver.power.netio_kshell
         import labgrid.driver.power.pe6216
         import labgrid.driver.power.poe_netgear_plus
         import labgrid.driver.power.rest
+        import labgrid.driver.power.rpm1521
         import labgrid.driver.power.sentry
         import labgrid.driver.power.eg_pms2_network
         import labgrid.driver.power.shelly_gen1
@@ -309,6 +344,10 @@ class TestNetworkPowerDriver:
         pytest.importorskip("kasa")
         import labgrid.driver.power.tplink
 
+    def test_import_backend_tapo(self):
+        pytest.importorskip("kasa")
+        import labgrid.driver.power.tapo
+
     def test_import_backend_siglent(self):
         pytest.importorskip("vxi11")
         import labgrid.driver.power.siglent
@@ -316,6 +355,27 @@ class TestNetworkPowerDriver:
     def test_import_backend_poe_mib(self):
         pytest.importorskip("pysnmp")
         import labgrid.driver.power.poe_mib
+
+    def test_import_backend_gude8210(self):
+        pytest.importorskip("pysnmp")
+        import labgrid.driver.power.gude8210
+
+
+class TestPDUDaemonPort:
+    @pytest.mark.parametrize(
+        ("index", "expected"),
+        (
+            (1, "1"),
+            ("outlet-a", "outlet-a"),
+        ),
+    )
+    def test_index(self, target, index, expected):
+        resource = PDUDaemonPort(
+            target, "power", host="pduserver", pdu="pdu", index=index
+        )
+
+        assert resource.index == expected
+
 
 class TestYKUSHPowerDriver:
     YKUSH_FAKE_SERIAL = "YK12345"

@@ -37,6 +37,10 @@ MAX_JOB_DETAIL_CHARS = 256
 #: SkyPilot's job priority range (`sky.skylet.constants` MIN_PRIORITY / MAX_PRIORITY, 0.14.3).
 MIN_JOB_PRIORITY = -1000
 MAX_JOB_PRIORITY = 1000
+#: A machine hold's who (a person, a Slurm `user@host`) and why, at most this many characters; the reader cuts
+#: longer. Small enough that a page of them all JSON-escaped (`&` is 6 bytes in Go) stays under MAX_REPORT_BYTES.
+MAX_HOLD_BY_CHARS = 128
+MAX_HOLD_REASON_CHARS = 128
 #: A reader's scope names at most this many workspaces or namespaces.
 MAX_SCOPE_NAMES = 256
 
@@ -115,6 +119,24 @@ class QueuedJob(BaseModel):
         return value
 
 
+class MachineHold(BaseModel):
+    """Why the scheduler keeps new work off a machine, as it says itself: Probe's own taint
+    `probe.ai/disabled=<by>:NoSchedule` or Slurm drain reason (`is_probe`), or anyone else's hold (a plain
+    cordon, a taint that keeps work off, a Slurm drain or down). The scheduler is the one owner; Probe keeps
+    no hold of its own (app/compute/DESIGN.md "Holds")."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: Who held it, in the scheduler's words. None: it names no one (a plain cordon).
+    by: Annotated[str, StringConstraints(max_length=MAX_HOLD_BY_CHARS), _NoNul] | None = None
+    #: Why (a Slurm reason, a taint's key and value). None: it gives none.
+    reason: Annotated[str, StringConstraints(max_length=MAX_HOLD_REASON_CHARS), _NoNul] | None = None
+    #: Since when, if the scheduler says (a taint's `timeAdded`, Slurm's reason time), with its offset.
+    since: AwareDatetime | None = None
+    #: True only for Probe's own taint or drain reason: `probe compute enable` lifts only those.
+    is_probe: bool
+
+
 class ListedMachine(BaseModel):
     """One machine as its scheduler lists it (a Kubernetes node, a Slurm node): a machine Probe expects
     before probe-node reports from it. Spot and burst machines are never listed."""
@@ -127,6 +149,9 @@ class ListedMachine(BaseModel):
     instance_id: str | None = Field(default=None, max_length=128)
     gpu_count: int | None = Field(default=None, ge=0, le=1024)
     gpu_model: str | None = Field(default=None, max_length=128)
+    #: The scheduler keeps new work off it. None: it does not, or the reader predates holds (the server stores
+    #: what each listing says, so None clears an earlier hold).
+    held: MachineHold | None = None
 
 
 class MachineList(BaseModel):

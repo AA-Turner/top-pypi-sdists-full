@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import warnings
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -199,6 +199,25 @@ def _confusion_matrix_from_iou(
     return result_matrix
 
 
+def _confidence_mask(
+    confidence: npt.NDArray[np.floating[Any]], threshold: float
+) -> npt.NDArray[np.bool_]:
+    """Compare confidence scores at float32 precision or higher.
+
+    Match the confidence dtype promotion in
+    :func:`~supervision.metrics.detection.detections_to_tensor`.
+
+    Example:
+        ```pycon
+        >>> _confidence_mask(np.array([0.49999999, 0.5]), 0.5)
+        array([False,  True])
+
+        ```
+    """
+    dtype = np.result_type(np.float32, confidence.dtype)
+    return np.asarray(confidence, dtype=dtype) >= threshold
+
+
 def _evaluate_mask_batch(
     predictions: Detections,
     targets: Detections,
@@ -238,7 +257,7 @@ def _evaluate_mask_batch(
         )
     _validate_masks(predictions, targets)
 
-    keep = np.asarray(predictions.confidence, dtype=np.float32) >= conf_threshold
+    keep = _confidence_mask(predictions.confidence, conf_threshold)
     filtered_predictions = predictions.select(keep)
 
     true_classes = _validated_class_ids(targets.class_id, num_classes, "Target")
@@ -272,7 +291,7 @@ def detections_to_tensor(
     detections: Detections,
     with_confidence: bool = False,
     metric_target: MetricTarget = MetricTarget.BOXES,
-) -> npt.NDArray[np.float32]:
+) -> npt.NDArray[np.floating[Any]]:
     """Convert :class:`~supervision.detection.core.Detections` to a NumPy tensor for
     metric computation.
 
@@ -288,7 +307,10 @@ def detections_to_tensor(
             for masks.
 
     Returns:
-        Detections as a float32 numpy array. Shape depends on `metric_target`
+        Detections as a floating-point numpy array. The dtype is float32, except
+        that `with_confidence=True` gives
+        `np.result_type(np.float32, detections.confidence.dtype)`, so a wider
+        confidence dtype such as float64 is kept. Shape depends on `metric_target`
         and `with_confidence`:
 
         | `metric_target`                        | `with_confidence` | shape     |
@@ -353,6 +375,7 @@ def detections_to_tensor(
     if metric_target == MetricTarget.ORIENTED_BOUNDING_BOXES:
         obb = detections.data.get(ORIENTED_BOX_COORDINATES)
         if obb is None:
+            # Rows without corners cannot be scored; an empty input has none to miss.
             if len(detections) > 0:
                 raise ValueError(
                     "ORIENTED_BOUNDING_BOXES requested, but "
@@ -364,6 +387,7 @@ def detections_to_tensor(
             # Normalize (N, 4, 2) → (N, 8) as produced by from_ultralytics.
             if obb_arr.ndim == 3 and obb_arr.shape[1:] == (4, 2):
                 obb_arr = obb_arr.reshape(-1, 8)
+            # Not eight coordinates per detection, so rows cannot match the detections.
             if obb_arr.size != len(detections) * 8:
                 raise ValueError(
                     f"Expected {ORIENTED_BOX_COORDINATES} to contain "
@@ -388,13 +412,13 @@ def detections_to_tensor(
             )
         arrays_to_concat.append(np.expand_dims(detections.confidence, 1))
 
-    result: npt.NDArray[np.float32] = np.concatenate(arrays_to_concat, axis=1)
+    result: npt.NDArray[np.floating[Any]] = np.concatenate(arrays_to_concat, axis=1)
     return result
 
 
 def _validate_input_tensors(
-    predictions: list[npt.NDArray[np.float32]],
-    targets: list[npt.NDArray[np.float32]],
+    predictions: Sequence[npt.NDArray[np.floating[Any]]],
+    targets: Sequence[npt.NDArray[np.floating[Any]]],
     metric_target: MetricTarget = MetricTarget.BOXES,
 ) -> None:
     """Checks for shape consistency of input tensors."""
@@ -404,11 +428,12 @@ def _validate_input_tensors(
             f"targets ({len(targets)}) must be equal."
         )
     if len(predictions) > 0:
+        # Reject a non-array first prediction or target; later checks read its `shape`.
         if not isinstance(predictions[0], np.ndarray) or not isinstance(
             targets[0], np.ndarray
         ):
             raise ValueError(
-                "Predictions and targets must be lists of numpy arrays. "
+                "Predictions and targets must be sequences of NumPy arrays. "
                 f"Got {type(predictions[0])} and {type(targets[0])} instead."
             )
 
@@ -480,10 +505,8 @@ def _split_detections_by_outcome(
     if predictions.confidence is None:
         filtered_predictions = predictions
     else:
-        prediction_confidence = np.asarray(predictions.confidence, dtype=np.float32)
-        filtered_predictions = predictions.select(
-            prediction_confidence >= conf_threshold
-        )
+        keep = _confidence_mask(predictions.confidence, conf_threshold)
+        filtered_predictions = predictions.select(keep)
 
     filtered_prediction_class_ids = filtered_predictions.class_id
     if filtered_prediction_class_ids is None:
@@ -901,9 +924,13 @@ class ConfusionMatrix:
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, ConfusionMatrix):
             return NotImplemented
+        # Equal when matrix, classes and thresholds agree; `metric_target` is left out.
         return (
+            # `np.array_equal` gives one bool for the matrix; `==` would give an array.
             np.array_equal(self.matrix, other.matrix)
+            # The same counts under other class names mean something else.
             and self.classes == other.classes
+            # Counts taken at other thresholds are a different result.
             and self.conf_threshold == other.conf_threshold
             and self.iou_threshold == other.iou_threshold
         )
@@ -1080,8 +1107,8 @@ class ConfusionMatrix:
     @classmethod
     def from_tensors(
         cls,
-        predictions: list[npt.NDArray[np.float32]],
-        targets: list[npt.NDArray[np.float32]],
+        predictions: Sequence[npt.NDArray[np.floating[Any]]],
+        targets: Sequence[npt.NDArray[np.floating[Any]]],
         classes: list[str],
         conf_threshold: float = 0.3,
         iou_threshold: float = 0.5,
@@ -1090,15 +1117,15 @@ class ConfusionMatrix:
         """Calculate confusion matrix based on predicted and ground-truth detections.
 
         Args:
-            predictions: Each element of the list describes a single
-                image and has `shape = (M, 6)` or `shape = (M, 10)` depending on
+            predictions: A sequence (such as a list or tuple) of arrays, one per
+                image, with shape `(M, 6)` or `(M, 10)` depending on
                 `metric_target`.
                 If `MetricTarget.BOXES`, each row is in
                 `(x_min, y_min, x_max, y_max, class, conf)` format.
                 If `MetricTarget.ORIENTED_BOUNDING_BOXES`, each row is in
                 `(x1, y1, x2, y2, x3, y3, x4, y4, class, conf)` format.
-            targets: Each element of the list describes a single
-                image and has `shape = (N, 5)` or `shape = (N, 9)` depending on
+            targets: A sequence (such as a list or tuple) of arrays, one per
+                image, with shape `(N, 5)` or `(N, 9)` depending on
                 `metric_target`.
                 If `MetricTarget.BOXES`, each row is in
                 `(x_min, y_min, x_max, y_max, class)` format.
@@ -1175,8 +1202,8 @@ class ConfusionMatrix:
 
     @staticmethod
     def evaluate_detection_batch(
-        predictions: npt.NDArray[np.float32],
-        targets: npt.NDArray[np.float32],
+        predictions: npt.NDArray[np.floating[Any]],
+        targets: npt.NDArray[np.floating[Any]],
         num_classes: int,
         conf_threshold: float,
         iou_threshold: float,
@@ -1246,8 +1273,8 @@ class ConfusionMatrix:
         class_id_idx = coords_dim
         conf_idx = coords_dim + 1
 
-        confidence = predictions[:, conf_idx]
-        detection_batch_filtered = predictions[confidence >= conf_threshold]
+        keep = _confidence_mask(predictions[:, conf_idx], conf_threshold)
+        detection_batch_filtered = predictions[keep]
 
         if len(detection_batch_filtered) == 0:
             true_classes = _validated_class_ids(
@@ -1400,6 +1427,7 @@ class ConfusionMatrix:
 
                 if Path(image_filename).suffix == "":
                     # Reserve original filenames even when the JPEG comes later.
+                    # Built lazily: no paths are read when every image has an extension.
                     if original_names is None:
                         original_names = {Path(p).name for p in dataset.image_paths}
                     stem = image_filename

@@ -96,6 +96,7 @@ from cayu.runtime._execution_profile_continuation import (
     _execution_profile_decision_event_id,
 )
 from cayu.runtime._foreground_gate_continuation import ForegroundGatePolicyOwner
+from cayu.runtime._fork_simulation import session_simulated_tools, session_stand_in_tools
 from cayu.runtime._interaction_events import (
     build_interaction_started_event,
     build_interaction_started_event_from_identity,
@@ -249,7 +250,7 @@ from cayu.context.structured_output import (
     structured_output_tool_required_validation,
     validate_structured_output_text,
 )
-from cayu.context.thinking import ThinkingConfig
+from cayu.context.thinking import ThinkingConfig, thinking_config_payload
 from cayu.deadlines import (
     ExecutionDeadlineExceeded,
     current_execution_deadline,
@@ -488,9 +489,11 @@ from cayu.runtime._workflow_structured_output_handoff import (
 from cayu.runtime.build_provenance import current_runtime_build_provenance
 from cayu.runtime.execution_identity import ExecutionProfileBehaviorIdentity
 from cayu.runtime.execution_profiles import (
+    RUN_SETTINGS_COMPONENT_CLASSES,
     ExecutionProfileAdoptionRejected,
     ExecutionProfileMigrationRequired,
     ExecutionProfileMismatchError,
+    ExecutionProfileRunSettingsMismatch,
     _ExecutionProfileAdmissionRequestRejected,
 )
 from cayu.runtime.loop_policies import (
@@ -959,6 +962,8 @@ class SessionEngine(BeforeStopPolicies):
             candidate_provider: runtime_records.RegisteredProvider, candidate_model: str
         ) -> ExecutionProfileIdentity:
             candidate = _session_execution_profile._execution_profile_identity(
+                simulated_tools=session_simulated_tools(session),
+                stand_in_tools=session_stand_in_tools(session),
                 registered_agent=registered_agent,
                 provider_name=candidate_provider.name,
                 registered_provider=candidate_provider,
@@ -998,11 +1003,6 @@ class SessionEngine(BeforeStopPolicies):
                 candidate,
                 source_profile.component(ExecutionProfileComponentClass.DURABLE_SYSTEM_PROJECTION),
             )
-            if source_profile.schema_version >= 2:
-                candidate = execution_profile_with_component(
-                    candidate,
-                    source_profile.component(ExecutionProfileComponentClass.INVOCATION_POLICIES),
-                )
             return candidate
 
         policy = request.failover
@@ -4038,6 +4038,8 @@ class SessionEngine(BeforeStopPolicies):
             runtime_identity: SessionRuntimeIdentity | None = None,
         ) -> ExecutionProfileIdentity:
             candidate = _session_execution_profile._execution_profile_identity(
+                simulated_tools=session_simulated_tools(loaded_session),
+                stand_in_tools=session_stand_in_tools(loaded_session),
                 registered_agent=registered_agent,
                 provider_name=candidate_provider.name,
                 registered_provider=candidate_provider,
@@ -4624,6 +4626,8 @@ class SessionEngine(BeforeStopPolicies):
                     source_registered_provider = None
                 if source_registered_provider is not None:
                     source_registration_profile = _session_execution_profile._execution_profile_identity(
+                        simulated_tools=session_simulated_tools(loaded_session),
+                        stand_in_tools=session_stand_in_tools(loaded_session),
                         registered_agent=registered_agent,
                         provider_name=source_registered_provider.name,
                         registered_provider=source_registered_provider,
@@ -4795,6 +4799,9 @@ class SessionEngine(BeforeStopPolicies):
                     else (
                         ExecutionProfileAdoptionRejected
                         if request.profile_adoption is not None
+                        else ExecutionProfileRunSettingsMismatch
+                        if changed_profile_components
+                        and RUN_SETTINGS_COMPONENT_CLASSES.issuperset(changed_profile_components)
                         else ExecutionProfileMismatchError
                     )
                 )
@@ -4859,6 +4866,23 @@ class SessionEngine(BeforeStopPolicies):
                     candidate_profile=continuing_execution_profile_snapshot.profile,
                     boundary="continuation",
                 )
+
+        effective_thinking = (
+            request.thinking if request.thinking is not None else registered_agent.spec.thinking
+        )
+
+        def preflight_hosted_tools(
+            candidate_provider: runtime_records.RegisteredProvider, model: str
+        ) -> None:
+            options = copy_json_value(
+                registered_agent.spec.provider_options, "agent provider_options"
+            )
+            if effective_thinking is not None:
+                options["thinking"] = thinking_config_payload(effective_thinking)
+            candidate_provider.provider.preflight_hosted_tools(
+                model=model, hosted_tools=registered_agent.hosted_tools, options=options
+            )
+
         # Provider-owned capability validation runs only after the current process's
         # execution profile has been frozen and any ordinary-resume drift has
         # been rejected. It remains before the durable status transition.
@@ -4882,14 +4906,13 @@ class SessionEngine(BeforeStopPolicies):
                         provider=candidate_provider.provider,
                         model=target.model,
                         thinking=(
-                            request.thinking
-                            if request.thinking is not None
-                            else registered_agent.spec.thinking
-                            if registered_agent.spec.thinking is not None
+                            effective_thinking
+                            if effective_thinking is not None
                             else registered_agent.spec.provider_options.get("thinking")
                         ),
                         redactor=self._secret_redactor,
                     )
+                    preflight_hosted_tools(candidate_provider, target.model)
         except (
             NativeStructuredOutputSchemaInvalid,
             NativeStructuredOutputUnsupported,
@@ -4978,6 +5001,8 @@ class SessionEngine(BeforeStopPolicies):
                         messages=hook_messages,
                         tools=hook_tools,
                     )
+                    if model_failover is None:
+                        preflight_hosted_tools(registered_provider, requested_target.model)
                 finally:
                     hook_messages.clear()
                     hook_tools.clear()
@@ -6802,6 +6827,94 @@ class SessionEngine(BeforeStopPolicies):
                 _mark_session_invocation_terminal_event(terminal_event)
             return failures
 
+        async def settle_stop_that_cancelled_pause(
+            cancellation: asyncio.CancelledError,
+        ) -> list[Event] | None:
+            """Publish a stop that cancelled a pause's write, as an ordinary await would.
+
+            Pause handlers sit beside this run's cancellation handler, not inside
+            it. A stop recorded under this run's epoch still owes its publication
+            here, before cleanup gives up the fence. ``None`` means the
+            cancellation propagates.
+            """
+            session_id = outcome_state.session.id
+            owed: tuple[bool, bool] | None = None
+
+            async def classify() -> None:
+                nonlocal owed
+                current = await self.session_store.load(session_id)
+                requested = (
+                    current is not None
+                    and current.status is SessionStatus.INTERRUPTING
+                    and current.run_epoch == outcome_state.session.run_epoch
+                )
+                owed = (
+                    requested,
+                    requested and await self._has_promoted_safe_stop(outcome_state.session),
+                )
+
+            failures = await self._recovery_ownership.run_cleanup_steps(
+                authoritative_failure=cancellation,
+                steps=(("cancelled pause interruption classification", classify),),
+            )
+            if failures or owed is None or not owed[0]:
+                return None
+            stop_events: list[Event] = []
+
+            async def finish_requested_interruption() -> None:
+                await materialize_deferred_messages_after_failure()
+                if close_new_pending_round_on_interrupt:
+                    async for event in (
+                        self._interruption_cleanup.close_durable_pending_tool_round_after_interrupt(
+                            session=outcome_state.session,
+                            registered_agent=registered_agent,
+                            registered_environment=registered_environment,
+                            execution_profile=execution_profile,
+                            invocation_context=invocation_context,
+                        )
+                    ):
+                        stop_events.append(event)
+                async for event in self._session_finalization.handle_session_interrupted(
+                    session=outcome_state.session,
+                    registered_agent=registered_agent,
+                    registered_environment=registered_environment,
+                    environment_name=environment_name,
+                    execution_profile=execution_profile,
+                    invocation_context=invocation_context,
+                    run_started_at=run_started_at,
+                    turn_usage_tracker=turn_usage_tracker,
+                    active_run=active_run,
+                ):
+                    stop_events.append(event)
+
+            if owed[1]:
+                # A safe stop never cancels the run: the cancellation is the
+                # caller's own, so settle the stop and still propagate it.
+                await _run_interaction_transition_cancellation_cleanup_steps(
+                    cancellation,
+                    supervisor=self._recovery_cleanup_supervisor,
+                    steps=(("cooperative interruption settlement", finish_requested_interruption),),
+                )
+                return None
+            clear_current_task_cancellation()
+            await finish_requested_interruption()
+            return stop_events
+
+        async def publish_pause(pause: AsyncGenerator[Event, None]) -> AsyncGenerator[Event, None]:
+            """Publish a pause, or the stop that cancelled its write."""
+            try:
+                async for event in pause:
+                    yield event
+                decided_outcome_published()
+            except asyncio.CancelledError as cancellation:
+                stop_events = await settle_stop_that_cancelled_pause(cancellation)
+                if stop_events is None:
+                    raise
+                for event in stop_events:
+                    yield event
+            finally:
+                await close_undecided_outcome(pause)
+
         try:
             work_attempt = invocation_context.work_attempt
             if work_attempt is not None:
@@ -7852,6 +7965,8 @@ class SessionEngine(BeforeStopPolicies):
                 candidate_provider: runtime_records.RegisteredProvider, candidate_model: str
             ) -> ExecutionProfileIdentity:
                 candidate = _session_execution_profile._execution_profile_identity(
+                    simulated_tools=session_simulated_tools(outcome_state.session),
+                    stand_in_tools=session_stand_in_tools(outcome_state.session),
                     registered_agent=registered_agent,
                     provider_name=candidate_provider.name,
                     registered_provider=candidate_provider,
@@ -8017,6 +8132,7 @@ class SessionEngine(BeforeStopPolicies):
                 model_step_run.rebind_queued_interaction(rebound)
                 tool_round_runner.rebind_queued_interaction(rebound)
                 invocation_context = rebound
+                self._foreground_gate_policy_owner.retain_invocation(invocation_context)
                 if run_ledger is not None:
                     run_ledger.rebind(rebound)
 
@@ -9129,36 +9245,27 @@ class SessionEngine(BeforeStopPolicies):
                 exc=exc,
                 materialize_deferred_messages_after_failure=materialize_deferred_messages_after_failure,
             )
-            try:
-                async for event in decided_outcome:
+            async with contextlib.aclosing(publish_pause(decided_outcome)) as pause_events:
+                async for event in pause_events:
                     yield event
-                decided_outcome_published()
-            finally:
-                await close_undecided_outcome(decided_outcome)
         except UserInputRequired as exc:
             decided_outcome = self._session_outcomes.pause_for_user_input(
                 outcome_context(),
                 exc=exc,
                 materialize_deferred_messages_after_failure=materialize_deferred_messages_after_failure,
             )
-            try:
-                async for event in decided_outcome:
+            async with contextlib.aclosing(publish_pause(decided_outcome)) as pause_events:
+                async for event in pause_events:
                     yield event
-                decided_outcome_published()
-            finally:
-                await close_undecided_outcome(decided_outcome)
         except ForegroundChildActionRequired as exc:
             decided_outcome = self._session_outcomes.pause_for_foreground_child(
                 outcome_context(),
                 exc=exc,
                 materialize_deferred_messages_after_failure=materialize_deferred_messages_after_failure,
             )
-            try:
-                async for event in decided_outcome:
+            async with contextlib.aclosing(publish_pause(decided_outcome)) as pause_events:
+                async for event in pause_events:
                     yield event
-                decided_outcome_published()
-            finally:
-                await close_undecided_outcome(decided_outcome)
         except ToolEffectReconciliationRequired as unresolved:
             authoritative_failure = (
                 unresolved.failures

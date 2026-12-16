@@ -127,14 +127,14 @@ def get_queue_kind(queue_dir: Path) -> QueueKind:
 
 
 def fallback_dir() -> Path:
-    root = private_fallback_root()
+    root = private_fallback_root(should_have_room=True)
     name = _get_queue_name(root)
     return root / name if name else root
 
 
 def _fallback_roots(environ=None) -> list[Path]:
     """Every fallback root of this user that is an `is_trusted_dir` one (the fixed name, and any
-    `mkdtemp` one a process had to take), in each of `get_fallback_bases` ($TMPDIR, then the runtime
+    `mkdtemp` one a process had to take), in each of `get_fallback_bases` ($TMPDIR, /var/tmp, the runtime
     dir and /dev/shm). ``environ``: another process's variables, as `get_fallback_bases` takes them."""
     prefix = f"probe-outbox-{_uid()}"
     roots = []
@@ -309,7 +309,9 @@ _SPENT_QUEUE_ENTRIES = frozenset({
     ".append.lock", ".drain.lock", ".drain.want", ".promote.lock", ".worker.lock", ".worker-caps.json",
     ".worker-stop", ".seq", ".wake", ".run-locks", ".rescue-at", ".rescue-claim.lock", ".restore-at",
     ".restore-done", ".auto-retry-at", ".registrations.json", ".ignored_points.json.lock",
-    ".kept_coordinates.json.lock",
+    ".kept_coordinates.json.lock", ".home-copy",  # its copy in the home (`outbox.home_copy.RECORD_DIRNAME`)
+    "taken.json",  # a taken home copy's list of what it held (`outbox.home_copy.TAKEN_LIST_FILE`): goes with it
+    ".tmp",  # a home copy's staged files (`outbox.home_copy.TEMP_DIRNAME`) a take killed before removing them left
     "status.json", "producers", "progress.json", "dead_letters.json", "ignored_points.json", "kept_coordinates.json",
     "team_slowed_at", "sender_id", "drainer.log", "correlations", "correlation-stripes",
     "ops", "failed", "discarded", "waiting", "blobs", "held", "multipart", "spill",
@@ -567,32 +569,41 @@ class QueueDiscoveryMixin:
     def discover(environ=None) -> list[Path]:
         """Every outbox directory of this user here, each holding a queue: the default root, the home's (writes
         queued there before the outbox moved to local disk, D11), the trusted $TMPDIR fallbacks, each job's own
-        (Q1), and their ``rank-*`` children. Offline and per-credential queues are not roots."""
+        (Q1), and their ``rank-*`` children (`find_root_queues`). Offline and per-credential queues are not roots."""
         found: list[Path] = []
         for root, untrusted_place in find_outbox_roots(environ):
-            candidates = [root]
-            try:
-                candidates += sorted(
-                    child for child in root.iterdir() if child.name.startswith("rank-")
-                )
-            except OSError:
-                pass
-            for candidate in candidates:
-                if candidate in found:
-                    continue
-                if untrusted_place and not is_trusted_dir(candidate):
-                    continue
-                if os.path.islink(candidate):
-                    continue
-                if (
-                    (candidate / "ops").is_dir()
-                    or (candidate / "status.json").exists()
-                    # Every write of it queued under a stamped credential (#2041): the directory
-                    # holds no queue of its own.
-                    or (candidate / CREDENTIAL_NAMESPACE).is_dir()
-                ):
-                    found.append(candidate)
+            found += [queue for queue in find_root_queues(root, is_untrusted_place=untrusted_place)
+                      if queue not in found]
         return found
+
+
+def find_root_queues(root: Path, *, is_untrusted_place: bool = False) -> list[Path]:
+    """``root`` and its ``rank-*`` children that hold a queue, never a symlink; with ``is_untrusted_place`` (a root in
+    a temp dir) only `is_trusted_dir` ones. A folder that will not answer (EACCES, ESTALE, EIO: raised before
+    Python 3.14) is left out, never the rest. Touches nothing outside ``root``."""
+    candidates = [root]
+    try:
+        candidates += sorted(child for child in root.iterdir() if child.name.startswith("rank-"))
+    except OSError:
+        pass
+    found = []
+    for candidate in candidates:
+        if is_untrusted_place and not is_trusted_dir(candidate):
+            continue
+        if os.path.islink(candidate):
+            continue
+        try:
+            if (
+                (candidate / "ops").is_dir()
+                or (candidate / "status.json").exists()
+                # Every write of it queued under a stamped credential (#2041): the directory
+                # holds no queue of its own.
+                or (candidate / CREDENTIAL_NAMESPACE).is_dir()
+            ):
+                found.append(candidate)
+        except OSError:
+            continue
+    return found
 
 from probe.sdk.delivery.journal.failures.discards import DiscardCounts, _holds_discards, _move_discards  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.ops import CREDENTIAL_NAMESPACE, DELIVERY_NAMESPACE, _safe_component  # noqa: E402 -- pieces need each other; the front door loads this one first

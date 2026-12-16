@@ -5,9 +5,10 @@ from __future__ import annotations
 from typing import Dict, List, Iterable, Optional
 from typing_extensions import Literal, Required, TypedDict
 
+from ..._types import SequenceNotStr
 from ..case_value_param import CaseValueParam
 
-__all__ = ["CaseAddParams", "Case"]
+__all__ = ["CaseAddParams", "Case", "CaseProductionTrace"]
 
 
 class CaseAddParams(TypedDict, total=False):
@@ -15,14 +16,11 @@ class CaseAddParams(TypedDict, total=False):
     """Namespace that assigned the scope reference."""
 
     scope_id: str
-    """Project reference assigned by the namespace.
+    """For wandb, use the internal W&B project ID.
 
-    For wandb, use the internal W&B project ID, not the project name or
-    entity/project path.
-
+    Resolve an entity/project path with GET /v1/namespaces/wandb/projects/resolve.
     Percent-encode reserved characters so the reference occupies one URL path
-    segment. Only printable ASCII is accepted. References are compared exactly,
-    without parsing.
+    segment. Only printable ASCII is accepted.
     """
 
     cases: Required[Iterable[Case]]
@@ -36,6 +34,33 @@ class CaseAddParams(TypedDict, total=False):
     a string. Log numeric identifiers as strings. A case with a null input gets no
     example key. Without it, a case logged without an example key matches only
     itself, in versions that read its dataset.
+    """
+
+
+class CaseProductionTrace(TypedDict, total=False):
+    """Optional reference to the production trace that produced this case.
+
+    Stored write-only on the case and resolved through the case production-trace endpoint when the caller can read the target trace.
+    """
+
+    entity: Required[str]
+    """Entity that owns the production trace.
+
+    No leading or trailing whitespace, control characters, the names . and .., or
+    any of / \\  ? # : @ %.
+    """
+
+    project: Required[str]
+    """Project that owns the production trace.
+
+    No leading or trailing whitespace, control characters, the names . and .., or
+    any of / \\  ? # : @ %.
+    """
+
+    trace_id: Required[str]
+    """Production trace identifier within the target project.
+
+    Leading and trailing whitespace and control characters are not allowed.
     """
 
 
@@ -81,6 +106,19 @@ class Case(TypedDict, total=False):
       JSON remains exact.
 
     Omit to store null.
+    """
+
+    production_trace: CaseProductionTrace
+    """Optional reference to the production trace that produced this case.
+
+    Stored write-only on the case and resolved through the case production-trace
+    endpoint when the caller can read the target trace.
+    """
+
+    tags: SequenceNotStr[str]
+    """Tag names for this case.
+
+    The service trims each name, drops repeats, and matches names case-sensitively.
     """
 
     trajectory_id: Optional[str]

@@ -2,7 +2,7 @@
 
 [project]
 name = "pact-python"
-version = "4.2.0"
+version = "4.3.0"
 description = "Tool for creating and verifying consumer-driven contracts using the Pact framework."
 readme = "README.md"
 license = { file = "LICENSE" }
@@ -60,7 +60,7 @@ dependencies = [
 # Linting and formatting tools use a more narrow specification to ensure
 # developper consistency. All other dependencies are as above.
 dev = [
-  "ruff==0.17.2",
+  "ruff==0.17.7",
   { include-group = "docs" },
   { include-group = "example" },
   { include-group = "test" },
@@ -72,16 +72,9 @@ docs = [
   "griffe-inherited-method-crossrefs==0.0.1.4",
   "griffe-pydantic==1.3.2",
   "griffe-warnings-deprecated==1.1.2",
-  "mkdocs==1.6.1",
-  "mkdocs-gen-files==0.6.1",
-  "mkdocs-github-admonitions-plugin==0.1.1",
-  "mkdocs-literate-nav==0.6.3",
-  "mkdocs-llmstxt==0.5.1",
-  "mkdocs-material[recommended,git,imaging]==9.7.7",
-  "mkdocs-section-index==0.3.12",
   "mkdocstrings[python]==1.0.8",
-  "pathspec==1.1.1",
   "pygments-ansi-color==0.3.0",
+  "zensical==0.1.6",
 ]
 example = [
   "fastapi~=0.0",
@@ -107,9 +100,10 @@ test = [
   "pytest-rerunfailures~=16.0",
   "requests~=2.0",
   "testcontainers~=4.0",
+  "trio~=0.0",
 ]
 types = [
-  "mypy==2.4.0",
+  "mypy==2.4.1",
   "types-grpcio~=1.0",
   "types-protobuf~=7.34",
   "types-requests~=2.0",
@@ -156,8 +150,8 @@ __version_tuple__ = version_tuple = tuple(
 
         [tool.hatch.envs.default.scripts]
         all = ["example", "format", "lint", "test", "typecheck"]
-        docs = "mkdocs serve {args}"
-        docs-build = "mkdocs build {args}"
+        docs = "zensical serve {args}"
+        docs-build = "zensical build {args}"
         example = "pytest examples/ {args}"
         format = "ruff format {args}"
         lint = "ruff check --output-format=full --show-fixes {args}"

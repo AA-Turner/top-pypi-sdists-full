@@ -39,6 +39,7 @@ from .models import (
     assess_verdict,
     count_agent_errors,
     evaluator_name,
+    grader_summary,
     parse_verdict,
     suite_verdict_config,
     summarize_repetitions,
@@ -170,6 +171,18 @@ async def read_eval_run(
     }
 
 
+def _with_graders(result: dict[str, Any]) -> dict[str, Any]:
+    result["graders"] = [grader_summary(entry) for entry in result.pop("evaluators")]
+    return result
+
+
+async def read_eval_set_run(
+    client: EvalClient, run_id: str, *, query_url: str | None = None
+) -> dict[str, Any]:
+    """Read the scenarios and graders from an existing run."""
+    return _with_graders(await read_eval_run(client, run_id, query_url=query_url))
+
+
 async def read_evaluation(
     client: EvalClient, run_id: str, **options: Any
 ) -> dict[str, Any]:
@@ -246,6 +259,39 @@ async def evaluate_eval_run(
             query_url=query_url,
         ),
     }
+
+
+async def grade_eval_run(
+    client: EvalClient,
+    run_id: str,
+    *,
+    graders: list[str],
+    grader_pins: dict[str, dict[str, Any]] | None = None,
+    wait_ms: float = 600000,
+    poll_interval_ms: float = 2000,
+    query_url: str | None = None,
+    trace_evidence: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Apply hosted graders to a run without replaying the agent."""
+    pins = {}
+    for slug, pin in (grader_pins or {}).items():
+        wire_pin = dict(pin)
+        if "expectedGraderId" in wire_pin:
+            if "expectedEvalId" in wire_pin:
+                raise ValueError("Supply only one expected grader id")
+            wire_pin["expectedEvalId"] = wire_pin.pop("expectedGraderId")
+        pins[slug] = wire_pin
+    result = await evaluate_eval_run(
+        client,
+        run_id,
+        evaluators=graders,
+        evaluator_pins=pins,
+        wait_ms=wait_ms,
+        poll_interval_ms=poll_interval_ms,
+        query_url=query_url,
+        trace_evidence=trace_evidence,
+    )
+    return _with_graders(result)
 
 
 async def wait_for_eval_runs(
@@ -354,6 +400,14 @@ class EvalSuiteRunSession:
             and (column := reference_column(dataset.dataset.columns, row)) is not None
             and row.values.get(column.name) is not None
         }
+
+    @property
+    def eval_set(self) -> EvalSuite:
+        return self.suite
+
+    @property
+    def scenario_ids(self) -> list[str]:
+        return self.row_ids
 
     async def _request(self, method: str, path: str, **kwargs: Any) -> Any:
         return await self.client.request(
@@ -1133,14 +1187,14 @@ async def create_eval_suite_run(
         else Destination.model_validate(destination or {})
     )
     if definition.dataset != selected.dataset.dataset.id:
-        raise ValueError("Selected dataset does not match the suite")
+        raise ValueError("Selected dataset does not match the eval set")
     if (
         definition.dataset_version_id
         and selected.dataset.dataset.version_id != definition.dataset_version_id
     ):
-        raise ValueError("Selected dataset version does not match the suite")
+        raise ValueError("Selected dataset version does not match the eval set")
     if not all(isinstance(e.evaluator, LocalEvaluator) for e in definition.evaluators):
-        raise ValueError("Row-scoped sessions support local evaluators only")
+        raise ValueError("Row-scoped sessions support local graders only")
     rows = select_rows(selected.dataset, selected.row_ids)
     return EvalSuiteRunSession(
         client,
@@ -1171,11 +1225,11 @@ async def run_eval_suite(
     baseline: str | None = None,
     agent_endpoint: AgentEndpoint | dict[str, Any] | None = None,
 ) -> SuiteResult:
-    """Run a suite and grade it; `baseline` overrides the suite's.
+    """Run an eval set. `baseline` overrides the eval set's baseline.
 
-    With hosted evaluators, Raindrop grades each row as soon as its trace settles. With
+    With hosted graders, Raindrop grades each row as soon as its trace settles. With
     `agent_endpoint`, Raindrop also calls the saved agent endpoint for every row instead
-    of running the agent here; only hosted evaluators can grade such a run.
+    of running the agent here. Only hosted graders can grade such a run.
     """
     if run_id and repetitions is not None:
         raise ValueError(
@@ -1218,10 +1272,10 @@ async def run_eval_suite(
         and definition.dataset_version_id
         and definition.dataset_version_id != selected.dataset.dataset.version_id
     ):
-        raise ValueError("Selected dataset version does not match the suite")
+        raise ValueError("Selected dataset version does not match the eval set")
     if selected:
         if definition.dataset != selected.dataset.dataset.id:
-            raise ValueError("Selected dataset does not match the suite")
+            raise ValueError("Selected dataset does not match the eval set")
         definition = definition.model_copy(
             update={"dataset_version_id": selected.dataset.dataset.version_id}
         )

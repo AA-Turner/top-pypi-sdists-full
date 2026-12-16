@@ -356,6 +356,37 @@ def cli_command_delete_ruleset(ctx, **kwargs):
     rules.delete_ruleset(ctx, **kwargs)
 
 
+@click.command(name="add-standalone-ruleset-rule-tree")
+@click.option("--ruleset-id", required=True)
+@click.option("--rule-tree-name", required=True)
+@click.option("--priority", type=int, default=0)
+@click.option("--org-id", default=None)
+@click.pass_context
+def cli_command_add_ruleset_rule_tree(ctx, **kwargs):
+    result = rules.put_ruleset_rule_tree(ctx, **kwargs)
+    output_entry(ctx, result.to_dict())
+
+
+@click.command(name="update-standalone-ruleset-rule-tree")
+@click.option("--ruleset-id", required=True)
+@click.option("--rule-tree-name", required=True)
+@click.option("--priority", required=True, type=int)
+@click.option("--org-id", default=None)
+@click.pass_context
+def cli_command_update_ruleset_rule_tree(ctx, **kwargs):
+    result = rules.patch_ruleset_rule_tree(ctx, **kwargs)
+    output_entry(ctx, result.to_dict())
+
+
+@click.command(name="delete-standalone-ruleset-rule-tree")
+@click.option("--ruleset-id", required=True)
+@click.option("--rule-tree-name", required=True)
+@click.option("--org-id", default=None)
+@click.pass_context
+def cli_command_delete_ruleset_rule_tree(ctx, **kwargs):
+    rules.delete_ruleset_rule_tree(ctx, **kwargs)
+
+
 @click.command(name="add-standalone-ruleset-label")
 @click.argument("label", nargs=-1)
 @click.option("--org-id", default=None)

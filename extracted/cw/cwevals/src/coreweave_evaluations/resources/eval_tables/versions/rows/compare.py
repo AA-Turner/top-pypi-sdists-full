@@ -51,8 +51,10 @@ class CompareResource(SyncAPIResource):
         namespace: str | None = None,
         scope_id: str | None = None,
         compare_to: Optional[SequenceNotStr[str]],
+        columns: str | Omit = omit,
         cursor: str | Omit = omit,
         filter: str | Omit = omit,
+        include_score_attributes: bool | Omit = omit,
         limit: int | Omit = omit,
         order_by: str | Omit = omit,
         # Use the following arguments if you need to pass additional parameters to the API that aren't available via kwargs.
@@ -69,20 +71,38 @@ class CompareResource(SyncAPIResource):
         appended as an eval table row or written with `example_key_fields`. Any other
         case without an example key matches only itself, in versions that read its
         dataset. The k-th copy of an example key in one version matches the k-th copy in
-        another. Each version reads its cases and selected scores at its own cutoff. A
-        row written before the service hashed example keys matches no other row.
+        another. Each version reads its cases and selected scores at its own cutoff.
+        Each version's row carries its own input, which can differ between versions when
+        rows match by a logged example key. A row written before the service hashed
+        example keys matches no other row.
 
         `filter` uses the rows operations' columns, without a version qualifier. Each
         version's row is tested on its own, and a row is kept, with every version's
         values, when any version's row passes. A version without a filter column reads
-        as null in it.
+        as null in it. A comparison matches none of the rows of a version whose column
+        cannot take it, by the value's type or because the column holds JSON, negated or
+        not. The request fails only when no version can take the comparison.
 
-        `order_by` names one column of one compared version, as in
-        `v."<evaluation_version_id>".s.accuracy desc` or
-        `v."<evaluation_version_id>".example_key`. Rows without that version sort last.
-        Without `order_by`, rows follow the reference's order, then each later version's
-        rows that earlier versions lack. Filtering and ordering apply before pagination,
-        and every page reports the total.
+        `order_by` accepts up to five comma-separated columns, each qualified by its
+        compared version, as in `v."<evaluation_version_id>".s.accuracy desc` or
+        `v."<evaluation_version_id>".example_key`. Each later column breaks ties in the
+        earlier columns. Missing values sort last for each column. Without `order_by`,
+        rows follow the reference's order, then each later version's rows that earlier
+        versions lack. Filtering and ordering apply before pagination, and every page
+        reports the total.
+
+        Column selections resolve against the union of compared versions. Each version's
+        row returns only the selected fields and scores it has, including its own input
+        fields. Column selection changes the response shape without changing which rows
+        match or their order. Selected names resolve against the queried dataset version
+        and scorer versions, including JSON-valued columns. Fixed row fields and
+        complete attributes remain present. Exact selections return empty input/output
+        objects for unselected categories and non-object values, and an empty scores
+        array when no scores are selected. Missing fields and scores are omitted.
+        Explicit nulls remain present. Filters and sorting can use hidden columns.
+        Cursors bind row membership and ordering independently of column selection, so
+        callers can change columns while reading the same page or continuing a
+        traversal.
 
         The encoded request target (path and query string) must be at most 8000 bytes.
         Larger requests return 414 URI Too Long with error code `request_uri_too_long`.
@@ -92,21 +112,25 @@ class CompareResource(SyncAPIResource):
         Args:
           namespace: Namespace that assigned the scope reference.
 
-          scope_id: Project reference assigned by the namespace. For wandb, use the internal W&B
-              project ID, not the project name or entity/project path.
+          scope_id: For wandb, use the internal W&B project ID. Resolve an entity/project path with
+              GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+              the reference occupies one URL path segment. Only printable ASCII is accepted.
 
-              Percent-encode reserved characters so the reference occupies one URL path
-              segment. Only printable ASCII is accepted. References are compared exactly,
-              without parsing.
-
-          compare_to: Comma-separated EvaluationVersion IDs to compare with the reference, in result
+          compare_to: Comma-separated evaluation version IDs to compare with the reference, in result
               order.
+
+          columns: Comma-separated i.<name>, o.<name>, or s.<name> selectors with
+              input/output/score aliases and JSON-quoted names, such as i."two words". Omit,
+              leave blank, or use _ for all dynamic columns. Use none for zero. Unknown names,
+              duplicate selectors after alias normalization, and lists combining selectors
+              with _ or none are rejected.
 
           cursor: The previous response's next_cursor value. Omit for the first page.
 
           filter: Selects rows using column comparisons joined with AND, OR, and NOT. Parentheses
               group expressions. NOT and - bind tighter than AND and OR, and mixing AND and OR
-              at one level needs parentheses. Parentheses nest at most 32 deep.
+              at one level needs parentheses. Parentheses nest at most 32 deep. A number
+              compares numerically with an integer input, output, or score column.
 
               For string comparisons with = or !=, use these patterns:
 
@@ -114,17 +138,24 @@ class CompareResource(SyncAPIResource):
 
               - matches a literal asterisk \\ matches a literal backslash
 
+              When rows are cases, the predicate tags:"<name>" matches a case that has that
+              tag.
+
               A filter can contain at most 100 predicates and 65,536 bytes of normalized JSON
               literals in total.
 
-              Example for an evaluation with an accuracy score column:
+              Example:
 
-                  variant = "model-a" AND s.accuracy >= 0.8
+                  variant = "model-a" AND i.split = "test"
+
+          include_score_attributes: Include each score's attributes object in the response, such as judge
+              rationales. Omit or set to false to leave score attributes out.
 
           limit: Maximum number of results to return in one page.
 
           order_by: Column to sort by, optionally followed by desc for descending order. Without
-              desc, sorting is ascending. Omit to use the operation's standard order.
+              desc, sorting is ascending. Rows cannot be sorted by tags. Omit to use the
+              operation's standard order.
 
           extra_headers: Send extra headers
 
@@ -161,8 +192,10 @@ class CompareResource(SyncAPIResource):
                 query=maybe_transform(
                     {
                         "compare_to": compare_to,
+                        "columns": columns,
                         "cursor": cursor,
                         "filter": filter,
+                        "include_score_attributes": include_score_attributes,
                         "limit": limit,
                         "order_by": order_by,
                     },
@@ -179,8 +212,10 @@ class CompareResource(SyncAPIResource):
         namespace: str | None = None,
         scope_id: str | None = None,
         compare_to: SequenceNotStr[str],
+        columns: str | Omit = omit,
         cursor: str | Omit = omit,
         filter: str | Omit = omit,
+        include_score_attributes: bool | Omit = omit,
         limit: int | Omit = omit,
         order_by: str | Omit = omit,
         # Use the following arguments if you need to pass additional parameters to the API that aren't available via kwargs.
@@ -196,26 +231,30 @@ class CompareResource(SyncAPIResource):
         parameters supplied in a JSON body. Use this operation when the parameters are
         too large for a URL.
 
-        Request bodies must be smaller than 1 MiB. Larger bodies are rejected with 413
-        Request Entity Too Large.
+        Request bodies must be at most 1 MiB. Bodies larger than the limit are rejected
+        with 413 Request Entity Too Large.
 
         Args:
           namespace: Namespace that assigned the scope reference.
 
-          scope_id: Project reference assigned by the namespace. For wandb, use the internal W&B
-              project ID, not the project name or entity/project path.
+          scope_id: For wandb, use the internal W&B project ID. Resolve an entity/project path with
+              GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+              the reference occupies one URL path segment. Only printable ASCII is accepted.
 
-              Percent-encode reserved characters so the reference occupies one URL path
-              segment. Only printable ASCII is accepted. References are compared exactly,
-              without parsing.
+          compare_to: Evaluation version IDs to compare with the reference, in result order.
 
-          compare_to: EvaluationVersion IDs to compare with the reference, in result order.
+          columns: Comma-separated i.<name>, o.<name>, or s.<name> selectors with
+              input/output/score aliases and JSON-quoted names, such as i."two words". Omit,
+              leave blank, or use _ for all dynamic columns. Use none for zero. Unknown names,
+              duplicate selectors after alias normalization, and lists combining selectors
+              with _ or none are rejected.
 
           cursor: The previous response's next_cursor value. Omit for the first page.
 
           filter: Selects rows using column comparisons joined with AND, OR, and NOT. Parentheses
               group expressions. NOT and - bind tighter than AND and OR, and mixing AND and OR
-              at one level needs parentheses. Parentheses nest at most 32 deep.
+              at one level needs parentheses. Parentheses nest at most 32 deep. A number
+              compares numerically with an integer input, output, or score column.
 
               For string comparisons with = or !=, use these patterns:
 
@@ -223,17 +262,24 @@ class CompareResource(SyncAPIResource):
 
               - matches a literal asterisk \\ matches a literal backslash
 
+              When rows are cases, the predicate tags:"<name>" matches a case that has that
+              tag.
+
               A filter can contain at most 100 predicates and 65,536 bytes of normalized JSON
               literals in total.
 
-              Example for an evaluation with an accuracy score column:
+              Example:
 
-                  variant = "model-a" AND s.accuracy >= 0.8
+                  variant = "model-a" AND i.split = "test"
+
+          include_score_attributes: Include each score's attributes object in the response, such as judge
+              rationales. Omit or set to false to leave score attributes out.
 
           limit: Maximum number of results to return in one page.
 
           order_by: Column to sort by, optionally followed by desc for descending order. Without
-              desc, sorting is ascending. Omit to use the operation's standard order.
+              desc, sorting is ascending. Rows cannot be sorted by tags. Omit to use the
+              operation's standard order.
 
           extra_headers: Send extra headers
 
@@ -267,8 +313,10 @@ class CompareResource(SyncAPIResource):
             body=maybe_transform(
                 {
                     "compare_to": compare_to,
+                    "columns": columns,
                     "cursor": cursor,
                     "filter": filter,
+                    "include_score_attributes": include_score_attributes,
                     "limit": limit,
                     "order_by": order_by,
                 },
@@ -312,8 +360,10 @@ class AsyncCompareResource(AsyncAPIResource):
         namespace: str | None = None,
         scope_id: str | None = None,
         compare_to: Optional[SequenceNotStr[str]],
+        columns: str | Omit = omit,
         cursor: str | Omit = omit,
         filter: str | Omit = omit,
+        include_score_attributes: bool | Omit = omit,
         limit: int | Omit = omit,
         order_by: str | Omit = omit,
         # Use the following arguments if you need to pass additional parameters to the API that aren't available via kwargs.
@@ -330,20 +380,38 @@ class AsyncCompareResource(AsyncAPIResource):
         appended as an eval table row or written with `example_key_fields`. Any other
         case without an example key matches only itself, in versions that read its
         dataset. The k-th copy of an example key in one version matches the k-th copy in
-        another. Each version reads its cases and selected scores at its own cutoff. A
-        row written before the service hashed example keys matches no other row.
+        another. Each version reads its cases and selected scores at its own cutoff.
+        Each version's row carries its own input, which can differ between versions when
+        rows match by a logged example key. A row written before the service hashed
+        example keys matches no other row.
 
         `filter` uses the rows operations' columns, without a version qualifier. Each
         version's row is tested on its own, and a row is kept, with every version's
         values, when any version's row passes. A version without a filter column reads
-        as null in it.
+        as null in it. A comparison matches none of the rows of a version whose column
+        cannot take it, by the value's type or because the column holds JSON, negated or
+        not. The request fails only when no version can take the comparison.
 
-        `order_by` names one column of one compared version, as in
-        `v."<evaluation_version_id>".s.accuracy desc` or
-        `v."<evaluation_version_id>".example_key`. Rows without that version sort last.
-        Without `order_by`, rows follow the reference's order, then each later version's
-        rows that earlier versions lack. Filtering and ordering apply before pagination,
-        and every page reports the total.
+        `order_by` accepts up to five comma-separated columns, each qualified by its
+        compared version, as in `v."<evaluation_version_id>".s.accuracy desc` or
+        `v."<evaluation_version_id>".example_key`. Each later column breaks ties in the
+        earlier columns. Missing values sort last for each column. Without `order_by`,
+        rows follow the reference's order, then each later version's rows that earlier
+        versions lack. Filtering and ordering apply before pagination, and every page
+        reports the total.
+
+        Column selections resolve against the union of compared versions. Each version's
+        row returns only the selected fields and scores it has, including its own input
+        fields. Column selection changes the response shape without changing which rows
+        match or their order. Selected names resolve against the queried dataset version
+        and scorer versions, including JSON-valued columns. Fixed row fields and
+        complete attributes remain present. Exact selections return empty input/output
+        objects for unselected categories and non-object values, and an empty scores
+        array when no scores are selected. Missing fields and scores are omitted.
+        Explicit nulls remain present. Filters and sorting can use hidden columns.
+        Cursors bind row membership and ordering independently of column selection, so
+        callers can change columns while reading the same page or continuing a
+        traversal.
 
         The encoded request target (path and query string) must be at most 8000 bytes.
         Larger requests return 414 URI Too Long with error code `request_uri_too_long`.
@@ -353,21 +421,25 @@ class AsyncCompareResource(AsyncAPIResource):
         Args:
           namespace: Namespace that assigned the scope reference.
 
-          scope_id: Project reference assigned by the namespace. For wandb, use the internal W&B
-              project ID, not the project name or entity/project path.
+          scope_id: For wandb, use the internal W&B project ID. Resolve an entity/project path with
+              GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+              the reference occupies one URL path segment. Only printable ASCII is accepted.
 
-              Percent-encode reserved characters so the reference occupies one URL path
-              segment. Only printable ASCII is accepted. References are compared exactly,
-              without parsing.
-
-          compare_to: Comma-separated EvaluationVersion IDs to compare with the reference, in result
+          compare_to: Comma-separated evaluation version IDs to compare with the reference, in result
               order.
+
+          columns: Comma-separated i.<name>, o.<name>, or s.<name> selectors with
+              input/output/score aliases and JSON-quoted names, such as i."two words". Omit,
+              leave blank, or use _ for all dynamic columns. Use none for zero. Unknown names,
+              duplicate selectors after alias normalization, and lists combining selectors
+              with _ or none are rejected.
 
           cursor: The previous response's next_cursor value. Omit for the first page.
 
           filter: Selects rows using column comparisons joined with AND, OR, and NOT. Parentheses
               group expressions. NOT and - bind tighter than AND and OR, and mixing AND and OR
-              at one level needs parentheses. Parentheses nest at most 32 deep.
+              at one level needs parentheses. Parentheses nest at most 32 deep. A number
+              compares numerically with an integer input, output, or score column.
 
               For string comparisons with = or !=, use these patterns:
 
@@ -375,17 +447,24 @@ class AsyncCompareResource(AsyncAPIResource):
 
               - matches a literal asterisk \\ matches a literal backslash
 
+              When rows are cases, the predicate tags:"<name>" matches a case that has that
+              tag.
+
               A filter can contain at most 100 predicates and 65,536 bytes of normalized JSON
               literals in total.
 
-              Example for an evaluation with an accuracy score column:
+              Example:
 
-                  variant = "model-a" AND s.accuracy >= 0.8
+                  variant = "model-a" AND i.split = "test"
+
+          include_score_attributes: Include each score's attributes object in the response, such as judge
+              rationales. Omit or set to false to leave score attributes out.
 
           limit: Maximum number of results to return in one page.
 
           order_by: Column to sort by, optionally followed by desc for descending order. Without
-              desc, sorting is ascending. Omit to use the operation's standard order.
+              desc, sorting is ascending. Rows cannot be sorted by tags. Omit to use the
+              operation's standard order.
 
           extra_headers: Send extra headers
 
@@ -422,8 +501,10 @@ class AsyncCompareResource(AsyncAPIResource):
                 query=await async_maybe_transform(
                     {
                         "compare_to": compare_to,
+                        "columns": columns,
                         "cursor": cursor,
                         "filter": filter,
+                        "include_score_attributes": include_score_attributes,
                         "limit": limit,
                         "order_by": order_by,
                     },
@@ -440,8 +521,10 @@ class AsyncCompareResource(AsyncAPIResource):
         namespace: str | None = None,
         scope_id: str | None = None,
         compare_to: SequenceNotStr[str],
+        columns: str | Omit = omit,
         cursor: str | Omit = omit,
         filter: str | Omit = omit,
+        include_score_attributes: bool | Omit = omit,
         limit: int | Omit = omit,
         order_by: str | Omit = omit,
         # Use the following arguments if you need to pass additional parameters to the API that aren't available via kwargs.
@@ -457,26 +540,30 @@ class AsyncCompareResource(AsyncAPIResource):
         parameters supplied in a JSON body. Use this operation when the parameters are
         too large for a URL.
 
-        Request bodies must be smaller than 1 MiB. Larger bodies are rejected with 413
-        Request Entity Too Large.
+        Request bodies must be at most 1 MiB. Bodies larger than the limit are rejected
+        with 413 Request Entity Too Large.
 
         Args:
           namespace: Namespace that assigned the scope reference.
 
-          scope_id: Project reference assigned by the namespace. For wandb, use the internal W&B
-              project ID, not the project name or entity/project path.
+          scope_id: For wandb, use the internal W&B project ID. Resolve an entity/project path with
+              GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+              the reference occupies one URL path segment. Only printable ASCII is accepted.
 
-              Percent-encode reserved characters so the reference occupies one URL path
-              segment. Only printable ASCII is accepted. References are compared exactly,
-              without parsing.
+          compare_to: Evaluation version IDs to compare with the reference, in result order.
 
-          compare_to: EvaluationVersion IDs to compare with the reference, in result order.
+          columns: Comma-separated i.<name>, o.<name>, or s.<name> selectors with
+              input/output/score aliases and JSON-quoted names, such as i."two words". Omit,
+              leave blank, or use _ for all dynamic columns. Use none for zero. Unknown names,
+              duplicate selectors after alias normalization, and lists combining selectors
+              with _ or none are rejected.
 
           cursor: The previous response's next_cursor value. Omit for the first page.
 
           filter: Selects rows using column comparisons joined with AND, OR, and NOT. Parentheses
               group expressions. NOT and - bind tighter than AND and OR, and mixing AND and OR
-              at one level needs parentheses. Parentheses nest at most 32 deep.
+              at one level needs parentheses. Parentheses nest at most 32 deep. A number
+              compares numerically with an integer input, output, or score column.
 
               For string comparisons with = or !=, use these patterns:
 
@@ -484,17 +571,24 @@ class AsyncCompareResource(AsyncAPIResource):
 
               - matches a literal asterisk \\ matches a literal backslash
 
+              When rows are cases, the predicate tags:"<name>" matches a case that has that
+              tag.
+
               A filter can contain at most 100 predicates and 65,536 bytes of normalized JSON
               literals in total.
 
-              Example for an evaluation with an accuracy score column:
+              Example:
 
-                  variant = "model-a" AND s.accuracy >= 0.8
+                  variant = "model-a" AND i.split = "test"
+
+          include_score_attributes: Include each score's attributes object in the response, such as judge
+              rationales. Omit or set to false to leave score attributes out.
 
           limit: Maximum number of results to return in one page.
 
           order_by: Column to sort by, optionally followed by desc for descending order. Without
-              desc, sorting is ascending. Omit to use the operation's standard order.
+              desc, sorting is ascending. Rows cannot be sorted by tags. Omit to use the
+              operation's standard order.
 
           extra_headers: Send extra headers
 
@@ -528,8 +622,10 @@ class AsyncCompareResource(AsyncAPIResource):
             body=await async_maybe_transform(
                 {
                     "compare_to": compare_to,
+                    "columns": columns,
                     "cursor": cursor,
                     "filter": filter,
+                    "include_score_attributes": include_score_attributes,
                     "limit": limit,
                     "order_by": order_by,
                 },

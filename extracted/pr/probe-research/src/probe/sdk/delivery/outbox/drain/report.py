@@ -354,5 +354,10 @@ class CredentialNotHere(OpHeldHere):
     def __init__(self, message: str = "", *, permanent: bool = False):
         super().__init__(message)
         self.permanent = permanent
+
+
+class CredentialNotRead(CredentialNotHere):
+    """The home did not answer the op's credential lookup (`home_look.HomeNotAnswering`): it waits, as any
+    `CredentialNotHere`, and its drainer looks again after a transient stop's backoff instead of leaving."""
 from probe.sdk.delivery.journal.failures.discards import DiscardCounts  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.held import get_server_key  # noqa: E402 -- pieces need each other; the front door loads this one first

@@ -259,7 +259,9 @@ def run_teed(
     try:
         tee.open()
     except Exception:  # noqa: BLE001 -- capture is never a reason not to run the command
-        return subprocess.run(argv, cwd=cwd, env=env, check=False), None
+        from ...run.launch.program import run_program  # its start refusals prove the program never ran (X3)
+
+        return run_program(argv, cwd=cwd, env=env), None
     if teed_env:
         env = {**(os.environ if env is None else env), **teed_env}
     if on_helper is not None and tee.helper is not None:

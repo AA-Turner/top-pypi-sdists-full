@@ -6,6 +6,8 @@ import re
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures('utf8_child_output')
+
 TARGET = 'def add(a, b):\n    return a + b\n'
 TEST_WITH_NON_ASCII_NAME = (
     'import pytest\nfrom target import add\n\n\n@pytest.mark.small\ndef test_café():\n    assert add(1, 2) == 3\n'
@@ -13,6 +15,12 @@ TEST_WITH_NON_ASCII_NAME = (
 TEST_IMPORTING_NON_ASCII_MODULE = (
     'import pytest\nfrom café import add\n\n\n@pytest.mark.small\ndef test_add():\n    assert add(1, 2) == 3\n'
 )
+
+
+def _first_match(pattern: str, result: pytest.RunResult) -> str:
+    match = re.search(pattern, '\n'.join(result.outlines))
+    assert match is not None, pattern
+    return match.group(0)
 
 
 @pytest.mark.medium
@@ -28,7 +36,7 @@ class DescribeExplainOutputOnANonUtf8Stdout:
         pytester.makepyfile(target=TARGET, test_target=TEST_WITH_NON_ASCII_NAME)
 
         listing = pytester.runpytest_subprocess('--gremlins', '--gremlin-targets=target.py', '-p', 'no:cacheprovider')
-        gremlin_id = re.search(r'target_\w+_g001', listing.stdout.str()).group(0)  # type: ignore[union-attr]
+        gremlin_id = _first_match(r'target_\w+_g001', listing)
 
         result = pytester.runpytest_subprocess(
             '--gremlins', '--gremlin-targets=target.py', f'--gremlin-explain={gremlin_id}', '-p', 'no:cacheprovider'
@@ -50,7 +58,7 @@ class DescribeExplainOutputOnANonUtf8Stdout:
         pytester.makepyfile(café=TARGET, test_cafe=TEST_IMPORTING_NON_ASCII_MODULE)
 
         listing = pytester.runpytest_subprocess('--gremlins', '--gremlin-targets=café.py', '-p', 'no:cacheprovider')
-        gremlin_id = re.search(r'\S+_g001', listing.stdout.str()).group(0)  # type: ignore[union-attr]
+        gremlin_id = _first_match(r'\S+_g001', listing)
 
         monkeypatch.setenv('PYTHONIOENCODING', encoding)
         result = pytester.runpytest_subprocess(

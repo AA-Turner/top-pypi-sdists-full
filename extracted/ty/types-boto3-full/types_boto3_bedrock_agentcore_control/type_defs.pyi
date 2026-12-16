@@ -85,6 +85,7 @@ from .literals import (
     InboundTokenClaimValueTypeType,
     IncludedDataType,
     KeyTypeType,
+    ListingFailureModeType,
     ListingModeType,
     MatchOperatorType,
     MemoryStatusType,
@@ -1641,6 +1642,7 @@ class OAuthCredentialProviderOutputTypeDef(TypedDict):
     customParameters: NotRequired[dict[str, str]]
     grantType: NotRequired[OAuthGrantTypeType]
     defaultReturnUrl: NotRequired[str]
+    enableScopeDiscovery: NotRequired[bool]
 
 class SvidCredentialProviderOutputTypeDef(TypedDict):
     audiences: NotRequired[list[str]]
@@ -2697,6 +2699,7 @@ class OAuthCredentialProviderTypeDef(TypedDict):
     customParameters: NotRequired[Mapping[str, str]]
     grantType: NotRequired[OAuthGrantTypeType]
     defaultReturnUrl: NotRequired[str]
+    enableScopeDiscovery: NotRequired[bool]
 
 class Oauth2AuthorizationServerMetadataOutputTypeDef(TypedDict):
     issuer: str
@@ -4480,6 +4483,7 @@ class MCPGatewayConfigurationOutputTypeDef(TypedDict):
     sessionConfiguration: NotRequired[SessionConfigurationTypeDef]
     streamingConfiguration: NotRequired[StreamingConfigurationTypeDef]
     disableMcpListToolsPagination: NotRequired[bool]
+    listingFailureMode: NotRequired[ListingFailureModeType]
 
 class MCPGatewayConfigurationTypeDef(TypedDict):
     supportedVersions: NotRequired[Sequence[str]]
@@ -4488,6 +4492,7 @@ class MCPGatewayConfigurationTypeDef(TypedDict):
     sessionConfiguration: NotRequired[SessionConfigurationTypeDef]
     streamingConfiguration: NotRequired[StreamingConfigurationTypeDef]
     disableMcpListToolsPagination: NotRequired[bool]
+    listingFailureMode: NotRequired[ListingFailureModeType]
 
 ManagedVpcResourceUnionTypeDef = Union[ManagedVpcResourceTypeDef, ManagedVpcResourceOutputTypeDef]
 

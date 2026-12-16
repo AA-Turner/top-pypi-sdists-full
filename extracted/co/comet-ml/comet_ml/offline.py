@@ -12,8 +12,6 @@
 # *******************************************************
 
 """
-Author: Boris Feld
-
 This module contains the code related to offline feature
 
 """

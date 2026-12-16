@@ -24,7 +24,7 @@ from __future__ import annotations
 import traceback
 from dataclasses import dataclass
 from enum import IntEnum
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal, TypedDict, Union
 
 import warnings
 
@@ -49,7 +49,7 @@ from snowflake_code_unit_registry.types import CodeUnit
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-__version__ = "0.9.37"
+__version__ = "0.9.39"
 __all__ = [
     "CodeUnitRegistry",
     "ScaiLogger",
@@ -68,6 +68,8 @@ __all__ = [
     "ErrorCode",
     "ErrorInfo",
     "WriteOptions",
+    "UnitEdit",
+    "TriggerMetadataEdit",
     "FindOptions",
     "BatchResult",
     "BatchFailure",
@@ -80,6 +82,37 @@ __all__ = [
     "ValidationIssue",
     "ScaiError",
 ]
+
+
+class _KeepOrRemoveTriggerMetadata(TypedDict):
+    action: Literal["keep", "remove"]
+
+
+class _ReplaceTriggerMetadata(TypedDict):
+    action: Literal["replace"]
+    value: dict[str, object]
+
+
+TriggerMetadataEdit = Union[_KeepOrRemoveTriggerMetadata, _ReplaceTriggerMetadata]
+
+
+@dataclass
+class UnitEdit:
+    """One sparse write with per-row checksums and optional exact edits.
+
+    Include only the JSON fields to write in ``patch``. Objects merge, arrays
+    replace, and omissions stay as-is. ``None`` is a value, not a removal request.
+    """
+
+    patch: dict[str, object]
+    checksum_mode: Literal["none", "source", "converted", "snapshot", "all"] = "none"
+    target: Literal["keep", "clear"] = "keep"
+    trigger_metadata: TriggerMetadataEdit | None = None
+
+    @classmethod
+    def from_code_unit(cls, code_unit: CodeUnit) -> UnitEdit:
+        """Serialize the entire typed unit, including its serialized defaults."""
+        return cls(code_unit.model_dump(mode="json", by_alias=True, exclude_none=True))
 
 
 class ErrorCode(IntEnum):
@@ -738,6 +771,26 @@ class CodeUnitRegistry:
         return BatchResult._from_dict(
             self._inner.upsert_batch(dicts, options=self._write_opts(options))
         )
+
+    def upsert_batch_edits(self, batch: Sequence[UnitEdit]) -> BatchResult:
+        """Upsert rows with per-row checksums and optional exact edits.
+
+        ``target="clear"`` removes target, converted-file metadata, and the
+        current publication receipt, not the physical files, parts, signatures,
+        or status history. A trigger metadata edit replaces or removes only
+        ``extensions.triggerMetadata``. Writes are atomic per row, not per batch.
+        """
+        inputs = []
+        for edit in batch:
+            row = {
+                "patch": edit.patch,
+                "checksumMode": edit.checksum_mode,
+                "target": edit.target,
+            }
+            if edit.trigger_metadata is not None:
+                row["triggerMetadata"] = edit.trigger_metadata
+            inputs.append(row)
+        return BatchResult._from_dict(self._inner.upsert_batch_edits(inputs))
 
     def update_checksum(self, id: str, checksum_mode: str = "all") -> None:
         """Recompute checksums for selected file entries on an existing code unit.

@@ -319,6 +319,11 @@ impl Storage {
         Ok(())
     }
 
+    /// Mark the cache stale after observing an external file change.
+    pub(crate) fn invalidate_for_write_retry(&self, lock: &LockGuard) -> Result<()> {
+        self.index.invalidate_for_write_retry(lock)
+    }
+
     /// Apply `writes` to the files, then to the index, returning one
     /// outcome per write in input order. Index failures never fail a write.
     ///

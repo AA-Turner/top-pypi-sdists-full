@@ -307,6 +307,11 @@ class DrainSettleMixin:
                 report.held_reasons.append(note)
             if lane is not None:
                 self.stalled[lane] = LaneStall(note, held=True)
+            elif isinstance(held, CredentialNotRead):
+                # The home did not answer, not a credential this drainer lacks: with no run lane to back off, the
+                # pass stops as a transient one does, so a worker looks again instead of leaving it queued.
+                report.stopped_transient = True
+                report.errors.append(note)
         log.debug("outbox: %d op(s) of run %s held: %s", len(ops), lane, held)
 
     def _hold_for_chat_project(self, lane: Any, session_id: str, why: str) -> None:
@@ -576,7 +581,7 @@ class DrainSettleMixin:
         self.journal.count_settled_undelivered([op])
         state = op.get("multipart") or {}
         fingerprint = _stamp_fingerprint(op)
-        if fingerprint and self.is_adopted(fingerprint):
+        if fingerprint and self._is_possibly_adopted(fingerprint):
             state = {**state, "upload_id": None}
         try:
             multipart_storage("multipart").on_dead_letter(self.journal, self.choose_client, {**op, "multipart": state})
@@ -586,6 +591,13 @@ class DrainSettleMixin:
         self.report.progressed_runs.add(lane)
         self.report.note_run_progress(op, delivered=False)
         return "continue"
+
+    def _is_possibly_adopted(self, fingerprint: str) -> bool:
+        """`is_adopted`, or True while the home cannot say (no DELETE through a login that may be adopting)."""
+        try:
+            return self.is_adopted(fingerprint)
+        except CredentialNotHere:
+            return True
 
     def _settle_already_there(self, path: Path, op: dict, exc: Exception, lane: Any) -> str:
         """A 409-with-existing_id on a RETRY plausibly names our own earlier
@@ -892,6 +904,7 @@ class DrainSettleMixin:
         )
         return "continue"
 from probe.sdk.delivery.outbox.drain.adoption import AdoptedRouteRefused  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.outbox.drain.report import CredentialNotRead  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.drain.report import CredentialNotHere  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.drain.report import LaneStall  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.drain.report import OpHeldHere  # noqa: E402 -- pieces need each other; the front door loads this one first

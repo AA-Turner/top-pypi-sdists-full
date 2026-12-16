@@ -156,6 +156,10 @@ class DeliveryService:
             on_ready()
         # This box's runs, watched again when an earlier service died without handing them off.
         self._loop.run_in_executor(None, self.sdk.background.resume_watcher)
+        # The relay and what its calls load, now: the SDK that started this service relays through it, and a call
+        # never waits on an import from a venv in a home that stopped answering (cluster smoke S6).
+        with contextlib.suppress(RuntimeError):  # no thread for it now (a thread limit): the first call builds it
+            self.sdk.start_relay()
         try:
             return await self._done
         finally:

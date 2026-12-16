@@ -346,6 +346,7 @@ RegistrationDisassociationBehaviorType = Literal[
 ]
 RegistrationFilterNameType = Literal["registration-status", "registration-type"]
 RegistrationStatusType = Literal[
+    "ARCHIVED",
     "AWS_REVIEWING",
     "CLOSED",
     "COMPLETE",
@@ -368,6 +369,7 @@ RegistrationVersionStatusType = Literal[
     "DENIED",
     "DISCARDED",
     "DRAFT",
+    "PARTIALLY_APPROVED",
     "REQUIRES_AUTHENTICATION",
     "REQUIRES_OFFLINE_REVIEW",
     "REVIEWING",
@@ -547,6 +549,8 @@ ServiceName = Literal[
     "cloudtrail-data",
     "cloudwatch",
     "cloudwatchomni",
+    "coda",
+    "coda-access",
     "codeartifact",
     "codebuild",
     "codecatalyst",

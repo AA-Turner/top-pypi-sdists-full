@@ -347,6 +347,7 @@ from cayu.knowledge._recheck_caps import KnowledgeRecheckCaps
 from cayu.knowledge.access import child_request_from_parent, pinned_label_keys
 from cayu.knowledge.base import KnowledgeStore
 from cayu.knowledge.checks import KnowledgeCheckBinding, KnowledgeChecks
+from cayu.knowledge.outcome_signals import KnowledgeOutcomeSignals, denied_approvals_watcher
 from cayu.knowledge.scopes import (
     KnowledgeAccessScope,
     copy_knowledge_access_scope,
@@ -616,6 +617,7 @@ from cayu.sessions._execution_profile_checkpoint import (
     execution_profile_from_session_metadata,
     session_execution_profiles,
 )
+from cayu.sessions._fork_simulation import fork_simulated_tools
 from cayu.sessions._model_failover import ModelTarget
 from cayu.sessions._model_stage import (
     ModelCompletionManualRecoveryRequest,
@@ -664,6 +666,11 @@ from cayu.sessions.execution import (
     SessionExecutionConfig,
     SessionExecutionState,
     execution_owned_by,
+)
+from cayu.sessions.fork_overlays import (
+    carries_fork_overlay,
+    resolve_fork_lineage,
+    session_metadata_in_fork_lineage,
 )
 from cayu.sessions.forks import ForkSourceSnapshot, _fork_active_model_stage
 from cayu.sessions.invocation import (
@@ -988,6 +995,7 @@ class CayuApp(
         notice_store: NoticeStore | None = None,
         show_knowledge_flags: bool = True,
         knowledge_checks: KnowledgeChecks | None = None,
+        knowledge_outcome_signals: KnowledgeOutcomeSignals | None = None,
         knowledge_store: KnowledgeStore | None = None,
         knowledge_access_scope: KnowledgeAccessScope | None = None,
         knowledge_review_namespace: str | None = None,
@@ -1139,6 +1147,13 @@ class CayuApp(
         )
         # Its rechecks left running after a use are drained at shutdown.
         self._knowledge_check_binding = knowledge_check_binding
+        if knowledge_outcome_signals is not None and not isinstance(
+            knowledge_outcome_signals, KnowledgeOutcomeSignals
+        ):
+            raise TypeError("knowledge_outcome_signals must be KnowledgeOutcomeSignals or None.")
+        # Cayu's own signals counted as rejected work (``cayu.knowledge.outcome_signals``),
+        # each off until the application turns it on.
+        self._knowledge_outcome_signals = knowledge_outcome_signals or KnowledgeOutcomeSignals()
         if event_watcher_store is not None and not isinstance(
             event_watcher_store,
             EventWatcherStore,
@@ -1441,9 +1456,13 @@ class CayuApp(
             clock=self._clock,
             budget_binding_receiver=self.budget_binding_receiver,
             common_root_budget_binding_enabled=self.enable_common_root_budget_binding,
+            fork_lineage_tools=lambda owner, session: (
+                self._agent_registry.require_fork_lineage_tools(owner, session)
+            ),
             fork_caps=lambda *key: self._agent_registry.fork_lineage_budget_limits(*key),
             fork_cap_pricing=lambda owner: self._agent_registry.price_fork_controller_caps(owner),
             session_caps=self.knowledge_recheck_caps.limits,
+            fork_tool_call_limits=lambda: self._agent_registry.fork_tool_call_limits,
         )
         self._agent_registry = ApplicationAgentRegistry(
             session_store=self.session_store,
@@ -1590,8 +1609,11 @@ class CayuApp(
             secret_redactor=self._secret_redactor,
             tool_timeout_seconds=self._tool_timeout_seconds,
             strict_common_budget_admission=self.enable_common_root_budget_binding,
+            fork_lineage_tool_allowed=self._fork_lineage_tool_allowed,
             knowledge_flags=knowledge_flag_store,
             knowledge_checks=knowledge_check_binding,
+            trusted_stand_ins=self._trusted_stand_ins,
+            fork_tool_call_limit=self._run_limit_controller.fork_tool_call_limit,
         )
 
         self._terminal_finalization = TerminalEvidenceFinalization(
@@ -1695,6 +1717,9 @@ class CayuApp(
                 self._session_finalization.close_tool_round_at_finish_cutoff
             ),
             close_interrupted_round=self._pending_tool_round_recovery.close_interrupted_tool_round,
+            fork_tool_call_limit=lambda session: self._run_limit_controller.fork_tool_call_limit(
+                session
+            ),
             publish_session_wake=(
                 (lambda pending: _session_wakes._publish_session_wake(self, pending))
                 if task_store is not None and task_store.supports_task_scheduling is True
@@ -1952,6 +1977,7 @@ class CayuApp(
         )
 
         self._incomplete_recovery = IncompleteSessionRecovery(
+            unregistered_fork_refusal=self._agent_registry.unregistered_fork_refusal,
             session_tasks=self._session_tasks,
             resource_access_policy=resource_access_policy,
             clock=self._clock,
@@ -2222,6 +2248,8 @@ class CayuApp(
             common_root_enabled=self.enable_common_root_budget_binding,
             append_peer=self.append_peer_content,
         )
+        if self._knowledge_outcome_signals.denied_approvals:
+            self.register_event_watcher(denied_approvals_watcher(self))
         # Reads Cloud's settings once now, for those that apply at restart.
         self._bind_managed_settings(managed_settings)
         self._bind_model_slots(model_slots)
@@ -6303,6 +6331,40 @@ class CayuApp(
     def get_agent(self, name: str) -> runtime_records.RegisteredAgent:
         return self._agent_registry.get_agent(name)
 
+    async def _fork_lineage_tool_allowed(
+        self,
+        session: Session,
+        registered_agent: runtime_records.RegisteredAgentState,
+        tool_name: str,
+    ) -> bool:
+        """Whether ``session`` may run ``tool_name`` for real under its controller now.
+
+        Decided from the session's own row, with no read: a session outside every
+        fork lineage, as every session of an app that never had a controller
+        is, is allowed after one metadata lookup. In a controller's lineage,
+        nothing runs once the controller is no longer enrolled or may no longer
+        run models; a fork the controller made (it carries the overlay record)
+        is also held to its allowance, which a tool its own simulation record
+        names meets: that call never runs for real, it is simulated. A
+        malformed record or marker refuses.
+        """
+
+        if not session_metadata_in_fork_lineage(session.metadata):
+            return True
+        try:
+            lineage = resolve_fork_lineage(session, None)
+            simulated = fork_simulated_tools(session.metadata)
+        except (TypeError, ValueError):
+            return False
+        owner = lineage.owner() if lineage.settled else None
+        return owner is None or self._agent_registry.fork_lineage_holds_tool(
+            owner,
+            registered_agent,
+            tool_name,
+            own_fork=carries_fork_overlay(session.metadata),
+            simulated=simulated,
+        )
+
     def resolve_run_model_target(self, request: RunRequest) -> ModelTarget:
         """Resolve initial provider/model routing without preparing runtime state."""
 
@@ -6387,6 +6449,13 @@ class CayuApp(
         ``app.knowledge_checks.register(check)``."""
 
         return self._knowledge_checks
+
+    @property
+    def knowledge_outcome_signals(self) -> KnowledgeOutcomeSignals:
+        """Which of Cayu's own signals count as rejected work
+        (``cayu.knowledge.outcome_signals``)."""
+
+        return self._knowledge_outcome_signals
 
     @_tracked_entrance
     async def unregister_environment(self, name: str) -> None:
@@ -6704,6 +6773,20 @@ class CayuApp(
 
     def _get_registered_agent(self, name: str) -> runtime_records.RegisteredAgentState:
         return self._agent_registry._get_registered_agent(name)
+
+    def _trusted_stand_ins(self, controller: str) -> frozenset[str]:
+        """The stand-in tools a controller is enrolled with now.
+
+        None once it isn't enrolled or may no longer run models: its lineage
+        then runs nothing, a stand-in's author code included, so a call still
+        answered (a recovered start) gets the fixed result.
+        """
+
+        try:
+            enrolled = self._agent_registry.fork_controller(controller)
+        except KeyError:
+            return frozenset()
+        return frozenset(enrolled.stand_in_tools) if enrolled.allow_model_runs else frozenset()
 
     def get_provider(self, name: str | None = None) -> ModelProvider:
         return self._get_registered_provider(name).provider

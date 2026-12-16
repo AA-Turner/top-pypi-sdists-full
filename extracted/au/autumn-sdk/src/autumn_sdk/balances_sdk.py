@@ -278,7 +278,7 @@ class BalancesSDK(BaseSDK):
         :param entity_id: Only return rows for this entity. Requires customer_id.
         :param limit: Number of items to return. Default 50, hard ceiling 200.
         :param start_cursor: Opaque pagination cursor. Empty string (default) requests the first page; use next_cursor from a prior response for subsequent pages.
-        :param statuses: Statuses to include. Defaults to active. A balance is expired when its plan expired, or when a standalone balance passed its expires_at.
+        :param statuses: Statuses to include. Defaults to active. A balance is expired when its plan expired, or when a standalone balance passed its expires_at or has nothing left to spend.
         :param plan_id: Only return balances from this plan. Pass null for standalone balances only (top-ups, balances.create, rollovers).
         :param feature_id: Only return balances for this feature, or for any of these features.
         :param retries: Override the default retry configuration for this method
@@ -388,7 +388,7 @@ class BalancesSDK(BaseSDK):
         :param entity_id: Only return rows for this entity. Requires customer_id.
         :param limit: Number of items to return. Default 50, hard ceiling 200.
         :param start_cursor: Opaque pagination cursor. Empty string (default) requests the first page; use next_cursor from a prior response for subsequent pages.
-        :param statuses: Statuses to include. Defaults to active. A balance is expired when its plan expired, or when a standalone balance passed its expires_at.
+        :param statuses: Statuses to include. Defaults to active. A balance is expired when its plan expired, or when a standalone balance passed its expires_at or has nothing left to spend.
         :param plan_id: Only return balances from this plan. Pass null for standalone balances only (top-ups, balances.create, rollovers).
         :param feature_id: Only return balances for this feature, or for any of these features.
         :param retries: Override the default retry configuration for this method

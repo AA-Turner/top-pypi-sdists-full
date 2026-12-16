@@ -732,3 +732,44 @@ def test_a_failure_before_acceptance_has_no_trace(monkeypatch: pytest.MonkeyPatc
         _client().run_deployment(DEPLOYMENT_ID)
     assert _client().get_trace_id(caught.value) is None
     assert _client().get_trace_id(object()) is None
+
+
+def _slow_discovery(monkeypatch: pytest.MonkeyPatch, now: list[float], seconds: float) -> None:
+    """The platform answers the address lookup only after ``seconds`` on the fake clock."""
+    from cmpnd_ingest import endpoints as platform_endpoints
+
+    def discover(app: str, api_key: str | None) -> platform_endpoints.Addresses:
+        now[0] += seconds
+        return platform_endpoints.Addresses(app=app, api=app, ingest=app)
+
+    monkeypatch.setattr(platform_endpoints, "_discover", discover)
+
+
+def test_a_lookup_that_spends_the_budget_sends_no_run(monkeypatch: pytest.MonkeyPatch):
+    seen: list[httpx.Request] = []
+
+    def answer(req: httpx.Request) -> httpx.Response:
+        seen.append(req)
+        return httpx.Response(202, json=_run("queued"), request=req)
+
+    _transport(monkeypatch, answer)
+    now = _clock(monkeypatch)
+    _slow_discovery(monkeypatch, now, 5)
+    with pytest.raises(TimeoutError):
+        _client().run_deployment(DEPLOYMENT_ID, timeout=1, question="hi")
+    assert seen == []
+
+
+def test_a_lookup_that_spends_the_budget_sends_no_read(monkeypatch: pytest.MonkeyPatch):
+    seen: list[httpx.Request] = []
+
+    def answer(req: httpx.Request) -> httpx.Response:
+        seen.append(req)
+        return httpx.Response(200, json=_run("running"), request=req)
+
+    _transport(monkeypatch, answer)
+    now = _clock(monkeypatch)
+    _slow_discovery(monkeypatch, now, 5)
+    with pytest.raises(deployment_runs.RunWaitTimeout):
+        _client().wait_deployment_run(RUN_ID, timeout=1)
+    assert seen == []

@@ -1,6 +1,3 @@
-# coding=utf-8
-from __future__ import absolute_import, division
-
 import hashlib
 import json
 import optparse
@@ -14,9 +11,7 @@ from contextlib import closing
 from copy import copy
 
 import requests
-import six
 import dateutil.parser
-from six.moves import range
 
 import koji
 # import parse_arches to current namespace for backward compatibility
@@ -178,7 +173,7 @@ def print_task_recurse(task, depth=0):
         print_task_recurse(child, depth + 1)
 
 
-class TaskWatcher(object):
+class TaskWatcher:
 
     def __init__(self, task_id, session, level=0, quiet=False, topurl=None):
         self.id = task_id
@@ -274,7 +269,7 @@ class TaskWatcher(object):
                 # add relevant logs if there are any
                 output = list_task_output_all_volumes(self.session, self.id)
                 files = []
-                for filename, volumes in six.iteritems(output):
+                for filename, volumes in output.items():
                     files += [(filename, volume) for volume in volumes]
 
                 files = [file_volume for file_volume in files if file_volume[0].endswith('log')]
@@ -385,11 +380,8 @@ def watch_tasks(session, tasklist, quiet=False, poll_interval=60, ki_handler=Non
 
 def bytes_to_stdout(contents):
     """Helper function for writing bytes to stdout"""
-    if six.PY2:
-        sys.stdout.write(contents)
-    else:
-        sys.stdout.buffer.write(contents)
-        sys.stdout.buffer.flush()
+    sys.stdout.buffer.write(contents)
+    sys.stdout.buffer.flush()
 
 
 def watch_logs(session, tasklist, opts, poll_interval):
@@ -416,7 +408,7 @@ def watch_logs(session, tasklist, opts, poll_interval):
             output = list_task_output_all_volumes(session, task_id)
             # convert to list of (file, volume)
             files = []
-            for filename, volumes in six.iteritems(output):
+            for filename, volumes in output.items():
                 files += [(filename, volume) for volume in volumes]
 
             if opts.log:

@@ -275,7 +275,7 @@ class BedrockAgentCoreClient(BaseClient):
         self, **kwargs: Unpack[AuthorizePaymentIntentRequestTypeDef]
     ) -> AuthorizePaymentIntentResponseTypeDef:
         """
-        Authorize a payment intent with its stored payment connector.
+        Authorizes a payment intent with its payment connector.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/bedrock-agentcore/client/authorize_payment_intent.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_bedrock_agentcore/client/#authorize_payment_intent)
@@ -318,7 +318,7 @@ class BedrockAgentCoreClient(BaseClient):
         self, **kwargs: Unpack[CancelPaymentIntentRequestTypeDef]
     ) -> CancelPaymentIntentResponseTypeDef:
         """
-        Cancel a payment intent.
+        Cancels a payment intent that hasn't been captured.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/bedrock-agentcore/client/cancel_payment_intent.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_bedrock_agentcore/client/#cancel_payment_intent)
@@ -328,8 +328,7 @@ class BedrockAgentCoreClient(BaseClient):
         self, **kwargs: Unpack[CapturePaymentIntentRequestTypeDef]
     ) -> CapturePaymentIntentResponseTypeDef:
         """
-        Capture previously-authorized funds for a payment intent (FUTURE capture
-        strategy).
+        Captures funds for a payment intent.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/bedrock-agentcore/client/capture_payment_intent.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_bedrock_agentcore/client/#capture_payment_intent)
@@ -360,8 +359,8 @@ class BedrockAgentCoreClient(BaseClient):
         self, **kwargs: Unpack[CreateBuyerApprovalUrlRequestTypeDef]
     ) -> CreateBuyerApprovalUrlResponseTypeDef:
         """
-        Create an opaque URL for collecting buyer approval of the current PaymentIntent
-        version.
+        Creates a URL that the buyer opens to approve the current version of a payment
+        intent.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/bedrock-agentcore/client/create_buyer_approval_url.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_bedrock_agentcore/client/#create_buyer_approval_url)
@@ -389,7 +388,8 @@ class BedrockAgentCoreClient(BaseClient):
         self, **kwargs: Unpack[CreatePaymentIntentRequestTypeDef]
     ) -> CreatePaymentIntentResponseTypeDef:
         """
-        Create a new payment intent.
+        Amazon Bedrock AgentCore Payments (AgentCore Payments) lets you create and
+        manage payment intents, which represent a buyer's intention to pay a merchant.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/bedrock-agentcore/client/create_payment_intent.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_bedrock_agentcore/client/#create_payment_intent)
@@ -618,7 +618,7 @@ class BedrockAgentCoreClient(BaseClient):
         self, **kwargs: Unpack[GetPaymentIntentRequestTypeDef]
     ) -> GetPaymentIntentResponseTypeDef:
         """
-        Get a payment intent by ID.
+        Gets a payment intent, including its checkout details, status, and captures.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/bedrock-agentcore/client/get_payment_intent.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_bedrock_agentcore/client/#get_payment_intent)
@@ -722,7 +722,8 @@ class BedrockAgentCoreClient(BaseClient):
         self, **kwargs: Unpack[InitiatePaymentIntentRequestTypeDef]
     ) -> InitiatePaymentIntentResponseTypeDef:
         """
-        Initiate the approved payment intent with its stored payment connector.
+        Initiates a payment intent with its payment connector after the buyer approves
+        it.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/bedrock-agentcore/client/initiate_payment_intent.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_bedrock_agentcore/client/#initiate_payment_intent)

@@ -7,7 +7,11 @@ from typing_extensions import Literal, Required, TypedDict
 __all__ = ["WandbAudioV1Param"]
 
 
-class WandbAudioV1Param(TypedDict, total=False, extra_items=object):  # type: ignore[call-arg]
+class WandbAudioV1Param(  # type: ignore[call-arg]
+    TypedDict,
+    total=False,
+    extra_items=object,  # pyright: ignore[reportGeneralTypeIssues]
+):
     """A V1 W&B audio value in an evaluation input or output field.
 
     Row comparison across EvaluationVersions matches this value by every property except `uri`. An empty optional property matches a missing one.

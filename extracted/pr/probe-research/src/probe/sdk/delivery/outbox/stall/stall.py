@@ -140,9 +140,15 @@ def _read_outbox_id(path: Path) -> str:
 
 def send_stall_report(run_ref: str, report: StallReport, context: dict | None) -> bool:
     """POST the report with the credential that queued the run's writes. True when the server
-    took it or cannot (an older one): either way, no second try. Never raises."""
+    took it or cannot (an older one): either way, no second try. Never raises. Its credential and client come from
+    the home: on the home's helper, within the report's own bound, so a frozen home never holds the drain (S6)."""
+    from probe.foundation.durable.home_look import run_home_look
+    from probe.sdk.settings.settings import config_path
+
     try:
-        return _post(run_ref, report, context)
+        # Its bound: the credential and client, then the request's own `_REPORT_SECONDS`.
+        return run_home_look(lambda: _post(run_ref, report, context), False, config_path().parent,
+                             bound=2 * _REPORT_SECONDS)
     except Exception as exc:  # noqa: BLE001 -- a report never stops delivery
         log.debug("outbox: stall report for run %s not sent: %s", run_ref, type(exc).__name__)
         return False

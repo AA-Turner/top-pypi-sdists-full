@@ -55,6 +55,10 @@ __all__ = (
     "OfferTargetingStringType",
     "OwnershipTypeType",
     "PaginatorName",
+    "PrincipalOfferAcceptanceStrategyStringType",
+    "PrincipalOfferSortByType",
+    "PrincipalOfferStateStringType",
+    "PrincipalOfferTargetAgreementIntentStringType",
     "RecommendationSeverityType",
     "RecommendedFeatureIdType",
     "RecommendedFeatureStatusType",
@@ -127,6 +131,21 @@ OfferStateStringType = Literal["Draft", "Released"]
 OfferTargetAgreementIntentStringType = Literal["Amend", "Renew"]
 OfferTargetingStringType = Literal["BuyerAccounts", "CountryCodes", "None", "ParticipatingPrograms"]
 OwnershipTypeType = Literal["SELF", "SHARED"]
+PrincipalOfferAcceptanceStrategyStringType = Literal["AutoAcceptance"]
+PrincipalOfferSortByType = Literal[
+    "AcceptanceStrategy",
+    "AvailabilityEndDate",
+    "BuyerAccounts",
+    "EntityId",
+    "LastModifiedDate",
+    "Name",
+    "ReleaseDate",
+    "State",
+    "TargetAgreementId",
+    "TargetAgreementIntent",
+]
+PrincipalOfferStateStringType = Literal["Draft", "Released"]
+PrincipalOfferTargetAgreementIntentStringType = Literal["Amend"]
 RecommendationSeverityType = Literal["ADVISORY", "BLOCKING"]
 RecommendedFeatureIdType = Literal[
     "FREE_TRIAL", "PROMOTIONAL_MEDIA", "QUICK_LAUNCH", "REQUEST_A_DEMO", "REQUEST_PRIVATE_OFFER"
@@ -254,6 +273,8 @@ ServiceName = Literal[
     "cloudtrail-data",
     "cloudwatch",
     "cloudwatchomni",
+    "coda",
+    "coda-access",
     "codeartifact",
     "codebuild",
     "codecatalyst",

@@ -1,6 +1,8 @@
 # pylint: disable=no-member
 import contextlib
 import json
+import logging
+import shlex
 import subprocess
 import time
 import os
@@ -15,8 +17,9 @@ from ..util.agentwrapper import AgentWrapper
 from ..util.helper import processwrapper
 from ..util.managedfile import ManagedFile
 from ..util.timeout import Timeout
-from ..util.netns import NetNamespace
+from ..util.netns import DefaultNetNamespace, NetNamespace
 from ..resource.common import NetworkResource
+from ..resource.remote import RemoteNetworkInterface
 
 
 @target_factory.reg_driver
@@ -51,21 +54,32 @@ class RawNetworkInterfaceDriver(Driver):
             self._wait_state("down")
 
     def _wrap_command(self, args):
-        wrapper = ["sudo", "labgrid-raw-interface"]
+        def _wrap(args, extra_arg=None):
+            cmd = ["sudo", "labgrid-raw-interface"]
+            if extra_arg is not None:
+                cmd.append(extra_arg)
+            cmd += args
+            return self.iface.wrap_command(cmd)
 
-        if self.iface.command_prefix:
-            # add ssh prefix, convert command passed via ssh (including wrapper) to single argument
-            return self.iface.command_prefix + [" ".join(wrapper + args)]
-        else:
-            # keep wrapper and args as-is
-            return wrapper + args
+        if self.logger.isEnabledFor(logging.DEBUG):
+            try:
+                original_call = subprocess.check_output(
+                    _wrap(args, "--dry-run"), text=True, stderr=subprocess.DEVNULL
+                ).rstrip()
+                host = getattr(self.iface, "host", "localhost")
+                self.logger.debug("running '%s' on %s via labgrid-raw-interface", original_call, host)
+            except subprocess.CalledProcessError:
+                # not all sub commands support dry run
+                pass
+
+        return _wrap(args)
 
     @step(args=["state"])
     def _set_interface(self, state):
         """Set interface to given state."""
         cmd = ["ip", self.iface.ifname, state]
         cmd = self._wrap_command(cmd)
-        subprocess.check_call(cmd)
+        processwrapper.check_output(cmd, loglevel=logging.DEBUG)
 
     @Driver.check_active
     def set_interface_up(self):
@@ -79,12 +93,14 @@ class RawNetworkInterfaceDriver(Driver):
 
     def _get_state(self):
         """Returns the bound interface's operstate."""
-        if_state = self.iface.extra.get("state")
+        # works only for remote resources
+        if_state = getattr(self.iface, "extra", {}).get("state")
         if if_state:
             return if_state
 
-        cmd = self.iface.command_prefix + ["cat", f"/sys/class/net/{self.iface.ifname}/operstate"]
-        output = processwrapper.check_output(cmd).decode("ascii")
+        # fallback
+        cmd = ["cat", f"/sys/class/net/{self.iface.ifname}/operstate"]
+        output = processwrapper.check_wrapped_output(self.iface, cmd, loglevel=logging.DEBUG).decode("ascii")
         if_state = output.strip()
         return if_state
 
@@ -117,8 +133,11 @@ class RawNetworkInterfaceDriver(Driver):
         """
         Returns settings via ethtool of the bound network interface resource.
         """
-        cmd = self.iface.command_prefix + ["ethtool", "--json", self.iface.ifname]
-        output = subprocess.check_output(cmd, encoding="utf-8")
+        cmd = ["ethtool", "--json", self.iface.ifname]
+        # ignore netlink error: Operation not permitted, relevant info is still emitted
+        output = processwrapper.check_wrapped_output(self.iface, cmd, stderr=None, loglevel=logging.DEBUG).decode(
+            "utf-8"
+        )
         return json.loads(output)[0]
 
     @Driver.check_active
@@ -132,7 +151,7 @@ class RawNetworkInterfaceDriver(Driver):
         cmd = ["ethtool", "change", self.iface.ifname]
         cmd += [item.replace("_", "-") for pair in settings.items() for item in pair]
         cmd = self._wrap_command(cmd)
-        subprocess.check_call(cmd)
+        processwrapper.check_output(cmd, loglevel=logging.DEBUG)
 
     @Driver.check_active
     def get_ethtool_eee_settings(self):
@@ -140,8 +159,10 @@ class RawNetworkInterfaceDriver(Driver):
         Returns Energy-Efficient Ethernet settings via ethtool of the bound network interface
         resource.
         """
-        cmd = self.iface.command_prefix + ["ethtool", "--json", "--show-eee", self.iface.ifname]
-        output = subprocess.check_output(cmd, encoding="utf-8")
+        cmd = ["ethtool", "--json", "--show-eee", self.iface.ifname]
+        output = processwrapper.check_wrapped_output(self.iface, cmd, stderr=None, loglevel=logging.DEBUG).decode(
+            "utf-8"
+        )
         return json.loads(output)[0]
 
     @Driver.check_active
@@ -156,15 +177,17 @@ class RawNetworkInterfaceDriver(Driver):
         cmd = ["ethtool", "set-eee", self.iface.ifname]
         cmd += [item.replace("_", "-") for pair in settings.items() for item in pair]
         cmd = self._wrap_command(cmd)
-        subprocess.check_call(cmd)
+        processwrapper.check_output(cmd, loglevel=logging.DEBUG)
 
     @Driver.check_active
     def get_ethtool_pause_settings(self):
         """
         Returns pause parameters via ethtool of the bound network interface resource.
         """
-        cmd = self.iface.command_prefix + ["ethtool", "--json", "--show-pause", self.iface.ifname]
-        output = subprocess.check_output(cmd, encoding="utf-8")
+        cmd = ["ethtool", "--json", "--show-pause", self.iface.ifname]
+        output = processwrapper.check_wrapped_output(self.iface, cmd, stderr=None, loglevel=logging.DEBUG).decode(
+            "utf-8"
+        )
         return json.loads(output)[0]
 
     @Driver.check_active
@@ -178,7 +201,7 @@ class RawNetworkInterfaceDriver(Driver):
         cmd = ["ethtool", "pause", self.iface.ifname]
         cmd += [item for pair in settings.items() for item in pair]
         cmd = self._wrap_command(cmd)
-        subprocess.check_call(cmd)
+        processwrapper.check_output(cmd, loglevel=logging.DEBUG)
 
     def _stop(self, proc, *, timeout=None):
         assert proc is not None
@@ -220,9 +243,11 @@ class RawNetworkInterfaceDriver(Driver):
             cmd.append(str(timeout))
         cmd = self._wrap_command(cmd)
         if filename is None:
+            self.logger.debug("running %s", cmd)
             self._record_handle = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         else:
             with open(filename, "wb") as outdata:
+                self.logger.debug("running %s", cmd)
                 self._record_handle = subprocess.Popen(cmd, stdout=outdata, stderr=subprocess.PIPE)
 
         # wait for capture start
@@ -236,6 +261,8 @@ class RawNetworkInterfaceDriver(Driver):
                     # readd consumed stderr to exception
                     e.stderr = stderr
                     raise
+
+                raise ExecutionError(f"tcpdump exited before emitting 'tcpdump: listening on': {stderr}")
 
             if line.startswith(b"tcpdump: listening on"):
                 break
@@ -303,11 +330,14 @@ class RawNetworkInterfaceDriver(Driver):
         if isinstance(self.iface, NetworkResource):
             mf = ManagedFile(filename, self.iface)
             mf.sync_to_resource()
-            cmd = self._wrap_command([f"tcpreplay {self.iface.ifname} < {mf.get_remote_path()}"])
+            cmd = self._wrap_command(["tcpreplay", self.iface.ifname])
+            cmd += ["<", shlex.quote(mf.get_remote_path())]
+            self.logger.debug("running %s", cmd)
             self._replay_handle = subprocess.Popen(cmd, stderr=subprocess.PIPE)
         else:
             cmd = self._wrap_command(["tcpreplay", self.iface.ifname])
             with open(filename, "rb") as indata:
+                self.logger.debug("running %s", cmd)
                 self._replay_handle = subprocess.Popen(cmd, stdin=indata)
 
         return self._replay_handle
@@ -348,8 +378,8 @@ class RawNetworkInterfaceDriver(Driver):
         """
         Returns basic interface statistics of bound network interface resource.
         """
-        cmd = self.iface.command_prefix + ["ip", "--json", "-stats", "-stats", "link", "show", self.iface.ifname]
-        output = processwrapper.check_output(cmd)
+        cmd = ["ip", "--json", "-stats", "-stats", "link", "show", self.iface.ifname]
+        output = processwrapper.check_wrapped_output(self.iface, cmd, loglevel=logging.DEBUG)
         return json.loads(output)[0]
 
     @Driver.check_active
@@ -371,6 +401,10 @@ class RawNetworkInterfaceDriver(Driver):
     @step()
     @contextlib.contextmanager
     def setup_netns(self, mac_address=None):
+        if not isinstance(self.iface, RemoteNetworkInterface):
+            yield DefaultNetNamespace(intf=self.iface.ifname)
+            return
+
         with contextlib.ExitStack() as ctx:
             remote_ns = ctx.enter_context(self._netns(self.iface.host))
             local_ns = ctx.enter_context(self._netns(None))
@@ -386,9 +420,11 @@ class RawNetworkInterfaceDriver(Driver):
                 cmd.append(mac_address)
 
             # Start tap forward in remote namespace
+            cmd = self._wrap_command(cmd)
+            self.logger.debug("running %s", cmd)
             remote_fwd = ctx.enter_context(
                 subprocess.Popen(
-                    self._wrap_command(cmd),
+                    cmd,
                     stdout=subprocess.PIPE,
                     stdin=subprocess.PIPE,
                 )
@@ -427,9 +463,11 @@ class RawNetworkInterfaceDriver(Driver):
             link_names = [link["ifname"] for link in links]
             assert "tap0" in link_names
 
+            cmd = local_ns.get_prefix() + ["labgrid-tap-fwd", str(tun_fd.fileno())]
+            self.logger.debug("running %s", cmd)
             local_fwd = ctx.enter_context(
                 subprocess.Popen(
-                    local_ns.get_prefix() + ["labgrid-tap-fwd", str(tun_fd.fileno())],
+                    cmd,
                     stdin=remote_fwd.stdout,
                     stdout=remote_fwd.stdin,
                     pass_fds=(tun_fd.fileno(),),

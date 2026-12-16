@@ -9,6 +9,8 @@ from .base import (
     Transition,
     TransitionConditionsUnmet,
     TransitionNotAllowed,
+    acan_proceed,
+    ahas_transition_perm,
     can_proceed,
     has_transition_perm,
 )
@@ -44,6 +46,8 @@ __all__: tuple[str, ...] = (
     "Transition",
     "RETURN_VALUE",
     "GET_STATE",
+    "acan_proceed",
+    "ahas_transition_perm",
     "can_proceed",
     "has_transition_perm",
 )
@@ -62,7 +66,7 @@ if _DJANGO_AVAILABLE:
     )
 
 
-__version__ = "5.0.2"
+__version__ = "5.1.0"
 
 _DJANGO_ATTRIBUTES = {
     "ConcurrentTransition",

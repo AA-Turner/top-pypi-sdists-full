@@ -21,7 +21,7 @@ from comet_ml import _logging
 
 import sentry_sdk
 
-from . import before_send, environment_details, logger_setup, shutdown
+from . import before_send, environment_details, logger_setup, sentry_client, shutdown
 
 LOGGER = logging.getLogger(__name__)
 PYTEST_ENV = "pytest" in sys.modules
@@ -93,7 +93,4 @@ def enabled_in_config() -> bool:
 
 
 def initialized() -> bool:
-    if sentry_sdk.Hub.current.client is not None:
-        return True
-
-    return False
+    return sentry_client.get_active_client() is not None

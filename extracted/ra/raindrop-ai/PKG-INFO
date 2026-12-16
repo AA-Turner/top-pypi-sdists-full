@@ -1,6 +1,6 @@
 Metadata-Version: 2.1
 Name: raindrop-ai
-Version: 2.0.10
+Version: 2.0.11
 Summary: Raindrop AI (Python SDK)
 License: MIT
 Author: Raindrop AI
@@ -60,8 +60,9 @@ raindrop.track_ai(
 
 ## Evals
 
-Replay local agents against datasets, use hosted or local evaluators, and save
-results in Raindrop. Python accepts the same manifests as the UI and JavaScript.
+Use `define_eval_set` to pair a dataset of scenarios with local or hosted graders.
+Run it with `run_eval_set` to save traces and verdicts in Raindrop. Existing
+`define_eval_suite` and `run_eval_suite` callers continue to work.
 See [Evals in Python](EVALS.md) for setup, pytest, and examples.
 
 ## Application Git provenance

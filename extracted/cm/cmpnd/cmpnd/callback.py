@@ -4,8 +4,12 @@ from __future__ import annotations
 
 import contextvars
 import logging
+import math
+import re
+import weakref
 from collections.abc import Mapping
 from datetime import datetime, timezone
+from decimal import Decimal
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -389,6 +393,117 @@ def _usage_reported(usage: Any) -> bool:
     return usage is not None and not (isinstance(usage, Mapping) and not usage)
 
 
+def _history_tail(instance: Any) -> Any:
+    """The newest entry in ``instance``'s history, or None when it has none."""
+    try:
+        history = getattr(instance, "history", None)
+        return history[-1] if history else None
+    except (IndexError, KeyError, TypeError):
+        return None
+
+
+class _HistoryClaims:
+    """Finds the history entry DSPy recorded for an LM call, and claims it.
+
+    DSPy records an entry only for a call that succeeds, and not at all when
+    ``disable_history`` is set or ``max_history_size`` is 0. Calls on one LM can
+    overlap, as in a threaded ``Evaluate`` or ``dspy.Parallel``, so the newest
+    entry may be another call's. A call looks only at the entries added since it
+    started, stopping at the entry that was newest then. At ``max_history_size``
+    DSPy may have dropped that entry, and then the call looks at the whole
+    history.
+
+    Most entries hold the very object their call returned: ``outputs`` for a
+    call that returns outputs, and ``response`` for one that returns a response
+    (DSPy 3.3 through 3.5). Two clients return a copy instead, so only the
+    entry's content ties it to its call:
+
+    * a DSPy 3.3 ``typed_lm`` LM called for legacy outputs returns
+      ``response.to_legacy_outputs()``, a list built on each read, as is the
+      ``outputs`` its typed entry derives;
+    * a decision client (DSPy's ``TypeSafe``) returns a copy of the
+      ``answers`` in the response its entry holds a copy of.
+
+    Such a call takes the oldest unclaimed entry whose content equals what it
+    returned. Each entry is read by at most one call, so usage and cost are
+    never counted twice: overlapping calls that returned equal content each
+    take a distinct entry, though possibly each other's.
+
+    Claims are kept per LM instance for as long as their entries stay in its
+    history. Holding the claimed entries keeps their ids from being reused, and
+    the claims of an LM are dropped when the LM or this store is collected.
+    Calls end on many threads, so one lock guards the claims. It is a
+    process-local lock: a fork keeps only the forking thread, so a child builds
+    its own lock rather than wait on one a parent's thread held at the fork.
+    """
+
+    def __init__(self) -> None:
+        self._lock = process_local.Lock()
+        self._claimed: dict[int, list[Any]] = {}
+
+    def claim(self, instance: Any, tail_at_start: Any, outputs: Any) -> Any:
+        """Claim and return the entry this call recorded, or None when none is found."""
+        if outputs is None:
+            return None
+        with self._lock:
+            try:
+                entries = list(getattr(instance, "history", None) or ())
+            except TypeError:
+                return None
+            key = id(instance)
+            if key not in self._claimed:
+                self._forget_when_collected(instance, key)
+            live = {id(entry) for entry in entries}
+            claimed = [entry for entry in self._claimed.get(key, ()) if id(entry) in live]
+            taken = {id(entry) for entry in claimed}
+            own: list[Any] = []
+            for entry in reversed(entries):
+                if entry is tail_at_start:
+                    break
+                if id(entry) not in taken:
+                    own.append(entry)
+            found = next(
+                (e for e in own if _value_field(e, "outputs") is outputs or _value_field(e, "response") is outputs),
+                None,
+            )
+            if found is None:
+                found = next((e for e in reversed(own) if _returned_equal(e, outputs)), None)
+            if found is not None:
+                claimed.append(found)
+            self._claimed[key] = claimed
+            return found
+
+    def _forget_when_collected(self, instance: Any, key: int) -> None:
+        # The finalizer runs before the id can name another object. It takes no
+        # lock: a collection can run it on a thread that holds the lock. It holds
+        # this store only weakly, because an LM can outlive the client whose
+        # callback owns the store, and the store's claims go with the store.
+        try:
+            weakref.finalize(instance, _forget_claims, weakref.ref(self), key)
+        except TypeError:
+            pass  # An LM that takes no weak reference keeps its claims, bounded by its history.
+
+
+def _forget_claims(store: weakref.ref[_HistoryClaims], key: int) -> None:
+    """Drop the claims ``store`` holds for the LM keyed ``key``, if the store still exists."""
+    claims = store()
+    if claims is not None:
+        claims._claimed.pop(key, None)
+
+
+def _returned_equal(entry: Any, outputs: Any) -> bool:
+    """Whether ``entry`` records a call that returned content equal to ``outputs``."""
+    response = _value_field(entry, "response")
+    try:
+        return (
+            _value_field(entry, "outputs") == outputs
+            or response == outputs
+            or _value_field(response, "answers") == outputs
+        )
+    except Exception:  # noqa: BLE001 - a provider object's __eq__ may raise; it then matches nothing
+        return False
+
+
 def _history_usage(entry: Any) -> tuple[bool, Any]:
     """Return whether history carried usage and the value it carried."""
     response = _value_field(entry, "response")
@@ -400,6 +515,58 @@ def _history_usage(entry: Any) -> tuple[bool, Any]:
         return _usage_reported(usage), usage
     usage = _value_field(entry, "usage")
     return _usage_reported(usage), usage
+
+
+#: The amounts serve accepts as a provider cost: a positional decimal of at
+#: most thirty digits on each side of the point.
+_PROVIDER_COST = re.compile(r"[0-9]{1,30}(\.[0-9]{1,30})?")
+
+
+def _resolved_provider(instance: Any, response: Any) -> str | None:
+    """The provider that answered the call, as the call's route names it.
+
+    LiteLLM records the provider it resolved on DSPy 3.3's response. DSPy >= 3.4
+    keeps no LiteLLM metadata but the cost, so the provider is the one the LM's
+    configuration names: an explicit ``custom_llm_provider``, else the model
+    string's prefix, which both DSPy and LiteLLM resolve the route from.
+    """
+    resolved = _text_field(_value_field(response, "_hidden_params"), "custom_llm_provider")
+    if resolved:
+        return resolved
+    configured = _text_field(getattr(instance, "kwargs", None), "custom_llm_provider")
+    if configured:
+        return configured
+    model = _text_field(instance, "model")
+    if model and "/" in model:
+        return model.split("/", 1)[0]
+    return None
+
+
+def _openrouter_cost(instance: Any, response: Any, usage: Any) -> str | None:
+    """The USD amount OpenRouter reported as the call's cost, as a decimal string.
+
+    OpenRouter states a call's cost in credits, which are USD, as ``usage.cost``.
+    DSPy 3.5 keeps the provider's body in the response's ``provider_data``;
+    DSPy 3.3 and 3.4 keep LiteLLM's usage, which carries the key through. The amount is
+    the float's shortest round-trip digits written without an exponent, which
+    reproduces the wire's digits. Anything other than a finite non-negative
+    number within serve's bounds records nothing.
+    """
+    if _resolved_provider(instance, response) != "openrouter":
+        return None
+    for container in (
+        _value_field(_value_field(response, "provider_data"), "usage"),
+        _value_field(response, "usage"),
+        usage,
+    ):
+        cost = _value_field(container, "cost")
+        if cost is None:
+            continue
+        if isinstance(cost, bool) or not isinstance(cost, (int, float)) or not math.isfinite(cost) or cost < 0:
+            return None
+        amount = format(Decimal(repr(cost)), "f")
+        return amount if _PROVIDER_COST.fullmatch(amount) else None
+    return None
 
 
 def _lm15_cache_hit(entry: Any, response: Any) -> bool | None:
@@ -710,6 +877,12 @@ class _CallbackBase:
 
         # Maps DSPy call_id -> module instance (for extracting info at end)
         self._call_id_to_instance: dict[str, Any] = {}
+
+        # Maps an LM call's call_id -> the newest entry in its LM's history when
+        # the call started, or None for an empty history. See _HistoryClaims.
+        self._call_id_to_history_tail: dict[str, Any] = {}
+        # The history entries ended LM calls have read, so no entry is read twice.
+        self._history_claims = _HistoryClaims()
 
         # Track trace roots
         self._root_call_ids: set[str] = set()
@@ -1566,6 +1739,7 @@ class _LMMixin(_CallbackBase):
         self._call_id_to_span[call_id] = span
         # Store LM instance reference to access history for token usage
         self._call_id_to_instance[call_id] = instance
+        self._call_id_to_history_tail[call_id] = _history_tail(instance)
         context.push_span(span)
 
     def _reference_rendered_prompt(self, parent_span: OpenSpan | None, inputs: dict[str, Any]) -> dict[str, Any]:
@@ -1614,35 +1788,30 @@ class _LMMixin(_CallbackBase):
         """Handle LM __call__ completion."""
         span = self._call_id_to_span.pop(call_id, None)
         instance = self._call_id_to_instance.pop(call_id, None)
+        tail_at_start = self._call_id_to_history_tail.pop(call_id, None)
         if not span:
             return
 
         ended_at = datetime.now(timezone.utc)
 
-        latest_entry: Any = None
+        # A call that raised recorded no entry, and the newest one belongs to another call.
+        latest_entry: Any = (
+            None if exception is not None else self._history_claims.claim(instance, tail_at_start, outputs)
+        )
         response: Any = None
         usage: Any = None
         usage_reported = False
-        if instance and hasattr(instance, "history") and instance.history:
+        if latest_entry is not None:
             try:
-                latest_entry = instance.history[-1]
                 usage_reported, usage = _history_usage(latest_entry)
                 response = _value_field(latest_entry, "response")
                 logger.debug(
-                    f"LM history usage for {span.model_name}: "
-                    f"history_len={len(instance.history)}, "
-                    f"usage_type={type(usage).__name__}, "
-                    f"usage={usage}"
+                    f"LM history usage for {span.model_name}: usage_type={type(usage).__name__}, usage={usage}"
                 )
             except (IndexError, AttributeError, TypeError) as e:
                 logger.debug(f"LM history access failed: {e}")
         else:
-            has_hist = hasattr(instance, "history") if instance else False
-            hist_len = len(instance.history) if has_hist else "N/A"
-            logger.debug(
-                f"LM history unavailable: instance={instance is not None}, "
-                f"has_history={has_hist}, history_len={hist_len}"
-            )
+            logger.debug(f"No history entry for {span.model_name} (call_id={call_id})")
 
         if not usage_reported and isinstance(outputs, dict) and "usage" in outputs:
             usage = outputs.get("usage")
@@ -1661,6 +1830,11 @@ class _LMMixin(_CallbackBase):
                 cache_hit = _lm15_cache_hit(latest_entry, response)
             observation.dspy_client_cache_hit = cache_hit
             observation.usage_reported = usage_reported and cache_hit is not True
+            # A cache hit spent nothing: the cost belongs to the call that filled the cache.
+            provider_cost = _openrouter_cost(instance, response, usage) if cache_hit is not True else None
+            observation.provider_cost = provider_cost
+            # OpenRouter's credits are USD, and its response names no currency.
+            observation.provider_cost_currency = "USD" if provider_cost is not None else None
             serialized_usage = models._safe_serialize(usage)
             observation.usage_raw = (
                 serialized_usage if observation.usage_reported and isinstance(serialized_usage, dict) else None

@@ -15,7 +15,8 @@ from typing import Any
 
 from .client import EvalClient, credential_endpoint
 from .datasets import publish_eval_suite, read_evaluator
-from .models import AgentEndpoint, Destination, EvalSuite, SuiteRunVerdict
+from .definitions import module_eval_set
+from .models import AgentEndpoint, Destination, SuiteRunVerdict
 from .runner import run_eval_suite
 
 ENDPOINT_VARIABLE_PREFIX = "EVAL_ENDPOINT_"
@@ -168,16 +169,14 @@ async def _main(args: argparse.Namespace) -> int:
         path = Path(args.file).resolve()
         spec = importlib.util.spec_from_file_location("raindrop_eval_suite", path)
         if spec is None or spec.loader is None:
-            raise ValueError("Expected a Python suite module")
+            raise ValueError("Expected a Python eval set module")
         module = importlib.util.module_from_spec(spec)
         sys.modules[spec.name] = module
         # Match Python script imports, including imports made later by run callbacks.
         if str(path.parent) not in sys.path:
             sys.path.insert(0, str(path.parent))
         spec.loader.exec_module(module)
-        suite = module.suite
-        if not isinstance(suite, EvalSuite):
-            raise ValueError("Module must export suite = define_eval_suite(...)")
+        suite = module_eval_set(module)
         if args.command == "publish":
             published = await publish_eval_suite(
                 client,
@@ -219,15 +218,15 @@ async def _main(args: argparse.Namespace) -> int:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Run local agents and evaluators; save results in Raindrop.",
-        epilog="run exits 0 when the run passes and 1 when it fails. When an evaluator "
+        description="Run agents and graders and save results in Raindrop.",
+        epilog="run exits 0 when the run passes and 1 when it fails. When a grader "
         "sets criteria, Raindrop decides pass or fail and the checks are printed to "
         "stderr. Setup and API errors exit 2.",
     )
     parser.add_argument("command", choices=("publish", "run", "read", "endpoint"))
     parser.add_argument(
         "file",
-        help="Suite Python file, evaluator slug, or `save` after `endpoint`",
+        help="Eval set Python file, grader slug, or `save` after `endpoint`",
     )
     parser.add_argument(
         "--project", default=os.getenv("RAINDROP_PROJECT_ID", "default")
@@ -243,7 +242,7 @@ def main() -> None:
     parser.add_argument(
         "--baseline",
         help="run: branch or commit SHA whose newest completed run the criteria compare "
-        "to (default: $RAINDROP_BASELINE, else the suite's baseline)",
+        "to (default: $RAINDROP_BASELINE, else the eval set's baseline)",
     )
     parser.add_argument(
         "--endpoint-id",

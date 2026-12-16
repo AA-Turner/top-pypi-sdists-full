@@ -98,6 +98,7 @@ from .strategy_ml import auto_configure_model as _auto_configure_model_impl
 from .strategy_ml import current_validation_window as _current_validation_window_impl
 from .strategy_ml import is_model_ready as _is_model_ready_impl
 from .strategy_ml import on_train_signal as _on_train_signal_impl
+from .strategy_notify import notify as _notify_impl
 from .strategy_order_events import (
     check_order_events as _check_order_events_impl,
 )
@@ -413,6 +414,9 @@ class Strategy:
     state_variables: ClassVar[Tuple[str, ...]] = ()
     _runtime_config: StrategyRuntimeConfig
     _last_event_type: str = ""  # "bar" or "tick"
+    #: 用户消息出口(strategy_notify.notify 的落点): 由运行入口按会话挂上,
+    #: 不入存档(见 __getstate__); 为 None 时 notify 静默 no-op。
+    _notify_emitter: Optional[Callable[[Optional[str], str, Dict[str, str]], None]]
     _hold_bars: "defaultdict[str, int]"
     _last_position_signs: "defaultdict[str, float]"
     _symbol_bar_counts: "defaultdict[str, int]"
@@ -684,6 +688,7 @@ class Strategy:
                 re_raise_on_error=bool(class_re_raise),
             )
         instance._last_event_type = ""
+        instance._notify_emitter = None
         instance._trading_days = []
 
         # 历史数据配置
@@ -722,6 +727,7 @@ class Strategy:
             "commission_policy": {"type": "percent", "value": 0.0},
             "min_commission": 0.0,
             "stamp_tax_rate": 0.0,
+            "stamp_tax_schedule": [],
             "transfer_fee_rate": 0.0,
             "lot_size": 1,
         }
@@ -881,6 +887,8 @@ class Strategy:
                 binding_attrs[attr] = (parent._name, value._name, parent._symbol)
                 del state[attr]
         state["_indicator_binding_attrs"] = binding_attrs
+        # 消息出口是运行入口挂上的回调(闭包, 不可 pickle): 不入存档。
+        state.pop("_notify_emitter", None)
         return state
 
     def __setstate__(self, state: Dict[str, Any]) -> None:
@@ -890,6 +898,8 @@ class Strategy:
         self._framework_run_info = EMPTY_RUN_INFO
         # 恢复出来的实例不在任何实盘会话里, 直到再次交给 run_live
         self._framework_is_live = False
+        # 消息出口由运行入口重新挂上; 不入存档(见 __getstate__), 恢复后先清空。
+        self._notify_emitter = None
         # 不入存档(见 __getstate__); 即使旧对象的 state 里带着也丢弃
         self.__dict__.pop("_framework_pre_trade_checks", None)
         # 注意判 state 而非 self.__dict__: __new__ 已预置 _cost_config 默认,
@@ -902,6 +912,7 @@ class Strategy:
                 ),
                 "min_commission": self.__dict__.pop("min_commission", 0.0),
                 "stamp_tax_rate": self.__dict__.pop("stamp_tax_rate", 0.0),
+                "stamp_tax_schedule": self.__dict__.pop("stamp_tax_schedule", []),
                 "transfer_fee_rate": self.__dict__.pop("transfer_fee_rate", 0.0),
                 "lot_size": self.__dict__.pop("lot_size", 1),
             }
@@ -1264,6 +1275,25 @@ class Strategy:
         :param level: 日志等级 (logging.INFO, logging.WARNING, etc.)
         """
         _log_impl(self, msg, level)
+
+    def notify(
+        self,
+        key: str,
+        text: str,
+        *,
+        level: str = "info",
+        symbol: Optional[str] = None,
+        data: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        """发一条用户自定义消息.
+
+        :param key: 消息标识，必填，最长 64 字符
+        :param text: 正文，必填，最长 4000 字符
+        :param level: ``info`` / ``warn`` / ``error``；``warning`` 归一为 ``warn``
+        :param symbol: 标的；缺省取当前 bar/tick
+        :param data: 可选结构化字段，JSON 序列化后最长 8192 字节
+        """
+        _notify_impl(self, key, text, level=level, symbol=symbol, data=data)
 
     @property
     def symbol(self) -> str:
@@ -4239,6 +4269,7 @@ class Strategy:
         commission_policy: Optional[Dict[str, Any]] = None,
         min_commission: Optional[float] = None,
         stamp_tax_rate: Optional[float] = None,
+        stamp_tax_schedule: Any = None,
         transfer_fee_rate: Optional[float] = None,
         lot_size: Any = None,
     ) -> None:
@@ -4250,6 +4281,8 @@ class Strategy:
             cfg["min_commission"] = float(min_commission)
         if stamp_tax_rate is not None:
             cfg["stamp_tax_rate"] = float(stamp_tax_rate)
+        if stamp_tax_schedule is not None:
+            cfg["stamp_tax_schedule"] = list(stamp_tax_schedule)
         if transfer_fee_rate is not None:
             cfg["transfer_fee_rate"] = float(transfer_fee_rate)
         if lot_size is not None:
@@ -4305,8 +4338,20 @@ class Strategy:
     def stamp_tax_rate(self) -> float:
         """印花税率(只读; 卖出侧).
 
-        经 run_backtest(stamp_tax_rate=)/BacktestConfig 配置。
+        经 run_backtest(stamp_tax_rate=)/BacktestConfig 或
+        StrategyConfig(stamp_tax_schedule=..., stamp_tax_rate=...) 配置。按时间表
+        查表时返回**当前 bar 成交日**适用的税率; 还没有 bar(如 ``on_start``)时
+        返回时间表最新一档。
         """
+        schedule = self._cost_config.get("stamp_tax_schedule") or ()
+        now = self.now
+        if schedule and now is not None:
+            day = now.date()
+            rate = None
+            for effective, value in schedule:
+                if effective <= day:
+                    rate = float(value)
+            return rate if rate is not None else float(schedule[0][1])
         return float(self._cost_config["stamp_tax_rate"])
 
     @stamp_tax_rate.setter

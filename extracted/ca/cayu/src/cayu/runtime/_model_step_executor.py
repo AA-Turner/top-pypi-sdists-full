@@ -2804,6 +2804,14 @@ class ModelStepRun:
     def _refresh_request_configuration(self) -> None:
         """Recompute target-dependent projections without replacing root authority."""
 
+        if self._model_execution_selection is not None:
+            self._limit_gate.set_pricing_target(
+                pricing_provider_name=(
+                    self._request_provider.billing_provider_name
+                    or self._request_registered_provider.name
+                ),
+                model=self._request_model,
+            )
         self._targeted_tool_projection_kind = resolve_targeted_tool_projection(
             self._registered_agent.targeted_tool_mode,
             provider=self._request_provider,
@@ -2831,7 +2839,8 @@ class ModelStepRun:
             # tools have no hard per-response ceiling. Refusing inside the model
             # step fails the session cleanly before any provider request.
             raise HostedToolCapabilityError(
-                "A fork controller's per-fork cap cannot admit provider-hosted tools, which "
+                "A fork controller's cap, its per-fork cap or its total, "
+                "cannot admit provider-hosted tools, which "
                 "have no hard per-response ceiling. Use an agent without hosted tools."
             )
         contextual_limits = (

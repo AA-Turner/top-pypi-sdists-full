@@ -7,6 +7,7 @@
 
 use std::ffi::{CString, c_char, c_int, c_void};
 use std::fmt;
+use std::fs::File;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::ptr;
@@ -17,7 +18,8 @@ use libloading::Library;
 use libloading::os::unix::Library as UnixLibrary;
 
 use crate::embed::{
-    GPU_BATCH_SEQS, GPU_UBATCH_TOKENS, TOKENS, normalised, pack_token_batches, truncate_tokens,
+    CpuLock, EMBED_BATCH_SEQS, EMBED_UBATCH_TOKENS, TOKENS, normalised, pack_token_batches,
+    truncate_tokens,
 };
 
 /// `RTLD_NOW | RTLD_LOCAL` so dynamically loaded `libllama.so.1` stays isolated from static symbols.
@@ -301,6 +303,11 @@ impl DynamicModel {
         })
     }
 
+    /// Whether the loaded runtime offloads to a discrete or integrated GPU.
+    pub(super) const fn has_gpu(&self) -> bool {
+        self.has_gpu
+    }
+
     fn tokenize_text(&self, text: &str, limit: usize) -> Result<Vec<i32>> {
         let text_len = i32::try_from(text.len()).context("input text exceeds i32::MAX bytes")?;
         let mut cap = text.len().saturating_add(16).max(32);
@@ -348,7 +355,13 @@ impl DynamicModel {
     }
 
     /// Encodes `texts`, using multi-sequence batching on GPU and single-sequence encoding on CPU.
-    pub(super) fn embed(&self, texts: &[String], dims: usize) -> Result<Vec<Vec<f32>>> {
+    /// Holds `cpu_lock`, given only without a GPU, around each `llama_encode`.
+    pub(super) fn embed(
+        &self,
+        cpu_lock: Option<&File>,
+        texts: &[String],
+        dims: usize,
+    ) -> Result<Vec<Vec<f32>>> {
         ensure!(
             dims <= 768,
             "requested embedding dimension {dims} exceeds EmbeddingGemma output size 768"
@@ -363,7 +376,7 @@ impl DynamicModel {
             .collect::<Result<_>>()?;
 
         let (max_seqs, n_ctx) = if self.has_gpu {
-            (GPU_BATCH_SEQS, GPU_UBATCH_TOKENS)
+            (EMBED_BATCH_SEQS, EMBED_UBATCH_TOKENS)
         } else {
             (1, TOKENS)
         };
@@ -446,8 +459,10 @@ impl DynamicModel {
                 unsafe { (self.api.memory_clear)(memory, true) };
             }
 
+            let held = CpuLock::acquire(cpu_lock)?;
             // SAFETY: All `LlamaBatch` buffers stay live and non-aliased for the duration of `llama_encode`.
             let rc = unsafe { (self.api.encode)(ctx.ctx, batch) };
+            drop(held);
             ensure!(rc == 0, "dynamic llama_encode failed with status {rc}");
 
             for local_seq in 0..seq_count {

@@ -300,6 +300,8 @@ ServiceName = Literal[
     "cloudtrail-data",
     "cloudwatch",
     "cloudwatchomni",
+    "coda",
+    "coda-access",
     "codeartifact",
     "codebuild",
     "codecatalyst",

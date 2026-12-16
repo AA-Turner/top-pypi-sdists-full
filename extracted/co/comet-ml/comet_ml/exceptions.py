@@ -12,8 +12,6 @@
 # *******************************************************
 
 """
-Author: Boris Feld
-
 This module contains comet generated Exceptions
 
 """

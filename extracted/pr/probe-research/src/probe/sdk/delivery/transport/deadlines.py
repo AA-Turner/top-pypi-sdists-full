@@ -31,6 +31,19 @@ _INLINE_RETRY_AFTER_MAX = 10.0
 _request_deadline: ContextVar[float | None] = ContextVar("probe_request_deadline", default=None)
 
 
+class DeadlineCut:
+    """An httpx timeout the caller's deadline caused, whatever its attempt's own timeout (the service relay's wait,
+    `relay.py`): `RetryPolicyMixin._cut_by_deadline` reads it as `DeadlineExceeded`, never a delivery failure."""
+
+
+class DeadlineCutReadTimeout(DeadlineCut, httpx.ReadTimeout):
+    """The answer did not come before the deadline: the request may have been sent."""
+
+
+class DeadlineCutPoolTimeout(DeadlineCut, httpx.PoolTimeout):
+    """The request waited in the service's queue past the deadline: never sent."""
+
+
 @contextmanager
 def deadline_scope(deadline: float | None):
     """Bound every request this thread makes to ``deadline`` (``time.monotonic()``), `Run.finish`'s one
@@ -379,6 +392,8 @@ class RetryPolicyMixin:
     def _cut_by_deadline(exc: BaseException, clamped: bool) -> bool:
         """A timeout that fired only because the deadline shortened the attempt: our clock
         ran out, not the server's patience."""
+        if isinstance(exc, DeadlineCut):
+            return True
         deadline = _request_deadline.get()
         return (
             clamped

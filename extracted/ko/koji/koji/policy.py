@@ -17,18 +17,14 @@
 # Authors:
 #       Mike McLean <mikem@redhat.com>
 
-from __future__ import absolute_import
-
 import fnmatch
 import logging
-
-import six
 
 import koji
 from koji.util import to_list, multi_fnmatch
 
 
-class BaseSimpleTest(object):
+class BaseSimpleTest:
     """Abstract base class for simple tests"""
 
     # Provide the name of the test
@@ -46,7 +42,7 @@ class BaseSimpleTest(object):
         return self.str
 
 
-class NegatedTest(object):
+class NegatedTest:
 
     def __init__(self, test):
         self.test = test
@@ -290,7 +286,7 @@ class FlaggedTest(BaseSimpleTest):
         return bool(data.get(self.key))
 
 
-class BaseAction(object):
+class BaseAction:
     '''Abstract base class for actions'''
 
 
@@ -336,7 +332,7 @@ class FlagAction(BaseAction):
         return 'flag %s' % self.name
 
 
-class SimpleRuleSet(object):
+class SimpleRuleSet:
 
     def __init__(self, rules, tests):
         self.tests = tests
@@ -510,7 +506,7 @@ class SimpleRuleSet(object):
             return None
 
 
-class RuleChecker(object):
+class RuleChecker:
 
     def __init__(self, ruleset, data):
         self.ruleset = ruleset
@@ -654,7 +650,7 @@ def findSimpleTests(namespace):
         namespace = (namespace,)
     ret = {}
     for ns in namespace:
-        for key, value in six.iteritems(ns):
+        for key, value in ns.items():
             if value is BaseSimpleTest:
                 # skip this abstract base class if we encounter it
                 # this module contains generic tests, so it is valid to include it

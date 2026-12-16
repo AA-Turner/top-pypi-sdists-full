@@ -29,11 +29,9 @@ from trilogy.core.processing.v4_helper.condition_injection import (
 )
 from trilogy.core.processing.v4_helper.history import V4History
 from trilogy.core.processing.v4_helper.projection import lineage_existence_only
-from trilogy.core.processing.v4_helper.source_planning import (
-    SourceRequest,
-    filters_above_a_resum,
-    plan_source,
-)
+from trilogy.core.processing.v4_helper.source_planning import plan_source
+from trilogy.core.processing.v4_helper.source_request import SourceRequest
+from trilogy.core.processing.v4_helper.source_summary_rows import filters_above_a_resum
 from trilogy.core.processing.v4_helper.staged_where import (
     concept_is_cross_row,
     hosting_stage_index,
@@ -615,7 +613,7 @@ def gen_root(
 
     An existence atom (`x IN <subselect>`) is hosted on the sourced node, or
     on a wrapper over it; the set's feeder is not sourced here but wired onto
-    the host after the build (`strategy_builder._wire_existence`)."""
+    the host after the build (`existence_wiring._wire_existence`)."""
     row_conditions, existence_conditions = split_existence_atoms(conditions)
 
     output_addresses = {c.address for c in outputs}
@@ -649,7 +647,7 @@ def gen_root(
         return node
 
     # The set's feeder is the group graph's, wired onto the host after the
-    # build (`strategy_builder._wire_existence`); the host is decided here.
+    # build (`existence_wiring._wire_existence`); the host is decided here.
     sources, planned = _resolve_root_condition_sources(
         node, existence_conditions, environment, g, history
     )

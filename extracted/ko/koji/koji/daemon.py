@@ -20,8 +20,6 @@
 #       Mike McLean <mikem@redhat.com>
 #       Mike Bonnet <mikeb@redhat.com>
 
-from __future__ import absolute_import, division
-
 import errno
 import hashlib
 import logging
@@ -34,8 +32,7 @@ import time
 import traceback
 from fnmatch import fnmatch
 
-import six
-from six.moves import range, urllib
+import urllib.parse
 
 import koji
 import koji.tasks
@@ -134,9 +131,7 @@ def log_output(session, path, args, outfile, uploadpath, cwd=None, logerror=0, a
                 os.dup2(fd, 2)
             # echo the command we're running into the logfile
             msg = '$ %s\n' % ' '.join(args)
-            if six.PY3:
-                msg = msg.encode('utf-8')
-            os.write(fd, msg)
+            os.write(fd, msg.encode('utf-8'))
             environ = os.environ.copy()
             if env:
                 environ.update(env)
@@ -145,10 +140,7 @@ def log_output(session, path, args, outfile, uploadpath, cwd=None, logerror=0, a
             msg = ''.join(traceback.format_exception(*sys.exc_info()))
             if fd:
                 try:
-                    if six.PY3:
-                        os.write(fd, msg.encode('utf-8'))
-                    else:
-                        os.write(fd, msg)
+                    os.write(fd, msg.encode('utf-8'))
                     os.close(fd)
                 except Exception:
                     pass
@@ -183,7 +175,7 @@ def log_output(session, path, args, outfile, uploadpath, cwd=None, logerror=0, a
 
 # BEGIN kojikamid dup #
 
-class SCM(object):
+class SCM:
     "SCM abstraction class"
 
     types = {'CVS': ('cvs://',),
@@ -497,7 +489,7 @@ class SCM(object):
         :raises koji.BuildError: if the scm is denied.
         """
         policy_data = {}
-        for k, v in six.iteritems(self.get_info()):
+        for k, v in self.get_info().items():
             policy_data[re.sub(r'^(scm_?)?', 'scm_', k)] = v
         policy_data.update(extra_data)
         result = (session.evalPolicy('build_from_scm', policy_data) or '').split()
@@ -712,9 +704,7 @@ class SCM(object):
             status = proc.wait()
             if status != 0:
                 raise koji.GenericError('Error getting commit hash for git')
-            fragment = out.strip()
-            if six.PY3:
-                fragment = fragment.decode()
+            fragment = out.strip().decode()
             scheme = self.scheme[:-3]
             netloc = self.host
             path = self.repository
@@ -727,7 +717,7 @@ class SCM(object):
 # END kojikamid dup #
 
 
-class TaskManager(object):
+class TaskManager:
 
     def __init__(self, options, session):
         self.options = options

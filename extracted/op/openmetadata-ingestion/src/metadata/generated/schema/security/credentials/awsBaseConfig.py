@@ -44,6 +44,12 @@ class AWSBaseConfig(BaseModel):
         str | None,
         Field(description="ARN of IAM role to assume for cross-account access."),
     ] = None
+    assumeRoleExternalId: Annotated[
+        str | None,
+        Field(
+            description="External ID required by the target IAM role trust policy. Requires assumeRoleArn."
+        ),
+    ] = None
     assumeRoleSessionName: Annotated[
         str | None, Field(description="Session name for assumed role.")
     ] = "OpenMetadataSession"

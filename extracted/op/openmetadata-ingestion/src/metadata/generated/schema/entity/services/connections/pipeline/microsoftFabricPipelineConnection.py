@@ -60,6 +60,13 @@ class MicrosoftFabricPipelineConnection(BaseModel):
             title="Authority URI",
         ),
     ] = "https://login.microsoftonline.com/"
+    apiEndpoint: Annotated[
+        str | None,
+        Field(
+            description="Microsoft Fabric REST API base URL. Change it only for a workspace with workspace-level private link.",
+            title="API Endpoint",
+        ),
+    ] = None
     pipelineFilterPattern: Annotated[
         filterPattern.FilterPattern | None,
         Field(

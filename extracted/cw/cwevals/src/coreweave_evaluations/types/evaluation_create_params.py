@@ -13,24 +13,31 @@ class EvaluationCreateParams(TypedDict, total=False):
     """Namespace that assigned the scope reference."""
 
     scope_id: str
-    """Project reference assigned by the namespace.
+    """For wandb, use the internal W&B project ID.
 
-    For wandb, use the internal W&B project ID, not the project name or
-    entity/project path.
-
+    Resolve an entity/project path with GET /v1/namespaces/wandb/projects/resolve.
     Percent-encode reserved characters so the reference occupies one URL path
-    segment. Only printable ASCII is accepted. References are compared exactly,
-    without parsing.
+    segment. Only printable ASCII is accepted.
     """
 
     name: Required[str]
 
-    primary_target_kind: Required[Literal["case", "trajectory"]]
-    """Whether this evaluation reads individual cases or trajectories from its source."""
-
-    source: Required[Source]
-
     attributes: Dict[str, object]
+    """Metadata object of at most 16384 canonical JSON bytes.
+
+    Every number must fit in a 64-bit float.
+    """
+
+    primary_target_kind: Literal["case", "trajectory"]
+    """Which rows this evaluation lists.
+
+    A case evaluation supports evaluation rows, row comparisons, and eval tables. A
+    trajectory evaluation supports trajectory rows. Saved queries choose their own
+    target_kind and run on either.
+    """
+
+    source: Source
+    """Omit to create an empty live Dataset for this Evaluation."""
 
 
 class SourceFixedEvaluationSource(TypedDict, total=False):

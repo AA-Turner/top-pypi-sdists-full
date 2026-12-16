@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: sarpy
-Version: 2.1.1
+Version: 2.1.2
 Summary: Python tools for reading, writing, and simple processing of complex SAR data and other associated data.
 Home-page: https://github.com/ngageoint/sarpy
 Author: National Geospatial-Intelligence Agency

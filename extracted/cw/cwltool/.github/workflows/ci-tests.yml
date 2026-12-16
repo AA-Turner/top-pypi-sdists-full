@@ -75,7 +75,7 @@ jobs:
       - name: Upgrade setuptools and install tox
         run: |
           pip install -U pip setuptools wheel
-          pip install tox tox-gh-actions
+          pip install 'tox>4' tox-gh
 
       - name: MyPy cache
         if: ${{ matrix.step == 'mypy' }}
@@ -122,7 +122,7 @@ jobs:
       - name: Upgrade setuptools and install tox
         run: |
           pip install -U pip setuptools wheel
-          pip install tox tox-gh-actions
+          pip install 'tox>4' tox-gh
 
       - if: ${{ matrix.step == 'pydocstyle' && github.event_name == 'pull_request'}}
         name: Create local branch for diff-quality for PRs
@@ -211,7 +211,7 @@ jobs:
 
       - name: Set up Podman
         if: ${{ matrix.container == 'podman' }}
-        run: sudo rm -f /usr/bin/docker ; sudo apt-get install -y podman crun
+        run: sudo apt-get install -y podman podman-docker crun
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -305,7 +305,7 @@ jobs:
       - name: Upgrade setuptools and install tox
         run: |
           pip install -U pip setuptools wheel
-          pip install tox tox-gh-actions
+          pip install 'tox>4' tox-gh
       # # docker for mac install is not currently stable
       # - name: 'SETUP MacOS: load Homebrew cache'
       #   uses: actions/cache@v5

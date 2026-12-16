@@ -41,7 +41,7 @@ where` partitions as regions (the union machinery owns them; they are read
 only to know that mutually exclusive slices are not each other's missing
 rows), and regions only a JOIN of two facts can witness (the base region
 stands in for them; a row derivation of one fact is computed on that fact's
-own rows there, `strategy_builder._valued_on_another_fact`). A span some
+own rows there, `group_parents._valued_on_another_fact`). A span some
 source binds `?` holds a NULL member no dimension row has
 (`Keyspace.value_null_spans`).
 
@@ -84,7 +84,7 @@ from trilogy.core.processing.functional_dependency import (
 )
 from trilogy.core.processing.join_key_groups import axis_member_keys
 
-from .group_rules import overlap_components
+from .group_rule_base import overlap_components
 from .models import ConceptAttrs
 from .region_reads import arguments_within
 
@@ -243,6 +243,29 @@ def rowset_witness(
         )
         for handle, address in declared.items()
     }
+    handles_of = _key_handles(handles, contents, keys)
+    entity_handles = {
+        handle: frozenset().union(
+            *(handles_of.get(k, frozenset()) for k in keys[handle])
+        )
+        for handle in contents
+    }
+    spellings = _span_spellings(body, canonical, handles_of)
+    return RowsetWitness(
+        name=name,
+        regions=_rowset_regions(body, canonical, handles_of, keys),
+        entity_handles=entity_handles,
+        spellings=spellings,
+    )
+
+
+def _key_handles(
+    handles: list[BuildConcept],
+    contents: dict[str, str],
+    keys: dict[str, frozenset[str]],
+) -> dict[str, frozenset[str]]:
+    """Body key -> the handles spelling it: those exposing it, else one
+    keyed on it alone."""
     handles_of: dict[str, frozenset[str]] = {
         c: frozenset(h for h, hc in contents.items() if hc == c)
         for c in contents.values()
@@ -261,15 +284,15 @@ def rowset_witness(
         )
         if carriers:
             handles_of[key] = frozenset(carriers[:1])
-    entity_handles = {
-        handle: frozenset().union(
-            *(handles_of.get(k, frozenset()) for k in keys[handle])
-        )
-        for handle in contents
-    }
-    # the body pads for a span under its own spelling and, for a rowset it
-    # reads in turn, under that body's; the reader names all of them by the
-    # handle. A span nothing spells stays unnamed here.
+    return handles_of
+
+
+def _span_spellings(
+    body: Keyspace, canonical: dict[str, str], handles_of: dict[str, frozenset[str]]
+) -> dict[str, str]:
+    """The body pads for a span under its own spelling and, for a rowset it
+    reads in turn, under that body's; the reader names all of them by the
+    handle. A span nothing spells stays unnamed here."""
     spellings: dict[str, str] = {}
     for span in body.in_play_spans:
         spelled_by = handles_of.get(canonical.get(span, span))
@@ -282,6 +305,16 @@ def rowset_witness(
             for below, spelled in body.witnessed.items()
             if canonical.get(spelled, spelled) == canonical.get(span, span)
         )
+    return spellings
+
+
+def _rowset_regions(
+    body: Keyspace,
+    canonical: dict[str, str],
+    handles_of: dict[str, frozenset[str]],
+    keys: dict[str, frozenset[str]],
+) -> tuple[RowsetRegion, ...]:
+    """The body's live regions whose spans some handle spells."""
     regions: list[RowsetRegion] = []
     for region in body.live_regions:
         body_spans = {canonical.get(s, s) for s in region.spans}
@@ -297,12 +330,7 @@ def rowset_witness(
                 body_spans=region.spans,
             )
         )
-    return RowsetWitness(
-        name=name,
-        regions=tuple(regions),
-        entity_handles=entity_handles,
-        spellings=spellings,
-    )
+    return tuple(regions)
 
 
 def _rowset_sources(witnesses: tuple[RowsetWitness, ...]) -> tuple[_SourceFacts, ...]:

@@ -381,7 +381,7 @@ def _wait_for_hand_off_home(client: Any, env: Mapping[str, str] | None, session_
                 raise errors.ProjectRequired(str(why) + HAND_OFF_SLOW_TAIL) from None
     reason = session_marker.get_daemon_outage(session_id) or session_marker.DAEMON_NOT_STARTED
     raise errors.ProjectRequired(HAND_OFF_DAEMON_DOWN.format(
-        reason=session_marker.get_daemon_words(reason), fix=session_marker.get_daemon_down_fix(reason)))
+        reason=session_marker.get_daemon_words(reason), fix=session_marker.get_daemon_down_fix(reason, session_id)))
 
 
 def find_missing_home(

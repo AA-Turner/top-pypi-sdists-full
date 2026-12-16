@@ -275,7 +275,7 @@ class Consul(AbstractLongPollingDCS):
         self._client = ConsulClient(**kwargs)
         self.set_retry_timeout(config['retry_timeout'])
         self.set_ttl(config.get('ttl') or 30)
-        self._last_session_refresh = 0
+        self._last_session_refresh = float('-inf')
         self.__session_checks = config.get('checks', [])
         self._register_service = config.get('register_service', False)
         self._previous_loop_register_service = self._register_service
@@ -341,7 +341,7 @@ class Consul(AbstractLongPollingDCS):
 
     def _do_refresh_session(self, force: bool = False) -> bool:
         """:returns: `!True` if it had to create new session"""
-        if not force and self._session and self._last_session_refresh + self._loop_wait > time.time():
+        if not force and self._session and self._last_session_refresh + self._loop_wait > time.monotonic():
             return False
 
         if self._session:
@@ -360,7 +360,7 @@ class Consul(AbstractLongPollingDCS):
                 self.adjust_ttl()
                 raise
 
-        self._last_session_refresh = time.time()
+        self._last_session_refresh = time.monotonic()
         return ret
 
     def refresh_session(self) -> bool:
@@ -694,7 +694,7 @@ class Consul(AbstractLongPollingDCS):
         return self.retry(self._client.kv.delete, self.sync_path, cas=version)
 
     def watch(self, leader_version: Optional[int], timeout: float) -> bool:
-        self._last_session_refresh = 0
+        self._last_session_refresh = float('-inf')
         if self.__do_not_watch:
             self.__do_not_watch = False
             return True
@@ -702,7 +702,7 @@ class Consul(AbstractLongPollingDCS):
         # wakeup() sets the event before it interrupts, so dropping old interruptions can't miss a new wakeup
         self._watch_interrupter.clear()
         if leader_version and not self.event.is_set():
-            end_time = time.time() + timeout
+            end_time = time.monotonic() + timeout
             while timeout >= 1:
                 try:
                     with self._watch_interrupter.armed():
@@ -714,7 +714,7 @@ class Consul(AbstractLongPollingDCS):
                 except (ConsulException, HTTPException, HTTPError, socket.error, socket.timeout):
                     logger.exception('watch')
 
-                timeout = end_time - time.time()
+                timeout = end_time - time.monotonic()
 
         try:
             return super(Consul, self).watch(None, timeout)

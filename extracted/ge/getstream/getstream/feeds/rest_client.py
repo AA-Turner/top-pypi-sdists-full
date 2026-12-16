@@ -503,11 +503,13 @@ class FeedsRestClient(BaseClient):
         id: str,
         hard_delete: Optional[bool] = None,
         delete_notification_activity: Optional[bool] = None,
+        user_id: Optional[str] = None,
     ) -> StreamResponse[DeleteActivityResponse]:
         query_params = build_query_param(
             **{
                 "hard_delete": hard_delete,
                 "delete_notification_activity": delete_notification_activity,
+                "user_id": user_id,
             }
         )
         path_params = {
@@ -1096,11 +1098,13 @@ class FeedsRestClient(BaseClient):
         id: str,
         hard_delete: Optional[bool] = None,
         delete_notification_activity: Optional[bool] = None,
+        user_id: Optional[str] = None,
     ) -> StreamResponse[DeleteCommentResponse]:
         query_params = build_query_param(
             **{
                 "hard_delete": hard_delete,
                 "delete_notification_activity": delete_notification_activity,
+                "user_id": user_id,
             }
         )
         path_params = {
@@ -2315,6 +2319,7 @@ class FeedsRestClient(BaseClient):
         self,
         source: str,
         target: str,
+        activity_copy_after: Optional[datetime] = None,
         activity_copy_limit: Optional[int] = None,
         copy_custom_to_notification: Optional[bool] = None,
         create_notification_activity: Optional[bool] = None,
@@ -2328,6 +2333,7 @@ class FeedsRestClient(BaseClient):
         json = FollowRequest(
             source=source,
             target=target,
+            activity_copy_after=activity_copy_after,
             activity_copy_limit=activity_copy_limit,
             copy_custom_to_notification=copy_custom_to_notification,
             create_notification_activity=create_notification_activity,
@@ -2420,6 +2426,7 @@ class FeedsRestClient(BaseClient):
         self,
         source: str,
         target: str,
+        activity_copy_after: Optional[datetime] = None,
         activity_copy_limit: Optional[int] = None,
         copy_custom_to_notification: Optional[bool] = None,
         create_notification_activity: Optional[bool] = None,
@@ -2433,6 +2440,7 @@ class FeedsRestClient(BaseClient):
         json = FollowRequest(
             source=source,
             target=target,
+            activity_copy_after=activity_copy_after,
             activity_copy_limit=activity_copy_limit,
             copy_custom_to_notification=copy_custom_to_notification,
             create_notification_activity=create_notification_activity,

@@ -309,6 +309,41 @@ class Operations(object):
         body = {"edits": edits, "reason": reason, "dry_run": dry_run, "confirm_many_assets": confirm_many_assets}
         return _checked(self.client.post("operations/internal_api/assets/batch", json=body))
 
+    def create_unit(self, unit: dict[str, Any], reason: str, dry_run: bool = False) -> dict[str, Any]:
+        """Create a shadow unit and its 1 or 2 assets, all or none. Requires a Tyba-internal token that isn't
+        read-only.
+
+        ``unit`` has ``org_id``, ``unit_name`` (optional for one asset), ``cluster_tier`` (``silver`` by default) and
+        ``members``. Each member has ``name``, ``display_name``, ``type`` (``BESS`` or ``PV``), ``iso``,
+        ``node_name``, ``ancillary_node_name``, and its sections (``battery``, ``pv``, ``warranty``, ``qse``,
+        ``ancillary``) with the same keys an edit takes. ``reason`` is recorded with your email in the history.
+        Run with ``dry_run`` first: it runs every check and the whole setup, then rolls it back.
+
+        Returns ``dry_run``, ``unit_id``, ``unit_name`` and ``members``. Raises ``OperationsAPIError``.
+
+        Example::
+
+            ops.create_unit(
+                {
+                    "org_id": "<org uuid>",
+                    "members": [{
+                        "name": "TYBA_demo_bess",
+                        "display_name": "Demo BESS",
+                        "type": "BESS",
+                        "iso": "ERCOT",
+                        "node_name": "HB_HOUSTON",
+                        "ancillary_node_name": "ERCOT",
+                        "battery": {"energy_mwh": 200, "charge_power_mw": 100, "discharge_power_mw": 100,
+                                    "charge_efficiency": 0.92, "discharge_efficiency": 0.92},
+                    }],
+                },
+                reason="Shadow for a new customer",
+                dry_run=True,
+            )
+        """
+        body = {**unit, "reason": reason, "dry_run": dry_run}
+        return _checked(self.client.post("operations/internal_api/assets", json=body))
+
     def asset_settings(self, asset: str | int) -> list[dict[str, Any]]:
         """Each setting's effective value for an asset. Requires a Tyba-internal token.
 
@@ -395,6 +430,36 @@ class Operations(object):
             params["before"] = before
         route = "internal_api/history" if asset is None else f"internal_api/assets/{_asset_path(asset)}/history"
         return _checked(self.client.get(f"operations/{route}", params=params))
+
+    def add_iso_node(self, node: dict[str, Any], reason: str, dry_run: bool = False) -> dict[str, Any]:
+        """Add a node to the ISO node registry. Requires a Tyba-internal token that isn't read-only.
+
+        ``node`` is a node as ``registry.json`` spells it, with no ``id`` and no row ``version``: ``iso``, ``name``
+        and ``history``. ``reason`` is recorded with your email. With ``dry_run``, every check runs and nothing is
+        saved. Returns the node and the history rows written. Raises ``OperationsAPIError``.
+        """
+        body = {"node": node, "reason": reason, "dry_run": dry_run}
+        return _checked(self.client.post("operations/internal_api/iso_nodes", json=body))
+
+    def deprecate_iso_node(
+            self, iso: str, name: str, deprecated_at: datetime.datetime, reason: str, dry_run: bool = False
+    ) -> dict[str, Any]:
+        """Deprecate a node in the ISO node registry from ``deprecated_at``: the first time its ISO has no prices for
+        it. ``deprecated_at`` must have a timezone. Requires a Tyba-internal token that isn't read-only.
+
+        ``reason`` is recorded with your email. With ``dry_run``, every check runs and nothing is saved. Returns the
+        history row written. Raises ``OperationsAPIError``.
+        """
+        if deprecated_at.tzinfo is None:
+            raise ValidationError("deprecated_at needs a timezone")
+        body = {
+            "iso": iso,
+            "name": name,
+            "deprecated_at": deprecated_at.isoformat(),
+            "reason": reason,
+            "dry_run": dry_run,
+        }
+        return _checked(self.client.post("operations/internal_api/iso_nodes/deprecations", json=body))
 
     def orgs(
             self,

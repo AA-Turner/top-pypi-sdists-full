@@ -253,9 +253,11 @@ def _run_leased(journal, left: "dict | None" = None) -> int:
     if left is not None:
         episode.left = left
     try:
+        episode.home_copy.hand_off_first()
         return _run_episode(journal, episode, drain)
     finally:
         senders.close()
+        episode.home_copy.close(remaining=episode.remaining)
         # The last word: a waiter tells this clean exit from a worker that died.
         episode.tracker.publish(exiting=True)
 
@@ -395,6 +397,10 @@ class _WorkerEpisode:
         # The per-run progress record a waiting `finish()` reads (R1), and the stall clock (R12).
         self.tracker = ProgressTracker(journal)
         self.priority: list[str] = []
+        from .home_copy import HomeCopyKeeper
+
+        #: The queue's copy in a home other machines mount, while Probe cannot be reached (F3b, F3c).
+        self.home_copy = HomeCopyKeeper(journal.dir)
 
     def send_report(self, outcome: str) -> None:
         """Tell the fleet how this episode ended. Never raises or blocks the exit path:
@@ -426,6 +432,12 @@ class _WorkerEpisode:
         from ..journal.journal import Journal
 
         journal = self.journal
+        # Its job ended while this worker waited: the home copy's writes are no longer this machine's to send (F3c).
+        if not self.home_copy.hand_off_if_due():
+            # Due but not done (a drain held the queue): no pass may send what the copy holds. The next worker (a
+            # kick, or the service's stranded look) tries the hand-off again first.
+            print("its job ended and the hand-off to the home copy could not run; exiting", flush=True)
+            return 0
         if _asked_to_stop(journal):
             # A newer SDK needs a worker that knows an op kind this one does
             # not (plan 1.11). Exit between passes; its next kick spawns one.
@@ -517,6 +529,8 @@ class _WorkerEpisode:
             self.dead_lettered_in_trash += bool(record.get("in_trash"))
             count_cause(self.dead_lettered_by_cause, record)
         self.remaining = report.remaining
+        self.home_copy.note_pass(is_outage=bool(report.stopped_transient or report.unreachable),
+                                 remaining=report.remaining)
 
     def handle_report(self, report, before: set) -> int | None:
         """What a pass's report makes the worker do: an exit code, or None for another pass

@@ -4,11 +4,11 @@ worker's life by `SenderClients`), and sending an op, a batch or an upload windo
 from __future__ import annotations
 
 from collections import OrderedDict
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 import os
 from pathlib import Path
 import threading
-from typing import Any
+from typing import Any, Iterator
 
 from probe.sdk import errors
 from probe.sdk.session_marker import SIGN_IN_HINT
@@ -57,7 +57,10 @@ class SenderClients:
             # capture loss visible. NOT because replay would re-journal: replay never goes
             # through `Client.write`, it uses `transport.request` and `upload_fingerprinted`
             # directly; write mode does not govern the drain path.
-            client = client_class(settings=settings, async_writes=False)
+            from probe.foundation.durable.home_look import build_off_home
+
+            # Set up from home files: on the home's helper inside the pass's bounded reads (S6).
+            client = build_off_home(lambda: client_class(settings=settings, async_writes=False), _accounts_path().parent)
             self._clients[key] = client
             return client
 
@@ -81,6 +84,20 @@ class SenderClients:
                 return  # a forked child's copies: the parent's sockets
         for client in clients:
             _close_quietly(client)
+
+
+@contextmanager
+def _use_bounded_credential_reads() -> Iterator[None]:
+    """The credential lookups of a pass: their reads of the home (the config, the adoption and account records) take
+    the home's bound and, while it does not answer, the last answer (`home_look.load_home_file`). With none, the op
+    waits (`CredentialNotRead`), never sent as if those files were empty (S6: a frozen home held the drain)."""
+    from probe.foundation.durable.home_look import HomeNotAnswering, use_bounded_home_reads
+
+    try:
+        with use_bounded_home_reads():
+            yield
+    except HomeNotAnswering as exc:
+        raise CredentialNotRead(f"{exc}; it waits") from exc
 
 
 def _close_quietly(client: Any) -> None:
@@ -111,8 +128,9 @@ class DrainSendersMixin:
         # this pass's refusals apply to every later op of that credential, the writer's own too.
         self.cooling = _cooling_refusals(self.journal)
         self.refused_now: dict[str, str] = {}
-        # Fingerprint -> adopted (`probe outbox adopt`), read once per pass.
-        self.adoptions: dict[str, bool] = {}
+        # Fingerprint -> the account it was adopted for (`probe outbox adopt`) or None, read once per pass: the route
+        # checks and the credential choice use this one answer.
+        self.adoptions: dict[str, tuple[str, str] | None] = {}
         # Adopted fingerprint -> the fingerprint of the login its writes go out with this pass. A
         # refusal of THAT login is recorded under it too, so the banner names it and its cooldown
         # holds the adopted writes back as well.
@@ -128,8 +146,12 @@ class DrainSendersMixin:
 
     # -- senders --------------------------------------------------------------------------------
     def is_adopted(self, fingerprint: str) -> bool:
+        return self._get_adoption(fingerprint) is not None
+
+    def _get_adoption(self, fingerprint: str) -> tuple[str, str] | None:
         if fingerprint not in self.adoptions:
-            self.adoptions[fingerprint] = adopted_account(fingerprint) is not None
+            with _use_bounded_credential_reads():
+                self.adoptions[fingerprint] = adopted_account(fingerprint)
         return self.adoptions[fingerprint]
 
     def record_token_account(self, op: dict) -> None:
@@ -145,19 +167,21 @@ class DrainSendersMixin:
             return
         self.learned.add(fp)
         try:
-            if recorded_account(fp) is not None:
-                return
-            sender = self.choose_client(op.get("context"))
-            settings = getattr(sender, "settings", None)
-            if settings is None or credential_fingerprint(settings.token, None) != fp:
-                return  # went out with a later login (the account was known): nothing to learn
-            record_account(
-                fp,
-                _identity_of(settings, getattr(sender, "transport", None)),
-                login_of=_login_base_of(op.get("context"), settings.base_url),
-            )
+            with _use_bounded_credential_reads():
+                if recorded_account(fp) is not None:
+                    return
+                sender = self.choose_client(op.get("context"))
+                settings = getattr(sender, "settings", None)
+                if settings is None or credential_fingerprint(settings.token, None) != fp:
+                    return  # went out with a later login (the account was known): nothing to learn
+                account = _identity_of(settings, getattr(sender, "transport", None))
+                login_of = _login_base_of(op.get("context"), settings.base_url)
         except Exception:  # noqa: BLE001 -- evidence for later, never a delivery step
             return
+        from probe.foundation.durable.home_look import run_home_look
+
+        # The record's write is the home's too: on its helper, skipped while the home does not answer.
+        run_home_look(lambda: record_account(fp, account, login_of=login_of), None, _accounts_path().parent)
 
     def choose_client(self, context: dict | None, ingest: bool = False, op: dict | None = None):
         """The client that sends ``op`` (pinned ``context``): one per context, credential and route
@@ -169,13 +193,15 @@ class DrainSendersMixin:
         key = ((context or {}).get("name"), (context or {}).get("base_url"), stamped_fp, ingest)
         # What a client_factory is told: the route, so it matches the right key.
         asked = {**context, "route": "ingest"} if (ingest and isinstance(context, dict)) else context
-        self._refuse_refused_credential(stamped_fp, ingest, asked)
-        self._refuse_adopted_route(op, stamped_fp, ingest, asked)
-        if isinstance(self.clients.get(key), CredentialNotHere):
-            # A fresh instance: re-raising one object grows its traceback per op.
-            raise CredentialNotHere(str(self.clients[key]), permanent=self.clients[key].permanent)
-        if key not in self.clients:
-            self._build_client(context, key, asked, stamp, stamped_fp, ingest)
+        with _use_bounded_credential_reads():
+            self._refuse_refused_credential(stamped_fp, ingest, asked)
+            self._refuse_adopted_route(op, stamped_fp, ingest, asked)
+            if isinstance(self.clients.get(key), CredentialNotHere):
+                # A fresh instance: re-raising one object grows its traceback per op.
+                held = self.clients[key]
+                raise type(held)(str(held), permanent=held.permanent)
+            if key not in self.clients:
+                self._build_client(context, key, asked, stamp, stamped_fp, ingest)
         return self.clients[key]
 
     def _refuse_refused_credential(self, stamped_fp, ingest: bool, asked) -> None:
@@ -242,7 +268,8 @@ class DrainSendersMixin:
                         f"{login_refused}; it waits for a new sign-in ({SIGN_IN_HINT})"
                     )
             account = self.accounts.get((stamp or {}).get("fingerprint") or "")
-            settings = _settings_for_op(context, ingest=ingest, account=account, env=self.kept_env)
+            adopted = None if ingest or not stamped_fp else self._get_adoption(stamped_fp)
+            settings = _settings_for_op(context, ingest=ingest, account=account, env=self.kept_env, adopted=adopted)
         except CredentialNotHere as absent:
             self.clients[key] = absent  # asked once per pass, not once per op
             raise
@@ -424,6 +451,7 @@ class DrainSendersMixin:
             self.record_token_account(op)
 from probe.sdk.delivery.outbox.drain.adoption import AdoptedRouteRefused  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.drain.report import CredentialNotHere  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.outbox.drain.report import CredentialNotRead  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.drain.credentials import CredentialSource  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.ops import DELIVERY_SCHEMA  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.drain.report import LaneStall  # noqa: E402 -- pieces need each other; the front door loads this one first
@@ -448,6 +476,6 @@ from probe.sdk.delivery.outbox.drain.credentials import credential_fingerprint  
 from probe.sdk.delivery.ops.ops import delivery_client  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.journal import log  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.drain.credentials import op_credential  # noqa: E402 -- pieces need each other; the front door loads this one first
-from probe.sdk.delivery.outbox.drain.accounts import record_account  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.outbox.drain.accounts import _accounts_path, record_account  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.drain.accounts import recorded_account  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.drain.credentials import stamp_identity  # noqa: E402 -- pieces need each other; the front door loads this one first

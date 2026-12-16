@@ -6,7 +6,7 @@ from typing import Iterable
 
 import httpx
 
-from ..._types import Body, Query, Headers, NotGiven, not_given
+from ..._types import Body, Query, Headers, NotGiven, SequenceNotStr, not_given
 from ..._utils import path_template, maybe_transform, async_maybe_transform
 from ..._compat import cached_property
 from ..._resource import SyncAPIResource, AsyncAPIResource
@@ -17,9 +17,10 @@ from ..._response import (
     async_to_streamed_response_wrapper,
 )
 from ..._base_client import make_request_options
-from ...types.evaluations import metric_report_params
+from ...types.evaluations import metric_report_params, metric_batch_list_params
 from ...types.evaluations.metric_list_response import MetricListResponse
 from ...types.evaluations.metric_report_response import MetricReportResponse
+from ...types.evaluations.metric_batch_list_response import MetricBatchListResponse
 
 __all__ = ["MetricsResource", "AsyncMetricsResource"]
 
@@ -68,12 +69,9 @@ class MetricsResource(SyncAPIResource):
         Args:
           namespace: Namespace that assigned the scope reference.
 
-          scope_id: Project reference assigned by the namespace. For wandb, use the internal W&B
-              project ID, not the project name or entity/project path.
-
-              Percent-encode reserved characters so the reference occupies one URL path
-              segment. Only printable ASCII is accepted. References are compared exactly,
-              without parsing.
+          scope_id: For wandb, use the internal W&B project ID. Resolve an entity/project path with
+              GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+              the reference occupies one URL path segment. Only printable ASCII is accepted.
 
           extra_headers: Send extra headers
 
@@ -104,6 +102,74 @@ class MetricsResource(SyncAPIResource):
                 extra_headers=extra_headers, extra_query=extra_query, extra_body=extra_body, timeout=timeout
             ),
             cast_to=MetricListResponse,
+        )
+
+    def batch_list(
+        self,
+        *,
+        namespace: str | None = None,
+        scope_id: str | None = None,
+        evaluation_ids: SequenceNotStr[str],
+        # Use the following arguments if you need to pass additional parameters to the API that aren't available via kwargs.
+        # The extra values given here take precedence over values defined on the client or passed to this method.
+        extra_headers: Headers | None = None,
+        extra_query: Query | None = None,
+        extra_body: Body | None = None,
+        timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        idempotency_key: str | None = None,
+    ) -> MetricBatchListResponse:
+        """
+        Reads reported metrics for the requested evaluations at the same scope
+        publication cutoff. This operation does not change the evaluations. It returns
+        404 if any requested evaluation is missing, deleted, or outside the scope, and
+        the error details list each such evaluation at its position in `evaluation_ids`,
+        such as `body.evaluation_ids[3]`.
+
+        Request bodies must be at most 1 MiB. Bodies larger than the limit are rejected
+        with 413 Request Entity Too Large.
+
+        Args:
+          namespace: Namespace that assigned the scope reference.
+
+          scope_id: For wandb, use the internal W&B project ID. Resolve an entity/project path with
+              GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+              the reference occupies one URL path segment. Only printable ASCII is accepted.
+
+          evaluation_ids: Unique evaluation IDs in response order.
+
+          extra_headers: Send extra headers
+
+          extra_query: Add additional query parameters to the request
+
+          extra_body: Add additional JSON properties to the request
+
+          timeout: Override the client-level default timeout for this request, in seconds
+
+          idempotency_key: Specify a custom idempotency key for this request
+        """
+        if namespace is None:
+            namespace = self._client._get_namespace_path_param()
+        if not namespace:
+            raise ValueError(f"Expected a non-empty value for `namespace` but received {namespace!r}")
+        if scope_id is None:
+            scope_id = self._client._get_scope_id_path_param()
+        if not scope_id:
+            raise ValueError(f"Expected a non-empty value for `scope_id` but received {scope_id!r}")
+        return self._post(
+            path_template(
+                "/v1/namespaces/{namespace}/scopes/{scope_id}/evaluations/metrics",
+                namespace=namespace,
+                scope_id=scope_id,
+            ),
+            body=maybe_transform({"evaluation_ids": evaluation_ids}, metric_batch_list_params.MetricBatchListParams),
+            options=make_request_options(
+                extra_headers=extra_headers,
+                extra_query=extra_query,
+                extra_body=extra_body,
+                timeout=timeout,
+                idempotency_key=idempotency_key,
+            ),
+            cast_to=MetricBatchListResponse,
         )
 
     def report(
@@ -147,18 +213,15 @@ class MetricsResource(SyncAPIResource):
         names, and values at once. A report that exceeds either limit is rejected.
         Replacing or removing values frees space.
 
-        Request bodies must be smaller than 1 MiB. Larger bodies are rejected with 413
-        Request Entity Too Large.
+        Request bodies must be at most 1 MiB. Bodies larger than the limit are rejected
+        with 413 Request Entity Too Large.
 
         Args:
           namespace: Namespace that assigned the scope reference.
 
-          scope_id: Project reference assigned by the namespace. For wandb, use the internal W&B
-              project ID, not the project name or entity/project path.
-
-              Percent-encode reserved characters so the reference occupies one URL path
-              segment. Only printable ASCII is accepted. References are compared exactly,
-              without parsing.
+          scope_id: For wandb, use the internal W&B project ID. Resolve an entity/project path with
+              GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+              the reference occupies one URL path segment. Only printable ASCII is accepted.
 
           extra_headers: Send extra headers
 
@@ -243,12 +306,9 @@ class AsyncMetricsResource(AsyncAPIResource):
         Args:
           namespace: Namespace that assigned the scope reference.
 
-          scope_id: Project reference assigned by the namespace. For wandb, use the internal W&B
-              project ID, not the project name or entity/project path.
-
-              Percent-encode reserved characters so the reference occupies one URL path
-              segment. Only printable ASCII is accepted. References are compared exactly,
-              without parsing.
+          scope_id: For wandb, use the internal W&B project ID. Resolve an entity/project path with
+              GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+              the reference occupies one URL path segment. Only printable ASCII is accepted.
 
           extra_headers: Send extra headers
 
@@ -279,6 +339,76 @@ class AsyncMetricsResource(AsyncAPIResource):
                 extra_headers=extra_headers, extra_query=extra_query, extra_body=extra_body, timeout=timeout
             ),
             cast_to=MetricListResponse,
+        )
+
+    async def batch_list(
+        self,
+        *,
+        namespace: str | None = None,
+        scope_id: str | None = None,
+        evaluation_ids: SequenceNotStr[str],
+        # Use the following arguments if you need to pass additional parameters to the API that aren't available via kwargs.
+        # The extra values given here take precedence over values defined on the client or passed to this method.
+        extra_headers: Headers | None = None,
+        extra_query: Query | None = None,
+        extra_body: Body | None = None,
+        timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        idempotency_key: str | None = None,
+    ) -> MetricBatchListResponse:
+        """
+        Reads reported metrics for the requested evaluations at the same scope
+        publication cutoff. This operation does not change the evaluations. It returns
+        404 if any requested evaluation is missing, deleted, or outside the scope, and
+        the error details list each such evaluation at its position in `evaluation_ids`,
+        such as `body.evaluation_ids[3]`.
+
+        Request bodies must be at most 1 MiB. Bodies larger than the limit are rejected
+        with 413 Request Entity Too Large.
+
+        Args:
+          namespace: Namespace that assigned the scope reference.
+
+          scope_id: For wandb, use the internal W&B project ID. Resolve an entity/project path with
+              GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+              the reference occupies one URL path segment. Only printable ASCII is accepted.
+
+          evaluation_ids: Unique evaluation IDs in response order.
+
+          extra_headers: Send extra headers
+
+          extra_query: Add additional query parameters to the request
+
+          extra_body: Add additional JSON properties to the request
+
+          timeout: Override the client-level default timeout for this request, in seconds
+
+          idempotency_key: Specify a custom idempotency key for this request
+        """
+        if namespace is None:
+            namespace = self._client._get_namespace_path_param()
+        if not namespace:
+            raise ValueError(f"Expected a non-empty value for `namespace` but received {namespace!r}")
+        if scope_id is None:
+            scope_id = self._client._get_scope_id_path_param()
+        if not scope_id:
+            raise ValueError(f"Expected a non-empty value for `scope_id` but received {scope_id!r}")
+        return await self._post(
+            path_template(
+                "/v1/namespaces/{namespace}/scopes/{scope_id}/evaluations/metrics",
+                namespace=namespace,
+                scope_id=scope_id,
+            ),
+            body=await async_maybe_transform(
+                {"evaluation_ids": evaluation_ids}, metric_batch_list_params.MetricBatchListParams
+            ),
+            options=make_request_options(
+                extra_headers=extra_headers,
+                extra_query=extra_query,
+                extra_body=extra_body,
+                timeout=timeout,
+                idempotency_key=idempotency_key,
+            ),
+            cast_to=MetricBatchListResponse,
         )
 
     async def report(
@@ -322,18 +452,15 @@ class AsyncMetricsResource(AsyncAPIResource):
         names, and values at once. A report that exceeds either limit is rejected.
         Replacing or removing values frees space.
 
-        Request bodies must be smaller than 1 MiB. Larger bodies are rejected with 413
-        Request Entity Too Large.
+        Request bodies must be at most 1 MiB. Bodies larger than the limit are rejected
+        with 413 Request Entity Too Large.
 
         Args:
           namespace: Namespace that assigned the scope reference.
 
-          scope_id: Project reference assigned by the namespace. For wandb, use the internal W&B
-              project ID, not the project name or entity/project path.
-
-              Percent-encode reserved characters so the reference occupies one URL path
-              segment. Only printable ASCII is accepted. References are compared exactly,
-              without parsing.
+          scope_id: For wandb, use the internal W&B project ID. Resolve an entity/project path with
+              GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+              the reference occupies one URL path segment. Only printable ASCII is accepted.
 
           extra_headers: Send extra headers
 
@@ -381,6 +508,9 @@ class MetricsResourceWithRawResponse:
         self.list = to_raw_response_wrapper(
             metrics.list,
         )
+        self.batch_list = to_raw_response_wrapper(
+            metrics.batch_list,
+        )
         self.report = to_raw_response_wrapper(
             metrics.report,
         )
@@ -392,6 +522,9 @@ class AsyncMetricsResourceWithRawResponse:
 
         self.list = async_to_raw_response_wrapper(
             metrics.list,
+        )
+        self.batch_list = async_to_raw_response_wrapper(
+            metrics.batch_list,
         )
         self.report = async_to_raw_response_wrapper(
             metrics.report,
@@ -405,6 +538,9 @@ class MetricsResourceWithStreamingResponse:
         self.list = to_streamed_response_wrapper(
             metrics.list,
         )
+        self.batch_list = to_streamed_response_wrapper(
+            metrics.batch_list,
+        )
         self.report = to_streamed_response_wrapper(
             metrics.report,
         )
@@ -416,6 +552,9 @@ class AsyncMetricsResourceWithStreamingResponse:
 
         self.list = async_to_streamed_response_wrapper(
             metrics.list,
+        )
+        self.batch_list = async_to_streamed_response_wrapper(
+            metrics.batch_list,
         )
         self.report = async_to_streamed_response_wrapper(
             metrics.report,

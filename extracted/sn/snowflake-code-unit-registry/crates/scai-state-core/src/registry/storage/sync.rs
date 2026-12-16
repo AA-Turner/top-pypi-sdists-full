@@ -715,6 +715,18 @@ impl IndexSync {
         }
     }
 
+    /// A locked writer observed an external change that may not have changed
+    /// the directory mtime. Retry against the files, not the old cache.
+    pub(super) fn invalidate_for_write_retry(&self, _lock: &LockGuard) -> Result<()> {
+        if let Some(index) = self.index() {
+            index.apply(&IndexChanges {
+                dir_mtime_ns: Some(ABANDONED_DIR_MTIME),
+                ..IndexChanges::default()
+            })?;
+        }
+        Ok(())
+    }
+
     /// Write the files, keeping the index current (see the README). Index
     /// failures never fail a write; they leave the index untrusted.
     pub(super) fn write_batch(

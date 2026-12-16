@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: yaql
-Version: 3.3.0
+Version: 4.0.0
 Summary: YAQL - Yet Another Query Language
 Author-email: OpenStack <openstack-discuss@lists.openstack.org>
 License-Expression: Apache-2.0

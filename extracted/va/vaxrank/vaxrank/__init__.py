@@ -90,6 +90,10 @@ if TYPE_CHECKING:
         build_cta_vaccine_antigen as build_cta_vaccine_antigen,
         resolve_cta_reference_evidence as resolve_cta_reference_evidence,
     )
+    from .cta_targeting import (
+        cta_fragments_from_bundle as cta_fragments_from_bundle,
+        self_proteome_from_bundle as self_proteome_from_bundle,
+    )
     from .epitope_config import EpitopeConfig as EpitopeConfig
     from .epitope_logic import (
         EpitopePredictionRequest as EpitopePredictionRequest,
@@ -101,10 +105,9 @@ if TYPE_CHECKING:
         normalize_ensembl_gene_id as normalize_ensembl_gene_id,
         normalize_mhc_allele as normalize_mhc_allele,
     )
-    from .isovar_antigens import antigens_from_isovar as antigens_from_isovar
-    from .isovar_fusion import (
-        IsovarFusionAntigens as IsovarFusionAntigens,
-        fusion_antigens_from_isovar as fusion_antigens_from_isovar,
+    from .isovar_antigens import (
+        antigens_from_fragments as antigens_from_fragments,
+        antigens_from_isovar as antigens_from_isovar,
     )
     from .isovar_input import (
         load_isovar_input as load_isovar_input,
@@ -250,8 +253,7 @@ _LAZY_EXPORTS = {
     "AntigenDataset": (".antigen_input", "AntigenDataset"),
     "predict_antigens": (".antigen_input", "predict_antigens"),
     "HostReference": (".host_reference", "HostReference"),
-    "IsovarFusionAntigens": (".isovar_fusion", "IsovarFusionAntigens"),
-    "fusion_antigens_from_isovar": (".isovar_fusion", "fusion_antigens_from_isovar"),
+    "antigens_from_fragments": (".isovar_antigens", "antigens_from_fragments"),
     "antigens_from_isovar": (".isovar_antigens", "antigens_from_isovar"),
     "load_isovar_input": (".isovar_input", "load_isovar_input"),
     "nc_orf_antigens_from_isovar_results": (".isovar_input", "nc_orf_antigens_from_isovar_results"),
@@ -363,6 +365,8 @@ _LAZY_EXPORTS = {
     "assess_cta_antigen": (".cta_admission", "assess_cta_antigen"),
     "build_cta_vaccine_antigen": (".cta_admission", "build_cta_vaccine_antigen"),
     "resolve_cta_reference_evidence": (".cta_admission", "resolve_cta_reference_evidence"),
+    "cta_fragments_from_bundle": (".cta_targeting", "cta_fragments_from_bundle"),
+    "self_proteome_from_bundle": (".cta_targeting", "self_proteome_from_bundle"),
     "clear_reference_proteome_caches": (
         ".reference_proteome",
         "clear_reference_proteome_caches",

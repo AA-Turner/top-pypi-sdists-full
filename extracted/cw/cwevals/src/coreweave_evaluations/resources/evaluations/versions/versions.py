@@ -49,7 +49,23 @@ from .queries.queries import (
     QueriesResourceWithStreamingResponse,
     AsyncQueriesResourceWithStreamingResponse,
 )
+from .trajectory_rows import (
+    TrajectoryRowsResource,
+    AsyncTrajectoryRowsResource,
+    TrajectoryRowsResourceWithRawResponse,
+    AsyncTrajectoryRowsResourceWithRawResponse,
+    TrajectoryRowsResourceWithStreamingResponse,
+    AsyncTrajectoryRowsResourceWithStreamingResponse,
+)
 from ....types.evaluations import version_list_params, version_create_params
+from .trajectories.trajectories import (
+    TrajectoriesResource,
+    AsyncTrajectoriesResource,
+    TrajectoriesResourceWithRawResponse,
+    AsyncTrajectoriesResourceWithRawResponse,
+    TrajectoriesResourceWithStreamingResponse,
+    AsyncTrajectoriesResourceWithStreamingResponse,
+)
 from ....types.evaluations.version_get_response import VersionGetResponse
 from ....types.evaluations.version_list_response import VersionListResponse
 from ....types.evaluations.version_create_response import VersionCreateResponse
@@ -73,6 +89,14 @@ class VersionsResource(SyncAPIResource):
     @cached_property
     def rows(self) -> RowsResource:
         return RowsResource(self._client)
+
+    @cached_property
+    def trajectory_rows(self) -> TrajectoryRowsResource:
+        return TrajectoryRowsResource(self._client)
+
+    @cached_property
+    def trajectories(self) -> TrajectoriesResource:
+        return TrajectoriesResource(self._client)
 
     @cached_property
     def with_raw_response(self) -> VersionsResourceWithRawResponse:
@@ -115,18 +139,15 @@ class VersionsResource(SyncAPIResource):
 
         Later writes do not change the frozen results.
 
-        Request bodies must be smaller than 1 MiB. Larger bodies are rejected with 413
-        Request Entity Too Large.
+        Request bodies must be at most 1 MiB. Bodies larger than the limit are rejected
+        with 413 Request Entity Too Large.
 
         Args:
           namespace: Namespace that assigned the scope reference.
 
-          scope_id: Project reference assigned by the namespace. For wandb, use the internal W&B
-              project ID, not the project name or entity/project path.
-
-              Percent-encode reserved characters so the reference occupies one URL path
-              segment. Only printable ASCII is accepted. References are compared exactly,
-              without parsing.
+          scope_id: For wandb, use the internal W&B project ID. Resolve an entity/project path with
+              GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+              the reference occupies one URL path segment. Only printable ASCII is accepted.
 
           dataset_version_id: Dataset version to freeze in the evaluation snapshot.
 
@@ -191,20 +212,19 @@ class VersionsResource(SyncAPIResource):
     ) -> VersionListResponse:
         """
         Returns published evaluation versions in publication order, with the same fields
-        as the get-version operation. An evaluation that does not exist or is outside
-        the requested scope returns 404.
+        as get-evaluation-version. An evaluation that does not exist or is outside the
+        requested scope returns 404.
 
         Args:
           namespace: Namespace that assigned the scope reference.
 
-          scope_id: Project reference assigned by the namespace. For wandb, use the internal W&B
-              project ID, not the project name or entity/project path.
+          scope_id: For wandb, use the internal W&B project ID. Resolve an entity/project path with
+              GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+              the reference occupies one URL path segment. Only printable ASCII is accepted.
 
-              Percent-encode reserved characters so the reference occupies one URL path
-              segment. Only printable ASCII is accepted. References are compared exactly,
-              without parsing.
+          cursor: The previous response's next_cursor value. Omit for the first page.
 
-          cursor: Cursor from the previous page's next_cursor. Omit for the first page.
+          limit: Maximum number of results to return in one page.
 
           extra_headers: Send extra headers
 
@@ -267,12 +287,9 @@ class VersionsResource(SyncAPIResource):
         Args:
           namespace: Namespace that assigned the scope reference.
 
-          scope_id: Project reference assigned by the namespace. For wandb, use the internal W&B
-              project ID, not the project name or entity/project path.
-
-              Percent-encode reserved characters so the reference occupies one URL path
-              segment. Only printable ASCII is accepted. References are compared exactly,
-              without parsing.
+          scope_id: For wandb, use the internal W&B project ID. Resolve an entity/project path with
+              GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+              the reference occupies one URL path segment. Only printable ASCII is accepted.
 
           extra_headers: Send extra headers
 
@@ -326,6 +343,14 @@ class AsyncVersionsResource(AsyncAPIResource):
         return AsyncRowsResource(self._client)
 
     @cached_property
+    def trajectory_rows(self) -> AsyncTrajectoryRowsResource:
+        return AsyncTrajectoryRowsResource(self._client)
+
+    @cached_property
+    def trajectories(self) -> AsyncTrajectoriesResource:
+        return AsyncTrajectoriesResource(self._client)
+
+    @cached_property
     def with_raw_response(self) -> AsyncVersionsResourceWithRawResponse:
         """
         This property can be used as a prefix for any HTTP method call to return
@@ -366,18 +391,15 @@ class AsyncVersionsResource(AsyncAPIResource):
 
         Later writes do not change the frozen results.
 
-        Request bodies must be smaller than 1 MiB. Larger bodies are rejected with 413
-        Request Entity Too Large.
+        Request bodies must be at most 1 MiB. Bodies larger than the limit are rejected
+        with 413 Request Entity Too Large.
 
         Args:
           namespace: Namespace that assigned the scope reference.
 
-          scope_id: Project reference assigned by the namespace. For wandb, use the internal W&B
-              project ID, not the project name or entity/project path.
-
-              Percent-encode reserved characters so the reference occupies one URL path
-              segment. Only printable ASCII is accepted. References are compared exactly,
-              without parsing.
+          scope_id: For wandb, use the internal W&B project ID. Resolve an entity/project path with
+              GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+              the reference occupies one URL path segment. Only printable ASCII is accepted.
 
           dataset_version_id: Dataset version to freeze in the evaluation snapshot.
 
@@ -444,20 +466,19 @@ class AsyncVersionsResource(AsyncAPIResource):
     ) -> VersionListResponse:
         """
         Returns published evaluation versions in publication order, with the same fields
-        as the get-version operation. An evaluation that does not exist or is outside
-        the requested scope returns 404.
+        as get-evaluation-version. An evaluation that does not exist or is outside the
+        requested scope returns 404.
 
         Args:
           namespace: Namespace that assigned the scope reference.
 
-          scope_id: Project reference assigned by the namespace. For wandb, use the internal W&B
-              project ID, not the project name or entity/project path.
+          scope_id: For wandb, use the internal W&B project ID. Resolve an entity/project path with
+              GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+              the reference occupies one URL path segment. Only printable ASCII is accepted.
 
-              Percent-encode reserved characters so the reference occupies one URL path
-              segment. Only printable ASCII is accepted. References are compared exactly,
-              without parsing.
+          cursor: The previous response's next_cursor value. Omit for the first page.
 
-          cursor: Cursor from the previous page's next_cursor. Omit for the first page.
+          limit: Maximum number of results to return in one page.
 
           extra_headers: Send extra headers
 
@@ -520,12 +541,9 @@ class AsyncVersionsResource(AsyncAPIResource):
         Args:
           namespace: Namespace that assigned the scope reference.
 
-          scope_id: Project reference assigned by the namespace. For wandb, use the internal W&B
-              project ID, not the project name or entity/project path.
-
-              Percent-encode reserved characters so the reference occupies one URL path
-              segment. Only printable ASCII is accepted. References are compared exactly,
-              without parsing.
+          scope_id: For wandb, use the internal W&B project ID. Resolve an entity/project path with
+              GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+              the reference occupies one URL path segment. Only printable ASCII is accepted.
 
           extra_headers: Send extra headers
 
@@ -591,6 +609,14 @@ class VersionsResourceWithRawResponse:
     def rows(self) -> RowsResourceWithRawResponse:
         return RowsResourceWithRawResponse(self._versions.rows)
 
+    @cached_property
+    def trajectory_rows(self) -> TrajectoryRowsResourceWithRawResponse:
+        return TrajectoryRowsResourceWithRawResponse(self._versions.trajectory_rows)
+
+    @cached_property
+    def trajectories(self) -> TrajectoriesResourceWithRawResponse:
+        return TrajectoriesResourceWithRawResponse(self._versions.trajectories)
+
 
 class AsyncVersionsResourceWithRawResponse:
     def __init__(self, versions: AsyncVersionsResource) -> None:
@@ -621,6 +647,14 @@ class AsyncVersionsResourceWithRawResponse:
     @cached_property
     def rows(self) -> AsyncRowsResourceWithRawResponse:
         return AsyncRowsResourceWithRawResponse(self._versions.rows)
+
+    @cached_property
+    def trajectory_rows(self) -> AsyncTrajectoryRowsResourceWithRawResponse:
+        return AsyncTrajectoryRowsResourceWithRawResponse(self._versions.trajectory_rows)
+
+    @cached_property
+    def trajectories(self) -> AsyncTrajectoriesResourceWithRawResponse:
+        return AsyncTrajectoriesResourceWithRawResponse(self._versions.trajectories)
 
 
 class VersionsResourceWithStreamingResponse:
@@ -653,6 +687,14 @@ class VersionsResourceWithStreamingResponse:
     def rows(self) -> RowsResourceWithStreamingResponse:
         return RowsResourceWithStreamingResponse(self._versions.rows)
 
+    @cached_property
+    def trajectory_rows(self) -> TrajectoryRowsResourceWithStreamingResponse:
+        return TrajectoryRowsResourceWithStreamingResponse(self._versions.trajectory_rows)
+
+    @cached_property
+    def trajectories(self) -> TrajectoriesResourceWithStreamingResponse:
+        return TrajectoriesResourceWithStreamingResponse(self._versions.trajectories)
+
 
 class AsyncVersionsResourceWithStreamingResponse:
     def __init__(self, versions: AsyncVersionsResource) -> None:
@@ -683,3 +725,11 @@ class AsyncVersionsResourceWithStreamingResponse:
     @cached_property
     def rows(self) -> AsyncRowsResourceWithStreamingResponse:
         return AsyncRowsResourceWithStreamingResponse(self._versions.rows)
+
+    @cached_property
+    def trajectory_rows(self) -> AsyncTrajectoryRowsResourceWithStreamingResponse:
+        return AsyncTrajectoryRowsResourceWithStreamingResponse(self._versions.trajectory_rows)
+
+    @cached_property
+    def trajectories(self) -> AsyncTrajectoriesResourceWithStreamingResponse:
+        return AsyncTrajectoriesResourceWithStreamingResponse(self._versions.trajectories)

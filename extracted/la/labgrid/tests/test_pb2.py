@@ -7,9 +7,13 @@ def test_place_as_pb2():
     assert pb2.name == "testing-place"
     assert pb2.created == place.created
     assert pb2.changed == place.changed
+    # a place without a remote place config leaves the optional field unset
+    assert not pb2.HasField("remote_place_config")
 
 def test_place_from_pb2():
-    place_start = Place(name="testing-place", comment="such-comment")
+    place_start = Place(
+        name="testing-place", comment="such-comment", remote_place_config="drivers:\n  SerialDriver: {}\n"
+    )
     pb2 = place_start.as_pb2()
     assert pb2.name == "testing-place"
     place_new = Place.from_pb2(pb2)
@@ -24,6 +28,7 @@ def test_place_from_pb2():
     assert place_new.created == place_start.created
     assert place_new.changed == place_start.changed
     assert place_new.reservation == place_start.reservation
+    assert place_new.remote_place_config == place_start.remote_place_config
 
 def test_from_pb2_tags():
     tags = {"some": "test", "more": "values"}
@@ -55,6 +60,8 @@ def test_from_pb2_tags_deepcopy():
     place_new = Place.from_pb2(pb2)
     import copy
     tags_copy = copy.deepcopy(place_new.tags)
+    assert tags_copy == place_new.tags
+    assert tags_copy is not place_new.tags
 
 def test_place_as_pb2_copy_with_match():
     tags = {"some": "test", "more": "values"}
@@ -64,8 +71,15 @@ def test_place_as_pb2_copy_with_match():
 
     update_response = labgrid_coordinator_pb2.UpdateResponse()
     update_response.place.CopyFrom(place_start.as_pb2())
-
     out.updates.append(update_response)
+
+    place_pb2 = out.updates[0].place
+    assert place_pb2.name == "testing-place"
+    assert place_pb2.comment == "Hello"
+    assert len(place_pb2.matches) == 1
+    assert place_pb2.matches[0].exporter == "testporter"
+    assert place_pb2.matches[0].group == "somegroup"
+    assert place_pb2.matches[0].cls == "someclass"
 
 def test_match_as_from_pb2():
     rms = ResourceMatch("*", "somegroup", "someclass")
@@ -86,7 +100,7 @@ def test_reservation_as_pb2():
     )
     pb2 = reservation.as_pb2()
     assert pb2.owner == "test"
-    assert pb2.token == reservation.token
+    assert pb2.token == reservation.id
     assert pb2.state == reservation.state.value
     assert pb2.filters["main"].filter == {"some": "filter"}
     assert pb2.created == reservation.created
@@ -104,7 +118,7 @@ def test_reservation_as_from_pb2():
     )
     pb2 = resold.as_pb2()
     assert pb2.owner == resold.owner
-    assert pb2.token == resold.token
+    assert pb2.token == resold.id
     assert pb2.state == resold.state.value
     assert pb2.filters["main"].filter == {"some": "filter"}
     assert pb2.created == resold.created
@@ -113,7 +127,7 @@ def test_reservation_as_from_pb2():
     resnew = Reservation.from_pb2(pb2)
 
     assert resnew.owner == resold.owner
-    assert resnew.token == resold.token
+    assert resnew.id == resold.id
     assert resnew.state == resold.state
     assert resnew.filters["main"] == resold.filters["main"]
     assert resnew.created == resold.created

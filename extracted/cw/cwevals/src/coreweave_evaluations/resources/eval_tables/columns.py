@@ -61,23 +61,21 @@ class ColumnsResource(SyncAPIResource):
     ) -> ColumnCreateResponse:
         """
         Declares typed input and output fields and named score columns for an evaluation
-        table. Use this operation when you want to choose column types explicitly.
+        table. Use this operation when you want to choose column types explicitly, or to
+        say whether higher scores in a column are better.
 
         `Idempotency-Key` is required, but this operation does not replay an earlier
         response or check whether the key was used with different content.
 
-        Request bodies must be smaller than 16 MiB. Larger bodies are rejected with 413
-        Request Entity Too Large.
+        Request bodies must be at most 16 MiB. Bodies larger than the limit are rejected
+        with 413 Request Entity Too Large.
 
         Args:
           namespace: Namespace that assigned the scope reference.
 
-          scope_id: Project reference assigned by the namespace. For wandb, use the internal W&B
-              project ID, not the project name or entity/project path.
-
-              Percent-encode reserved characters so the reference occupies one URL path
-              segment. Only printable ASCII is accepted. References are compared exactly,
-              without parsing.
+          scope_id: For wandb, use the internal W&B project ID. Resolve an entity/project path with
+              GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+              the reference occupies one URL path segment. Only printable ASCII is accepted.
 
           dataset_fields: Input and output columns to declare, with a name and value type for each.
 
@@ -166,23 +164,21 @@ class AsyncColumnsResource(AsyncAPIResource):
     ) -> ColumnCreateResponse:
         """
         Declares typed input and output fields and named score columns for an evaluation
-        table. Use this operation when you want to choose column types explicitly.
+        table. Use this operation when you want to choose column types explicitly, or to
+        say whether higher scores in a column are better.
 
         `Idempotency-Key` is required, but this operation does not replay an earlier
         response or check whether the key was used with different content.
 
-        Request bodies must be smaller than 16 MiB. Larger bodies are rejected with 413
-        Request Entity Too Large.
+        Request bodies must be at most 16 MiB. Bodies larger than the limit are rejected
+        with 413 Request Entity Too Large.
 
         Args:
           namespace: Namespace that assigned the scope reference.
 
-          scope_id: Project reference assigned by the namespace. For wandb, use the internal W&B
-              project ID, not the project name or entity/project path.
-
-              Percent-encode reserved characters so the reference occupies one URL path
-              segment. Only printable ASCII is accepted. References are compared exactly,
-              without parsing.
+          scope_id: For wandb, use the internal W&B project ID. Resolve an entity/project path with
+              GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+              the reference occupies one URL path segment. Only printable ASCII is accepted.
 
           dataset_fields: Input and output columns to declare, with a name and value type for each.
 

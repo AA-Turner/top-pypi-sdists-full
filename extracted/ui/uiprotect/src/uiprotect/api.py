@@ -145,6 +145,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
 
     from uiprotect.data.public_devices import (
+        ExternalArmPin,
         ExternalArmSchedule,
         PublicLightDeviceSettings,
         PublicLightModeSettings,
@@ -254,6 +255,7 @@ class _UnsetType:
 _UNSET: _UnsetType = _UnsetType()
 
 _EXTERNAL_ARM_PIN_RE = re.compile(r"[0-9]{4,6}")
+_EXTERNAL_ARM_PIN_CODE_RE = re.compile(r"[0-9]{4}")
 
 
 # Substring present in the 400 error reason returned by the NVR when the
@@ -311,6 +313,25 @@ def _check_external_arm_pin(pin_code: object) -> None:
     # trailing newline and non-ASCII digits. Never put the value in the message.
     if not isinstance(pin_code, str) or not _EXTERNAL_ARM_PIN_RE.fullmatch(pin_code):
         raise BadRequest("pin_code must be a string of 4 to 6 digits")
+
+
+def _external_arm_pins_body(
+    pin_codes: list[ExternalArmPin] | None,
+) -> list[dict[str, str]] | None:
+    """Return the wire ``pin_codes`` list; raises on an invalid title or code."""
+    if pin_codes is None:
+        return None
+    body: list[dict[str, str]] = []
+    for pin in pin_codes:
+        if not isinstance(pin.title, str) or not pin.title.strip():
+            raise BadRequest("pin_codes title must be a non-blank string")
+        # Never put the code in the message.
+        if not isinstance(pin.code, str) or not _EXTERNAL_ARM_PIN_CODE_RE.fullmatch(
+            pin.code
+        ):
+            raise BadRequest("pin_codes code must be a string of 4 digits")
+        body.append({"title": pin.title, "code": pin.code})
+    return body
 
 
 def _external_arm_schedule_body(
@@ -1766,12 +1787,7 @@ class ProtectApiClient(BaseApiClient):
         public_refresh_interval: float | None = PUBLIC_REFRESH_INTERVAL,
         alarm_hubs: bool = False,
     ) -> None:
-        """
-        Create a client.
-
-        ``alarm_hubs`` is temporary: it opts into loading alarm hubs into the
-        public bootstrap and will be removed, with hubs always loaded.
-        """
+        """Create a client; ``alarm_hubs`` is deprecated and ignored."""
         super().__init__(
             host=host,
             port=port,
@@ -1812,7 +1828,6 @@ class ProtectApiClient(BaseApiClient):
         self._event_dispatcher = None
         self._device_dispatcher = None
         self.ignore_unadopted = ignore_unadopted
-        self._alarm_hubs = alarm_hubs
         self._update_lock = asyncio.Lock()
 
         self._override_connection_host = override_connection_host
@@ -1853,7 +1868,7 @@ class ProtectApiClient(BaseApiClient):
         :meth:`get_meta_info` instead. A revoked or invalid key surfaces as
         :class:`NotAuthorized`. ``override_connection_host`` rewrites the host
         of the public RTSPS URLs to ``host``; it needs no private bootstrap.
-        ``alarm_hubs`` is the temporary opt-in described on the constructor.
+        ``alarm_hubs`` is deprecated and ignored; alarm hubs are always loaded.
         """
         return cls(
             host,
@@ -1870,7 +1885,6 @@ class ProtectApiClient(BaseApiClient):
             override_connection_host=override_connection_host,
             max_retries=max_retries,
             public_refresh_interval=public_refresh_interval,
-            alarm_hubs=alarm_hubs,
         )
 
     def _set_connection_host_from_bootstrap(self) -> None:
@@ -2203,9 +2217,7 @@ class ProtectApiClient(BaseApiClient):
                 _LOGGER.debug("Unknown model type in public API message: %s", model_key)
                 return
 
-            if self._devices_ws_filtered_out(model_type) or self._is_ignored_alarm_hub(
-                model_type, item
-            ):
+            if self._devices_ws_filtered_out(model_type):
                 return
 
             # Apply the change to the PublicBootstrap cache when it has been
@@ -2289,16 +2301,6 @@ class ProtectApiClient(BaseApiClient):
             else self._devices_ws_subscribed_models
         )
         return bool(model_filter) and model_type not in model_filter
-
-    def _is_ignored_alarm_hub(
-        self, model_type: ModelType, item: dict[str, Any]
-    ) -> bool:
-        """Whether a devices-WS item is an alarm hub left out without the opt-in."""
-        return (
-            model_type is ModelType.LINK_STATION
-            and not self._alarm_hubs
-            and item.get("isAlarmHub") is True
-        )
 
     def _note_membership_frame(self, action_type: str, result: DeviceWSResult) -> None:
         """Record a wire ``add``/``remove`` so the fetch diff does not repeat it."""
@@ -5321,13 +5323,17 @@ class ProtectApiClient(BaseApiClient):
         schedule: ExternalArmSchedule | None = None,
         alarm_ids: list[str] | None = None,
         pin_code: str | None = None,
+        pin_codes: list[ExternalArmPin] | None = None,
     ) -> ExternalArmProfile:
         """
         Create an external arm profile (Protect 7.4+).
 
         ``None`` omits a field, except ``title``, which is required.
+        ``pin_code`` is deprecated for ``pin_codes``; the two are exclusive.
         """
         _check_external_arm_title(title)
+        if pin_code is not None and pin_codes is not None:
+            raise BadRequest("pin_code and pin_codes cannot be used together")
         body: dict[str, Any] = {"title": title}
         if activation_delay is not None:
             body["activation_delay"] = activation_delay
@@ -5340,6 +5346,8 @@ class ProtectApiClient(BaseApiClient):
         if pin_code is not None:
             _check_external_arm_pin(pin_code)
             body["pin_code"] = pin_code
+        if (pins_body := _external_arm_pins_body(pin_codes)) is not None:
+            body["pin_codes"] = pins_body
         writes = self._public_store_writes.get("external_arm_profiles")
         data = await self.api_request_obj(
             url="/v1/external/arm-profiles",
@@ -5361,13 +5369,20 @@ class ProtectApiClient(BaseApiClient):
         schedule: ExternalArmSchedule | _UnsetType | None = _UNSET,
         alarm_ids: list[str] | _UnsetType | None = _UNSET,
         pin_code: str | _UnsetType | None = _UNSET,
+        pin_codes: list[ExternalArmPin] | _UnsetType | None = _UNSET,
     ) -> ExternalArmProfile:
         """
         Update an external arm profile (Protect 7.4+).
 
         An omitted field keeps its value; ``None`` clears it, except ``title``,
         which cannot be ``None``. A ``schedule`` replaces the stored one as a whole.
+        ``pin_codes`` replaces every PIN; ``[]`` also clears them. ``pin_code``
+        is deprecated for ``pin_codes``; the two are exclusive.
         """
+        if not isinstance(pin_code, _UnsetType) and not isinstance(
+            pin_codes, _UnsetType
+        ):
+            raise BadRequest("pin_code and pin_codes cannot be used together")
         body: dict[str, Any] = {}
         if not isinstance(title, _UnsetType):
             _check_external_arm_title(title)
@@ -5384,6 +5399,8 @@ class ProtectApiClient(BaseApiClient):
             if pin_code is not None:
                 _check_external_arm_pin(pin_code)
             body["pin_code"] = pin_code
+        if not isinstance(pin_codes, _UnsetType):
+            body["pin_codes"] = _external_arm_pins_body(pin_codes)
         if not body:
             raise BadRequest("At least one parameter must be provided")
         writes = self._public_store_writes.get("external_arm_profiles")
@@ -5739,8 +5756,9 @@ class ProtectApiClient(BaseApiClient):
             (self.get_speakers_public(), "speakers", "speakers"),
             # The spec splits these: ``/v1/link-stations`` lists non-alarm-hub
             # gateways, ``/v1/alarm-hubs`` the hubs. Both feed the shared store
-            # and are merged in the batch phase below, link stations first.
+            # and are merged in the batch phase below, in this order.
             (self.get_link_stations_public(), "link-stations", "link_stations"),
+            (self.get_alarm_hubs_public(), "alarm-hubs", "link_stations"),
             (self._fetch_liveviews(), "liveviews", "liveviews"),
             (self.get_bridges_public(), "bridges", "bridges"),
             (self.get_viewers_public(), "viewers", "viewers"),
@@ -5752,10 +5770,6 @@ class ProtectApiClient(BaseApiClient):
                 "external_arm_profiles",
             ),
         ]
-        if self._alarm_hubs:
-            endpoints.append(
-                (self.get_alarm_hubs_public(), "alarm-hubs", "link_stations")
-            )
 
         # Capture any public-WS frame that lands while the snapshot is being
         # fetched/applied so it can be replayed onto the fresh cache below,
@@ -5864,12 +5878,7 @@ class ProtectApiClient(BaseApiClient):
         link_station_results: list[list[LinkStation] | BaseException] = []
         for (_, _label, attr), result in zip(endpoints, results, strict=True):
             if attr == "link_stations":
-                if self._alarm_hubs or isinstance(result, BaseException):
-                    link_station_results.append(result)
-                else:
-                    link_station_results.append(
-                        [obj for obj in result if not obj.is_alarm_hub]
-                    )
+                link_station_results.append(result)
                 continue
             if attr in _PUBLIC_STORE_ATTRS:
                 if change := self._apply_fetched_public_store(
@@ -5882,8 +5891,6 @@ class ProtectApiClient(BaseApiClient):
                 pb.nvr = result
             else:
                 diffs.append(pb.apply_fetch_result(attr, result))
-        if not self._alarm_hubs:
-            link_station_results.append([])
         merged = _merge_link_station_results(
             link_station_results, pb.link_stations.values()
         )

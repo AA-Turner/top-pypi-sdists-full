@@ -10,8 +10,9 @@
 //! The representation makes the three operations pointwise. A set is a modulus
 //! `m` together with an [`IntervalSet`] per residue `r` in `0..m`, and the
 //! interval set is read in the residue class's *own* coordinates: it holds `k`
-//! exactly when the set holds `r + m*k`. A residue class is order-isomorphic to
-//! the integers, so nothing is lost, and every operation becomes the interval
+//! exactly when the set holds `r + m*k`. Every integer is that for one residue and
+//! one `k` [Alu21, Thm. 1.3], and a residue class is order-isomorphic to the
+//! integers, so nothing is lost, and every operation becomes the interval
 //! operation applied residue by residue.
 //!
 //! An operation between two periods reads both tables at the least common
@@ -226,8 +227,9 @@ impl IntSet {
     /// This set's table read at `modulus`, which its period must divide, or
     /// `None` for a period past [`MAX_PERIOD`].
     ///
-    /// A class `r` mod `m` splits into `t = modulus / m` classes `r + m*j`, and
-    /// each keeps the integers of the original that land in it: `r + m*k` is in
+    /// A class `r` mod `m` splits into `t = modulus / m` classes `r + m*j`, one
+    /// for each remainder `j` of `k` by `t` [Alu21, Thm. 1.3], and each
+    /// keeps the integers of the original that land in it: `r + m*k` is in
     /// the new class `r + m*j` exactly when `k = j + t*k'`, so the new class's
     /// interval set is the preimage of the old one under that map.
     ///
@@ -415,27 +417,26 @@ impl PartialOrd for IntSet {
 }
 
 /// The least common multiple of two positive integers, or `None` where it is
-/// past the range of an `i64`.
+/// past the range of an `i64`. Every period the two can share is a multiple of it
+/// [Alu21, §5.6, p. 95].
 ///
 /// No two periods here reach that: each is at most [`MAX_PERIOD`], so their
 /// product is far inside the range. `None` is what a broken bound reads as,
 /// and the callers refuse on it -- a combination declines, and two sets are
 /// read as two -- rather than carrying a modulus no set has.
-fn lcm(a: i64, b: i64) -> Option<i64> {
+pub(crate) fn lcm(a: i64, b: i64) -> Option<i64> {
     let divisor = gcd(a, b);
     debug_assert!(divisor > 0, "a modulus is at least one");
     (a / divisor.max(1)).checked_mul(b)
 }
 
-/// The greatest common divisor of two positive integers, by Euclid.
+/// The greatest common divisor of two integers of which neither is negative, by
+/// Euclid: `gcd(0, m)` is `m`.
+///
+/// The remainder is the truncated one, which of two such integers is Euclid's: the
+/// sign `rem_euclid` tests cost 2% of the instructions of whole steps asked of the sets.
 pub(crate) fn gcd(a: i64, b: i64) -> i64 {
-    let (mut a, mut b) = (a, b);
-    while b != 0 {
-        let remainder = a.rem_euclid(b);
-        a = b;
-        b = remainder;
-    }
-    a
+    if b == 0 { a } else { gcd(b, a % b) }
 }
 
 #[cfg(test)]

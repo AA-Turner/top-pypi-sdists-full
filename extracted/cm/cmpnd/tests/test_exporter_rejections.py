@@ -179,7 +179,7 @@ def _export(exporter: exporter_http.BatchExporter, path: str) -> tuple[str, int,
     if path == "batch":
         exporter.export_trace(_trace(span_count=1))
         exporter.export_trace(_trace(span_count=2))
-        return "/api/v1/traces/batch", 5, {"trace": 2, "span": 3}
+        return "/api/v1/traces", 5, {"trace": 2, "span": 3}
     if path == "single":
         exporter.export_trace(_trace(span_count=2))
         return "/api/v1/traces", 3, {"trace": 1, "span": 2}

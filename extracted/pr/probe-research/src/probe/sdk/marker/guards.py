@@ -388,6 +388,8 @@ DAEMON_AGENT_WRITES = frozenset(
         "example conclude",
         "pane push",
         "pane rm",
+        # Putting back one of a pane's versions (pane versions): the agent undoing its own push.
+        "pane revert",
         # Presentation only: how a chart draws, how a page lays out (team flag chart_layouts).
         "chart set",
         "chart layout",
@@ -681,7 +683,8 @@ DAEMON_PROFILE_RUN_READS = frozenset(
 #: listings across the team's work stay the daemon's.
 #: A project's canvas preview too (`pane preview show`): which pane fills its box, read only; the
 #: daemon's writer writes it.
-DAEMON_PROFILE_PANE_READS = frozenset({"pane data", "pane get", "pane list", "pane preview show"})
+#: A pane's history (`pane versions`): its versions, read before a revert.
+DAEMON_PROFILE_PANE_READS = frozenset({"pane data", "pane get", "pane list", "pane versions", "pane preview show"})
 
 #: The team's tables, one page at a time: runs with their latest metrics (`run list
 #: --latest-metrics loss`, `--project <slug>` for one project), how many, experiments,
@@ -907,10 +910,12 @@ def get_daemon_profile_deny(session_id: "str | None", is_write: bool = False) ->
 
 def get_daemon_down_deny(session_id: str, reason: str, is_auto: bool, is_write: bool = False) -> str:
     """The daemon profile's refusal (unformatted) while this chat's Probe daemon is down (`get_daemon_outage`,
-    daemon-files-runs D16): the outage's agent text, never "the Probe daemon records this session"."""
-    text = make_daemon_down_agent_text(reason, get_waiting_names(session_id), is_auto)
+    daemon-files-runs D16): the outage's agent text, never "the Probe daemon records this session". A chat that
+    does not switch (manual, or auto while its Probe daemon comes back by itself: D7) keeps `--directed`."""
+    should_switch = is_auto and needs_person(session_id, reason)
+    text = make_daemon_down_agent_text(reason, get_waiting_names(session_id), is_auto, should_switch, session_id)
     said = DAEMON_DOWN_DENY_HEAD + text.replace("{", "{{").replace("}", "}}")
-    return said + "\n\n" + DIRECTED_RETRY if is_write and not is_auto else said
+    return said + "\n\n" + DIRECTED_RETRY if is_write and not should_switch else said
 
 
 def get_every_page_deny(session_id: "str | None") -> str:
@@ -1485,6 +1490,10 @@ COMPUTE_CHANGES = frozenset(
     {"compute connect", "compute disconnect", "compute enroll-token create", "compute enroll-token revoke"})
 #: ...and the change whose `--dry-run`, or no `--target`, only detects targets and prints each plan.
 COMPUTE_DRY_RUNS = frozenset({"compute connect"})
+#: Keeping queue jobs off a machine and letting them back (compute-release-gpus T5): the person's call, so with
+#: `--directed`; without `--yes` each only shows its change. RESEARCHER in the command rules, never the daemon's.
+COMPUTE_HOLDS = frozenset({"compute disable", "compute enable"})
+YES_FLAGS = frozenset({"--yes", "-y"})
 DRY_RUN_FLAG = "--dry-run"
 COMPUTE_TARGET_FLAG = "--target"
 #: `compute connect`'s own flags that take no value but are not `NO_VALUE_OPTIONS` (one takes a value elsewhere).
@@ -1500,8 +1509,8 @@ COMPUTE_DIRECTED_DENY = (
 
 def compute_command(args: "list[str]") -> "tuple[str | None, bool]":
     """`(key, changes)` for `probe compute` setup these args (after `probe`) run: the `COMPUTE_READS`,
-    `COMPUTE_LOCAL` or `COMPUTE_CHANGES` key, and whether it changes anything (a connect with a plain
-    `--dry-run`, or naming no `--target`, does not).
+    `COMPUTE_LOCAL`, `COMPUTE_CHANGES` or `COMPUTE_HOLDS` key, and whether it changes anything (a connect with a
+    plain `--dry-run`, or naming no `--target`, does not; a hold without `--yes` does not).
     `(None, False)` for anything else. A `--dry-run` counts only as a flag click reads as one: before any
     `--`, not the value of the option before it, and with no word the shell still expands before it."""
     own = [arg for arg in args if arg != DIRECTED_FLAG]
@@ -1511,7 +1520,21 @@ def compute_command(args: "list[str]") -> "tuple[str | None, bool]":
             return (key, False)
         if key in COMPUTE_CHANGES:
             return (key, not (key in COMPUTE_DRY_RUNS and (_plain_dry_run(own) or _names_no_target(own))))
+        if key in COMPUTE_HOLDS:
+            return (key, _carries_yes(own))
     return (None, False)
+
+
+def _carries_yes(args: "list[str]") -> bool:
+    """Does this `compute disable|enable` carry `--yes` (its only change)? A word the shell still expands might."""
+    for arg in args:
+        if arg == "--":
+            return False
+        if not _SHELL_EXPANSION_CHARS.isdisjoint(arg) or not _GLOB_CHARS.isdisjoint(arg):
+            return True
+        if arg in YES_FLAGS or (arg.startswith("-") and not arg.startswith("--") and "y" in arg):
+            return True
+    return False
 
 
 def _names_no_target(args: "list[str]") -> bool:

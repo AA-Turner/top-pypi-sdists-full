@@ -1,5 +1,3 @@
-from __future__ import absolute_import, division
-
 import ast
 import dateutil.parser
 import fnmatch
@@ -20,9 +18,7 @@ from dateutil.tz import tzutc
 from optparse import SUPPRESS_HELP, OptionParser
 
 from requests.exceptions import HTTPError
-import six
-import six.moves.xmlrpc_client
-from six.moves import filter, map, range, zip
+import xmlrpc.client  # nosec B411
 
 import koji
 from koji.util import base64encode, extract_build_task, md5_constructor, to_list
@@ -62,13 +58,6 @@ except ImportError:  # pragma: no cover
         import yum.comps as yumcomps
     except ImportError:
         yumcomps = None
-
-
-def _printable_unicode(s):
-    if six.PY2:
-        return s.encode('utf-8')
-    else:  # no cover: 2.x
-        return s
 
 
 def handle_add_group(goptions, session, args):
@@ -526,7 +515,7 @@ def handle_block_pkg(goptions, session, args):
     session.multicall = True
     for package in args[1:]:
         # force is not supported on older hub, so use it only explicitly
-        # https://pagure.io/koji/issue/1388
+        # https://forge.fedoraproject.org/koji/koji/issues/1388
         if options.force:
             session.packageListBlock(tag, package, force=options.force)
         else:
@@ -582,7 +571,7 @@ def handle_build(options, session, args):
 
         You can list all available build targets using the '%prog list-targets' command.
         More detail can be found in the documentation.
-        https://docs.pagure.org/koji/HOWTO/#package-organization"""
+        https://koji.readthedocs.io/en/latest/HOWTO.html#package-organization"""
 
     usage = textwrap.dedent(usage)
     parser = OptionParser(usage=get_usage_str(usage))
@@ -596,9 +585,11 @@ def handle_build(options, session, args):
                       help="Wait on the build, even if running in the background")
     parser.add_option("--nowait", action="store_false", dest="wait", help="Don't wait on build")
     parser.add_option("--wait-repo", action="store_true",
-                      help="Wait for a current repo for the build tag")
+                      help="Wait for a current repo for the build tag before building")
     parser.add_option("--wait-build", metavar="NVR", action="append", dest="wait_builds",
-                      default=[], help="Wait for the given nvr to appear in buildroot repo")
+                      default=[],
+                      help="Wait for the given NVR to appear in the build tag, "
+                           "then wait for a current repo before building")
     parser.add_option("--quiet", action="store_true",
                       help="Do not print the task information", default=options.quiet)
     parser.add_option("--arch-override", help="Override build arches")
@@ -869,9 +860,11 @@ def handle_wrapper_rpm(options, session, args):
     parser.add_option("--create-draft", action="store_true",
                       help="Create a new draft build instead")
     parser.add_option("--wait-repo", action="store_true",
-                      help="Wait for a current repo for the build tag")
+                      help="Wait for a current repo for the build tag before building")
     parser.add_option("--wait-build", metavar="NVR", action="append", dest="wait_builds",
-                      default=[], help="Wait for the given nvr to appear in buildroot repo")
+                      default=[],
+                      help="Wait for the given NVR to appear in the build tag, "
+                           "then wait for a current repo before building")
 
     (build_opts, args) = parser.parse_args(args)
     if build_opts.inis:
@@ -1215,6 +1208,9 @@ def anon_handle_mock_config(goptions, session, args):
         if 'mock.forcearch' in buildcfg['extra']:
             if bool(buildcfg['extra']['mock.forcearch']):
                 opts['forcearch'] = arch
+        if 'mock.bootstrap_forcearch' in buildcfg['extra']:
+            if bool(buildcfg['extra']['mock.bootstrap_forcearch']):
+                opts['bootstrap_forcearch'] = arch
     if 'mock.package_manager' in buildcfg['extra']:
         opts['package_manager'] = buildcfg['extra']['mock.package_manager']
     if 'mock.yum.module_hotfixes' in buildcfg['extra']:
@@ -1673,9 +1669,6 @@ def _import_comps(session, filename, tag, options):
                        }
             if pkg.type == libcomps.PACKAGE_TYPE_CONDITIONAL:
                 pkgopts['requires'] = pkg.requires
-            for k in pkgopts.keys():
-                if six.PY2 and isinstance(pkgopts[k], unicode):  # noqa: F821
-                    pkgopts[k] = str(pkgopts[k])
             s_opts = ', '.join(["'%s': %r" % (k, pkgopts[k]) for k in sorted(pkgopts.keys())])
             print("  Package: %s: {%s}" % (pkg.name, s_opts))
             session.groupPackageListAdd(tag, group.id, pkg.name, force=force, **pkgopts)
@@ -1706,9 +1699,6 @@ def _import_comps_alt(session, filename, tag, options):  # no cover 3.x
                 pkgopts = {'type': ptype}
                 if ptype == 'conditional':
                     pkgopts['requires'] = pdata[pkg]
-                for k in pkgopts.keys():
-                    if six.PY2 and isinstance(pkgopts[k], unicode):  # noqa: F821
-                        pkgopts[k] = str(pkgopts[k])
                 s_opts = ', '.join(["'%s': %r" % (k, pkgopts[k]) for k in sorted(pkgopts.keys())])
                 print("  Package: %s: {%s}" % (pkg, s_opts))
                 session.groupPackageListAdd(tag, group.groupid, pkg, force=force, **pkgopts)
@@ -1943,7 +1933,7 @@ def handle_prune_signed_copies(goptions, session, args):
                       help="File to read tag protect patterns from")
     parser.add_option("--trashcan-tag", default="trashcan", help="Specify trashcan tag")
     # Don't use local debug option, this one stays here for backward compatibility
-    # https://pagure.io/koji/issue/2084
+    # https://forge.fedoraproject.org/koji/koji/issues/2084
     parser.add_option("--debug", action="store_true", default=goptions.debug, help=SUPPRESS_HELP)
     (options, args) = parser.parse_args(args)
     # different ideas/modes
@@ -2203,7 +2193,7 @@ def handle_prune_signed_copies(goptions, session, args):
         build_space = 0
         if not by_sig and options.debug:
             print("(build has no signatures)")
-        for sigkey, rpms in six.iteritems(by_sig):
+        for sigkey, rpms in by_sig.items():
             mycount = 0
             archdirs = {}
             sigdirs = {}
@@ -2473,7 +2463,7 @@ def handle_list_signed(goptions, session, args):
     description = "You must have local access to Koji's topdir filesystem."
     parser = OptionParser(usage=get_usage_str(usage), description=description)
     # Don't use local debug option, this one stays here for backward compatibility
-    # https://pagure.io/koji/issue/2084
+    # https://forge.fedoraproject.org/koji/koji/issues/2084
     parser.add_option("--debug", action="store_true", default=goptions.debug, help=SUPPRESS_HELP)
     parser.add_option("--key", help="Only list RPMs signed with this key")
     parser.add_option("--build", help="Only list RPMs from this build")
@@ -2769,7 +2759,7 @@ def anon_handle_latest_build(goptions, session, args):
         this value by running '%prog list-targets --name=<target>'
 
         More information on tags and build targets can be found in the documentation.
-        https://docs.pagure.org/koji/HOWTO/#package-organization"""
+        https://koji.readthedocs.io/en/latest/HOWTO.html#package-organization"""
 
     usage = textwrap.dedent(usage)
     parser = OptionParser(usage=get_usage_str(usage))
@@ -4352,15 +4342,15 @@ def _printInheritance(tags, sibdepths=None, reverse=False):
         if depth < currtag['currdepth']:
             outspacing = depth - outdepth
             sys.stdout.write(' ' * (outspacing * 3 - 1))
-            sys.stdout.write(_printable_unicode(u'\u2502'))
+            sys.stdout.write('\u2502')
             outdepth = depth
 
     sys.stdout.write(' ' * ((currtag['currdepth'] - outdepth) * 3 - 1))
     if siblings:
-        sys.stdout.write(_printable_unicode(u'\u251c'))
+        sys.stdout.write('\u251c')
     else:
-        sys.stdout.write(_printable_unicode(u'\u2514'))
-    sys.stdout.write(_printable_unicode(u'\u2500'))
+        sys.stdout.write('\u2514')
+    sys.stdout.write('\u2500')
     if reverse:
         sys.stdout.write('%(name)s (%(tag_id)i)\n' % currtag)
     else:
@@ -4748,7 +4738,7 @@ def anon_handle_list_history(goptions, session, args):
     usage = "usage: %prog list-history [options]"
     parser = OptionParser(usage=get_usage_str(usage), option_class=TimeOption)
     # Don't use local debug option, this one stays here for backward compatibility
-    # https://pagure.io/koji/issue/2084
+    # https://forge.fedoraproject.org/koji/koji/issues/2084
     parser.add_option("--debug", action="store_true", default=goptions.debug, help=SUPPRESS_HELP)
     parser.add_option("--build", help="Only show data for a specific build")
     parser.add_option("--package", help="Only show data for a specific package")
@@ -7100,7 +7090,7 @@ def anon_handle_download_build(options, session, args):
     parser.add_option("--latestfrom", dest="latestfrom",
                       help="Download the latest build from this tag")
     parser.add_option("--debuginfo", action="store_true", help="Also download -debuginfo rpms")
-    parser.add_option("--task-id", action="store_true", help="Interperet id as a task id")
+    parser.add_option("--task-id", action="store_true", help="Interpret id as a task id")
     parser.add_option("--rpm", action="store_true", help="Download the given rpm")
     parser.add_option("--key", help="Download rpms signed with the given key")
     parser.add_option("--fallback-unsigned", action="store_true",
@@ -7274,7 +7264,7 @@ def anon_handle_download_logs(options, session, args):
             # with current code, failed task results should always be faults,
             # but that could change in the future
             content = pprint.pformat(result)
-        except (six.moves.xmlrpc_client.Fault, koji.GenericError):
+        except (xmlrpc.client.Fault, koji.GenericError):
             etype, e = sys.exc_info()[:2]
             content = ''.join(traceback.format_exception_only(etype, e))
         full_filename = os.path.normpath(os.path.join(task_log_dir, FAIL_LOG))
@@ -7588,9 +7578,11 @@ def anon_handle_wait_repo(options, session, args):
     parser.add_option("--target", action="store_true",
                       help="Interpret the argument as a build target name")
     parser.add_option("--request", action="store_true",
-                      help="Create a repo request (requires auth)")
+                      help="Request refreshing the repo and wait until the "
+                           "refresh is done (requires auth)")
     parser.add_option("--no-request", action="store_false", dest="request",
-                      help="Do not create a repo request (the default)")
+                      help="Do not request refreshing the repo, just wait for "
+                           "it to happen (the default)")
     parser.add_option("--timeout", type="int", default=120,
                       help="Amount of time to wait (in minutes) before giving up "
                            "(default: 120)")
@@ -8155,7 +8147,7 @@ def handle_moshimoshi(options, session, args):
     if not u:
         print("Not authenticated")
         u = {'name': 'anonymous user'}
-    print("%s, %s!" % (_printable_unicode(random.choice(greetings)), u["name"]))
+    print("%s, %s!" % (random.choice(greetings), u["name"]))
     print("")
     print("You are using the hub at %s (Koji %s)" % (session.baseurl, session.hub_version_str))
     authtype = u.get('authtype', getattr(session, 'authtype', None))
@@ -8604,7 +8596,7 @@ def anon_handle_scheduler_info(goptions, session, args):
     if options.task:
         clauses.append(('task_id', options.task))
     if options.host:
-        clauses.append(('host_id', options.host))
+        clauses.append(('host_id', host_id))
     if options.state:
         clauses.append(('state', koji.TASK_STATES[options.state]))
 
@@ -8661,10 +8653,18 @@ def handle_scheduler_logs(goptions, session, args):
     "[monitor] Query scheduler logs"
     usage = "usage: %prog scheduler-logs <options>"
     parser = OptionParser(usage=get_usage_str(usage))
-    parser.add_option("--task", type="int", action="store",
+    parser.add_option("--task", type="int", action="append",
                       help="Filter by task ID")
-    parser.add_option("--host", type="str", action="store",
+    parser.add_option("--host", type="str", action="append",
                       help="Filter by host (name/ID)")
+    parser.add_option("--channel", type="str", action="append",
+                      help="Filter by channel (name/ID)")
+    parser.add_option("--arch", type="str", action="append",
+                      help="Filter by arch")
+    parser.add_option("--method", type="str", action="append",
+                      help="Filter by method")
+    parser.add_option("--owner", type="str", action="append",
+                      help="Filter by owner")
     parser.add_option("--from", type="float", action="store", dest="from_ts",
                       help="Logs from given timestamp")
     parser.add_option("--to", type="float", action="store", dest="to_ts",
@@ -8679,13 +8679,38 @@ def handle_scheduler_logs(goptions, session, args):
 
     clauses = []
     if options.task:
-        clauses.append(['task_id', options.task])
+        clauses.append(['task_id', 'IN', options.task])
     if options.host:
-        try:
-            host_id = int(options.host)
-        except ValueError:
-            host_id = session.getHost(options.host)['id']
-        clauses.append(['host_id', host_id])
+        hosts = []
+        for host in options.host:
+            try:
+                host_id = int(host)
+            except ValueError:
+                host_id = session.getHost(host, strict=True)['id']
+            hosts.append(host_id)
+        clauses.append(['host_id', 'IN', hosts])
+    if options.channel:
+        channels = []
+        for chan in options.channel:
+            try:
+                chan_id = int(chan)
+            except ValueError:
+                chan_id = session.getChannel(chan, strict=True)['id']
+            channels.append(chan_id)
+        clauses.append(['channel_id', 'IN', channels])
+    if options.arch:
+        clauses.append(['arch', 'IN', options.arch])
+    if options.method:
+        clauses.append(['method', 'IN', options.method])
+    if options.owner:
+        users = []
+        for user in options.owner:
+            try:
+                user_id = int(user)
+            except ValueError:
+                user_id = session.getUser(user, strict=True)['id']
+            users.append(user_id)
+        clauses.append(['owner', 'IN', users])
     if options.from_ts:
         clauses.append(['msg_ts', '>=', options.from_ts])
     if options.to_ts:
@@ -8715,8 +8740,12 @@ def handle_scheduler_logs(goptions, session, args):
 
     for log in logs:
         log['time'] = time.asctime(time.localtime(log['msg_ts']))
+        if log['task_id'] is None:
+            log['task_id'] = '-'
+        if log['host_name'] is None:
+            log['host_name'] = '-'
 
-    mask = ("%(task_id)-10s %(host_name)-20s %(time)-25s %(msg)-30s")
+    mask = ("%(time)-25s %(task_id)-10s %(host_name)-20s — %(msg)-30s")
     if not goptions.quiet:
         h = mask % {
             'task_id': 'Task',
@@ -8737,6 +8766,8 @@ def handle_promote_build(goptions, session, args):
     parser = OptionParser(usage=get_usage_str(usage))
     parser.add_option('-f', '--force', action='store_true', default=False,
                       help='force operation')
+    parser.add_option('--test', action='store_true', default=False,
+                      help='test possibility of promotion')
     (options, args) = parser.parse_args(args)
     if len(args) != 1:
         parser.error("Please specify a draft build")
@@ -8753,8 +8784,16 @@ def handle_promote_build(goptions, session, args):
         error("No such build: %s" % draft_build)
     if not binfo.get('draft'):
         error("Not a draft build: %s" % draft_build)
-    rinfo = session.promoteBuild(binfo['id'], force=options.force)
-    print("%s has been promoted to %s" % (binfo['nvr'], rinfo['nvr']))
+    opts = {
+        'force': options.force
+    }
+    if options.test:
+        opts['dry_run'] = True
+    rinfo = session.promoteBuild(binfo['id'], **opts)
+    if rinfo.get('dry_run'):
+        print(f"{binfo['nvr']} would have been promoted to {rinfo['nvr']}")
+    else:
+        print(f"{binfo['nvr']} has been promoted to {rinfo['nvr']}")
 
 
 def anon_handle_list_users(goptions, session, args):

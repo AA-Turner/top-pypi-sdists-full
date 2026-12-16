@@ -62,6 +62,35 @@ FLOOR_ESTIMATED_KEY = "floor_estimated"
 _FLOOR_SCAN_SECONDS = 1.0
 
 
+#: On a producer record: the scheduler job its writes were made in (`JobInstance` record), None for none or for more
+#: than one (an id several processes share). The home copy holds only writes of a job its scheduler can end (F3c).
+JOB_KEY = "job"
+
+
+def _read_job_and_process() -> tuple[dict | None, dict]:
+    """This process's scheduler job (from its variables alone) and its identity, for its producer record."""
+    from probe.foundation.identity import ProcessIdentity
+    from probe.foundation.job_state import get_current_job
+
+    job = get_current_job()
+    try:
+        process = ProcessIdentity.get_current().to_record()
+    except Exception:  # noqa: BLE001 -- accounting never blocks writes
+        process = {"pid": os.getpid()}
+    return (job.to_record() if job is not None else None), process
+
+
+def _note_job(record: dict, job: dict | None, process: dict) -> None:
+    """Record ``job`` on a producer ``record``: kept while every process registering under its id ran in that one job,
+    None once one did not (a record an older release wrote counts as unknown)."""
+    is_new = "registered_at" not in record
+    if is_new or record.get(JOB_KEY) == job:
+        record[JOB_KEY] = job
+    else:
+        record[JOB_KEY] = None
+    record["process"] = process
+
+
 def _read_queued_op(path: Path) -> dict | None:
     """The op in the queued file at ``path`` (a waiting record wraps it), else None: gone, or not an op."""
     try:
@@ -273,12 +302,14 @@ class ProducersMixin:
         self._ensure_producers_dir()
         self._producer_id = producer_id
         self._producer_role = role
+        job, process = _read_job_and_process()
 
         def register() -> None:
             with file_lock(self.append_lock):
                 record = self._read_producer_locked(producer_id)
                 if is_named:
                     record["named"] = True
+                _note_job(record, job, process)
                 self._update_producer_locked(
                     producer_id, record, role=role, state="open"
                 )

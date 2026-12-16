@@ -620,6 +620,8 @@ def get_job_runtime_data(
     memory: Optional[float] = None,
     ports: Optional[dict[int, int]] = None,
     offer: Optional[InstanceOfferWithAvailability] = None,
+    blocks: Optional[int] = None,
+    total_blocks: Optional[int] = None,
     volume_names: Optional[list[str]] = None,
     working_dir: Optional[str] = None,
     username: Optional[str] = None,
@@ -631,6 +633,8 @@ def get_job_runtime_data(
         memory=Memory(memory) if memory is not None else None,
         ports=ports,
         offer=offer,
+        blocks=blocks,
+        total_blocks=total_blocks,
         volume_names=volume_names,
         working_dir=working_dir,
         username=username,
@@ -786,7 +790,7 @@ async def create_gateway_replica(
     session: AsyncSession,
     backend: BackendModel,
     gateway_id: Optional[UUID] = None,
-    ip_address: Optional[str] = "1.1.1.1",
+    ip_address: Optional[str] = "192.0.2.1",
     region: Optional[str] = "us",
     instance_id: Optional[str] = "i-1234567890",
     ssh_private_key: str = "",
@@ -986,7 +990,12 @@ async def create_instance(
         instance_id = uuid.uuid4()
     if region is None:
         region = "" if backend == BackendType.KUBERNETES else "eu-west"
+    if offer == "auto":
+        offer = get_instance_offer_with_availability(
+            backend=backend, region=region, spot=spot, price=price
+        )
     if job_provisioning_data == "auto":
+        # Like most backends, provision what the offer has
         job_provisioning_data = get_job_provisioning_data(
             dockerized=True,
             backend=backend,
@@ -995,10 +1004,8 @@ async def create_instance(
             spot=spot,
             hostname="running_instance.ip",
             internal_ip=None,
-        )
-    if offer == "auto":
-        offer = get_instance_offer_with_availability(
-            backend=backend, region=region, spot=spot, price=price
+            instance_type=offer.instance if offer is not None else None,
+            price=offer.price if offer is not None else price,
         )
     if profile is None:
         profile = Profile(name="test_name")

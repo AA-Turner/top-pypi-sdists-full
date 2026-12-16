@@ -61,6 +61,10 @@ class SdkMethods:
         self.background = BackgroundHost(log=log, incident=incident, consent_names=consent_names)
         #: `api.call` (plan D10) and `files.hash` (D20, D24): built at their first request.
         self._relay = None
+        self._relay_built: concurrent.futures.Future | None = None
+        #: The relay's build holds this, never `_lock` (the loop takes that one: a build importing from a home that
+        #: stopped answering would hold every request).
+        self._relay_lock = threading.Lock()
         self._hashing = None
         self._lock = threading.Lock()
         self._starts: concurrent.futures.ThreadPoolExecutor | None = None
@@ -80,13 +84,33 @@ class SdkMethods:
 
     @property
     def relay(self):
-        """`api.call`'s HTTP sender, built at the first request (off the service's start path)."""
-        with self._lock:
-            if self._relay is None:
-                from .relay import Relay  # noqa: PLC0415 -- off the start path
+        """`api.call`'s HTTP sender, built at the first request (off the service's start path); a delivery service
+        builds it as it starts (`start_relay`). Blocking (imports): never the loop."""
+        from .relay import Relay  # noqa: PLC0415 -- off the start path
 
+        with self._relay_lock:
+            if self._relay is None:
                 self._relay = Relay(log=self.log)
             return self._relay
+
+    def start_relay(self) -> concurrent.futures.Future:
+        """The relay's one build, on a thread of its own (it imports from a home that may have stopped answering:
+        S6): every call waits on this future, never a thread of its own. A failed build is tried again."""
+        with self._lock:
+            if self._relay_built is None:
+                built = concurrent.futures.Future()
+                # Started, then published: a thread that would not start (a thread limit) leaves none to wait on.
+                threading.Thread(target=self._build_relay, args=(built,), name="probe-relay-build", daemon=True).start()
+                self._relay_built = built
+            return self._relay_built
+
+    def _build_relay(self, built: concurrent.futures.Future) -> None:
+        try:
+            built.set_result(self.relay)
+        except BaseException as exc:  # noqa: BLE001 -- the waiting calls raise it; the next call builds again
+            with self._lock:
+                self._relay_built = None
+            built.set_exception(exc)
 
     @property
     def hashing(self):
@@ -145,6 +169,14 @@ class SdkMethods:
         storage (D25). While a body streams into the caller's file, `api.progress` events keep it
         waiting; a caller gone stops the stream. A held stream (`stream: true`, the live events' SSE) is
         answered at its headers and its body goes on into the caller's socket (`relay/streams.py`)."""
+        built = self.start_relay()
+        if not built.done():  # the relay's module is imported by its build: never on the loop
+            wait_s = CALL_ANSWER_MARGIN_S if connection.expires_at is None else connection.expires_at - time.monotonic()
+            try:
+                await asyncio.wait_for(asyncio.shield(asyncio.wrap_future(built)), max(wait_s, 0.0))
+            except (asyncio.TimeoutError, TimeoutError):  # its fds: closed by `DeliveryService.dispatch`
+                return {"failed": RelayFailure.TIMEOUT, "message": "the Probe service's relay did not start in time"}
+        relay = built.result()
         from .relay import need_api_call
 
         call = need_api_call(parameters, connection.take_fds())
@@ -174,7 +206,7 @@ class SdkMethods:
             loop.call_soon_threadsafe(connection.send_nowait, message)
             return True
 
-        future = asyncio.wrap_future(self.relay.submit(call, report_progress))
+        future = asyncio.wrap_future(relay.submit(call, report_progress))
         # A deadline, never a cancel (D6): a call past it is the relay thread's to end; its slot goes back then.
         while not future.done():
             left = heard[0] + silent_s - time.monotonic()

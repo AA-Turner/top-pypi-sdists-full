@@ -47,6 +47,7 @@ from .literals import (
     InstanceDrainStatusType,
     LatestAppstreamAgentVersionType,
     MessageActionType,
+    NetworkOptimizerStatusType,
     PackagingTypeType,
     PermissionType,
     PlatformTypeType,
@@ -248,6 +249,7 @@ __all__ = (
     "ListTagsForResourceRequestTypeDef",
     "ListTagsForResourceResponseTypeDef",
     "NetworkAccessConfigurationTypeDef",
+    "NetworkOptimizerConfigurationTypeDef",
     "PaginatorConfigTypeDef",
     "ResourceErrorTypeDef",
     "ResponseMetadataTypeDef",
@@ -480,6 +482,9 @@ class CreateImageBuilderStreamingURLRequestTypeDef(TypedDict):
 
 class RuntimeValidationConfigTypeDef(TypedDict):
     IntendedInstanceType: NotRequired[str]
+
+class NetworkOptimizerConfigurationTypeDef(TypedDict):
+    Status: NetworkOptimizerStatusType
 
 class StreamingExperienceSettingsTypeDef(TypedDict):
     PreferredProtocol: NotRequired[PreferredProtocolType]
@@ -1232,8 +1237,8 @@ class FleetTypeDef(TypedDict):
     UsbDeviceFilterStrings: NotRequired[list[str]]
     SessionScriptS3Location: NotRequired[S3LocationTypeDef]
     MaxSessionsPerInstance: NotRequired[int]
-    RootVolumeConfig: NotRequired[VolumeConfigTypeDef]
     DisableIMDSV1: NotRequired[bool]
+    RootVolumeConfig: NotRequired[VolumeConfigTypeDef]
 
 class SessionTypeDef(TypedDict):
     Id: str
@@ -1298,8 +1303,8 @@ class ImageBuilderTypeDef(TypedDict):
     AppstreamAgentVersion: NotRequired[str]
     AccessEndpoints: NotRequired[list[AccessEndpointTypeDef]]
     RootVolumeConfig: NotRequired[VolumeConfigTypeDef]
-    LatestAppstreamAgentVersion: NotRequired[LatestAppstreamAgentVersionType]
     DisableIMDSV1: NotRequired[bool]
+    LatestAppstreamAgentVersion: NotRequired[LatestAppstreamAgentVersionType]
     AgentAccessConfig: NotRequired[ImageBuilderAgentAccessConfigOutputTypeDef]
 
 ImageBuilderAgentAccessConfigUnionTypeDef = Union[
@@ -1372,14 +1377,15 @@ class ImageTypeDef(TypedDict):
     PublicBaseImageReleasedDate: NotRequired[datetime]
     AppstreamAgentVersion: NotRequired[str]
     ImagePermissions: NotRequired[ImagePermissionsTypeDef]
+    RootVolumeConfig: NotRequired[VolumeConfigTypeDef]
     ImageErrors: NotRequired[list[ResourceErrorTypeDef]]
     LatestAppstreamAgentVersion: NotRequired[LatestAppstreamAgentVersionType]
     SupportedInstanceFamilies: NotRequired[list[str]]
     DynamicAppProvidersEnabled: NotRequired[DynamicAppProvidersEnabledType]
     ImageSharedWithOthers: NotRequired[ImageSharedWithOthersType]
-    ManagedSoftwareIncluded: NotRequired[bool]
     ImageType: NotRequired[ImageTypeType]
     ImageSoftwareMetadata: NotRequired[ImageSoftwareMetadataTypeDef]
+    ManagedSoftwareIncluded: NotRequired[bool]
 
 class UpdateApplicationResultTypeDef(TypedDict):
     Application: ApplicationTypeDef
@@ -1435,6 +1441,7 @@ class StackTypeDef(TypedDict):
     WebAuthnRedirection: NotRequired[WebAuthnRedirectionOutputTypeDef]
     AgentAccessConfig: NotRequired[AgentAccessConfigOutputTypeDef]
     StorageConnectorAuthentication: NotRequired[StorageConnectorAuthenticationType]
+    NetworkOptimizerConfiguration: NotRequired[NetworkOptimizerConfigurationTypeDef]
 
 ContentRedirectionUnionTypeDef = Union[ContentRedirectionTypeDef, ContentRedirectionOutputTypeDef]
 
@@ -1541,8 +1548,8 @@ class CreateFleetRequestTypeDef(TypedDict):
     UsbDeviceFilterStrings: NotRequired[Sequence[str]]
     SessionScriptS3Location: NotRequired[S3LocationTypeDef]
     MaxSessionsPerInstance: NotRequired[int]
-    RootVolumeConfig: NotRequired[VolumeConfigTypeDef]
     DisableIMDSV1: NotRequired[bool]
+    RootVolumeConfig: NotRequired[VolumeConfigTypeDef]
 
 class UpdateAppBlockBuilderRequestTypeDef(TypedDict):
     Name: str
@@ -1580,8 +1587,8 @@ class UpdateFleetRequestTypeDef(TypedDict):
     UsbDeviceFilterStrings: NotRequired[Sequence[str]]
     SessionScriptS3Location: NotRequired[S3LocationTypeDef]
     MaxSessionsPerInstance: NotRequired[int]
-    RootVolumeConfig: NotRequired[VolumeConfigTypeDef]
     DisableIMDSV1: NotRequired[bool]
+    RootVolumeConfig: NotRequired[VolumeConfigTypeDef]
 
 class CreateImageBuilderResultTypeDef(TypedDict):
     ImageBuilder: ImageBuilderTypeDef
@@ -1623,9 +1630,9 @@ class CreateImageBuilderRequestTypeDef(TypedDict):
     Tags: NotRequired[Mapping[str, str]]
     AccessEndpoints: NotRequired[Sequence[AccessEndpointTypeDef]]
     RootVolumeConfig: NotRequired[VolumeConfigTypeDef]
+    DisableIMDSV1: NotRequired[bool]
     SoftwaresToInstall: NotRequired[Sequence[str]]
     SoftwaresToUninstall: NotRequired[Sequence[str]]
-    DisableIMDSV1: NotRequired[bool]
     AgentAccessConfig: NotRequired[ImageBuilderAgentAccessConfigUnionTypeDef]
 
 class CreateImportedImageResultTypeDef(TypedDict):
@@ -1685,6 +1692,7 @@ class CreateStackRequestTypeDef(TypedDict):
     WebAuthnRedirection: NotRequired[WebAuthnRedirectionUnionTypeDef]
     AgentAccessConfig: NotRequired[AgentAccessConfigUnionTypeDef]
     StorageConnectorAuthentication: NotRequired[StorageConnectorAuthenticationType]
+    NetworkOptimizerConfiguration: NotRequired[NetworkOptimizerConfigurationTypeDef]
 
 class UpdateStackRequestTypeDef(TypedDict):
     Name: str
@@ -1704,3 +1712,4 @@ class UpdateStackRequestTypeDef(TypedDict):
     WebAuthnRedirection: NotRequired[WebAuthnRedirectionUnionTypeDef]
     AgentAccessConfig: NotRequired[AgentAccessConfigForUpdateTypeDef]
     StorageConnectorAuthentication: NotRequired[StorageConnectorAuthenticationType]
+    NetworkOptimizerConfiguration: NotRequired[NetworkOptimizerConfigurationTypeDef]

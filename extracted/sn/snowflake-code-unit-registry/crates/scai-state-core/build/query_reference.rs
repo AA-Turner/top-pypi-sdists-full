@@ -4,6 +4,8 @@
 //! enums, and `x-query-help` exclusion — none of which apply to the
 //! path-oriented generators that share `walk_object_tree`.
 
+use std::collections::BTreeMap;
+
 use crate::schema::SchemaDoc;
 
 /// A flattened field descriptor extracted from the JSON Schema.
@@ -64,7 +66,17 @@ fn collect_fields(
                 enum_values: None,
                 description,
             });
-            for (name, sub_prop) in doc.sorted_properties(prop) {
+            let mut children: BTreeMap<_, _> = doc.sorted_properties(prop).into_iter().collect();
+            // Conditional fields are also queryable. Both PostgreSQL arms point
+            // at the same pair definition; emit their shared path only once.
+            let mut condition = prop;
+            while let Some(then) = condition.get("then") {
+                for (name, child) in doc.sorted_properties(then) {
+                    children.entry(name).or_insert(child);
+                }
+                condition = &condition["else"];
+            }
+            for (name, sub_prop) in children {
                 let child_path = format!("{}.{}", prefix, name);
                 collect_fields(fields, &child_path, sub_prop, doc);
             }

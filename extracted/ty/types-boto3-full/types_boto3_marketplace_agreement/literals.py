@@ -59,6 +59,7 @@ __all__ = (
     "PaginatorName",
     "PaymentRequestApprovalStrategyType",
     "PaymentRequestStatusType",
+    "PriceProtectionType",
     "RegionName",
     "ResourceServiceName",
     "SearchAgreementsPaginatorName",
@@ -91,6 +92,7 @@ AgreementEntitlementStatusReasonCodeType = Literal[
     "ACCOUNT_SUSPENDED",
     "AGREEMENT_ACTIVE",
     "AGREEMENT_INACTIVE",
+    "DEPROVISIONING_IN_PROGRESS",
     "FUTURE_START_DATE",
     "INCOMPATIBLE_CURRENCY",
     "INVALID_PAYMENT_INSTRUMENT",
@@ -161,6 +163,7 @@ PaymentRequestApprovalStrategyType = Literal[
 PaymentRequestStatusType = Literal[
     "APPROVED", "CANCELLED", "PENDING_APPROVAL", "REJECTED", "VALIDATING", "VALIDATION_FAILED"
 ]
+PriceProtectionType = Literal["Disabled", "Enabled"]
 SearchAgreementsPaginatorName = Literal["search_agreements"]
 SortOrderType = Literal["ASCENDING", "DESCENDING"]
 TaxEstimationType = Literal["DISABLED", "ENABLED"]
@@ -257,6 +260,8 @@ ServiceName = Literal[
     "cloudtrail-data",
     "cloudwatch",
     "cloudwatchomni",
+    "coda",
+    "coda-access",
     "codeartifact",
     "codebuild",
     "codecatalyst",

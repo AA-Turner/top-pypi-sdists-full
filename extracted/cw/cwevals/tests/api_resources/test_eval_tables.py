@@ -33,6 +33,7 @@ class TestEvalTables:
             scope_id="scope_id",
             name="x",
             attributes={"foo": "bar"},
+            evaluation_version_id="182bd5e5-6e1a-4fe4-a799-aa6d9a6ab26e",
             uri="https://example.com",
         )
         assert_matches_type(EvalTableCreateResponse, eval_table, path=["response"])
@@ -103,6 +104,7 @@ class TestAsyncEvalTables:
             scope_id="scope_id",
             name="x",
             attributes={"foo": "bar"},
+            evaluation_version_id="182bd5e5-6e1a-4fe4-a799-aa6d9a6ab26e",
             uri="https://example.com",
         )
         assert_matches_type(EvalTableCreateResponse, eval_table, path=["response"])

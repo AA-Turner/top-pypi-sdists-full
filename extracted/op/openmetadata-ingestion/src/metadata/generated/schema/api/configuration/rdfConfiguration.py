@@ -202,7 +202,7 @@ class RdfConfiguration(BaseModel):
         bool | None,
         Field(
             deprecated=True,
-            description="[DEPRECATED: ignored] OpenMetadata no longer runs reasoners in its own process. Use materializedInferenceEnabled for rule-based inference inside the RDF store.",
+            description="[DEPRECATED: ignored] Use materializedInferenceEnabled to read saved inference graphs in Fuseki.",
         ),
     ] = False
     defaultInferenceLevel: Annotated[
@@ -230,7 +230,7 @@ class RdfConfiguration(BaseModel):
     materializedInferenceEnabled: Annotated[
         bool | None,
         Field(
-            description="Materialize inference rules into durable per-rule named graphs inside the RDF store, so SPARQL queries can request 'custom' inference. Requires FUSEKI storage."
+            description="Allow SPARQL queries with 'custom' inference to read saved per-rule named graphs in Fuseki."
         ),
     ] = False
     shaclValidationMode: ShaclValidationMode | None = ShaclValidationMode.REPORT

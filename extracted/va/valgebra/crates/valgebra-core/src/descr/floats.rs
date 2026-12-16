@@ -40,7 +40,7 @@ use std::borrow::Cow;
 use std::sync::Arc;
 
 use super::budget;
-use super::integers::MAX_PERIOD;
+use super::integers::{MAX_PERIOD, gcd, lcm};
 
 /// The floats from `lo` to `hi`, both held.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -291,7 +291,9 @@ fn ceiling(modulus: i64, residue: i64) -> f64 {
     (EVERY_INTEGER * 2.0f64.powi(twos)).next_down()
 }
 
-/// The least `t * spacing` from `first` to `last` congruent to `residue`.
+/// The least `t * spacing` from `first` to `last` congruent to `residue`: one
+/// exists somewhere exactly where the common divisor of the spacing and the modulus
+/// divides the residue [Alu21, Thm. 1.8].
 fn in_stretch(first: f64, last: f64, spacing: f64, modulus: i64, residue: i64) -> Option<f64> {
     #[expect(
         clippy::cast_precision_loss,
@@ -321,13 +323,8 @@ fn in_stretch(first: f64, last: f64, spacing: f64, modulus: i64, residue: i64) -
     (found <= to).then_some(found as f64 * spacing)
 }
 
-/// The greatest common divisor, with `gcd(0, m)` the modulus.
-fn gcd(a: i64, b: i64) -> i64 {
-    if b == 0 { a } else { gcd(b, a % b) }
-}
-
-/// The inverse of `a` modulo `period`, which it is coprime to; every value is
-/// the inverse of every other modulo one.
+/// The inverse of `a` modulo `period`, which it is coprime to and so has one
+/// [Alu21, Prop. 2.16]; every value is the inverse of every other modulo one.
 fn inverse(a: i64, period: i64) -> i64 {
     let (mut low, mut high) = (a.rem_euclid(period), period);
     let (mut coefficient, mut other) = (1, 0);
@@ -884,7 +881,7 @@ impl FloatSet {
 
 /// The least common multiple of two periods, or `None` past [`MAX_PERIOD`].
 fn common_period(a: i64, b: i64) -> Option<i64> {
-    Some(a / gcd(a, b) * b).filter(|modulus| *modulus <= MAX_PERIOD)
+    lcm(a, b).filter(|modulus| *modulus <= MAX_PERIOD)
 }
 
 #[cfg(test)]

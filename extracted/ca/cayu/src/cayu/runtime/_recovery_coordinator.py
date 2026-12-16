@@ -15,7 +15,7 @@ import asyncio
 import contextlib
 import logging
 import time
-from collections.abc import AsyncGenerator, Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from functools import partial
@@ -191,6 +191,17 @@ from cayu.runtime._foreground_child_wait import (
     event_with_foreground_child_wait_authority,
 )
 from cayu.runtime._foreground_gate_continuation import ForegroundGatePolicyOwner, GateReplay
+from cayu.runtime._fork_refusals import (
+    fork_allowance_refusal,
+    is_fork_refusal,
+)
+from cayu.runtime._fork_simulation import simulated_call, simulated_in
+from cayu.runtime._fork_tool_call_limit import (
+    continuation_limit_refusals,
+    is_fork_tool_call_limit_result,
+    limit_marks_apply,
+    planned_denial_publication,
+)
 from cayu.runtime._fork_workspaces import scoped_event_stream
 from cayu.runtime._incomplete_session_recovery import (
     IncompleteSessionRecovery,
@@ -372,7 +383,7 @@ from cayu.sessions.cleanup import (
     RecoveryCleanupStep,
 )
 from cayu.sessions.event_queries import EventOrder, EventQuery
-from cayu.sessions.fork_overlays import carries_fork_overlay
+from cayu.sessions.fork_overlays import carries_fork_overlay, session_metadata_in_fork_lineage
 from cayu.sessions.interactions import (
     INTERACTION_LIFECYCLE_EVENT_TYPES,
     INTERACTION_TERMINAL_EVENT_TYPES,
@@ -392,7 +403,6 @@ from cayu.tasks.records import Task
 from cayu.tasks.store import TaskStore
 from cayu.tools import _argument_publication as tool_argument_publication
 from cayu.tools.base import (
-    _TOOL_POLICY_DENIAL_SOURCE,
     ToolEffect,
     ToolResult,
 )
@@ -400,7 +410,7 @@ from cayu.tools.exposure import (
     ResolvedToolExposureAuthority,
     validate_resolved_tool_exposure_authority,
 )
-from cayu.tools.policy import ToolPolicyDecision
+from cayu.tools.policy import ToolPolicyDecision, ToolPolicyResult
 from cayu.tools.rounds import ToolRoundRecoveryRequest
 from cayu.vaults.redaction import SecretRedactor
 
@@ -727,6 +737,39 @@ class RecoveryCoordinator:
         self._runtime_hooks = runtime_hooks
         self._loop_policies = loop_policies
         self._effect_reconciliation_owner = ToolEffectReconciliationOwner()
+
+    async def _continuation_limit_refusals(
+        self,
+        *,
+        session: Session,
+        registered_agent: runtime_records.RegisteredAgentState,
+        tool_calls: list[runtime_records.ToolCallRequest],
+        pending_by_id: Mapping[str, Any],
+        finished_ids: set[str],
+        paused_call_id: str | None,
+        tool_round_id: str,
+        approved: bool,
+    ) -> dict[str, ToolPolicyResult]:
+        """A continued round's limit refusals, after the lineage and the allowance."""
+
+        async def lineage_or_allowance_refuses(tool_name: str) -> bool:
+            return await self._tool_invocation.fork_call_refused(
+                session, registered_agent, tool_name
+            )
+
+        return await continuation_limit_refusals(
+            session=session,
+            registered_agent=registered_agent,
+            tool_calls=tool_calls,
+            pending_by_id=pending_by_id,
+            finished_ids=finished_ids,
+            paused_call_id=paused_call_id,
+            tool_round_id=tool_round_id,
+            approved=approved,
+            session_store=self._session_store,
+            fork_tool_call_limit=self._run_limit_controller.fork_tool_call_limit,
+            lineage_or_allowance_refuses=lineage_or_allowance_refuses,
+        )
 
     def _build_human_review(
         self,
@@ -4185,20 +4228,37 @@ class RecoveryCoordinator:
             resume_events.extend(native_events)
             for native_event in native_events:
                 yield native_event
+            # Simulated calls that started before a crash are answered again,
+            # once: their start is already recorded.
+            started_again: set[str] = set()
             recorded_outcomes = approval_support.recorded_round_tool_outcomes(
                 events=resume_events,
                 pending_calls=pending.tool_calls,
                 input_id=pending.input_id,
                 tool_round_identity=tool_round_identity,
                 staged_terminals=pending.staged_terminals,
+                answered_by_runtime=simulated_in(session, registered_agent),
+                started_again=started_again,
             )
             restarted_staged_ids = await round_owner.fence_restarted_continuation(
                 recorded_ids=set(recorded_outcomes),
+                planned_calls=pending.tool_calls,
                 resume_undispatched_siblings=(
                     foreground_gate is not None and pause_secret_resolution_scope == "static"
                 ),
             )
             pending_by_id = {call.tool_call_id: call for call in pending.tool_calls}
+            # The fork's tool-call limit as it is now, for calls planned before the pause.
+            limit_refusals = await self._continuation_limit_refusals(
+                session=session,
+                registered_agent=registered_agent,
+                tool_calls=round_tool_calls,
+                pending_by_id=pending_by_id,
+                finished_ids={*recorded_outcomes, *restarted_staged_ids},
+                paused_call_id=pending.tool_call_id,
+                tool_round_id=tool_round_identity.tool_round_id,
+                approved=False,
+            )
 
             # Build the round's outcomes in model order: a call already recorded (retry) is
             # reused; the answered ask_user call gets the injected answer; every other allowed
@@ -4223,7 +4283,10 @@ class RecoveryCoordinator:
                 policy_evidence = pending_approval_reader.effective_tool_policy_evidence(
                     pending_call
                 )
-                policy_result = approval_support.policy_result_from_pending_tool_call(pending_call)
+                policy_result = limit_refusals.get(
+                    tool_call.id,
+                    approval_support.policy_result_from_pending_tool_call(pending_call),
+                )
                 if tool_call.id == pending.tool_call_id:
                     if policy_evidence is not ToolPolicyEvidence.AUTHORITATIVE:
                         raise RuntimeError(
@@ -4325,18 +4388,43 @@ class RecoveryCoordinator:
                 # resume) — otherwise a policy-denied sibling would execute. REQUIRE_APPROVAL
                 # cannot occur: it would have preempted the ask_user pause with an approval pause.
                 if (
+                    policy_result is not None
+                    and is_fork_tool_call_limit_result(policy_result)
+                    and session_metadata_in_fork_lineage(session.metadata)
+                    and await self._tool_invocation.fork_lineage_refused(session, registered_agent)
+                ):
+                    # The lineage comes before the limit: one that may run
+                    # nothing now refuses this call as it refuses every other.
+                    policy_result = fork_allowance_refusal()
+                if policy_result is not None and is_fork_refusal(session, policy_result):
+                    # A refusal a controller's fork planned is published as
+                    # execute publishes it: one blocked terminal, no hook.
+                    await round_owner.record_continuation_scope(tool_call.id)
+                    async for event, outcome in paused_round.refuse_for_fork(
+                        tool_call=tool_call,
+                        policy_result=policy_result,
+                    ):
+                        yield event
+                        if outcome is not None:
+                            tool_outcomes.append(outcome)
+                    continue
+
+                if (
                     policy_evidence is ToolPolicyEvidence.AUTHORITATIVE
                     and policy_result is not None
                     and policy_result.decision == ToolPolicyDecision.DENY
+                    # ``execute`` answers a simulated call's planned DENY itself:
+                    # marked, as production refuses it, and with no hook.
+                    and simulated_call(session, registered_agent, tool_call) is None
                 ):
                     await round_owner.record_continuation_scope(tool_call.id)
-                    public_policy_result = approval_support.public_policy_denial_result(
+                    # Published as the live path publishes it: a refusal at a
+                    # fork's tool-call limit keeps its own ``denied_by``.
+                    public_policy_result, denied_by = planned_denial_publication(
+                        policy_result,
+                        limit_applies=limit_marks_apply(policy_result, session),
                         secret_resolution_scope=pause_secret_resolution_scope,
-                        policy_result=policy_result,
-                        publish_arguments=(
-                            registered_tool is not None and registered_tool.publish_arguments
-                        ),
-                        tool_schema=None if registered_tool is None else registered_tool.schema,
+                        registered_tool=registered_tool,
                     )
                     reason = tool_execution.policy_denial_reason(public_policy_result)
                     blocked_result = tool_execution.blocked_tool_result(
@@ -4366,7 +4454,7 @@ class RecoveryCoordinator:
                                 "input_id": pending.input_id,
                                 **policy_denial_payload_fields(
                                     tool_name=tool_call.name,
-                                    denied_by=_TOOL_POLICY_DENIAL_SOURCE,
+                                    denied_by=denied_by,
                                     decision=public_policy_result.decision.value,
                                     reason=reason,
                                     metadata=public_policy_result.metadata,
@@ -4417,6 +4505,7 @@ class RecoveryCoordinator:
                     policy_result=policy_result,
                     model_step=pending.model_step,
                     taint_labels=call_taint_labels,
+                    emit_started=tool_call.id not in started_again,
                 ):
                     yield event
                     if outcome is not None:
@@ -4972,6 +5061,7 @@ class RecoveryCoordinator:
                     events=approval_events,
                     approval=pending_approval,
                     staged_terminals=publication_round.staged_terminals,
+                    answered_by_runtime=simulated_in(session, registered_agent),
                 )
             except approval_support.ToolApprovalManualRecoveryRequired:
                 # An exact native child may settle this missing outcome below.
@@ -5051,10 +5141,13 @@ class RecoveryCoordinator:
             approval_events.extend(native_events)
             for native_event in native_events:
                 yield native_event
+            approval_started_again: set[str] = set()
             recorded_outcomes = approval_support.recorded_tool_outcomes(
                 events=approval_events,
                 approval=pending_approval,
                 staged_terminals=publication_round.staged_terminals,
+                answered_by_runtime=simulated_in(session, registered_agent),
+                started_again=approval_started_again,
             )
             terminal_outcomes_cover_round = set(recorded_outcomes) == {
                 pending_call.tool_call_id
@@ -5299,19 +5392,33 @@ class RecoveryCoordinator:
 
             restarted_staged_ids = await round_owner.fence_restarted_continuation(
                 recorded_ids=set(recorded_outcomes),
+                planned_calls=pending_round_tool_calls,
                 resume_undispatched_siblings=(
                     foreground_gate is not None and pause_secret_resolution_scope == "static"
                 ),
             )
 
+            # The fork's tool-call limit as it is now, for calls planned before the pause.
+            limit_refusals = await self._continuation_limit_refusals(
+                session=session,
+                registered_agent=registered_agent,
+                tool_calls=round_tool_calls,
+                pending_by_id={call.tool_call_id: call for call in pending_round_tool_calls},
+                finished_ids={*recorded_outcomes, *restarted_staged_ids},
+                paused_call_id=pending_approval.tool_call_id,
+                tool_round_id=tool_round_identity.tool_round_id,
+                # One approval releases every call of the round its policy gated.
+                approved=request.decision == ToolApprovalDecision.APPROVE,
+            )
             for pending_tool_call, tool_call in zip(
                 pending_round_tool_calls,
                 round_tool_calls,
                 strict=True,
             ):
                 registered_tool = registered_agent.executable_tool(tool_call.name)
-                policy_result = approval_support.policy_result_from_pending_tool_call(
-                    pending_tool_call
+                policy_result = limit_refusals.get(
+                    tool_call.id,
+                    approval_support.policy_result_from_pending_tool_call(pending_tool_call),
                 )
                 policy_evidence = pending_approval_reader.effective_tool_policy_evidence(
                     pending_tool_call
@@ -5345,18 +5452,43 @@ class RecoveryCoordinator:
                     continue
 
                 if (
+                    policy_result is not None
+                    and is_fork_tool_call_limit_result(policy_result)
+                    and session_metadata_in_fork_lineage(session.metadata)
+                    and await self._tool_invocation.fork_lineage_refused(session, registered_agent)
+                ):
+                    # The lineage comes before the limit: one that may run
+                    # nothing now refuses this call as it refuses every other.
+                    policy_result = fork_allowance_refusal()
+                if policy_result is not None and is_fork_refusal(session, policy_result):
+                    # A refusal a controller's fork planned is published as
+                    # execute publishes it: one blocked terminal, no hook.
+                    await round_owner.record_continuation_scope(tool_call.id)
+                    async for event, outcome in paused_round.refuse_for_fork(
+                        tool_call=tool_call,
+                        policy_result=policy_result,
+                    ):
+                        yield event
+                        if outcome is not None:
+                            tool_outcomes.append(outcome)
+                    continue
+
+                if (
                     policy_evidence is ToolPolicyEvidence.AUTHORITATIVE
                     and policy_result is not None
                     and policy_result.decision == ToolPolicyDecision.DENY
+                    # ``execute`` answers a simulated call's planned DENY itself:
+                    # marked, as production refuses it, and with no hook.
+                    and simulated_call(session, registered_agent, tool_call) is None
                 ):
                     await round_owner.record_continuation_scope(tool_call.id)
-                    public_policy_result = approval_support.public_policy_denial_result(
+                    # Published as the live path publishes it: a refusal at a
+                    # fork's tool-call limit keeps its own ``denied_by``.
+                    public_policy_result, denied_by = planned_denial_publication(
+                        policy_result,
+                        limit_applies=limit_marks_apply(policy_result, session),
                         secret_resolution_scope=pause_secret_resolution_scope,
-                        policy_result=policy_result,
-                        publish_arguments=(
-                            registered_tool is not None and registered_tool.publish_arguments
-                        ),
-                        tool_schema=None if registered_tool is None else registered_tool.schema,
+                        registered_tool=registered_tool,
                     )
                     reason = tool_execution.policy_denial_reason(public_policy_result)
                     result = tool_execution.blocked_tool_result(
@@ -5386,7 +5518,7 @@ class RecoveryCoordinator:
                                 "idempotency_key": idempotency_key,
                                 **policy_denial_payload_fields(
                                     tool_name=tool_call.name,
-                                    denied_by=_TOOL_POLICY_DENIAL_SOURCE,
+                                    denied_by=denied_by,
                                     decision=public_policy_result.decision.value,
                                     reason=reason,
                                     metadata=public_policy_result.metadata,
@@ -5520,6 +5652,7 @@ class RecoveryCoordinator:
                     ),
                     model_step=publication_round.model_step,
                     taint_labels=call_taint_labels,
+                    emit_started=tool_call.id not in approval_started_again,
                 ):
                     yield event
                     if outcome is not None:

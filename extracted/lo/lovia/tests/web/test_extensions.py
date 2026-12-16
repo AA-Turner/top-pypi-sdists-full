@@ -4,14 +4,16 @@ chaining, ``ctx.api`` against a listening server, and the installer."""
 
 from __future__ import annotations
 
+import importlib.util
 import json
+import os
 import shutil
 import socket
 import sys
 import threading
 import time
 import zipfile
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +24,7 @@ pytest.importorskip("fastapi")
 from fastapi import HTTPException, Request  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
+from lovia import __version__  # noqa: E402
 from lovia.exceptions import UserError  # noqa: E402
 from lovia.web import __main__ as cli  # noqa: E402
 from lovia.web import extensions as ext  # noqa: E402
@@ -67,14 +70,7 @@ def extension(ctx):
 """
 
 
-@pytest.fixture(autouse=True)
-def _own_imports() -> Iterator[None]:
-    """An extension's ``site/`` joins ``sys.path`` for good: not past a test."""
-    path, modules = list(sys.path), set(sys.modules)
-    yield
-    sys.path[:] = path
-    for name in set(sys.modules) - modules:
-        del sys.modules[name]
+pytestmark = pytest.mark.usefixtures("own_imports")
 
 
 def _place(home: Path, name: str, code: str, version: str = "0.1.0") -> Path:
@@ -90,7 +86,14 @@ def _place(home: Path, name: str, code: str, version: str = "0.1.0") -> Path:
 PLACED = "site-1"
 
 
-def _package(site: Path, name: str, code: str, version: str) -> None:
+def _package(
+    site: Path,
+    name: str,
+    code: str,
+    version: str,
+    requires: tuple[str, ...] = (),
+    provides: tuple[str, ...] = (),
+) -> None:
     """What ``pip install --target site`` leaves of the extension ``name``,
     without the network."""
     module = "ext_" + name.replace("-", "_")
@@ -100,7 +103,9 @@ def _package(site: Path, name: str, code: str, version: str) -> None:
     info.mkdir()
     (info / "METADATA").write_text(
         f"Metadata-Version: 2.1\nName: {module}\nVersion: {version}\n"
-        f"Summary: {name} for lovia web\n",
+        f"Summary: {name} for lovia web\n"
+        + "".join(f"Provides-Extra: {extra}\n" for extra in provides)
+        + "".join(f"Requires-Dist: {line}\n" for line in requires),
         "utf-8",
     )
     (info / "entry_points.txt").write_text(
@@ -297,6 +302,10 @@ def test_no_extensions_loads_none_and_offers_none(serve: Any) -> None:
         assert c.get("/api/extensions").status_code == 404
         assert c.get("/ext/hello/hello").status_code == 404
         assert "greet" not in c.get("/api/agents/lovia").json()["tools"]
+        # Nor lovia's own skill for writing one.
+        assert _skills_of(c) == []
+        roots = c.get("/api/config/skills").json()["roots"]
+        assert "builtin" not in {r["kind"] for r in roots}
 
 
 # ------------------------------------------------------------------- guard -
@@ -369,9 +378,17 @@ async def _signed(request: Request) -> None:
 
 
 async def _status_unread(
-    app: Any, path: str, *, host: str = "localhost", root_path: str = ""
+    app: Any,
+    path: str,
+    *,
+    host: str = "localhost",
+    root_path: str = "",
+    origin: str | None = None,
 ) -> int:
     """The answer to a POST whose body must not be read."""
+    headers = [(b"host", host.encode()), (b"content-type", b"application/json")]
+    if origin is not None:
+        headers.append((b"origin", origin.encode()))
 
     async def receive() -> dict[str, object]:
         raise AssertionError("the body was read")
@@ -391,7 +408,7 @@ async def _status_unread(
         "raw_path": (root_path + path).encode(),
         "root_path": root_path,
         "query_string": b"",
-        "headers": [(b"host", host.encode()), (b"content-type", b"application/json")],
+        "headers": headers,
         "client": ("127.0.0.1", 1),
         "server": ("127.0.0.1", 80),
     }
@@ -408,6 +425,9 @@ async def test_a_refused_requests_body_is_not_read(serve: Any) -> None:
     tokenless = serve()
     for path in DEEP_ROUTES:
         assert await _status_unread(tokenless, path, host="evil.example") == 403
+        # Another site's page, though the Host is this machine's.
+        foreign = await _status_unread(tokenless, path, origin="http://evil.example")
+        assert foreign == 403, path
 
 
 def test_an_admitted_request_reaches_the_authors_routes_whole(serve: Any) -> None:
@@ -594,7 +614,8 @@ def test_a_customize_lovia_web_cant_serve_is_refused_and_leaves_the_agent_whole(
             assert agent.instructions != "LOST"
             names = [p.name for p in agent.plugins]
             assert names[0] == "workspace" and "todos" in names
-            assert "skills" not in names  # no skill directory is there
+            # Only lovia's own skills: no other skill directory is there.
+            assert names[1] == "skills"
 
 
 def _served(app: Any) -> list[Any]:
@@ -687,6 +708,21 @@ def skilled(
     return {"proj": proj, "skills": skills.resolve()}
 
 
+def _authoring() -> tuple[str, str]:
+    """lovia's own skill, which comes with extensions: after the global
+    directories', before every extension's."""
+    from lovia.plugins.skills import DirectorySkillSource
+    from lovia.web.config.skills import BUILTIN_SKILLS
+
+    source = DirectorySkillSource(BUILTIN_SKILLS)
+    meta = source._read_metadata(BUILTIN_SKILLS / "write-lovia-extension")
+    assert meta is not None
+    return (meta.name, meta.description)
+
+
+AUTHORING = _authoring()
+
+
 def _skills_of(c: TestClient, **query: str) -> list[tuple[str, str]]:
     res = c.get("/api/skills", params={"agent": "lovia", **query})
     assert res.status_code == 200, res.text
@@ -707,12 +743,14 @@ async def test_an_extensions_skills_come_last_in_the_one_skills_plugin(
     runtime = app.state.deps.config_runtime
     launch = [
         ("review", "global review"),
+        AUTHORING,
         ("deploy", "extension deploy"),
         ("report", "monthly report"),
     ]
     in_project = [
         ("deploy", "project deploy"),
         ("review", "global review"),
+        AUTHORING,
         ("report", "monthly report"),
     ]
     with _client(app) as c:
@@ -747,14 +785,18 @@ async def test_an_extensions_skills_come_last_in_the_one_skills_plugin(
 def test_settings_lists_an_extensions_skills_after_the_global_ones(
     serve: Any, skilled: dict[str, Path]
 ) -> None:
-    from lovia.web.config.skills import OUTSIDE
+    from lovia.web.config.skills import BUILTIN_SKILLS, OUTSIDE
     from lovia.web.config.skills import REFUSED as LEADS_INTO
 
     with _client(serve()) as c:
         res = c.get("/api/config/skills")
         assert res.status_code == 200, res.text
-        shared, reports = res.json()["roots"]
+        shared, own, reports = res.json()["roots"]
     assert (shared["kind"], shared["extension_id"]) == ("custom", None)
+    # lovia's own, between the global directories and the extensions'.
+    assert (own["kind"], own["extension_id"]) == ("builtin", None)
+    assert own["path"] == str(BUILTIN_SKILLS) and not own["problems"]
+    assert [s["name"] for s in own["skills"]] == [AUTHORING[0]]
     assert reports["kind"] == "extension" and reports["extension_id"] == "reports"
     assert reports["path"] == str(skilled["skills"])
     assert reports["exists"] and not reports["refused"]
@@ -769,6 +811,30 @@ def test_settings_lists_an_extensions_skills_after_the_global_ones(
         assert problems["leak"] == problems["stray"] == OUTSIDE
         assert [s["name"] for s in shared["skills"]] == ["review"]
         assert shared["problems"] == [{"dir": "linked", "error": LEADS_INTO}]
+
+
+async def test_lovia_s_own_skill_is_read_with_the_skill_tools_and_yields_to_a_users(
+    serve: Any, tmp_path: Path, write_config: Callable[..., Path]
+) -> None:
+    from lovia.web.config.skills import BUILTIN_SKILLS
+
+    app = serve()
+    (agent,) = _served(app)[:1]
+    catalog = _catalog(agent)
+    skill = await catalog.load_skill(AUTHORING[0])
+    assert skill.path == BUILTIN_SKILLS / AUTHORING[0]
+    assert "init-extension" in skill.read_file("references/testing.md")
+    # Not an extension's: the chat's rules don't send it to read_skill_file.
+    assert "came with an extension" not in await catalog.instructions()
+
+    mine = tmp_path / "mine"
+    _skill(mine / "write-lovia-extension", AUTHORING[0], "my own way")
+    write_config(home=serve.home, skills={"dirs": [str(mine)]})
+    with _client(serve()) as c:
+        assert _skills_of(c) == [(AUTHORING[0], "my own way")]
+        _, own = c.get("/api/config/skills").json()["roots"]
+    assert own["kind"] == "builtin"
+    assert [(s["name"], s["shadowed"]) for s in own["skills"]] == [(AUTHORING[0], True)]
 
 
 def test_a_single_module_extension_has_no_package_to_ship_skills_in(
@@ -796,7 +862,7 @@ def test_a_single_module_extension_has_no_package_to_ship_skills_in(
         assert row["status"] == "error"
         assert "'ext_lone' is a single module" in row["error"]
         assert "make ext_lone a package" in row["error"]
-        assert _skills_of(c) == []
+        assert _skills_of(c) == [AUTHORING]
 
 
 @pytest.mark.parametrize(
@@ -819,7 +885,7 @@ def test_skills_outside_the_package_fail_to_load(
         assert rows["outside"]["status"] == "error"
         assert said in rows["outside"]["error"]
         assert rows["hello"]["status"] == "running"
-        assert _skills_of(c) == []
+        assert _skills_of(c) == [AUTHORING]
 
 
 # --------------------------------------------------------------- ctx.model -
@@ -1499,22 +1565,17 @@ def _before_named_sites(home: Path) -> Path:
     return directory
 
 
-async def test_an_extension_installed_before_site_directories_had_names_is_not_loaded(
+async def test_an_extension_installed_before_site_directories_had_names_loads(
     tmp_path: Path, release: dict[str, str]
 ) -> None:
     home = _before_named_sites(tmp_path)
     started = _started(tmp_path)
-    item = started.loaded["hello"]
-    assert item.extension is None and "names no site directory" in str(item.error)
-    assert '"site": "site"' in str(item.error)  # the hint: how to keep it
-    (row,) = started.list()
-    assert row.status == "error" and row.source == "hello"
-    # Nothing of it is deleted.
-    assert sorted(d.name for d in home.iterdir()) == [
-        "data",
-        "extension.json",
-        "site",
-    ]
+    assert _row(started) == ("running", "0.9")
+    # Its site/ is named once, in place: nothing else moves or goes.
+    meta = json.loads((home / "extension.json").read_text("utf-8"))
+    assert meta == {"source": "hello", "installed_at": 1.0, "site": "site"}
+    assert sorted(d.name for d in home.iterdir()) == ["data", "extension.json", "site"]
+    assert _row(_started(tmp_path)) == ("running", "0.9")
 
     # Updated, it is a site directory of its own; its data stays.
     await started.update("hello")
@@ -1525,15 +1586,40 @@ async def test_an_extension_installed_before_site_directories_had_names_is_not_l
     assert (home / "data" / "kept.json").is_file()
 
 
-def test_an_extension_installed_before_site_directories_had_names_kept_by_hand(
-    tmp_path: Path,
+def test_a_bare_site_loads_when_its_extension_json_cannot_be_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # The upgrade note's way: name its site/ in extension.json.
     home = _before_named_sites(tmp_path)
-    meta = json.loads((home / "extension.json").read_text("utf-8"))
-    (home / "extension.json").write_text(json.dumps({**meta, "site": "site"}))
+
+    def refused(*_: object, **__: object) -> None:
+        raise PermissionError("read-only")
+
+    monkeypatch.setattr(os, "replace", refused)
     assert _row(_started(tmp_path)) == ("running", "0.9")
-    assert (home / "data" / "kept.json").is_file()
+    assert "site" not in json.loads((home / "extension.json").read_text("utf-8"))
+    assert not (home / "extension.json.tmp").exists()
+
+
+@pytest.mark.parametrize(
+    ("meta", "hint"),
+    [
+        ({"source": "hello"}, "update it in Settings"),
+        (
+            {},
+            "remove it and install it again",
+        ),  # placed by hand: nowhere to update from
+    ],
+)
+def test_an_extension_with_no_site_directory_says_how_to_get_it_back(
+    tmp_path: Path, meta: dict[str, str], hint: str
+) -> None:
+    home = tmp_path / "extensions" / "hello"
+    (home / "data").mkdir(parents=True)
+    (home / "extension.json").write_text(json.dumps(meta), "utf-8")
+    item = _started(tmp_path).loaded["hello"]
+    assert item.extension is None and "holds no site directory" in str(item.error)
+    assert hint in str(item.error)
+    assert (home / "data").is_dir()
 
 
 async def test_a_removed_extension_still_in_use_stays_removed_until_it_can_go(
@@ -1593,6 +1679,371 @@ async def test_a_second_change_while_one_runs_is_refused(tmp_path: Path) -> None
     assert await extensions._changing(change()) == "done"
 
 
+# --------------------------------------------- the lovia it runs on (host) -
+
+HOST = 'extra == "host"'
+
+
+def _hand_wheel(
+    to: Path,
+    name: str,
+    version: str,
+    requires: tuple[str, ...] = (),
+    module: str = "lovia_hello",
+    code: str = BARE,
+) -> None:
+    """A wheel of ``name`` built by hand into the directory ``to``: the
+    extension ``hello`` (unless ``module`` holds no extension, as a stand-in
+    lovia's doesn't)."""
+    dist = name.replace("-", "_")
+    info = f"{dist}-{version}.dist-info"
+    with zipfile.ZipFile(to / f"{dist}-{version}-py3-none-any.whl", "w") as wheel:
+        wheel.writestr(f"{module}/__init__.py", code)
+        wheel.writestr(
+            f"{info}/METADATA",
+            f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n"
+            + "".join(f"Requires-Dist: {line}\n" for line in requires),
+        )
+        wheel.writestr(
+            f"{info}/WHEEL",
+            "Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: true\n"
+            "Tag: py3-none-any\n",
+        )
+        if code is BARE:
+            wheel.writestr(
+                f"{info}/entry_points.txt",
+                f"[{ext.GROUP}]\nhello = {module}:extension\n",
+            )
+        wheel.writestr(f"{info}/RECORD", "")
+
+
+@pytest.fixture(params=["pip", "uv"])
+def wheels(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> Path:
+    """A directory of wheels, the only packages the real installer named by
+    the parameter can have: pip where the environment has it (or the one
+    ``ensurepip`` bundles), uv as in an environment without pip."""
+    found = tmp_path / "wheels"
+    found.mkdir()
+    real = importlib.util.find_spec
+    for name in ("PIP_INDEX_URL", "PIP_EXTRA_INDEX_URL", "UV_INDEX_URL", "UV_INDEX"):
+        monkeypatch.delenv(name, raising=False)
+    if request.param == "pip":
+        if real("pip") is None:
+            ensurepip = real("ensurepip")
+            where = Path(ensurepip.origin or "").parent if ensurepip else tmp_path
+            bundled = sorted(where.glob("_bundled/pip-*.whl"))
+            if not bundled:
+                pytest.skip("no pip here")
+            paths = [str(bundled[-1]), os.environ.get("PYTHONPATH", "")]
+            monkeypatch.setenv("PYTHONPATH", os.pathsep.join(filter(None, paths)))
+            monkeypatch.setattr(
+                importlib.util,
+                "find_spec",
+                lambda name, *a: object() if name == "pip" else real(name, *a),
+            )
+        monkeypatch.setenv("PIP_NO_INDEX", "1")
+        monkeypatch.setenv("PIP_FIND_LINKS", str(found))
+        monkeypatch.setenv("PIP_NO_CACHE_DIR", "1")
+    else:
+        if shutil.which("uv") is None:
+            pytest.skip("no uv here")
+        monkeypatch.setattr(
+            importlib.util,
+            "find_spec",
+            lambda name, *a: None if name == "pip" else real(name, *a),
+        )
+        monkeypatch.setenv("UV_OFFLINE", "1")
+        monkeypatch.setenv("UV_FIND_LINKS", str(found))
+        monkeypatch.setenv("UV_CACHE_DIR", str(tmp_path / "uv-cache"))
+    head = ext.install_command(Path("t"), Path("c"), "x")[:3]
+    assert ("-m" in head) == (request.param == "pip")
+    return found
+
+
+async def test_an_install_for_another_lovia_is_refused_and_not_kept(
+    tmp_path: Path, wheels: Path
+) -> None:
+    _hand_wheel(wheels, "lovia-hello", "1.0", (f"lovia[web]>=99; {HOST}",))
+    extensions = _started(tmp_path)
+    with pytest.raises(UserError) as refused:
+        await extensions.install("lovia-hello")
+    assert f"lovia-hello 1.0 needs lovia>=99; this is lovia {__version__}" in str(
+        refused.value
+    )
+    assert "a release of the extension made for" in (refused.value.hint or "")
+    assert list((tmp_path / "extensions").iterdir()) == []
+
+
+async def test_an_install_in_range_is_kept_and_its_host_extra_never_installed(
+    tmp_path: Path, wheels: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A prerelease host is in a range it falls in, as pip judges an
+    # installed one. A requirement of another marker is no declaration.
+    monkeypatch.setattr(ext, "_lovia_version", "1.0.0rc1")
+    requires = (
+        f"lovia[web]>=0.9.478; {HOST}",
+        f'lovia>=99; {HOST} and python_version >= "3"',
+        'lovia>=99; extra == "other"',
+    )
+    _hand_wheel(wheels, "lovia-hello", "1.0", requires)
+    assert await _started(tmp_path).install("lovia-hello") == "hello"
+    home = tmp_path / "extensions" / "hello"
+    site, _ = _on_disk(home)
+    installed = {d.name for d in ext.distributions(path=[str(home / site)])}
+    assert installed == {"lovia-hello"}
+    assert _row(_started(tmp_path)) == ("running", "1.0")
+
+
+async def test_an_install_that_brings_its_own_lovia_is_refused(
+    tmp_path: Path, wheels: Path
+) -> None:
+    pins = ext._constraints(tmp_path / "extensions").splitlines()
+    pin = next(
+        (p.split("==")[1] for p in pins if p.lower().startswith("lovia==")), "0.1"
+    )
+    _hand_wheel(wheels, "lovia", pin, module="lovia_stand_in", code="")
+    _hand_wheel(wheels, "lovia-hello", "1.0", ("lovia",))
+    with pytest.raises(UserError, match="brings a lovia of its own") as refused:
+        await _started(tmp_path).install("lovia-hello")
+    assert "host extra" in (refused.value.hint or "")
+    assert list((tmp_path / "extensions").iterdir()) == []
+
+
+async def test_an_update_for_another_lovia_keeps_the_old_site_and_data(
+    tmp_path: Path, wheels: Path
+) -> None:
+    _hand_wheel(wheels, "lovia-hello", "1.0", (f"lovia>=0.1; {HOST}",))
+    extensions = _started(tmp_path)
+    await extensions.install("lovia-hello")
+    home = tmp_path / "extensions" / "hello"
+    (home / "data" / "kept.txt").write_text("mine")
+    before = (home / "extension.json").read_text("utf-8"), _on_disk(home)
+
+    _hand_wheel(wheels, "lovia-hello", "2.0", (f"lovia>=99; {HOST}",))
+    with pytest.raises(UserError, match="lovia-hello 2.0 needs lovia>=99"):
+        await extensions.update("hello")
+    assert ((home / "extension.json").read_text("utf-8"), _on_disk(home)) == before
+    assert (home / "data" / "kept.txt").read_text() == "mine"
+    assert sorted(e.name for e in (tmp_path / "extensions").iterdir()) == ["hello"]
+    assert _row(_started(tmp_path)) == ("running", "1.0")
+
+
+def test_a_start_checks_the_lovia_an_installed_one_needs_before_its_code(
+    tmp_path: Path,
+) -> None:
+    home = tmp_path / "extensions" / "hello"
+    site = home / "site-1"
+    raising = "raise RuntimeError('imported')\n"
+    _package(site, "hello", raising, "1.0", (f"lovia[web]>=99; {HOST}",))
+    (home / "extension.json").write_text(json.dumps({"site": "site-1"}), "utf-8")
+    (row,) = _started(tmp_path).list()
+    assert row.status == "error" and row.error is not None
+    assert f"needs lovia>=99; this is lovia {__version__}" in row.error
+    assert "imported" not in row.error and "ext_hello" not in sys.modules
+
+
+def test_a_project_checks_the_lovia_it_needs_before_its_code(tmp_path: Path) -> None:
+    project = tmp_path / "hello"
+    (project / "src" / "lovia_hello").mkdir(parents=True)
+    (project / "src" / "lovia_hello" / "__init__.py").write_text("raise RuntimeError")
+    (project / "pyproject.toml").write_text(
+        '[project]\nname = "lovia-hello"\nversion = "0.1.0"\n'
+        '[project.optional-dependencies]\nhost = ["lovia[web]>=99"]\n'
+        '[project.entry-points."lovia.web.extensions"]\n'
+        'hello = "lovia_hello:extension"\n',
+        "utf-8",
+    )
+    extensions = ext.Extensions(tmp_path / "home", base_url="http://127.0.0.1:9")
+    with pytest.raises(UserError, match="lovia-hello 0.1.0 needs lovia>=99"):
+        extensions.load_project(project)
+    assert "lovia_hello" not in sys.modules and extensions.loaded == {}
+
+
+@pytest.mark.parametrize(
+    ("running", "requires", "ok"),
+    [
+        ("0.9.491", f"lovia[web]>=0.9.478; {HOST}", True),
+        ("0.9.477", f"lovia[web]>=0.9.478; {HOST}", False),
+        ("0.9.478rc1", f"lovia>=0.9.478; {HOST}", False),  # before the release
+        ("1.0.0rc1", f"lovia>=0.9.478; {HOST}", True),
+        ("1.0.0", f"lovia>=0.9.478,<1; {HOST}", False),  # an upper bound the author set
+        ("0.9.491", f"LOVIA[web] >= 0.9.478 ; {HOST}", True),  # as normalized
+        ("0.9.491", "lovia>=0.9.478; extra == 'host'", True),  # as hatchling quotes
+        ("0.9.491", f"lovia[WEB]>=0.9.478; {HOST}", True),  # extras as normalized
+    ],
+)
+def test_a_declared_range_holds_the_running_lovia(
+    monkeypatch: pytest.MonkeyPatch, running: str, requires: str, ok: bool
+) -> None:
+    monkeypatch.setattr(ext, "_lovia_version", running)
+    if ok:
+        ext._check_host("x 1", [requires], built=True, present=True)
+    else:
+        with pytest.raises(UserError, match=f"this is lovia {running}"):
+            ext._check_host("x 1", [requires], built=True, present=True)
+
+
+@pytest.mark.parametrize(
+    "requires",
+    [
+        [],  # the extra, empty
+        [f'lovia>=0.1; {HOST} and python_version >= "3"'],  # nothing in its shape
+        [f"lovia>=0.1; {HOST}", f"lovia<99; {HOST}"],  # two
+        [f"lovia>=0.1; {HOST}", f"requests; {HOST}"],  # something else besides
+        [f"requests>=1; {HOST}"],
+        [f"lovia; {HOST}"],  # no range
+        [f"lovia @ https://example.com/lovia.whl ; {HOST}"],
+        [f"lovia[mcp]>=0.1; {HOST}"],
+    ],
+)
+def test_a_host_extra_is_one_lovia_range(requires: list[str]) -> None:
+    with pytest.raises(UserError, match="not one lovia version range") as refused:
+        ext._check_host("x 1", requires, built=True, present=True)
+    assert 'host = ["lovia[web]>=X.Y.Z"]' in (refused.value.hint or "")
+
+
+def test_only_the_host_extra_declares_the_lovia() -> None:
+    # No host extra, so not checked: any other marker, or none in a wheel.
+    for requires in (
+        [],
+        ["lovia>=99"],
+        [f'lovia>=99; {HOST} and python_version >= "3"'],
+        ['lovia>=99; "host" == extra'],
+        ["not a requirement ("],  # the installer took it: not judged here
+    ):
+        ext._check_host("x 1", requires, built=True, present=False)
+    # A pyproject's host extra is its entries, unmarked; present, even empty,
+    # it holds one range.
+    ext._check_host("x 1", [], built=False, present=False)
+    for empty in ([], ['lovia>=0.1; python_version >= "3"']):
+        with pytest.raises(UserError, match="not one lovia version range"):
+            ext._check_host("x 1", empty, built=False, present=True)
+    with pytest.raises(UserError, match="needs lovia>=99"):
+        ext._check_host("x 1", ["lovia>=99"], built=False, present=True)
+    with pytest.raises(UserError, match="not a requirement"):
+        ext._check_host("x 1", ["lovia >>> 1"], built=False, present=True)
+
+
+def test_an_empty_host_extra_is_refused_in_a_project_and_an_installed_one(
+    tmp_path: Path,
+) -> None:
+    project = tmp_path / "hello"
+    (project / "lovia_hello").mkdir(parents=True)
+    (project / "lovia_hello" / "__init__.py").write_text(BARE)
+    (project / "pyproject.toml").write_text(
+        '[project]\nname = "lovia-hello"\nversion = "0.1.0"\n'
+        "[project.optional-dependencies]\nhost = []\n"
+        '[project.entry-points."lovia.web.extensions"]\n'
+        'hello = "lovia_hello:extension"\n',
+        "utf-8",
+    )
+    with pytest.raises(UserError, match="host extra is not one lovia version range"):
+        ext._read_project(project)
+
+    # A wheel that provides the extra and declares nothing in it.
+    home = tmp_path / "extensions" / "hello"
+    _package(home / "site-1", "hello", BARE, "1.0", provides=("host",))
+    (home / "extension.json").write_text(json.dumps({"site": "site-1"}), "utf-8")
+    (row,) = _started(tmp_path).list()
+    assert row.status == "error" and "it is empty" in (row.error or "")
+
+
+async def test_a_scaffolded_project_installs_with_its_host_extra_and_loads(
+    tmp_path: Path,
+) -> None:
+    """``init-extension``'s project, built by its own backend: the host extra
+    its wheel declares is read, and no lovia comes with it. Building fetches
+    setuptools: skipped where that cannot be had."""
+    from lovia.web.scaffold import init_extension
+
+    _installer()
+    project = tmp_path / "notes"
+    init_extension(project)
+    try:
+        assert await _started(tmp_path).install(str(project)) == "notes"
+    except UserError as exc:
+        if "setuptools" in str(exc):
+            pytest.skip("no build backend without the network")
+        raise
+    home = tmp_path / "extensions" / "notes"
+    site, _ = _on_disk(home)
+    (dist,) = ext.distributions(path=[str(home / site)])
+    assert dist.requires == [f'lovia[web]>={__version__}; extra == "host"']
+    started = _started(tmp_path)
+    assert _row(started) == ("running", "0.1.0")
+    assert started.loaded["notes"].extension is not None
+
+
+# Read before the suite points ``~`` elsewhere: uv's cache is under the real one.
+_HOME = os.path.expanduser("~")
+
+
+def _uv_wheel(project: Path, to: Path) -> Path:
+    """``project``'s wheel, by ``uv build``; skips without uv, or where it
+    can reach neither its cache nor the index for the build backend."""
+    import subprocess
+
+    uv = shutil.which("uv")
+    if uv is None:
+        pytest.skip("uv is not installed")
+    try:
+        done = subprocess.run(
+            [uv, "build", "--wheel", "--quiet", "-o", str(to), str(project)],
+            capture_output=True,
+            text=True,
+            timeout=300,
+            env={**os.environ, "HOME": _HOME},
+        )
+    except subprocess.TimeoutExpired:
+        pytest.skip("uv build timed out")
+    if done.returncode != 0:
+        pytest.skip(f"uv could not build the wheel: {done.stderr[-500:]}")
+    (wheel,) = to.glob("*.whl")
+    return wheel
+
+
+def test_a_scaffolded_extension_goes_from_wheel_to_a_restart_with_its_data(
+    serve: Any, tmp_path: Path
+) -> None:
+    """The author's path end to end (design §14): ``init-extension``, a
+    wheel, installed as Settings installs it, then each start loads it — its
+    page served, its tool on the assistant, its data kept across a restart."""
+    from lovia.web.scaffold import init_extension
+
+    _installer()
+    project = tmp_path / "jotter"
+    init_extension(project)
+    wheel = _uv_wheel(project, tmp_path / "dist")
+    with _client(serve()) as c:
+        res = c.post("/api/extensions", json={"source": str(wheel)})
+        assert res.status_code == 201, res.text
+        assert res.json()["status"] == "pending"
+
+    serve.script.extend([call("jotter_add_note", {"text": "buy milk"}), text("Noted.")])
+    for start in ("first", "restart"):
+        # A start is a new process: nothing of the last one's import stays.
+        for module in [m for m in sys.modules if m.startswith("lovia_jotter")]:
+            del sys.modules[module]
+        app = serve()
+        with _client(app) as c:
+            assert _rows(c)["jotter"]["status"] == "running"
+            page = c.get("/").text
+            for name in ("view.js", "view.css"):
+                assert f"/ext/jotter/static/{name}" in page
+                assert c.get(f"/ext/jotter/static/{name}").status_code == 200
+            assert "registerView" in c.get("/ext/jotter/static/view.js").text
+            for agent in _served(app):  # the assistant and its background child
+                assert "jotter_add_note" in {t.name for t in agent.tools}
+            if start == "first":
+                res = c.post("/api/chat", json={"message": "Note: buy milk"})
+                assert res.json()["output"] == "Noted.", res.text
+            assert c.get("/ext/jotter/notes").json() == ["buy milk"]
+    data = serve.home / "extensions" / "jotter" / "data"
+    assert (data / "notes.db").is_file()
+
+
 # ------------------------------------------------------------- restart -
 
 
@@ -1617,7 +2068,7 @@ def test_restart_is_accepted_and_stops_the_server(serve: Any) -> None:
 def test_an_app_built_in_code_loads_them_as_lovia_web_does(
     serve: Any, tmp_path: Path
 ) -> None:
-    # The recipe in docs/en/web-ui.md#in-an-app-of-your-own.
+    # The recipe in docs/en/web-writing-extensions.md#in-an-app-of-your-own.
     from lovia.web import default_app
 
     _place(serve.home, "hello", PAGE.replace("{tool}", "greet"))

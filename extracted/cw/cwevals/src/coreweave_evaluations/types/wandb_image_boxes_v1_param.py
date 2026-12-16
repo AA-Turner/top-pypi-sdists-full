@@ -7,7 +7,11 @@ from typing_extensions import Literal, Required, TypedDict
 __all__ = ["WandbImageBoxesV1Param"]
 
 
-class WandbImageBoxesV1Param(TypedDict, total=False, extra_items=object):  # type: ignore[call-arg]
+class WandbImageBoxesV1Param(  # type: ignore[call-arg]
+    TypedDict,
+    total=False,
+    extra_items=object,  # pyright: ignore[reportGeneralTypeIssues]
+):
     """A file of 2D bounding boxes drawn over a W&B image.
 
     Row comparison across EvaluationVersions matches this value by every property except `uri`. An empty optional property matches a missing one.

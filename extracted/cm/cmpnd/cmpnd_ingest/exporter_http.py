@@ -205,9 +205,7 @@ def _encode_next_spans(
 
 def _encode_next_traces(traces: list[dict[str, Any]], start: int, first: str | None) -> tuple[_Body, int, str | None]:
     """The next full-trace body of at most ``_REQUEST_BYTES``, from ``traces[start]`` on:
-    one trace alone to ``/traces``, several as a list to ``/traces/batch``. Every serve
-    this SDK can meet takes both, while a serve released before serve took a list on
-    ``/traces`` refuses one there.
+    one trace alone, several as a list, both to ``/traces``, which takes either shape.
 
     Returns the body, where the next one starts, and that trace serialized, as
     ``_encode_next_spans`` does, so a backlog's encoded copy is the bodies being sent.
@@ -231,7 +229,7 @@ def _encode_next_traces(traces: list[dict[str, Any]], start: int, first: str | N
     records = tuple(range(start, index))
     if len(parts) == 1:
         return _body("POST", "/api/v1/traces", parts[0], records), index, part
-    return _body("POST", "/api/v1/traces/batch", "[" + ", ".join(parts) + "]", records), index, part
+    return _body("POST", "/api/v1/traces", "[" + ", ".join(parts) + "]", records), index, part
 
 
 # What one batch accepted, dropped and errored, for its INFO line, and how many of its

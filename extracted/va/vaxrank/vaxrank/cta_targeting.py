@@ -218,22 +218,14 @@ def _cached_antigens_catalog():
     )
 
 
-def _cached_target_selection():
-    return _cached_antigens_catalog()
-
-
-def _cached_cta_selection():
-    return _cached_antigens_catalog()
-
-
 def load_cta_selection():
     """Load OncoRef's current versioned antigen selection catalog via ``oncoref.antigens``."""
-    return _cached_cta_selection()
+    return _cached_antigens_catalog()
 
 
 def load_target_selection():
     """Load OncoRef's versioned target selection catalog via ``oncoref.antigens``."""
-    return _cached_target_selection()
+    return _cached_antigens_catalog()
 
 
 def load_selection_index(policy='cta_selection'):
@@ -298,6 +290,104 @@ def _record_sequence_sha256(record):
 def load_bundle(path):
     from oncoref import sequence_bundle
     return sequence_bundle.load(None if path == 'current' else path)
+
+
+def self_proteome_from_bundle(
+    bundle=None,
+    *,
+    peptide_lengths=(8, 9, 10, 11),
+    include='all',
+    expected_id=None,
+    require_current=True,
+):
+    """Build a :class:`topiary.SelfProteome` directly from an OncoRef sequence bundle.
+
+    Parameters
+    ----------
+    bundle : SequenceBundle, str, Path, or None
+        Loaded OncoRef sequence bundle, local bundle path, ``"current"``, or
+        ``None`` for the active local OncoRef pin.
+    peptide_lengths : iterable of int, default (8, 9, 10, 11)
+        Peptide lengths to index.
+    include : {"all", "exclude_and_review", "exclude"}, default "all"
+        Which OncoRef occurrence roles to include in the index.
+    expected_id : str, optional
+        Expected OncoRef ``bundle_id`` pin.
+    require_current : bool, default True
+        Require the local OncoRef pin to be current when loading from disk.
+
+    Returns
+    -------
+    topiary.SelfProteome
+    """
+    from topiary import SelfProteome
+
+    resolved = None if bundle == 'current' else bundle
+    return SelfProteome.from_oncoref_bundle(
+        resolved,
+        peptide_lengths=peptide_lengths,
+        include=include,
+        expected_id=expected_id,
+        require_current=require_current,
+    )
+
+
+def cta_fragments_from_bundle(
+    bundle=None,
+    *,
+    expected_id=None,
+    require_current=False,
+    target_policy='direct_cta',
+    include_roles=('allow',),
+    expression=None,
+    min_expression=None,
+    allow_cohort_proxy=False,
+    sample_name=None,
+):
+    """Extract CTA :class:`topiary.ProteinFragment` targets from an OncoRef bundle.
+
+    Parameters
+    ----------
+    bundle : SequenceBundle, str, Path, or None
+        Loaded OncoRef sequence bundle, local bundle path, ``"current"``, or
+        ``None`` for the active local OncoRef pin.
+    expected_id : str, optional
+        Expected OncoRef ``bundle_id`` pin.
+    require_current : bool, default False
+        Require the local OncoRef pin to be current when loading from disk.
+    target_policy : str, default "direct_cta"
+        OncoRef target selection policy forwarded to Topiary
+        (``"direct_cta"``, ``"cancer_antigen"``, ``"reproductive_antigen"``,
+        or ``"allowed"``).
+    include_roles : tuple of str, default ("allow",)
+        Shared-sequence roles to include.
+    expression : object, optional
+        Patient gene expression lookup or mapping forwarded to Topiary.
+    min_expression : float, optional
+        Minimum gene expression threshold when ``expression`` is provided.
+    allow_cohort_proxy : bool, default False
+        Explicit opt-in required to gate with cohort proxy expression.
+    sample_name : str, optional
+        Optional sample label attached to returned fragments.
+
+    Returns
+    -------
+    list[topiary.ProteinFragment]
+    """
+    from topiary import fragments_from_oncoref_bundle
+
+    resolved = None if bundle == 'current' else bundle
+    return fragments_from_oncoref_bundle(
+        resolved,
+        expected_id=expected_id,
+        require_current=require_current,
+        target_policy=target_policy,
+        include_roles=include_roles,
+        expression=expression,
+        min_expression=min_expression,
+        allow_cohort_proxy=allow_cohort_proxy,
+        sample_name=sample_name,
+    )
 
 
 def bundle_scope(bundle):

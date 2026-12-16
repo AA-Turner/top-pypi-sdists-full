@@ -8,9 +8,8 @@
 use std::env;
 #[cfg(any(test, all(target_os = "linux", target_env = "gnu")))]
 use std::ffi::OsStr;
-use std::fs;
+use std::fs::{self, File};
 use std::num::NonZeroU32;
-#[cfg(any(test, all(target_os = "linux", target_env = "gnu")))]
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -39,15 +38,23 @@ const SIZE: u64 = 333_590_944;
 /// Longer texts are cut. Most summaries are far shorter.
 const TOKENS: u32 = 512;
 /// Maximum CPU threads auto-selected from host parallelism when `XPD_EMBED_THREADS` is unset.
-const MAX_AUTO_CPU_THREADS: usize = 8;
+/// llama.cpp's barrier spins until every thread arrives, so one descheduled thread stalls the
+/// rest: with 12 of 16 cores busy, `find --check` took 382 s on 8 threads and 42 s on 4, at a cost
+/// of 11 s against 15 s on idle cores.
+const MAX_AUTO_CPU_THREADS: usize = 4;
 /// Hard ceiling for `XPD_EMBED_THREADS` overrides.
 const MAX_OVERRIDE_CPU_THREADS: usize = 64;
-/// Maximum sequences packed into one `encode` call when running on a GPU backend.
-#[cfg(any(test, all(target_os = "linux", target_env = "gnu")))]
-const GPU_BATCH_SEQS: usize = 16;
-/// Micro-batch token budget used with GPU sequence batching.
-#[cfg(any(test, all(target_os = "linux", target_env = "gnu")))]
-const GPU_UBATCH_TOKENS: u32 = 1024;
+/// Most texts packed into one `encode` call, on CPU and GPU alike.
+const EMBED_BATCH_SEQS: usize = 16;
+/// Token budget of one `encode` call. Two texts cut to [`TOKENS`] fill it exactly.
+const EMBED_UBATCH_TOKENS: u32 = 1024;
+const _: () = assert!(
+    EMBED_UBATCH_TOKENS >= TOKENS,
+    "one cut text must fit one batch"
+);
+/// Beside the model file. CPU embedders hold it while they encode, so only one of them spins
+/// llama.cpp's barrier threads on a host at a time.
+const CPU_LOCK_FILE: &str = "embed-cpu.lock";
 /// A partial download that has not grown for this long belongs to a run that stopped.
 const STALE: Duration = Duration::from_secs(600);
 /// Writes the response body of `argv[1]` over `argv[2]`, the empty download file.
@@ -70,6 +77,8 @@ enum Backend {
 #[derive(Debug)]
 struct LoadedModel {
     inner: Backend,
+    /// The open [`CPU_LOCK_FILE`] when this model encodes on CPU, and `None` on a GPU.
+    cpu_lock: Option<File>,
 }
 
 impl LoadedModel {
@@ -96,8 +105,14 @@ impl LoadedModel {
             );
             for dir in dirs {
                 if let Ok(dynamic) = embed_dynamic::DynamicModel::try_load(&dir, path, threads) {
+                    let cpu_lock = if dynamic.has_gpu() {
+                        None
+                    } else {
+                        Some(open_cpu_lock(path)?)
+                    };
                     return Ok(Self {
                         inner: Backend::Dynamic(dynamic),
+                        cpu_lock,
                     });
                 }
             }
@@ -112,6 +127,7 @@ impl LoadedModel {
                 backend,
                 threads,
             },
+            cpu_lock: Some(open_cpu_lock(path)?),
         })
     }
 
@@ -120,15 +136,49 @@ impl LoadedModel {
             matches!(dims, 128 | 256 | 512 | 768),
             "unsupported EmbeddingGemma Matryoshka dimension {dims}"
         );
+        let cpu_lock = self.cpu_lock.as_ref();
         match &self.inner {
             Backend::Builtin {
                 model,
                 backend,
                 threads,
-            } => embed_builtin(model, backend, *threads, texts, dims),
+            } => embed_builtin(model, backend, *threads, cpu_lock, texts, dims),
             #[cfg(all(target_os = "linux", target_env = "gnu"))]
-            Backend::Dynamic(dynamic) => dynamic.embed(texts, dims),
+            Backend::Dynamic(dynamic) => dynamic.embed(cpu_lock, texts, dims),
         }
+    }
+}
+
+/// Opens the [`CPU_LOCK_FILE`] in the folder of the model at `model_path`.
+fn open_cpu_lock(model_path: &Path) -> Result<File> {
+    let lock_path = model_path.with_file_name(CPU_LOCK_FILE);
+    File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&lock_path)
+        .with_context(|| format!("cannot open the embedding lock {}", lock_path.display()))
+}
+
+/// The host-wide CPU embedding lock, held for one `encode` call so a short job waits at most
+/// one batch of a long one.
+struct CpuLock<'a>(&'a File);
+
+impl<'a> CpuLock<'a> {
+    /// Blocks until no other process encodes on this host's CPU. Takes nothing on a GPU.
+    fn acquire(file: Option<&'a File>) -> Result<Option<Self>> {
+        file.map(|file| {
+            file.lock().context("cannot take the CPU embedding lock")?;
+            Ok(Self(file))
+        })
+        .transpose()
+    }
+}
+
+impl Drop for CpuLock<'_> {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
     }
 }
 
@@ -243,38 +293,59 @@ fn embed_builtin(
     model: &LlamaModel,
     backend: &LlamaBackend,
     threads: i32,
+    cpu_lock: Option<&File>,
     texts: &[String],
     dims: usize,
 ) -> Result<Vec<Vec<f32>>> {
-    let params = LlamaContextParams::default()
-        .with_embeddings(true)
-        .with_n_ctx(NonZeroU32::new(TOKENS))
-        .with_n_batch(TOKENS)
-        .with_n_ubatch(TOKENS)
-        .with_n_threads(threads)
-        .with_n_threads_batch(threads);
-    let mut context = model.new_context(backend, params)?;
+    if texts.is_empty() {
+        return Ok(Vec::new());
+    }
     let vocab = model.vocab();
     let limit = usize::try_from(TOKENS).context("TOKENS fits usize")?;
-    let mut batch = LlamaBatch::new(limit, 1);
-    texts
+    let tokenized: Vec<_> = texts
         .iter()
         .map(|text| {
             let mut tokens = vocab.tokenize(text.as_bytes(), true, false);
             truncate_tokens(&mut tokens, limit);
-            batch.clear();
-            batch.add_sequence(&tokens, 0, false)?;
-            context.clear_kv_cache();
+            tokens
+        })
+        .collect();
+    let budget = usize::try_from(EMBED_UBATCH_TOKENS).context("token budget fits usize")?;
+    let lengths: Vec<usize> = tokenized.iter().map(Vec::len).collect();
+    let batches = pack_token_batches(&lengths, EMBED_BATCH_SEQS, budget);
+    let params = LlamaContextParams::default()
+        .with_embeddings(true)
+        .with_n_ctx(NonZeroU32::new(EMBED_UBATCH_TOKENS))
+        .with_n_batch(EMBED_UBATCH_TOKENS)
+        .with_n_ubatch(EMBED_UBATCH_TOKENS)
+        .with_n_seq_max(u32::try_from(EMBED_BATCH_SEQS).context("batch size fits u32")?)
+        .with_n_threads(threads)
+        .with_n_threads_batch(threads);
+    let mut context = model.new_context(backend, params)?;
+    let seqs = i32::try_from(EMBED_BATCH_SEQS).context("batch size fits i32")?;
+    let mut batch = LlamaBatch::new(budget, seqs);
+    let mut vectors = Vec::with_capacity(texts.len());
+    for range in batches {
+        batch.clear();
+        for (seq_id, tokens) in (0_i32..).zip(&tokenized[range.clone()]) {
+            batch.add_sequence(tokens, seq_id, false)?;
+        }
+        context.clear_kv_cache();
+        {
+            let _held = CpuLock::acquire(cpu_lock)?;
             context.encode(&mut batch)?;
-            let full = context.embeddings_seq_ith(0)?;
+        }
+        for seq_id in (0_i32..).take(range.len()) {
+            let full = context.embeddings_seq_ith(seq_id)?;
             ensure!(
                 full.len() >= dims,
                 "embedding model returned {} values, fewer than requested {dims}",
                 full.len()
             );
-            Ok(normalised(&full[..dims]))
-        })
-        .collect()
+            vectors.push(normalised(&full[..dims]));
+        }
+    }
+    Ok(vectors)
 }
 
 fn configured_thread_count() -> i32 {
@@ -309,7 +380,6 @@ fn truncate_tokens<T: Copy>(tokens: &mut Vec<T>, limit: usize) {
 }
 
 /// Packs consecutive token sequence lengths into contiguous ranges bounded by `max_seqs` and `max_tokens`.
-#[cfg(any(test, all(target_os = "linux", target_env = "gnu")))]
 fn pack_token_batches(lengths: &[usize], max_seqs: usize, max_tokens: usize) -> Vec<Range<usize>> {
     let seq_cap = max_seqs.max(1);
     let mut batches = Vec::new();

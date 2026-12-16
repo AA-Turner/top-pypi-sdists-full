@@ -9,3 +9,8 @@ from .result_list_params import ResultListParams as ResultListParams
 from .row_search_response import RowSearchResponse as RowSearchResponse
 from .metric_list_response import MetricListResponse as MetricListResponse
 from .result_list_response import ResultListResponse as ResultListResponse
+from .trajectory_row_list_params import TrajectoryRowListParams as TrajectoryRowListParams
+from .trajectory_row_get_response import TrajectoryRowGetResponse as TrajectoryRowGetResponse
+from .trajectory_row_list_response import TrajectoryRowListResponse as TrajectoryRowListResponse
+from .trajectory_row_search_params import TrajectoryRowSearchParams as TrajectoryRowSearchParams
+from .trajectory_row_search_response import TrajectoryRowSearchResponse as TrajectoryRowSearchResponse

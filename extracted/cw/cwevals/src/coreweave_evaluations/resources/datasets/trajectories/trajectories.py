@@ -79,18 +79,20 @@ class TrajectoriesResource(SyncAPIResource):
         parent_trajectory_id must start from one of the parent's cases, and it is nested
         one level below the parent.
 
-        Request bodies must be smaller than 16 MiB. Larger bodies are rejected with 413
-        Request Entity Too Large.
+        A request that sets a variant or non-empty attributes returns 501
+        not_implemented with Cache-Control: no-store before reserving a write if those
+        columns are not installed. A completed request with the same Idempotency-Key
+        still returns its receipt.
+
+        Request bodies must be at most 16 MiB. Bodies larger than the limit are rejected
+        with 413 Request Entity Too Large.
 
         Args:
           namespace: Namespace that assigned the scope reference.
 
-          scope_id: Project reference assigned by the namespace. For wandb, use the internal W&B
-              project ID, not the project name or entity/project path.
-
-              Percent-encode reserved characters so the reference occupies one URL path
-              segment. Only printable ASCII is accepted. References are compared exactly,
-              without parsing.
+          scope_id: For wandb, use the internal W&B project ID. Resolve an entity/project path with
+              GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+              the reference occupies one URL path segment. Only printable ASCII is accepted.
 
           extra_headers: Send extra headers
 
@@ -154,12 +156,9 @@ class TrajectoriesResource(SyncAPIResource):
         Args:
           namespace: Namespace that assigned the scope reference.
 
-          scope_id: Project reference assigned by the namespace. For wandb, use the internal W&B
-              project ID, not the project name or entity/project path.
-
-              Percent-encode reserved characters so the reference occupies one URL path
-              segment. Only printable ASCII is accepted. References are compared exactly,
-              without parsing.
+          scope_id: For wandb, use the internal W&B project ID. Resolve an entity/project path with
+              GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+              the reference occupies one URL path segment. Only printable ASCII is accepted.
 
           cursor: The previous response's next_cursor value. Omit for the first page.
 
@@ -226,12 +225,9 @@ class TrajectoriesResource(SyncAPIResource):
         Args:
           namespace: Namespace that assigned the scope reference.
 
-          scope_id: Project reference assigned by the namespace. For wandb, use the internal W&B
-              project ID, not the project name or entity/project path.
-
-              Percent-encode reserved characters so the reference occupies one URL path
-              segment. Only printable ASCII is accepted. References are compared exactly,
-              without parsing.
+          scope_id: For wandb, use the internal W&B project ID. Resolve an entity/project path with
+              GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+              the reference occupies one URL path segment. Only printable ASCII is accepted.
 
           extra_headers: Send extra headers
 
@@ -311,18 +307,20 @@ class AsyncTrajectoriesResource(AsyncAPIResource):
         parent_trajectory_id must start from one of the parent's cases, and it is nested
         one level below the parent.
 
-        Request bodies must be smaller than 16 MiB. Larger bodies are rejected with 413
-        Request Entity Too Large.
+        A request that sets a variant or non-empty attributes returns 501
+        not_implemented with Cache-Control: no-store before reserving a write if those
+        columns are not installed. A completed request with the same Idempotency-Key
+        still returns its receipt.
+
+        Request bodies must be at most 16 MiB. Bodies larger than the limit are rejected
+        with 413 Request Entity Too Large.
 
         Args:
           namespace: Namespace that assigned the scope reference.
 
-          scope_id: Project reference assigned by the namespace. For wandb, use the internal W&B
-              project ID, not the project name or entity/project path.
-
-              Percent-encode reserved characters so the reference occupies one URL path
-              segment. Only printable ASCII is accepted. References are compared exactly,
-              without parsing.
+          scope_id: For wandb, use the internal W&B project ID. Resolve an entity/project path with
+              GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+              the reference occupies one URL path segment. Only printable ASCII is accepted.
 
           extra_headers: Send extra headers
 
@@ -388,12 +386,9 @@ class AsyncTrajectoriesResource(AsyncAPIResource):
         Args:
           namespace: Namespace that assigned the scope reference.
 
-          scope_id: Project reference assigned by the namespace. For wandb, use the internal W&B
-              project ID, not the project name or entity/project path.
-
-              Percent-encode reserved characters so the reference occupies one URL path
-              segment. Only printable ASCII is accepted. References are compared exactly,
-              without parsing.
+          scope_id: For wandb, use the internal W&B project ID. Resolve an entity/project path with
+              GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+              the reference occupies one URL path segment. Only printable ASCII is accepted.
 
           cursor: The previous response's next_cursor value. Omit for the first page.
 
@@ -460,12 +455,9 @@ class AsyncTrajectoriesResource(AsyncAPIResource):
         Args:
           namespace: Namespace that assigned the scope reference.
 
-          scope_id: Project reference assigned by the namespace. For wandb, use the internal W&B
-              project ID, not the project name or entity/project path.
-
-              Percent-encode reserved characters so the reference occupies one URL path
-              segment. Only printable ASCII is accepted. References are compared exactly,
-              without parsing.
+          scope_id: For wandb, use the internal W&B project ID. Resolve an entity/project path with
+              GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+              the reference occupies one URL path segment. Only printable ASCII is accepted.
 
           extra_headers: Send extra headers
 

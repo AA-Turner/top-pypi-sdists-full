@@ -87,7 +87,7 @@ proptest! {
         ..ProptestConfig::default()
     })]
 
-    // THEORY: each-kind-is-closed
+    // THEORY: each-kind-is-closed, a-repeating-set-is-an-interval-set-a-residue
     /// The Boolean algebra, checked against the integers.
     #[test]
     fn the_lattice_laws_hold_of_the_integers(
@@ -98,6 +98,7 @@ proptest! {
         INTEGERS.lattice_laws(&a, &b, &c)?;
     }
 
+    // THEORY: a-repeating-set-is-an-interval-set-a-residue
     /// The complement laws, and De Morgan both ways.
     #[test]
     fn the_complement_laws_hold_of_the_integers(a in int_set(), b in int_set()) {
@@ -148,6 +149,7 @@ proptest! {
         }
     }
 
+    // THEORY: a-repeating-set-is-an-interval-set-a-residue
     /// Reading a set's table at a multiple of its period changes no
     /// integer.
     ///
@@ -348,6 +350,7 @@ fn a_step_that_cancels_is_not_carried() {
     assert_eq!(from_wide, from_tall);
 }
 
+// THEORY: a-repeating-set-is-an-interval-set-a-residue
 /// The two number-theoretic helpers, driven directly: the periods meet at
 /// their least common multiple, and every other answer would either miss
 /// integers or carry classes that cannot occur.
@@ -356,6 +359,9 @@ fn the_periods_meet_at_their_least_common_multiple() {
     assert_eq!(gcd(12, 18), 6);
     assert_eq!(gcd(7, 1), 1);
     assert_eq!(gcd(5, 5), 5);
+    assert_eq!(gcd(8, 12), 4);
+    // A spacing of floats is zero modulo a period it is a multiple of.
+    assert_eq!(gcd(0, 12), 12);
     assert_eq!(lcm(4, 6), Some(12));
     assert_eq!(lcm(3, 3), Some(3));
     assert_eq!(lcm(1, 7), Some(7));

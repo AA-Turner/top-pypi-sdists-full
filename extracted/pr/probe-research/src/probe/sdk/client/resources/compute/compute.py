@@ -5,12 +5,14 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 import math
+import time
 from typing import Any
 from urllib.parse import quote
 
 from probe.generated.enums import EnrollmentTokenKind
 
 from .... import errors
+from ....delivery.transport.deadlines import deadline_scope
 
 
 class ComputeMixin:
@@ -58,6 +60,16 @@ class ComputeMixin:
         if is_mine:
             query["mine"] = "true"
         return _get_object(self.transport.get("/v1/compute/queue", params=query or None))
+
+    def find_job_runs(self, lookups: list[dict[str, Any]], *, timeout: float = 10.0) -> list[dict[str, Any]]:
+        """``POST /v1/compute/queue/job-runs``: the run behind each job, by the key its scheduler gives Probe
+        (``{key, scheduler, run_ref | cluster+job_id | server_tag+job_id+task_id}``), one answer per lookup in order:
+        ``{key, match: found|none|ambiguous|hidden, run: {id, name, write_epoch, session_id, last_save_step, ...},
+        owner_name}``. A read sent as POST (a list); at most 100 lookups."""
+        with deadline_scope(time.monotonic() + timeout):
+            answer = self.transport.request("POST", "/v1/compute/queue/job-runs", json_body={"jobs": list(lookups)},
+                                            timeout=timeout, idempotent=True)
+        return get_items(answer.json() if answer.content else {}, "jobs")
 
     def list_idle_alerts(self, *, should_include_cleared: bool = False) -> list[dict[str, Any]]:
         """``GET /v1/compute/idle-alerts``: open idle alerts (a whole machine or some GPUs unused), or all.

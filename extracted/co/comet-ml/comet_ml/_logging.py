@@ -12,8 +12,6 @@
 # *******************************************************
 
 """
-Author: Boris Feld
-
 This module contains logging configuration for Comet
 
 """

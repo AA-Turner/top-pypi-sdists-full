@@ -45,3 +45,15 @@ class GlossaryApprovalPayload(BaseModel):
             description="The term's changes awaiting review, by field name, each with the values it adds and removes. Set by the approval workflow."
         ),
     ] = None
+    proposedChangesBaseVersion: Annotated[
+        float | None,
+        Field(
+            description="The entity version the approval cycle began from; proposedChanges lists the entity's changes since it. Set by the approval workflow."
+        ),
+    ] = None
+    proposedChangesIncomplete: Annotated[
+        bool | None,
+        Field(
+            description="True when part of the entity's history since proposedChangesBaseVersion could not be read, so proposedChanges lists only the changes after that part. Absent when proposedChanges covers the whole cycle. Set by the approval workflow."
+        ),
+    ] = None

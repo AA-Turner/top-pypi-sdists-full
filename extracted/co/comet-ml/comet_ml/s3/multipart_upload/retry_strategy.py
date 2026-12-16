@@ -161,7 +161,7 @@ class UploadRetryStrategyOp(object):
         file_data: Any,
         throttle_gate: Any = None,
     ) -> UploadResult:
-        # retrying also on 500 response status (see description: https://comet-ml.atlassian.net/browse/CM-10420)
+        # also retry on HTTP 500: S3 can answer 500 for a part that succeeds when retried
         result = _request_with_retries(
             send=functools.partial(transport.put, url, file_data),
             method="PUT",

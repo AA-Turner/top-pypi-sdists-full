@@ -64,6 +64,7 @@ __all__ = (
     "ListAssociatedFleetsPaginatorName",
     "ListAssociatedStacksPaginatorName",
     "MessageActionType",
+    "NetworkOptimizerStatusType",
     "PackagingTypeType",
     "PaginatorName",
     "PermissionType",
@@ -163,10 +164,12 @@ FleetErrorCodeType = Literal[
     "IAM_SERVICE_ROLE_MISSING_ENI_DESCRIBE_ACTION",
     "IGW_NOT_ATTACHED",
     "IMAGE_NOT_FOUND",
+    "INSUFFICIENT_CAPACITY_ERROR_FLEET_AZ",
     "INTERNAL_SERVICE_ERROR",
     "INVALID_SUBNET_CONFIGURATION",
     "MACHINE_ROLE_IS_MISSING",
     "NETWORK_INTERFACE_LIMIT_EXCEEDED",
+    "ON_DEMAND_FLEET_SESSION_RESERVATION_ERROR",
     "SECURITY_GROUPS_NOT_FOUND",
     "STS_DISABLED_IN_REGION",
     "SUBNET_HAS_INSUFFICIENT_IP_ADDRESSES",
@@ -212,6 +215,7 @@ LatestAppstreamAgentVersionType = Literal["FALSE", "TRUE"]
 ListAssociatedFleetsPaginatorName = Literal["list_associated_fleets"]
 ListAssociatedStacksPaginatorName = Literal["list_associated_stacks"]
 MessageActionType = Literal["RESEND", "SUPPRESS"]
+NetworkOptimizerStatusType = Literal["DISABLED", "ENABLED"]
 PackagingTypeType = Literal["APPSTREAM2", "CUSTOM"]
 PermissionType = Literal["DISABLED", "ENABLED"]
 PlatformTypeType = Literal[
@@ -248,6 +252,7 @@ StackAttributeType = Literal[
     "EMBED_HOST_DOMAINS",
     "FEEDBACK_URL",
     "IAM_ROLE_ARN",
+    "NETWORK_OPTIMIZER_CONFIGURATION",
     "REDIRECT_URL",
     "STORAGE_CONNECTORS",
     "STORAGE_CONNECTOR_AUTHENTICATION",
@@ -367,6 +372,8 @@ ServiceName = Literal[
     "cloudtrail-data",
     "cloudwatch",
     "cloudwatchomni",
+    "coda",
+    "coda-access",
     "codeartifact",
     "codebuild",
     "codecatalyst",

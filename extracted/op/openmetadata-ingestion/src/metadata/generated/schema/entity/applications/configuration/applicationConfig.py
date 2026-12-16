@@ -17,7 +17,6 @@ from .internal import (
     dataInsightsReportAppConfig,
     dataRetentionConfiguration,
     rdfIndexingAppConfig,
-    rdfInferenceAppConfig,
     searchIndexingAppConfig,
 )
 from .private.external import collateAIAppPrivateConfig
@@ -43,7 +42,6 @@ class AppConfig(
         | searchIndexingAppConfig.SearchIndexingApp
         | cacheWarmupAppConfig.CacheWarmupApp
         | rdfIndexingAppConfig.RdfIndexingApp
-        | rdfInferenceAppConfig.RdfInferenceAppConfig
         | dataRetentionConfiguration.RetentionConfiguration
         | autoPilotAppConfig.AutoPilotAppConfig
         | dict[str, Any]
@@ -58,7 +56,6 @@ class AppConfig(
         | searchIndexingAppConfig.SearchIndexingApp
         | cacheWarmupAppConfig.CacheWarmupApp
         | rdfIndexingAppConfig.RdfIndexingApp
-        | rdfInferenceAppConfig.RdfInferenceAppConfig
         | dataRetentionConfiguration.RetentionConfiguration
         | autoPilotAppConfig.AutoPilotAppConfig
         | dict[str, Any]

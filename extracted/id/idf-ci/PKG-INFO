@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: idf-ci
-Version: 1.6.3
+Version: 1.6.4
 Summary: The python library for CI/CD of ESP-IDF projects
 Author-email: Fu Hanxi <fuhanxi@espressif.com>
 Project-URL: Homepage, https://github.com/espressif/idf-ci
@@ -12,14 +12,6 @@ Classifier: Framework :: Pytest
 Classifier: Intended Audience :: Developers
 Classifier: License :: OSI Approved :: Apache Software License
 Classifier: Programming Language :: Python :: 3
-Classifier: Programming Language :: Python :: 3.7
-Classifier: Programming Language :: Python :: 3.8
-Classifier: Programming Language :: Python :: 3.9
-Classifier: Programming Language :: Python :: 3.10
-Classifier: Programming Language :: Python :: 3.11
-Classifier: Programming Language :: Python :: 3.12
-Classifier: Programming Language :: Python :: 3.13
-Classifier: Programming Language :: Python :: 3.14
 Classifier: Topic :: Software Development :: Testing
 Requires-Python: >=3.7
 Description-Content-Type: text/markdown

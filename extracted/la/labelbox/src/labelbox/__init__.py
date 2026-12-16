@@ -1,6 +1,6 @@
 name = "labelbox"
 
-__version__ = "7.19.0"
+__version__ = "7.20.0"
 
 from labelbox.client import Client
 from labelbox.schema.annotation_import import (
@@ -124,6 +124,8 @@ from labelbox.schema.user_group_audit import (
     UserGroupAuditEventType,
 )
 from labelbox.schema.performance import (
+    ActivityPeriod,
+    ActivityState,
     PerformanceCursorRows,
     PerformanceDeletedLabels,
     PerformanceInterval,

@@ -73,7 +73,7 @@ def log(
                     )
                     break
 
-        if platform.system() == "Windows":  # TODO: CM-9581
+        if platform.system() == "Windows":  # TODO: shuffle the points on Windows too
             items.append(
                 asset_item.AssetItem(
                     points_file.name,

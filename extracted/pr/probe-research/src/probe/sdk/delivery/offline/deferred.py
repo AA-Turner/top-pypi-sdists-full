@@ -473,7 +473,7 @@ def say_waiting(session_id: str, ref: str, name: str | None, queue: Path, *, sen
     `probe sync` (P25)."""
     outage = session_marker.get_daemon_outage(session_id)
     if outage:
-        _say(session_marker.make_daemon_down_banner(outage, name or ref))
+        _say(session_marker.make_daemon_down_banner(outage, name or ref, session_id))
         if sent_when is None:
             return
     who = ("the Probe daemon to pick this chat's project" if session_marker.session_state(session_id)
@@ -519,7 +519,7 @@ def describe_waiting_fix(session_id: str) -> str:
         if outage is None:
             return "the Probe daemon sets it when it next reads that chat (`probe session home show` prints it)"
         return (f"the Probe daemon is {session_marker.get_daemon_words(outage)}, so it can't set it. Fix: "
-                f"{session_marker.get_daemon_down_fix(outage)}. Or type `/probe inline` there and set it with "
+                f"{session_marker.get_daemon_down_fix(outage, session_id)}. Or type `/probe inline` there and set it with "
                 "`probe session home set <project>`")
     if session_marker.is_inline(session_id, state):
         return "that chat is inline, so its agent sets it: `probe session home set <project>`"

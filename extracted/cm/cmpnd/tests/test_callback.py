@@ -602,11 +602,13 @@ class TestCallbackLMHandlers:
         mock_lm.model_type = "chat"
         mock_lm.cache = False
         mock_lm.kwargs = {}
-        mock_lm.history = [{"usage": usage}]
+        mock_lm.history = []
 
         with mock.patch("cmpnd.exporter.get_exporter", return_value=MockExporter()):
             callback.on_lm_start(call_id="lm_call", instance=mock_lm, inputs={})
-            callback.on_lm_end(call_id="lm_call", outputs={}, exception=None)
+            outputs = ["answer"]
+            mock_lm.history.append({"outputs": outputs, "usage": usage})
+            callback.on_lm_end(call_id="lm_call", outputs=outputs, exception=None)
 
         assert len(exported_spans) == 1
         return exported_spans[0]
@@ -688,7 +690,9 @@ class TestCallbackFinishReason:
             callback = CmpndCallback()
         return callback, MockExporter(), exported_spans
 
-    def _make_mock_lm(self, history=None):
+    def _make_mock_lm(self):
+        """An LM with an empty history. A test appends the call's entry between
+        on_lm_start and on_lm_end, where DSPy records it."""
         import dspy
 
         mock_lm = mock.MagicMock(spec=dspy.LM)
@@ -697,8 +701,7 @@ class TestCallbackFinishReason:
         mock_lm.model_type = "chat"
         mock_lm.cache = False
         mock_lm.kwargs = {}
-        if history is not None:
-            mock_lm.history = history
+        mock_lm.history = []
         return mock_lm
 
     def test_finish_reason_captured_from_history(self):
@@ -707,18 +710,19 @@ class TestCallbackFinishReason:
 
         mock_response = mock.MagicMock()
         mock_response.choices = [mock.MagicMock(finish_reason="stop")]
-        mock_lm = self._make_mock_lm(
-            history=[
-                {
-                    "response": mock_response,
-                    "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
-                }
-            ]
-        )
+        mock_lm = self._make_mock_lm()
 
         with mock.patch("cmpnd.exporter.get_exporter", return_value=exporter):
             callback.on_lm_start(call_id="lm1", instance=mock_lm, inputs={})
-            callback.on_lm_end(call_id="lm1", outputs=None, exception=None)
+            outputs = ["answer"]
+            mock_lm.history.append(
+                {
+                    "outputs": outputs,
+                    "response": mock_response,
+                    "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
+                }
+            )
+            callback.on_lm_end(call_id="lm1", outputs=outputs, exception=None)
 
         assert len(exported) == 1
         assert exported[0].detail.attributes.get("lm.finish_reason") == "stop"
@@ -729,18 +733,19 @@ class TestCallbackFinishReason:
 
         mock_response = mock.MagicMock()
         mock_response.choices = [mock.MagicMock(finish_reason="length")]
-        mock_lm = self._make_mock_lm(
-            history=[
-                {
-                    "response": mock_response,
-                    "usage": {"prompt_tokens": 10, "completion_tokens": 500, "total_tokens": 510},
-                }
-            ]
-        )
+        mock_lm = self._make_mock_lm()
 
         with mock.patch("cmpnd.exporter.get_exporter", return_value=exporter):
             callback.on_lm_start(call_id="lm1", instance=mock_lm, inputs={})
-            callback.on_lm_end(call_id="lm1", outputs=None, exception=None)
+            outputs = ["answer"]
+            mock_lm.history.append(
+                {
+                    "outputs": outputs,
+                    "response": mock_response,
+                    "usage": {"prompt_tokens": 10, "completion_tokens": 500, "total_tokens": 510},
+                }
+            )
+            callback.on_lm_end(call_id="lm1", outputs=outputs, exception=None)
 
         assert exported[0].detail.attributes.get("lm.finish_reason") == "length"
 
@@ -748,17 +753,18 @@ class TestCallbackFinishReason:
         """No crash when history has no response or choices."""
         callback, exporter, exported = self._make_callback_and_exporter()
 
-        mock_lm = self._make_mock_lm(
-            history=[
-                {
-                    "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
-                }
-            ]
-        )
+        mock_lm = self._make_mock_lm()
 
         with mock.patch("cmpnd.exporter.get_exporter", return_value=exporter):
             callback.on_lm_start(call_id="lm1", instance=mock_lm, inputs={})
-            callback.on_lm_end(call_id="lm1", outputs=None, exception=None)
+            outputs = ["answer"]
+            mock_lm.history.append(
+                {
+                    "outputs": outputs,
+                    "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
+                }
+            )
+            callback.on_lm_end(call_id="lm1", outputs=outputs, exception=None)
 
         assert len(exported) == 1
         assert "lm.finish_reason" not in exported[0].detail.attributes
@@ -769,17 +775,16 @@ class TestCallbackFinishReason:
 
         mock_response = mock.MagicMock()
         mock_response.choices = [mock.MagicMock(finish_reason="stop")]
-        mock_lm = self._make_mock_lm(
-            history=[
+        mock_lm = self._make_mock_lm()
+
+        with mock.patch("cmpnd.exporter.get_exporter", return_value=exporter):
+            callback.on_lm_start(call_id="lm1", instance=mock_lm, inputs={})
+            mock_lm.history.append(
                 {
                     "response": mock_response,
                     "usage": {},
                 }
-            ]
-        )
-
-        with mock.patch("cmpnd.exporter.get_exporter", return_value=exporter):
-            callback.on_lm_start(call_id="lm1", instance=mock_lm, inputs={})
+            )
             callback.on_lm_end(call_id="lm1", outputs=None, exception=RuntimeError("timeout"))
 
         assert len(exported) == 1
@@ -952,7 +957,9 @@ class TestOrphanedLMUsage:
         with mock.patch("cmpnd.exporter.ensure_exporter_started"):
             return CmpndCallback()
 
-    def _make_mock_lm(self, model="gpt-4o-mini", history=None):
+    def _make_mock_lm(self, model="gpt-4o-mini"):
+        """An LM with an empty history. A test appends the call's entry between
+        on_lm_start and on_lm_end, where DSPy records it."""
         import dspy
 
         lm = mock.MagicMock(spec=dspy.LM)
@@ -961,8 +968,7 @@ class TestOrphanedLMUsage:
         lm.model_type = "chat"
         lm.cache = False
         lm.kwargs = {}
-        if history is not None:
-            lm.history = history
+        lm.history = []
         return lm
 
     def test_reflection_call_emitted_as_trace(self):
@@ -978,14 +984,15 @@ class TestOrphanedLMUsage:
         # No eval run active → this is a reflection (propose) call.
         callback._active_eval_run = None
 
-        lm = self._make_mock_lm(
-            "groq/llama-3.3-70b-versatile",
-            history=[{"usage": {"prompt_tokens": 100, "completion_tokens": 50, "total_tokens": 150}}],
-        )
+        lm = self._make_mock_lm("groq/llama-3.3-70b-versatile")
 
         with mock.patch("cmpnd.exporter.get_exporter", return_value=exporter):
             callback.on_lm_start(call_id="reflect_1", instance=lm, inputs={})
-            callback.on_lm_end(call_id="reflect_1", outputs=None)
+            outputs = ["answer"]
+            lm.history.append(
+                {"outputs": outputs, "usage": {"prompt_tokens": 100, "completion_tokens": 50, "total_tokens": 150}}
+            )
+            callback.on_lm_end(call_id="reflect_1", outputs=outputs)
 
         # No orphaned accumulation — the call is now a real trace.
         assert callback._orphaned_lm_usage == {}
@@ -1020,14 +1027,15 @@ class TestOrphanedLMUsage:
         # An eval run is in flight → an untraced LM call here is a judge/metric.
         callback._active_eval_run = EvalRunBuilder(eval_run_id="ev_01arz3ndektsv4rrffq69g5fav")
 
-        lm = self._make_mock_lm(
-            "openai/gpt-5-nano",
-            history=[{"usage": {"prompt_tokens": 800, "completion_tokens": 42, "total_tokens": 842}}],
-        )
+        lm = self._make_mock_lm("openai/gpt-5-nano")
 
         with mock.patch("cmpnd.exporter.get_exporter", return_value=exporter):
             callback.on_lm_start(call_id="judge_1", instance=lm, inputs={})
-            callback.on_lm_end(call_id="judge_1", outputs=None)
+            outputs = ["answer"]
+            lm.history.append(
+                {"outputs": outputs, "usage": {"prompt_tokens": 800, "completion_tokens": 42, "total_tokens": 842}}
+            )
+            callback.on_lm_end(call_id="judge_1", outputs=outputs)
 
         assert len(exported_traces) == 1
         trace = exported_traces[0]
@@ -1060,14 +1068,15 @@ class TestOrphanedLMUsage:
         # so create_child_span assigns the LM span a parent_span_id.
         push_span(lone_span("Evaluate"))
 
-        lm = self._make_mock_lm(
-            "openai/gpt-5-nano",
-            history=[{"usage": {"prompt_tokens": 800, "completion_tokens": 42, "total_tokens": 842}}],
-        )
+        lm = self._make_mock_lm("openai/gpt-5-nano")
 
         with mock.patch("cmpnd.exporter.get_exporter", return_value=exporter):
             callback.on_lm_start(call_id="judge_1", instance=lm, inputs={})
-            callback.on_lm_end(call_id="judge_1", outputs=None)
+            outputs = ["answer"]
+            lm.history.append(
+                {"outputs": outputs, "usage": {"prompt_tokens": 800, "completion_tokens": 42, "total_tokens": 842}}
+            )
+            callback.on_lm_end(call_id="judge_1", outputs=outputs)
 
         pop_span()
 
@@ -1089,15 +1098,16 @@ class TestOrphanedLMUsage:
         exported_traces = []
 
         for i in range(3):
-            lm = self._make_mock_lm(
-                "groq/llama-3.3-70b-versatile",
-                history=[{"usage": {"prompt_tokens": 100, "completion_tokens": 50, "total_tokens": 150}}],
-            )
+            lm = self._make_mock_lm("groq/llama-3.3-70b-versatile")
             exporter = mock.MagicMock()
             exporter.export_trace = lambda t: exported_traces.append(t)
             with mock.patch("cmpnd.exporter.get_exporter", return_value=exporter):
                 callback.on_lm_start(call_id=f"reflect_{i}", instance=lm, inputs={})
-                callback.on_lm_end(call_id=f"reflect_{i}", outputs=None)
+                outputs = ["answer"]
+                lm.history.append(
+                    {"outputs": outputs, "usage": {"prompt_tokens": 100, "completion_tokens": 50, "total_tokens": 150}}
+                )
+                callback.on_lm_end(call_id=f"reflect_{i}", outputs=outputs)
 
         assert callback._orphaned_lm_usage == {}
         assert len(exported_traces) == 3
@@ -1125,18 +1135,18 @@ class TestOrphanedLMUsage:
         # NOT in optimization
         callback._active_optimization_run_id = None
 
-        lm = self._make_mock_lm(
-            "gpt-4o-mini",
-            history=[
-                {
-                    "usage": {"prompt_tokens": 50, "completion_tokens": 25, "total_tokens": 75},
-                }
-            ],
-        )
+        lm = self._make_mock_lm("gpt-4o-mini")
 
         with mock.patch("cmpnd.exporter.get_exporter", autospec=True, return_value=exporter):
             callback.on_lm_start(call_id="normal_lm", instance=lm, inputs={})
-            callback.on_lm_end(call_id="normal_lm", outputs=None)
+            outputs = ["answer"]
+            lm.history.append(
+                {
+                    "outputs": outputs,
+                    "usage": {"prompt_tokens": 50, "completion_tokens": 25, "total_tokens": 75},
+                }
+            )
+            callback.on_lm_end(call_id="normal_lm", outputs=outputs)
 
         assert len(callback._orphaned_lm_usage) == 0
         assert exported_spans == []

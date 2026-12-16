@@ -236,13 +236,45 @@ _REPORTED_API_REFUSALS = frozenset(
         (409, "service_not_running"),
         (502, "agent_unreachable"),
         (503, "operator_credentials_unavailable"),
-        # `cayu cloud admin arena-enrollments`: why Cloud couldn't list Arena's enrollments;
-        # each message names the setting to fix.
-        (502, "arena_inventory_refused"),
-        (503, "arena_inventory_not_configured"),
-        (503, "arena_inventory_unavailable"),
-        (503, "arena_inventory_unconfigured"),
-        (503, "arena_inventory_unsupported"),
+        # `cayu cloud cases`: why Cloud couldn't read or turn an Agent's case review on or off;
+        # each message says what to do (`reach_unavailable` and `builtin_agent` are above).
+        (409, "agent_quarantined"),
+        (409, "case_review_changing"),
+        (409, "case_review_no_release"),
+        (409, "case_review_not_enabled"),
+        (409, "case_review_paused"),
+        (409, "case_review_refused"),
+        (409, "case_review_setting_up"),
+        (409, "case_review_source_too_large"),
+        (409, "case_review_source_unreadable"),
+        (409, "case_review_source_unsupported"),
+        (422, "case_review_refused"),
+        (502, "case_review_outcome_unknown"),
+        (503, "case_review_incompatible"),
+        (503, "case_review_unavailable"),
+        (503, "case_review_unconfigured"),
+        # `cayu cloud cases list|show|confirm|discard`: an Agent the case service has no
+        # binding for, a decision the case service or Cloud refused, a membership that no
+        # longer permits review, or a proposal no longer there.
+        (403, "case_review_refused"),
+        (404, "case_review_not_set_up"),
+        (404, "case_review_refused"),
+        (422, "invalid_case_review"),
+        # `cayu cloud cases write|writes`: why Compass can't write the Agent's cases now; each
+        # message says what to do. `case_writes_cost_changed` carries the new `estimate`.
+        (409, "case_proposals_not_granted"),
+        (409, "case_review_off"),
+        (409, "case_writes_cost_changed"),
+        (409, "case_writes_unpriced"),
+        (409, "case_writes_unsupported"),
+        (409, "compass_not_watching"),
+        (409, "forks_used_up"),
+        (409, "model_runs_used_up"),
+        (422, "invalid_case_window"),
+        (503, "case_writes_unconfigured"),
+        # `cayu cloud cases retry-writers`: the Organization's Compass serves no retry of case
+        # writers yet; the message names what it serves, what is needed and who upgrades it.
+        (409, "case_writer_retry_unsupported"),
         (504, "operator_check_timeout"),
         # `cayu cloud service status`: an Agent with no service whose next deploy starts with
         # its worker paused (`paused`, `paused_at`).
@@ -457,16 +489,9 @@ _REPORTED_API_REFUSALS = frozenset(
         (409, "agent_start_failed"),
         (422, "invalid_filter"),
         (503, "not_sent"),
-        # `cayu cloud admin gateway policy`: why Cloud didn't read or change an Organization's
-        # Gateway models (with `not_enrolled`, `conflict` and `unavailable` above and below).
-        (400, "invalid_request"),
-        (400, "refused"),
-        (503, "outcome_unknown"),
-        # `cayu cloud admin runtime-record`: why Cloud refused to read or change the record.
-        (404, "runtime_record_not_found"),
-        (409, "database_migration_running"),
-        (409, "runtime_record_changed"),
-        (503, "application_runtime_unavailable"),
+        # A settings change's (`cayu cloud settings`): an archived Agent, or settings that
+        # changed since they were read; and a source download's (`cayu cloud deployment source`).
+        (409, "agent_archived"),
         (409, "settings_revision_conflict"),
         (409, "source_not_uploaded"),
         (410, "source_bundle_expired"),
@@ -548,31 +573,7 @@ _REPORTED_API_REFUSALS = frozenset(
         (503, "gateway_unavailable"),
         (503, "not_enrolled"),
         (503, "unavailable"),
-        # `cayu cloud admin applications move`: why Cloud didn't move the Agent; nothing moved.
-        (409, "agent_archived"),
-        (409, "agent_busy"),
-        (409, "agent_name_taken"),
-        (409, "agent_named_in_install_configuration"),
-        (409, "compass_enrolled"),
-        (409, "compound_grants_active"),
-        (409, "console_project_linked"),
-        (409, "evaluations_unfinished"),
-        (409, "move_in_progress"),
-        (409, "organization_unknown"),
-        (409, "previous_move_unfinished"),
-        (409, "release_in_progress"),
-        (409, "sandboxes_live"),
-        (409, "service_operation_in_progress"),
-        (503, "agent_moves_unavailable"),
-        # `cayu cloud admin agent-lease|archive confirm-exit`: why Cloud didn't record the exit.
-        (409, "archive_exit_already_stopped"),
-        (409, "archive_exit_not_blocking"),
-        (409, "archive_exit_outside_cluster"),
-        (409, "archive_exit_still_described"),
-        (409, "lease_work_not_open"),
-        (409, "lease_work_still_held"),
-        (503, "archive_exit_unverifiable"),
-        # `cayu cloud admin activity-reader`: the reader changed since it was read, or the
+        # `cayu cloud activity reader`: the reader changed since it was read, or the
         # Agent's Runtime couldn't be checked.
         (409, "activity_reader_changed"),
         (503, "reader_not_prepared"),
@@ -660,6 +661,7 @@ class CloudApiError(RuntimeError):
         request: str | None = None,
         retry_after: int | None = None,
         validation_messages: tuple[str, ...] = (),
+        starting: bool = False,
     ) -> None:
         super().__init__(message)
         self.category = category
@@ -685,6 +687,9 @@ class CloudApiError(RuntimeError):
         # For an HTTP 422 validation rejection: each error's message that passes the safe-text
         # filter, such as "Value error, Give ref or revision, not both.". Callers opt in.
         self.validation_messages = validation_messages
+        # Cloud's starting answer (`_STARTING_PRODUCTS`, with its `Retry-After`) was the last one:
+        # the product it names is starting, so that call reached nothing behind Cloud.
+        self.starting = starting
 
 
 # Most specific first: httpx's timeouts are transport errors too.
@@ -879,7 +884,9 @@ class CloudApiClient:
         if not 200 <= response.status_code < 300:
             if told and product is not None:
                 raise _still_starting(response, product, _monotonic() - started) from None
-            raise self._refusal(_rejection(response)) from None
+            rejection = _rejection(response)
+            rejection.starting = product is not None
+            raise self._refusal(rejection) from None
         if response.status_code == 204:
             return {}
         try:
@@ -1228,41 +1235,6 @@ def _check_api_url(api_url: str) -> None:
         raise ValueError("Cayu Cloud API URL must use HTTPS outside loopback.")
 
 
-def request_without_credentials(
-    api_url: str,
-    method: str,
-    path: str,
-    *,
-    payload: dict[str, object] | None = None,
-    timeout_seconds: float = 30.0,
-) -> dict[str, Any]:
-    """Send one request with no credential, for a route Cloud serves to anyone (asking for
-    access to Cayu Cloud); its answers and refusals read as `CloudApiClient.request`'s."""
-
-    _check_api_url(api_url)
-    headers = {"Accept": "application/json"}
-    body = None
-    if payload is not None:
-        headers["Content-Type"] = "application/json"
-        body = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode()
-    try:
-        with httpx.Client(follow_redirects=False, timeout=timeout_seconds) as client:
-            response = client.request(
-                method, api_url.rstrip("/") + path, content=body, headers=headers
-            )
-    except httpx.RequestError as exc:
-        raise _unavailable(exc, f"{method} {path}") from None
-    if not 200 <= response.status_code < 300:
-        raise _rejection(response) from None
-    try:
-        result = response.json()
-    except (TypeError, ValueError, json.JSONDecodeError):
-        result = None
-    if not isinstance(result, dict):
-        raise CloudApiError("api_response_invalid", "Cayu Cloud API returned invalid JSON.")
-    return result
-
-
 def _rejection(response: httpx.Response) -> CloudApiError:
     """The `CloudApiError` for Cloud's non-2xx answer, keeping only its documented parts."""
 
@@ -1306,6 +1278,7 @@ def _still_starting(response: httpx.Response, product: str, waited: float) -> Cl
         code=rejection.code,
         body=rejection.body,
         retry_after=rejection.retry_after,
+        starting=True,
     )
 
 

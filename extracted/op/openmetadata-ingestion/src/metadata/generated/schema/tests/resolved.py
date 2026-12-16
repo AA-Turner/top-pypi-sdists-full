@@ -30,6 +30,10 @@ class Resolved(BaseModel):
     testCaseFailureComment: Annotated[
         str, Field(description="Test case failure resolution comment.")
     ]
+    assignee: Annotated[
+        entityReference.EntityReference | None,
+        Field(description="Assignee of the incident at resolution."),
+    ] = None
     resolvedBy: Annotated[
         entityReference.EntityReference | None,
         Field(description="User who resolved the test case failure."),

@@ -4,7 +4,7 @@ build-backend = "uv_build"
 
 [project]
 name = "ha-mcp-dev"
-version = "10.0.0.dev4061"
+version = "10.0.0.dev4063"
 description = "Configure and automate Home Assistant with Claude, ChatGPT, and other AI assistants."
 readme = "README.md"
 requires-python = ">=3.14,<3.15"
@@ -368,7 +368,6 @@ dev = [
     "pytest-homeassistant==2026.12.2",
     "websockets>=15.0.1",
     "docker>=7.1.0",
-    "mcp>=1.26.0,<2",
     "mypy>=1.17.0",
     "pytest>=8.4.2",
     "pytest-asyncio>=1.1.0",
@@ -402,6 +401,7 @@ dev = [
     "knx-telegram-store[postgres,sqlite]==0.16.0",
     "matter-ble-proxy==0.7.1",
     "matter-python-client==1.6.1",
+    "mcp==2.3.0",
     "mutagen==1.48.1",
     "numpy==2.3.2",
     "openai==3.26.0",

@@ -105,16 +105,17 @@ def test_a_bare_launch_behind_a_proxy_is_composed_through_it(firefox_binary, mon
     from invisible_core._geo import SessionGeo
     from invisible_playwright import _session
     from invisible_playwright._pw.sync_api import sync_playwright
-    from _socks_servers import STUN_NUMBER, STUN_PORT, Socks5TcpOnly
+    from _lab_egress import an_exit
+    from _socks_servers import EXIT, STUN_NUMBER, STUN_PORT, Socks5TcpOnly
     from test_webrtc_realness import _PROBE_JS, candidates, host_is_mdns
 
-    egress = "203.0.113.7"
+    egress = EXIT
     monkeypatch.delenv("STEALTHFOX_WEBRTC_NETWORK", raising=False)
     measured = []
 
     def through_the_proxy(timezone, proxy, locale, **_kw):
         measured.append(proxy)
-        return SessionGeo("America/New_York", egress,
+        return SessionGeo("America/New_York", an_exit(v4=egress),
                           locale=decide_session_locale("en-US"))
 
     monkeypatch.setattr(_session, "session_geo", through_the_proxy, raising=False)  # absent before the fix

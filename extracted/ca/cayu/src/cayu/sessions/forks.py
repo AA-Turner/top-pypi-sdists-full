@@ -7,7 +7,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from hashlib import sha256
-from typing import Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 from pydantic import (
     BaseModel,
@@ -33,8 +33,12 @@ from cayu.execution_profiles import (
     EXECUTION_PROFILE_ADOPTION_TEXT_MAX_CHARS,
     ExecutionProfileAuthorityDecision,
     ExecutionProfileComponentClass,
+    ExecutionProfileComponentIdentity,
     ExecutionProfileDecisionKind,
     ExecutionProfileIdentity,
+    ExecutionProfileIdentityAvailability,
+    ExecutionProfileIdentityStrength,
+    _simulated_effect_authority_component,
     changed_execution_profile_components,
     direct_tool_capability_ceiling_component,
     inherited_execution_profile_component_changes,
@@ -49,10 +53,16 @@ from cayu.sessions._execution_profile_checkpoint import (
     execution_profile_baseline_from_session_metadata,
     execution_profile_from_session_metadata,
 )
+from cayu.sessions._fork_simulation import (
+    fork_simulated_tools,
+    fork_simulation_effect_authority,
+    fork_stand_in_tools,
+)
 from cayu.sessions._model_failover import MODEL_FAILOVER_CHECKPOINT_KEY, ModelFailoverSelection
 from cayu.sessions.checkpoints import (
     CHECKPOINT_SCHEMA_VERSION_KEY,
     CURRENT_CHECKPOINT_SCHEMA_VERSION,
+    INVOCATION_CONFIGURATION_CHECKPOINT_KEY,
 )
 from cayu.sessions.fork_overlays import fork_overlay_granted_tool_names
 from cayu.sessions.invocation import (
@@ -63,6 +73,9 @@ from cayu.sessions.invocation import (
 from cayu.sessions.records import CheckpointTransform, Session, SessionStatus, copy_session
 from cayu.sessions.transcript_queries import ForkTranscriptValidator
 from cayu.tools.exposure import tool_capability_ceiling_from_session_metadata
+
+if TYPE_CHECKING:
+    from cayu.sessions._invocation_configuration import InvocationConfiguration
 
 FORK_EXECUTION_PROFILE_METADATA_KEY = "cayu:fork_execution_profile"
 FORK_SOURCE_SNAPSHOT_METADATA_KEY = "cayu:fork_source_snapshot"
@@ -464,10 +477,17 @@ class SessionForkProfileRelationship(BaseModel):
                 self.source_profile,
                 self.selected_profile,
             )
+            # A ceiling narrows which tools run; a fork controller's simulated
+            # tools narrow what they may do. The fork's own record must account
+            # for an effect-authority change (``validate_profiled_fork_evidence``).
             selected_profile_changed_outside_ceiling = (
                 self.selected_profile != self.source_profile
                 and any(
-                    component != ExecutionProfileComponentClass.TOOL_VIEW_GRANTS
+                    component
+                    not in {
+                        ExecutionProfileComponentClass.TOOL_VIEW_GRANTS,
+                        ExecutionProfileComponentClass.EFFECT_AUTHORITY,
+                    }
                     for component in selected_changes
                 )
             )
@@ -479,6 +499,7 @@ class SessionForkProfileRelationship(BaseModel):
                     ExecutionProfileComponentClass.STRUCTURED_OUTPUT,
                     ExecutionProfileComponentClass.FINALIZATION,
                     ExecutionProfileComponentClass.TOOL_VIEW_GRANTS,
+                    ExecutionProfileComponentClass.EFFECT_AUTHORITY,
                 }
                 if any(
                     component not in allowed_initial_changes
@@ -1089,7 +1110,13 @@ def _validate_profiled_fork_authority(
     checkpoint_transform: CheckpointTransform | None,
     system_prompt_replacement: ForkSystemPromptReplacement | None,
     transcript_validator: ForkTranscriptValidator | None,
-) -> None:
+) -> InvocationConfiguration | None:
+    """Validate the fork against its live source and return the source's settings.
+
+    The settings are the source's own admitted invocation configuration, read
+    in the same transaction, which the fork records when its profile kept them.
+    """
+
     source_ceiling = tool_capability_ceiling_from_session_metadata(source_session.metadata)
     fork_ceiling = tool_capability_ceiling_from_session_metadata(fork.metadata)
     widened = frozenset(fork_ceiling.tool_names) - frozenset(source_ceiling.tool_names)
@@ -1157,6 +1184,14 @@ def _validate_profiled_fork_authority(
         fork=fork,
         relationship=relationship,
         events=events,
+        source_simulation_effect_authority=fork_simulation_effect_authority(
+            source_session.metadata
+        ),
+    )
+    from cayu.runtime._resume_configuration import recorded_admitted_configuration
+
+    return recorded_admitted_configuration(
+        None if source_checkpoint is None else dict(source_checkpoint), source_session
     )
 
 
@@ -1176,8 +1211,9 @@ def _prepare_profiled_fork_checkpoint_result(
     relationship: SessionForkProfileRelationship,
     source_checkpoint_present: bool,
     copied_checkpoint: Mapping[str, Any] | None,
+    source_configuration: InvocationConfiguration | None,
 ) -> dict[str, Any] | None:
-    """Validate copied state and initialize the child's own routing origin."""
+    """Validate copied state and initialize the child's own routing origin and settings."""
 
     if not relationship.copy_checkpoint:
         if copied_checkpoint is not None:
@@ -1189,6 +1225,22 @@ def _prepare_profiled_fork_checkpoint_result(
         if copied_checkpoint is None
         else copy_durable_json_object(copied_checkpoint, "checkpoint")
     )
+    from cayu.runtime._resume_configuration import fork_invocation_configuration
+
+    configuration = fork_invocation_configuration(
+        source_configuration, fork=fork, profile=relationship.selected_profile
+    )
+    # Copied state of an older schema is migrated when it is read; stamping it
+    # current here would skip that, so such a fork falls back to its source.
+    if configuration is not None and (
+        checkpoint is None
+        or checkpoint.get(CHECKPOINT_SCHEMA_VERSION_KEY) == CURRENT_CHECKPOINT_SCHEMA_VERSION
+    ):
+        # The fork resumes with the settings its source was admitted with,
+        # recorded as its own because its profile kept them.
+        checkpoint = {} if checkpoint is None else checkpoint
+        checkpoint[CHECKPOINT_SCHEMA_VERSION_KEY] = CURRENT_CHECKPOINT_SCHEMA_VERSION
+        checkpoint[INVOCATION_CONFIGURATION_CHECKPOINT_KEY] = configuration.model_dump(mode="json")
     binding = relationship.selected_profile.model_failover
     if binding is None:
         return checkpoint
@@ -1216,13 +1268,89 @@ def _prepare_profiled_fork_checkpoint_result(
     return updated
 
 
+_SOURCE_NOT_READ = object()
+
+
+def _validate_simulated_effect_authority(
+    fork: Session,
+    relationship: SessionForkProfileRelationship,
+    *,
+    source_simulation_effect_authority: object,
+) -> None:
+    """Accept an effect-authority change only when the fork's simulation record explains it.
+
+    A simulating fork's profile, and the profile of its first invocation, wrap
+    the fingerprint its record names with the tools it simulates. A fork that
+    keeps its source's profile wraps exactly the source's effect authority, or
+    the one a simulating source wraps; when the source is read (at creation),
+    that is checked too. Any other inherited fork keeps its source's.
+    """
+
+    simulated = fork_simulated_tools(fork.metadata)
+    wrapped = fork_simulation_effect_authority(fork.metadata)
+    source_effects = relationship.source_profile.component(
+        ExecutionProfileComponentClass.EFFECT_AUTHORITY
+    )
+    inherited = relationship.selection is ForkExecutionProfileSelection.INHERIT_PARENT
+    if simulated:
+        if wrapped is None:
+            raise ValueError("Fork child profile conflicts with its simulated tools.")
+        expected = _simulated_effect_authority_component(
+            wrapped, simulated, fork_stand_in_tools(fork.metadata)
+        )
+    elif inherited and wrapped is not None:
+        # Kept a simulating source's profile and simulates nothing: it carries
+        # the component its source wrapped, which its record names.
+        expected = ExecutionProfileComponentIdentity(
+            component_class=ExecutionProfileComponentClass.EFFECT_AUTHORITY,
+            strength=ExecutionProfileIdentityStrength.STRUCTURAL,
+            availability=ExecutionProfileIdentityAvailability.AVAILABLE,
+            fingerprint=wrapped,
+        )
+    elif inherited:
+        expected = source_effects
+    elif wrapped is not None:
+        raise ValueError("Fork child profile conflicts with its simulated tools.")
+    else:
+        return
+    profiles = [relationship.selected_profile]
+    if relationship.initial_invocation_profile is not None:
+        profiles.append(relationship.initial_invocation_profile)
+    if any(
+        profile.component(ExecutionProfileComponentClass.EFFECT_AUTHORITY) != expected
+        for profile in profiles
+    ):
+        raise ValueError(
+            "Fork child profile conflicts with its simulated tools."
+            if simulated
+            else "Inherited fork profile authority is inconsistent."
+        )
+    if (
+        wrapped is not None
+        and inherited
+        and source_simulation_effect_authority is not _SOURCE_NOT_READ
+    ):
+        source_wraps = (
+            source_effects.fingerprint
+            if source_simulation_effect_authority is None
+            else source_simulation_effect_authority
+        )
+        if wrapped != source_wraps:
+            raise ValueError("Fork simulation record conflicts with its source's effect authority.")
+
+
 def validate_profiled_fork_evidence(
     *,
     fork: Session,
     relationship: SessionForkProfileRelationship,
     events: Sequence[Event],
+    source_simulation_effect_authority: object = _SOURCE_NOT_READ,
 ) -> None:
-    """Validate immutable child baseline, relationship, and ordered evidence."""
+    """Validate immutable child baseline, relationship, and ordered evidence.
+
+    ``source_simulation_effect_authority`` is what the source's own simulation
+    record wraps (None without one), given where the source is read.
+    """
 
     if type(fork) is not Session:
         raise TypeError("fork must be a Session.")
@@ -1233,6 +1361,9 @@ def validate_profiled_fork_evidence(
         ExecutionProfileComponentClass.TOOL_VIEW_GRANTS
     ) != direct_tool_capability_ceiling_component(fork_ceiling.tool_names):
         raise ValueError("Fork child profile conflicts with its tool capability ceiling.")
+    _validate_simulated_effect_authority(
+        fork, relationship, source_simulation_effect_authority=source_simulation_effect_authority
+    )
     stored_relationship = session_fork_profile_relationship(fork)
     if (
         stored_relationship != relationship

@@ -55,7 +55,15 @@ from .metric_point import MetricNonFinite, MetricPoint
 from .plan import PLAN_STAGE_KEY_PATTERN, PlanStageStatus
 from .project import Project, ProjectKind
 from .records import Record
-from .run import OPEN_RUN_STATUSES, ParentRelation, Run, RunCounts, RunStatus, RunType
+from .run import (
+    OPEN_RUN_STATUSES,
+    WAITING_AGAIN_STATUSES,
+    ParentRelation,
+    Run,
+    RunCounts,
+    RunStatus,
+    RunType,
+)
 from .span import Span
 
 __all__ = [
@@ -66,6 +74,7 @@ __all__ = [
     "PLAN_STAGE_KEY_PATTERN",
     "RUN_KINDS",
     "SAMPLE_KINDS",
+    "WAITING_AGAIN_STATUSES",
     "WATCH_SECONDS",
     "AnchorLevel",
     "Artifact",

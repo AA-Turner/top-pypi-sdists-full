@@ -11,6 +11,7 @@ from collections.abc import Callable, Iterable
 from fractions import Fraction
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar, cast
+from unicodedata import normalize
 
 import numpy as np
 import numpy.typing as npt
@@ -71,13 +72,19 @@ def _validate_flip_idx(flip_idx: object, keypoint_count: int) -> list[int]:
     values = flip_idx.tolist() if isinstance(flip_idx, np.ndarray) else flip_idx
     # bool subclasses int, so `[True, False]` would otherwise pass as `[1, 0]`;
     # np.bool_ and floats such as `1.0` fail the integer check on their own.
+    # Valid: a list or tuple of `keypoint_count` integers naming each index once.
     if (
+        # A list or tuple, so the length and the elements can be read safely.
         isinstance(values, (list, tuple))
+        # One entry per keypoint, checked before scanning the elements.
         and len(values) == keypoint_count
+        # Plain integers only, so the `int(value)` below never truncates a float.
         and all(
+            # An integer that is not a bool, for the reason given above.
             isinstance(value, (int, np.integer)) and not isinstance(value, bool)
             for value in values
         )
+        # A permutation: no index repeated and none out of range.
         and sorted(int(value) for value in values) == list(range(keypoint_count))
     ):
         return [int(value) for value in values]
@@ -164,14 +171,19 @@ def _is_segment_inside_mask(
     high_x = np.floor(xs + (0.5 + 1e-6)).astype(np.intp)
     high_y = np.floor(ys + (0.5 + 1e-6)).astype(np.intp)
     height, width = mask.shape
+    # A sample outside the mask leaves the foreground; lookups would wrap or raise.
     if (
+        # Either side of a sample falls off the left or right edge.
         (low_x < 0).any()
         or (high_x >= width).any()
+        # Either side of a sample falls off the top or bottom edge.
         or (low_y < 0).any()
         or (high_y >= height).any()
     ):
         return False
+    # True when every pixel cell each sample touches is foreground.
     return bool(
+        # Cells around a sample: four at a grid corner, two on an edge, one inside.
         mask[low_y, low_x].all()
         and mask[low_y, high_x].all()
         and mask[high_y, high_x].all()
@@ -661,7 +673,8 @@ def check_no_basename_collisions(
     Exporting them into a single flat output directory keyed on the basename or
     stem would silently overwrite one file with another and mispair images with
     their annotations. This guard detects such collisions before any file is
-    written and names the colliding source paths.
+    written and names the colliding source paths. It compares output names
+    after Unicode normalization and case folding.
 
     Args:
         image_paths: The dataset image paths about to be written.
@@ -685,18 +698,19 @@ def check_no_basename_collisions(
 
         ```
     """
-    seen: dict[str, tuple[str, str]] = {}  # casefold(key) → (original name, image_path)
+    seen: dict[str, tuple[str, str]] = {}
     for image_path in image_paths:
         output_name = key(image_path)
-        case_key = output_name.casefold()
-        if case_key in seen:
-            first_name, first_path = seen[case_key]
+        # Order combining marks before case folding can turn them into letters.
+        normalized = normalize("NFC", normalize("NFD", output_name).casefold())
+        if normalized in seen:
+            first_name, first_path = seen[normalized]
             raise ValueError(
                 f"Cannot export dataset: image paths {first_path!r} and "
                 f"{image_path!r} both map to {output_kind} file {first_name!r}. "
                 "Ensure all output paths are unique before exporting."
             )
-        seen[case_key] = (output_name, image_path)
+        seen[normalized] = (output_name, image_path)
 
 
 def _check_image_destinations(
@@ -757,8 +771,11 @@ def _check_image_destinations(
         except OSError as error:
             # A non-directory component of a link target can surface as
             # ERROR_INVALID_NAME on Windows instead of NotADirectoryError.
+            # The target cannot be reached, which for a link means it dangles.
             missing_target = (
+                # Portable errors: target or a parent missing, or a parent is a file.
                 isinstance(error, (FileNotFoundError, NotADirectoryError))
+                # Windows spelling above; `winerror` exists only there, hence `getattr`.
                 or getattr(error, "winerror", None) == 123
             )
             if missing_target and target.is_symlink():

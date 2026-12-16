@@ -252,10 +252,13 @@ class Etcd3Client(AbstractEtcdClientWithFailover):
         return headers
 
     def _prepare_request(self, kwargs: Dict[str, Any], params: Optional[Dict[str, Any]] = None,
-                         method: Optional[str] = None) -> Callable[..., urllib3.response.HTTPResponse]:
+                         method: Optional[str] = None, path: str = '') -> Callable[..., urllib3.response.HTTPResponse]:
         if params is not None:
             kwargs['body'] = json.dumps(params)
             kwargs['headers']['Content-Type'] = 'application/json'
+        if path.endswith('/auth/authenticate'):
+            # Etcd 3.3 rejects authentication requests with an invalid token
+            kwargs['headers'].pop('authorization', None)
         return self.http.urlopen
 
     def _handle_server_response(self, response: urllib3.response.HTTPResponse) -> Dict[str, Any]:
@@ -328,8 +331,8 @@ class Etcd3Client(AbstractEtcdClientWithFailover):
         :param retry: optional retry configuration, ignored.
         """
         request_kwargs = kwargs.copy()
-        request_kwargs['headers'] = {k: v for k, v in kwargs['headers'].items() if k != 'authorization'}
-        self._prepare_request(request_kwargs, fields)
+        request_kwargs['headers'] = kwargs['headers'].copy()
+        self._prepare_request(request_kwargs, fields, path=method)
         response = self.http.urlopen(self._MPOST, base_uri + method, **request_kwargs)
         return self._handle_server_response(response)
 
@@ -387,16 +390,15 @@ class Etcd3Client(AbstractEtcdClientWithFailover):
         if not auth_request_func:
             auth_request_func = self.call_rpc
         logger.info('Trying to authenticate on Etcd...')
-        old_token, self._token = self._token, None
+        # Don't reset self._token, it is used by concurrent requests. The authentication request itself is sent
+        # without token, see _prepare_request().
+        old_token = self._token
         try:
             response = auth_request_func('/auth/authenticate',
                                          {'name': self.username, 'password': self.password}, retry)
         except AuthNotEnabled:
             logger.info('Etcd authentication is not enabled')
             self._token = None
-        except Exception:
-            self._token = old_token
-            raise
         else:
             self._token = response.get('token')
         return old_token != self._token
@@ -738,11 +740,18 @@ class PatroniEtcd3Client(Etcd3Client):
 
 class Etcd3(AbstractEtcd):
 
+    # InvalidAuthToken and AuthOldRevision are raised when re-authentication didn't succeed before the retry deadline,
+    # e.g. because the token expired on the Etcd member we switched to while the cluster is degraded. UserEmpty,
+    # PermissionDenied and AuthFailed mean that Etcd rejects our credentials or permissions. The same errors from
+    # `get_cluster()` are already reported as DCSError.
+    _DCS_FAILURE_EXCEPTIONS = AbstractEtcd._DCS_FAILURE_EXCEPTIONS + (
+        InvalidAuthToken, AuthOldRevision, UserEmpty, PermissionDenied, AuthFailed)
+
     def __init__(self, config: Dict[str, Any], mpp: AbstractMPP) -> None:
         super(Etcd3, self).__init__(config, mpp, PatroniEtcd3Client, (DeadlineExceeded, FailedPrecondition))
         self.__do_not_watch = False
         self._lease = None
-        self._last_lease_refresh = 0
+        self._last_lease_refresh = float('-inf')
 
         self._client.configure(self)
         if not self._ctl:
@@ -768,7 +777,7 @@ class Etcd3(AbstractEtcd):
         return None
 
     def _do_refresh_lease(self, force: bool = False, retry: Optional[Retry] = None) -> bool:
-        if not force and self._lease and self._last_lease_refresh + self._loop_wait > time.time():
+        if not force and self._lease and self._last_lease_refresh + self._loop_wait > time.monotonic():
             return False
 
         if self._lease and not self._client.lease_keepalive(self._lease, retry=retry):
@@ -778,7 +787,7 @@ class Etcd3(AbstractEtcd):
         if ret:
             self._lease = self._client.lease_grant(self._ttl, retry=retry)
 
-        self._last_lease_refresh = time.time()
+        self._last_lease_refresh = time.monotonic()
         return ret
 
     def refresh_lease(self) -> bool:
@@ -1037,7 +1046,7 @@ class Etcd3(AbstractEtcd):
         return self.retry(self._client.deleterange, self.sync_path, mod_revision=version)
 
     def watch(self, leader_version: Optional[str], timeout: float) -> bool:
-        self._last_lease_refresh = 0
+        self._last_lease_refresh = float('-inf')
         if self.__do_not_watch:
             self.__do_not_watch = False
             return True

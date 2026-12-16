@@ -214,7 +214,7 @@ def _point(point: Sequence[int | float]) -> _Point:
 def _trunc_div(numerator: int, denominator: int) -> int:
     """Divide integers with C++ truncation toward zero.
 
-    Polygon clipping and fixed-point edge slopes need this rounding rule to
+    Fixed-point edge slopes need this rounding rule to
     reproduce OpenCV's integer arithmetic. Python's floor division rounds negative
     results down instead, which can move a clipped endpoint or scanline intersection
     by one pixel. Dividing magnitudes first also avoids floating-point precision loss.
@@ -251,12 +251,9 @@ def _clip_polygon_line(
     off-canvas segment wastes work, and merely discarding its out-of-bounds pixels
     can produce different boundary pixels after integer rounding.
 
-    Each endpoint receives a bit code for the sides it lies beyond: left = 1,
-    right = 2, top = 4, bottom = 8. A shared bit rejects a segment whose endpoints
-    lie outside the same side. Otherwise, the algorithm clips top/bottom first,
-    recomputes the horizontal codes, then clips left/right if needed. Intersections
-    use truncation toward zero and the already updated endpoints; this ordering
-    preserves the integer clipping arithmetic used by the polygon fill path.
+    :func:`~supervision._cv2._drawing._clip_line` matches OpenCV's double-precision
+    intersections before truncation. Exact integer division can move a distant
+    diagonal's first visible pixel by one column.
 
     Args:
         width: Image width in pixels; valid x coordinates run from 0 to width - 1.
@@ -277,77 +274,8 @@ def _clip_polygon_line(
 
         ```
     """
-    if width <= 0 or height <= 0:
-        return None
-    clipped_first, clipped_second, visible = _clip_line_endpoints(
-        width, height, first, second
-    )
+    visible, clipped_first, clipped_second = _clip_line(width, height, first, second)
     return (clipped_first, clipped_second) if visible else None
-
-
-def _clip_line_endpoints(
-    width: int, height: int, first: _Point, second: _Point
-) -> tuple[_Point, _Point, bool]:
-    """Run OpenCV's integer `clipLine` and return its endpoints and verdict.
-
-    OpenCV updates the endpoints in place even when it finally rejects the
-    segment, and `fillPoly` builds its scanline edges from those partly clipped
-    endpoints, so callers that need them cannot use
-    :func:`~supervision._cv2._drawing._clip_polygon_line`, which discards a
-    rejected segment.
-
-    Args:
-        width: Positive image width in pixels.
-        height: Positive image height in pixels.
-        first: First endpoint as integer (x, y) coordinates.
-        second: Second endpoint as integer (x, y) coordinates.
-
-    Returns:
-        The possibly updated endpoints, in their original order, and whether any
-        part of the segment lies inside the image.
-
-    Example:
-        ```pycon
-        >>> _clip_line_endpoints(5, 4, (-2, 1), (7, 1))
-        ((0, 1), (4, 1), True)
-
-        ```
-    """
-    x1, y1 = first
-    x2, y2 = second
-    right = width - 1
-    bottom = height - 1
-    code_1 = (x1 < 0) + (x1 > right) * 2 + (y1 < 0) * 4 + (y1 > bottom) * 8
-    code_2 = (x2 < 0) + (x2 > right) * 2 + (y2 < 0) * 4 + (y2 > bottom) * 8
-
-    if (code_1 & code_2) == 0 and (code_1 | code_2) != 0:
-        if code_1 & 12:
-            edge = 0 if code_1 < 8 else bottom
-            if y2 != y1:
-                x1 += _trunc_div((edge - y1) * (x2 - x1), y2 - y1)
-            y1 = edge
-            code_1 = (x1 < 0) + (x1 > right) * 2
-        if code_2 & 12:
-            edge = 0 if code_2 < 8 else bottom
-            if y2 != y1:
-                x2 += _trunc_div((edge - y2) * (x2 - x1), y2 - y1)
-            y2 = edge
-            code_2 = (x2 < 0) + (x2 > right) * 2
-        if (code_1 & code_2) == 0 and (code_1 | code_2) != 0:
-            if code_1:
-                edge = 0 if code_1 == 1 else right
-                if x2 != x1:
-                    y1 += _trunc_div((edge - x1) * (y2 - y1), x2 - x1)
-                x1 = edge
-                code_1 = 0
-            if code_2:
-                edge = 0 if code_2 == 1 else right
-                if x2 != x1:
-                    y2 += _trunc_div((edge - x2) * (y2 - y1), x2 - x1)
-                x2 = edge
-                code_2 = 0
-
-    return (x1, y1), (x2, y2), (code_1 | code_2) == 0
 
 
 def _iter_line_points(first: _Point, second: _Point) -> Iterator[_Point]:
@@ -528,9 +456,8 @@ def _polygon_edge(
     anchor_first, anchor_second = first, second
     inside = all(0 <= x < width and 0 <= y < height for x, y in (first, second))
     if not inside:
-        clipped_first, clipped_second, _ = _clip_line_endpoints(
-            width, height, first, second
-        )
+        # Even rejected edges use the partially clipped endpoints for the fill.
+        _, clipped_first, clipped_second = _clip_line(width, height, first, second)
         if clipped_first[1] != clipped_second[1]:
             anchor_first, anchor_second = clipped_first, clipped_second
         else:
@@ -655,9 +582,12 @@ def _fill_ellipse_arc_mask(
 
         edge_first_x, edge_first_y = previous_x << _XY_SHIFT, previous_y
         edge_second_x, edge_second_y = current_x << _XY_SHIFT, current_y
+        # An edge leaving the canvas takes its slope from the `clipLine` endpoints.
         if not (
+            # Both endpoints lie within the canvas width, so no left or right cut.
             0 <= previous_x < width
             and 0 <= current_x < width
+            # Both endpoints lie within the canvas height, so no top or bottom cut.
             and 0 <= previous_y < height
             and 0 <= current_y < height
         ):
@@ -665,6 +595,7 @@ def _fill_ellipse_arc_mask(
                 width, height, first, second
             )
             if inside:
+                # Case: the clipped part still spans two rows, so it sets the slope.
                 if clipped_first[1] != clipped_second[1]:
                     edge_first_y, edge_second_y = clipped_first[1], clipped_second[1]
                 edge_first_x = clipped_first[0] << _XY_SHIFT
@@ -825,11 +756,13 @@ def _clip_line(
             y2 = edge
             c2 = (x2 < 0) + (x2 > right) * 2
         if (c1 & c2) == 0 and (c1 | c2) != 0:
+            # Case: endpoint 1 is still beyond the left or right edge after the cut.
             if c1:
                 edge = 0 if c1 == 1 else right
                 y1 += int(float(edge - x1) * (y2 - y1) / (x2 - x1))
                 x1 = edge
                 c1 = 0
+            # Case: endpoint 2 is still beyond the left or right edge after the cut.
             if c2:
                 edge = 0 if c2 == 1 else right
                 y2 += int(float(edge - x2) * (y2 - y1) / (x2 - x1))
@@ -911,6 +844,7 @@ def _fill_convex_fixed_point(
     top_index = ys.index(min(ys))
     x_min, x_max = (min(xs) + _XY_HALF) >> _XY_SHIFT, (max(xs) + _XY_HALF) >> _XY_SHIFT
     y_min, y_max = (min(ys) + _XY_HALF) >> _XY_SHIFT, (max(ys) + _XY_HALF) >> _XY_SHIFT
+    # Nothing to fill: under three vertices (outline drawn) or box wholly off-canvas.
     if count < 3 or x_max < 0 or y_max < 0 or x_min >= width or y_min >= height:
         return
     y_max = min(y_max, height - 1)
@@ -1430,9 +1364,12 @@ def _circle(
         raise ValueError("Circle radius must be non-negative")
     height, width = img.shape[:2]
     center_x, center_y = _point(center)
+    # Nothing to draw: the circle's bounding square lies wholly off one canvas side.
     if (
+        # Wholly past the left or right side, so no column of it is on the canvas.
         center_x + radius < 0
         or center_x - radius >= width
+        # Wholly above or below, so no row of it is on the canvas.
         or center_y + radius < 0
         or center_y - radius >= height
     ):
@@ -1684,6 +1621,60 @@ def _polylines(
         y_start, y_stop = max(min(ys) - margin, 0), min(max(ys) + margin + 1, height)
         if x_start >= x_stop or y_start >= y_stop:
             return img
+        # Keep the original clipping window for edges extending off the canvas.
+        # Small or busy outlines cost less to paint with one shared mask.
+        area = (x_stop - x_start) * (y_stop - y_start)
+        # Fast path: paint a small tile per segment, subject to the cost check below.
+        if (
+            # A large window, because a small one is cheaper with one shared mask.
+            area >= 256**2
+            # Bound accumulated fixed-point scanline rounding to less than
+            # one pixel of horizontal drift inside the segment margin.
+            and max(height, width) <= _XY_ONE // 2
+            # Few vertices, because a busy outline is cheaper with one shared mask.
+            and len(all_points) <= 64
+            # An exact ndarray: masked-array subclasses keep the shared-mask path.
+            and type(img) is np.ndarray
+            # A contiguous 3-channel uint8 frame, the layout the tile copy assumes.
+            and img.ndim == 3
+            and img.shape[2] == 3
+            and img.dtype == np.uint8
+            and img.flags.c_contiguous
+            # Every vertex is on the canvas; edges off it keep the original clipping.
+            and min(xs) >= 0
+            and max(xs) < width
+            and min(ys) >= 0
+            and max(ys) < height
+        ):
+            edges = [
+                edge for points in polylines for edge in _thick_edges(points, isClosed)
+            ]
+            pad = 2 * margin + 1
+            cost = sum(
+                (abs(x1 - x2) + pad) * (abs(y1 - y2) + pad)
+                for (x1, y1), (x2, y2), _ in edges
+            )
+            # Case: tiles cover under half the window, so they beat the shared mask.
+            if cost * 2 < area:
+                value = _color_for_image(img, color)
+                for (x1, y1), (x2, y2), caps in edges:
+                    left = max(0, min(x1, x2) - margin)
+                    top = max(0, min(y1, y2) - margin)
+                    tile = img[
+                        top : max(y1, y2) + margin + 1,
+                        left : max(x1, x2) + margin + 1,
+                    ]
+                    hit = np.zeros(tile.shape[:2], dtype=bool)
+                    _thick_line_mask(
+                        mask=hit,
+                        first=(x1 - left, y1 - top),
+                        second=(x2 - left, y2 - top),
+                        thickness=thickness,
+                        caps=caps,
+                    )
+                    for channel in range(3):
+                        np.copyto(tile[..., channel], value[channel], where=hit)
+                return img
         local_mask = np.zeros((y_stop - y_start, x_stop - x_start), dtype=bool)
         for points in polylines:
             local_pts = [(x - x_start, y - y_start) for x, y in points]
@@ -1706,12 +1697,36 @@ def _thick_polyline_mask(
     mask: npt.NDArray[np.bool_], points: list[_Point], is_closed: bool, thickness: int
 ) -> None:
     """Set the pixels of OpenCV's `PolyLine` for a `thickness > 1` polyline."""
+    for first, second, caps in _thick_edges(points, is_closed):
+        _thick_line_mask(mask, first, second, thickness, caps)
+
+
+def _thick_edges(
+    points: list[_Point], is_closed: bool
+) -> Iterator[tuple[_Point, _Point, int]]:
+    """Yield the edges and round cap flags of a thick polyline in drawing order.
+
+    Args:
+        points: Integer vertices of one contour, possibly empty.
+        is_closed: Whether to connect the last vertex to the first.
+
+    Yields:
+        The two endpoints and the cap flags for each edge. Each joint gets one cap.
+
+    Example:
+        ```pycon
+        >>> edges = list(_thick_edges([(0, 0), (1, 0), (1, 1)], False))
+        >>> [flags == _CAP_END for _, _, flags in edges]
+        [False, True]
+
+        ```
+    """
     if not points:
         return
     previous = points[-1] if is_closed else points[0]
     caps = _CAP_END if is_closed else _CAP_START | _CAP_END
     for point in points if is_closed else points[1:]:
-        _thick_line_mask(mask, previous, point, thickness, caps)
+        yield previous, point, caps
         previous = point
         caps = _CAP_END
 

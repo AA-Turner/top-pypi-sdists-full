@@ -1390,6 +1390,28 @@ class ChatRestClient(AsyncBaseClient):
             "/api/v2/chat/drafts/query", QueryDraftsResponse, json=json
         )
 
+    @telemetry.operation_name("getstream.api.chat.export_messages")
+    async def export_messages(
+        self,
+        since: datetime,
+        until: datetime,
+        clear_deleted_message_text: Optional[bool] = None,
+        include_soft_deleted_channels: Optional[bool] = None,
+        include_truncated_messages: Optional[bool] = None,
+        include_fields: Optional[List[str]] = None,
+    ) -> StreamResponse[ExportMessagesResponse]:
+        json = ExportMessagesRequest(
+            since=since,
+            until=until,
+            clear_deleted_message_text=clear_deleted_message_text,
+            include_soft_deleted_channels=include_soft_deleted_channels,
+            include_truncated_messages=include_truncated_messages,
+            include_fields=include_fields,
+        ).to_dict()
+        return await self.post(
+            "/api/v2/chat/export/messages", ExportMessagesResponse, json=json
+        )
+
     @telemetry.operation_name("getstream.api.chat.export_channels")
     async def export_channels(
         self,
@@ -1478,9 +1500,15 @@ class ChatRestClient(AsyncBaseClient):
         hard: Optional[bool] = None,
         deleted_by: Optional[str] = None,
         delete_for_me: Optional[bool] = None,
+        unless_read: Optional[bool] = None,
     ) -> StreamResponse[DeleteMessageResponse]:
         query_params = build_query_param(
-            **{"hard": hard, "deleted_by": deleted_by, "delete_for_me": delete_for_me}
+            **{
+                "hard": hard,
+                "deleted_by": deleted_by,
+                "delete_for_me": delete_for_me,
+                "unless_read": unless_read,
+            }
         )
         path_params = {
             "id": id,
@@ -2223,13 +2251,20 @@ class ChatRestClient(AsyncBaseClient):
     @telemetry.operation_name("getstream.api.chat.search_all")
     async def search_all(
         self,
+        channels_match_member_names: Optional[bool] = None,
         limit: Optional[int] = None,
+        messages_include_members: Optional[bool] = None,
         query: Optional[str] = None,
         entities: Optional[List[str]] = None,
         next: Optional[Dict[str, str]] = None,
     ) -> StreamResponse[SearchAllResponse]:
         json = SearchAllRequest(
-            limit=limit, query=query, entities=entities, next=next
+            channels_match_member_names=channels_match_member_names,
+            limit=limit,
+            messages_include_members=messages_include_members,
+            query=query,
+            entities=entities,
+            next=next,
         ).to_dict()
         return await self.post("/api/v2/chat/search/all", SearchAllResponse, json=json)
 

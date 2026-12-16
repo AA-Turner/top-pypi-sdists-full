@@ -7,7 +7,11 @@ from typing_extensions import Literal, Required, TypedDict
 __all__ = ["WandbImageMaskV1Param"]
 
 
-class WandbImageMaskV1Param(TypedDict, total=False, extra_items=object):  # type: ignore[call-arg]
+class WandbImageMaskV1Param(  # type: ignore[call-arg]
+    TypedDict,
+    total=False,
+    extra_items=object,  # pyright: ignore[reportGeneralTypeIssues]
+):
     """A segmentation mask file drawn over a W&B image.
 
     Row comparison across EvaluationVersions matches this value by every property except `uri`. An empty optional property matches a missing one.

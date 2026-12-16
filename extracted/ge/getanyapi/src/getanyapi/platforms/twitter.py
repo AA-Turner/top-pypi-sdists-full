@@ -3574,7 +3574,7 @@ class TwitterTweetData(BaseModel):
     conversation_id: str | None = Field(
         default=None,
         alias="conversationId",
-        description="Id of the conversation the post belongs to, as a string.",
+        description="Id of the conversation the post belongs to, as a string: on a reply, the id of the post the conversation started with. Null when the serving source does not report it.",
     )
     created_utc: float = Field(
         alias="createdUtc",
@@ -4657,7 +4657,7 @@ class TwitterUserTweetsTweet(BaseModel):
     conversation_id: str | None = Field(
         default=None,
         alias="conversationId",
-        description="Id of the conversation the post belongs to, as a string.",
+        description="Id of the conversation the post belongs to, as a string: on a reply, the id of the post the conversation started with. Null when the serving source does not report it.",
     )
     created_utc: float = Field(
         alias="createdUtc",

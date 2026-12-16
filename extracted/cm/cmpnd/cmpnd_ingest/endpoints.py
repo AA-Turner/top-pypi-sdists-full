@@ -83,6 +83,7 @@ INGEST_ROUTES: tuple[str, ...] = (
     "POST /api/v1/optimizations/{id}/iterations",
     "POST /api/v1/optimizations/{id}/record-attempts",
     "POST /api/v1/traces",
+    # This SDK posts no list here; serve keeps the route for older SDKs.
     "POST /api/v1/traces/batch",
     "POST /api/v1/traces/{id}/finalize",
     "POST /api/v1/traces/{id}/spans",

@@ -1,11 +1,14 @@
 Metadata-Version: 2.4
 Name: comet_ml
-Version: 3.59.0
+Version: 3.59.1
 Summary: Supercharging Machine Learning
-Home-page: https://www.comet.com
+Home-page: https://github.com/comet-ml/comet-python-sdk
 Author: Comet ML Inc.
 Author-email: mail@comet.com
 License: MIT
+Project-URL: Source, https://github.com/comet-ml/comet-python-sdk
+Project-URL: Documentation, https://www.comet.com/docs/v2/api-and-sdk/python-sdk/overview/
+Project-URL: Website, https://www.comet.com
 Classifier: License :: OSI Approved :: MIT License
 Classifier: Programming Language :: Python
 Classifier: Programming Language :: Python :: 3
@@ -42,6 +45,7 @@ Dynamic: description
 Dynamic: description-content-type
 Dynamic: home-page
 Dynamic: license
+Dynamic: project-url
 Dynamic: provides-extra
 Dynamic: requires-dist
 Dynamic: requires-python

@@ -1389,6 +1389,7 @@ class OAuthCredentialProviderTypeDef(TypedDict):
     customParameters: NotRequired[Mapping[str, str]]
     grantType: NotRequired[OAuthGrantTypeType]
     defaultReturnUrl: NotRequired[str]
+    enableScopeDiscovery: NotRequired[bool]
 
 class HarnessGeminiModelConfigTypeDef(TypedDict):
     modelId: str

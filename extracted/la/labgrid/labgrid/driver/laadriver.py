@@ -19,21 +19,23 @@ from .powerdriver import PowerResetMixin
 
 def _get_laam():
     try:
-        return import_module('laam')
+        return import_module("laam")
     except ModuleNotFoundError:
-        raise ModuleNotFoundError(
-            "laam package not found, install labgrid[laa]"
-        )
+        raise ModuleNotFoundError("laam package not found, install labgrid[laa]")
 
 
 @target_factory.reg_driver
 @attr.s(eq=False)
 class LAASerialDriver(ConsoleExpectMixin, Driver, ConsoleProtocol):
     """Driver for serial console via LAA WebSocket bridge"""
-    bindings = {"port": "LAASerialPort", }
+
+    bindings = {
+        "port": "LAASerialPort",
+    }
 
     txdelay = attr.ib(default=0.0, validator=attr.validators.instance_of(float))
     timeout = attr.ib(default=3.0, validator=attr.validators.instance_of(float))
+    linesep = attr.ib(default="\n", validator=attr.validators.instance_of(str))
 
     def __attrs_post_init__(self):
         super().__attrs_post_init__()
@@ -64,7 +66,10 @@ class LAASerialDriver(ConsoleExpectMixin, Driver, ConsoleProtocol):
 @attr.s(eq=False)
 class LAAPowerDriver(Driver, PowerResetMixin, PowerProtocol):
     """Driver for DUT power control via LAA"""
-    bindings = {"port": "LAAPowerPort", }
+
+    bindings = {
+        "port": "LAAPowerPort",
+    }
 
     delay = attr.ib(default=2.0, validator=attr.validators.instance_of(float))
 
@@ -84,9 +89,7 @@ class LAAPowerDriver(Driver, PowerResetMixin, PowerProtocol):
             try:
                 self._laa.laacli.power(vbus, state)
             except self._laam.exceptions.LAAError as e:
-                raise ExecutionError(
-                    f"LAA power command failed ({vbus} {state}): {e}"
-                ) from e
+                raise ExecutionError(f"LAA power command failed ({vbus} {state}): {e}") from e
 
     @Driver.check_active
     @step()
@@ -113,7 +116,10 @@ class LAAPowerDriver(Driver, PowerResetMixin, PowerProtocol):
 @attr.s(eq=False)
 class LAAUSBGadgetMassStorageDriver(Driver):
     """Driver for USB gadget mass storage control via LAA"""
-    bindings = {"port": "LAAUSBGadgetMassStorage", }
+
+    bindings = {
+        "port": "LAAUSBGadgetMassStorage",
+    }
 
     def __attrs_post_init__(self):
         super().__attrs_post_init__()
@@ -147,7 +153,10 @@ class LAAUSBGadgetMassStorageDriver(Driver):
 @attr.s(eq=False)
 class LAAUSBDriver(Driver):
     """Driver for USB port control via LAA"""
-    bindings = {"port": "LAAUSBPort", }
+
+    bindings = {
+        "port": "LAAUSBPort",
+    }
 
     def __attrs_post_init__(self):
         super().__attrs_post_init__()
@@ -167,9 +176,7 @@ class LAAUSBDriver(Driver):
             try:
                 self._laa.laacli.usb(port, "on")
             except self._laam.exceptions.LAAError as e:
-                raise ExecutionError(
-                    f"LAA USB command failed (port {port} on): {e}"
-                ) from e
+                raise ExecutionError(f"LAA USB command failed (port {port} on): {e}") from e
 
     @Driver.check_active
     @step()
@@ -178,16 +185,17 @@ class LAAUSBDriver(Driver):
             try:
                 self._laa.laacli.usb(port, "off")
             except self._laam.exceptions.LAAError as e:
-                raise ExecutionError(
-                    f"LAA USB command failed (port {port} off): {e}"
-                ) from e
+                raise ExecutionError(f"LAA USB command failed (port {port} off): {e}") from e
 
 
 @target_factory.reg_driver
 @attr.s(eq=False)
 class LAAButtonDriver(Driver):
     """Driver for virtual button control via LAA"""
-    bindings = {"port": "LAAButtonPort", }
+
+    bindings = {
+        "port": "LAAButtonPort",
+    }
 
     def __attrs_post_init__(self):
         super().__attrs_post_init__()
@@ -204,9 +212,7 @@ class LAAButtonDriver(Driver):
     @step()
     def press(self, button):
         if button not in self.port.buttons:
-            raise ExecutionError(
-                f"Button '{button}' not in resource buttons {self.port.buttons}"
-            )
+            raise ExecutionError(f"Button '{button}' not in resource buttons {self.port.buttons}")
         try:
             self._laa.laacli.button(button, "on")
         except self._laam.exceptions.LAAError as e:
@@ -216,22 +222,21 @@ class LAAButtonDriver(Driver):
     @step()
     def release(self, button):
         if button not in self.port.buttons:
-            raise ExecutionError(
-                f"Button '{button}' not in resource buttons {self.port.buttons}"
-            )
+            raise ExecutionError(f"Button '{button}' not in resource buttons {self.port.buttons}")
         try:
             self._laa.laacli.button(button, "off")
         except self._laam.exceptions.LAAError as e:
-            raise ExecutionError(
-                f"LAA button command failed ({button} off): {e}"
-            ) from e
+            raise ExecutionError(f"LAA button command failed ({button} off): {e}") from e
 
 
 @target_factory.reg_driver
 @attr.s(eq=False)
 class LAALedDriver(Driver):
     """Driver for LED control via LAA"""
-    bindings = {"port": "LAALed", }
+
+    bindings = {
+        "port": "LAALed",
+    }
 
     def __attrs_post_init__(self):
         super().__attrs_post_init__()
@@ -265,7 +270,10 @@ class LAALedDriver(Driver):
 @attr.s(eq=False)
 class LAATempDriver(Driver):
     """Driver for temperature sensor reading via LAA"""
-    bindings = {"port": "LAATempSensor", }
+
+    bindings = {
+        "port": "LAATempSensor",
+    }
 
     def __attrs_post_init__(self):
         super().__attrs_post_init__()
@@ -291,7 +299,10 @@ class LAATempDriver(Driver):
 @attr.s(eq=False)
 class LAAWattDriver(Driver):
     """Driver for power measurement via LAA"""
-    bindings = {"port": "LAAWattMeter", }
+
+    bindings = {
+        "port": "LAAWattMeter",
+    }
 
     def __attrs_post_init__(self):
         super().__attrs_post_init__()
@@ -320,7 +331,10 @@ class LAAProviderDriver(Driver):
 
     Files are served via TFTP to the DUT. Source can be a local path
     or a URL."""
-    bindings = {"provider": "LAAProvider", }
+
+    bindings = {
+        "provider": "LAAProvider",
+    }
 
     def __attrs_post_init__(self):
         super().__attrs_post_init__()
@@ -334,7 +348,7 @@ class LAAProviderDriver(Driver):
         self._laa = None
 
     @Driver.check_active
-    @step(args=['source'], result=True)
+    @step(args=["source"], result=True)
     def stage(self, source):
         """Upload a file to the LAA. Source can be a local path or URL.
 
@@ -366,7 +380,7 @@ class LAAProviderDriver(Driver):
         return self._laa.files.list()
 
     @Driver.check_active
-    @step(args=['name'])
+    @step(args=["name"])
     def remove(self, name):
         """Remove a file from the LAA."""
         try:

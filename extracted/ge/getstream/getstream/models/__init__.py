@@ -1999,6 +1999,10 @@ class AgentFeedbackResponse(DataClassJsonMixin):
     )
     # Labels Nora matched on this review
     labels: List[str] = dc_field(metadata=dc_config(field_name="labels"))
+    # What Nora concluded about the item in the corrected review
+    nora_verdict: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="nora_verdict")
+    )
 
 
 @dataclass
@@ -2019,6 +2023,15 @@ class AgentRecommendationResponse(DataClassJsonMixin):
     recommended_action: str = dc_field(
         metadata=dc_config(field_name="recommended_action")
     )
+
+
+@dataclass
+class AgentReviewAgreementResponse(DataClassJsonMixin):
+    agreed: int = dc_field(metadata=dc_config(field_name="agreed"))
+    disagreed: int = dc_field(metadata=dc_config(field_name="disagreed"))
+    handled: int = dc_field(metadata=dc_config(field_name="handled"))
+    reversed: int = dc_field(metadata=dc_config(field_name="reversed"))
+    reviewed: int = dc_field(metadata=dc_config(field_name="reviewed"))
 
 
 @dataclass
@@ -2047,7 +2060,7 @@ class AgentReviewResponse(DataClassJsonMixin):
     context_incomplete: bool = dc_field(
         metadata=dc_config(field_name="context_incomplete")
     )
-    # When this review was recorded
+    # When this review was queued
     created_at: datetime = dc_field(
         metadata=dc_config(
             field_name="created_at",
@@ -2070,9 +2083,25 @@ class AgentReviewResponse(DataClassJsonMixin):
     flag_assessment: Optional[str] = dc_field(
         default=None, metadata=dc_config(field_name="flag_assessment")
     )
+    # True when Nora saw the full context of the item. Set once the review is done
+    full_context: Optional[bool] = dc_field(
+        default=None, metadata=dc_config(field_name="full_context")
+    )
     # Model route that produced this review
     model_route: Optional[str] = dc_field(
         default=None, metadata=dc_config(field_name="model_route")
+    )
+    # Whether the moderator who acted after the review agreed with Nora. Absent until a moderator acts
+    moderator_agreement: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="moderator_agreement")
+    )
+    # Whether the moderator’s decisive content action agrees with Nora’s verdict
+    moderator_verdict_agreement: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="moderator_verdict_agreement")
+    )
+    # What Nora did on the item. closed means Nora marked it reviewed
+    outcome: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="outcome")
     )
     # Why Nora chose the recommended action
     reason: Optional[str] = dc_field(
@@ -2090,9 +2119,16 @@ class AgentReviewResponse(DataClassJsonMixin):
     summary: Optional[str] = dc_field(
         default=None, metadata=dc_config(field_name="summary")
     )
+    # What Nora concluded about the item. Set once the review is done
+    verdict: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="verdict")
+    )
     # Per-label judgments, with the evidence the agent quoted
     judgments: "Optional[List[AgentReviewJudgmentResponse]]" = dc_field(
         default=None, metadata=dc_config(field_name="judgments")
+    )
+    skip_details: "Optional[NoraSkipDetailsResponse]" = dc_field(
+        default=None, metadata=dc_config(field_name="skip_details")
     )
     # Token usage reported for this review
     usage: Optional[Dict[str, object]] = dc_field(
@@ -2102,11 +2138,12 @@ class AgentReviewResponse(DataClassJsonMixin):
 
 @dataclass
 class AgentReviewSettingsPayload(DataClassJsonMixin):
-    # The app's Accelerate agent config with role agent_moderator.
+    # Deprecated identifier kept for compatibility; it does not configure or enable Nora.
     agent_config_id: Optional[str] = dc_field(
         default=None, metadata=dc_config(field_name="agent_config_id")
     )
-    # Minimum verdict confidence (0-1) for auto_act to apply an action. Defaults to 0.9.
+    # Deprecated: Update App rejects auto_act_min_confidence with HTTP 400. Use min_confidence only on a review_queue task with when_sure set to close.
+    # Deprecated
     auto_act_min_confidence: Optional[float] = dc_field(
         default=None, metadata=dc_config(field_name="auto_act_min_confidence")
     )
@@ -2118,31 +2155,53 @@ class AgentReviewSettingsPayload(DataClassJsonMixin):
     context_messages: Optional[int] = dc_field(
         default=None, metadata=dc_config(field_name="context_messages")
     )
-    # Turns the agent reviewer on. It only runs when agent_config_id is set too.
+    # The most reviews per app per UTC day, all tasks together, at most 10000000. Review queue items and call rule fires are reviewed first; label results get an hourly share of what is left. Defaults to 100000.
+    daily_limit: Optional[int] = dc_field(
+        default=None, metadata=dc_config(field_name="daily_limit")
+    )
+    # Read-only. Derived from organization access, configuration and enabled tasks. Set individual tasks to pause or resume them.
     enabled: Optional[bool] = dc_field(
         default=None, metadata=dc_config(field_name="enabled")
     )
-    # Maximum reviews in flight for the app. Defaults to 10, at most 100.
+    # Read only, on effective_agent_review: whether insights are available to the app, so the insights task can be turned on.
+    insights_available: Optional[bool] = dc_field(
+        default=None, metadata=dc_config(field_name="insights_available")
+    )
+    # Read-only Stream limit on concurrent reviews. Defaults to 10, at most 100.
     max_concurrency: Optional[int] = dc_field(
         default=None, metadata=dc_config(field_name="max_concurrency")
     )
-    # approve_first records the verdict for a moderator to approve; auto_act applies it when its confidence reaches auto_act_min_confidence; export_only changes nothing on the review queue and only exports each verdict for evaluation. Defaults to approve_first.
+    # Deprecated: Update App rejects mode with HTTP 400. Configure individual tasks instead.
+    # Deprecated
     mode: Optional[str] = dc_field(default=None, metadata=dc_config(field_name="mode"))
     # Sends the images of the content under review to the agent, so it can judge them alongside the text. The agent config must run on a model that sees images. Defaults to false.
     review_images: Optional[bool] = dc_field(
         default=None, metadata=dc_config(field_name="review_images")
     )
-    # Fraction (0-1) of checks reviewed with scope all_checks. Defaults to 1.
+    # Deprecated: Update App rejects sample_rate with HTTP 400. Omit it. Stream manages sampling.
+    # Deprecated
     sample_rate: Optional[float] = dc_field(
         default=None, metadata=dc_config(field_name="sample_rate")
     )
-    # Which checks are reviewed: flagged ones only, or all_checks sampled by sample_rate. Defaults to flagged.
+    # Deprecated: Update App rejects scope with HTTP 400. Use tasks, policies and rule_ids instead.
+    # Deprecated
     scope: Optional[str] = dc_field(
         default=None, metadata=dc_config(field_name="scope")
     )
-    # Moderation rule IDs: only items flagged by one of these rules are reviewed, and items flagged only by other sources are left to moderators. Empty reviews every flagged item. Only used with scope flagged; at most 100.
+    # Policy keys whose review queue items, call rule fires and label results are reviewed, at most 50. Empty means every policy.
+    policies: Optional[List[str]] = dc_field(
+        default=None, metadata=dc_config(field_name="policies")
+    )
+    # Moderation rule IDs of the app, of any rule type, whose flagged review queue items and call rule fires are reviewed, at most 100. Empty means every rule. Label results are not filtered by rule.
     rule_ids: Optional[List[str]] = dc_field(
         default=None, metadata=dc_config(field_name="rule_ids")
+    )
+    # What the agent reviewer does, at most one task per type. With no enabled review_queue task, review queue review is off.
+    tasks: "Optional[List[AgentReviewTaskPayload]]" = dc_field(
+        default=None, metadata=dc_config(field_name="tasks")
+    )
+    config: "Optional[NoraGuidancePayload]" = dc_field(
+        default=None, metadata=dc_config(field_name="config")
     )
 
 
@@ -2150,16 +2209,79 @@ class AgentReviewSettingsPayload(DataClassJsonMixin):
 class AgentReviewSummaryResponse(DataClassJsonMixin):
     # Verdict confidence from 0 to 1
     confidence: float = dc_field(metadata=dc_config(field_name="confidence"))
-    # pending, processing, done, failed, or skipped
+    # done, failed, or skipped
     status: str = dc_field(metadata=dc_config(field_name="status"))
     # Whether the flag matches the content. Set once the review is done
     flag_assessment: Optional[str] = dc_field(
         default=None, metadata=dc_config(field_name="flag_assessment")
     )
+    # True when Nora saw the full context of the item. Set once the review is done
+    full_context: Optional[bool] = dc_field(
+        default=None, metadata=dc_config(field_name="full_context")
+    )
+    # Whether the moderator who acted after the review agreed with Nora. Absent until a moderator acts
+    moderator_agreement: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="moderator_agreement")
+    )
+    # Whether the moderator’s decisive content action agrees with Nora’s verdict
+    moderator_verdict_agreement: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="moderator_verdict_agreement")
+    )
+    # What Nora did on the item. closed means Nora marked it reviewed
+    outcome: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="outcome")
+    )
     # The action Nora recommends. Set once the review is done
     recommended_action: Optional[str] = dc_field(
         default=None, metadata=dc_config(field_name="recommended_action")
     )
+    # Why the review was skipped or failed. Set when status is skipped or failed
+    skip_reason: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="skip_reason")
+    )
+    # What Nora concluded about the item. Set once the review is done
+    verdict: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="verdict")
+    )
+    skip_details: "Optional[NoraSkipDetailsResponse]" = dc_field(
+        default=None, metadata=dc_config(field_name="skip_details")
+    )
+
+
+@dataclass
+class AgentReviewTaskPayload(DataClassJsonMixin):
+    # Turns the task on. Defaults to false for find_missed_violations and true for other task entries.
+    enabled: Optional[bool] = dc_field(
+        default=None, metadata=dc_config(field_name="enabled")
+    )
+    # Only with when_sure close: the minimum verdict confidence (0-1) to close an item. Defaults to 0.9.
+    min_confidence: Optional[float] = dc_field(
+        default=None, metadata=dc_config(field_name="min_confidence")
+    )
+    # review_queue reviews flagged review queue items and call rule fires. find_missed_violations samples allowed Chat messages and flags possible missed violations for moderators. labels reviews stored label results the classifier flagged with an action other than keep, and label snapshot samples. insights finds patterns across Nora's reviews and suggests fixes, where insights are available to the app.
+    type: Optional[str] = dc_field(default=None, metadata=dc_config(field_name="type"))
+    # review_queue only. leave records each verdict as a recommendation for moderators. close marks an item reviewed at min_confidence or above only when the verdict clears a first-layer flag as a false positive (keep) or confirms a first-layer removal, and records or escalates the rest.
+    when_sure: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="when_sure")
+    )
+
+
+@dataclass
+class AgentReviewTaskStatusResponse(DataClassJsonMixin):
+    # Clean snapshot keeps in this task
+    clean: int = dc_field(metadata=dc_config(field_name="clean"))
+    # Wrong first-layer flags in this task
+    false_positive: int = dc_field(metadata=dc_config(field_name="false_positive"))
+    # Harmful snapshot keeps in this task
+    missed_harm: int = dc_field(metadata=dc_config(field_name="missed_harm"))
+    # Reviews of this task that finished in the last 7 days
+    reviewed: int = dc_field(metadata=dc_config(field_name="reviewed"))
+    # The agent_review task
+    type: str = dc_field(metadata=dc_config(field_name="type"))
+    # Reviews needing moderator judgment in this task
+    uncertain: int = dc_field(metadata=dc_config(field_name="uncertain"))
+    # Confirmed first-layer flags in this task
+    violation: int = dc_field(metadata=dc_config(field_name="violation"))
 
 
 @dataclass
@@ -2484,6 +2606,8 @@ class AppResponseFields(DataClassJsonMixin):
     moderation_enabled: bool = dc_field(
         metadata=dc_config(field_name="moderation_enabled")
     )
+    # The app's stored keyframe video moderation setting. Deprecated: no longer affects video moderation; keyframe runs wherever the shard has a keyframe worker, AWS Rekognition elsewhere
+    # Deprecated
     moderation_keyframe_video_enabled: bool = dc_field(
         metadata=dc_config(field_name="moderation_keyframe_video_enabled")
     )
@@ -2867,6 +2991,21 @@ class ArrangeConfig(DataClassJsonMixin):
 
 
 @dataclass
+class Assessment(DataClassJsonMixin):
+    claim: str = dc_field(metadata=dc_config(field_name="claim"))
+    next_step: str = dc_field(metadata=dc_config(field_name="next_step"))
+    outcome: str = dc_field(metadata=dc_config(field_name="outcome"))
+    uncertainty: str = dc_field(metadata=dc_config(field_name="uncertainty"))
+    evidence_ids: List[str] = dc_field(metadata=dc_config(field_name="evidence_ids"))
+    urgency_basis: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="urgency_basis")
+    )
+    counterevidence_ids: Optional[List[str]] = dc_field(
+        default=None, metadata=dc_config(field_name="counterevidence_ids")
+    )
+
+
+@dataclass
 class AsyncBulkImageModerationEvent(DataClassJsonMixin):
     created_at: datetime = dc_field(
         metadata=dc_config(
@@ -3070,6 +3209,49 @@ class AsyncExportLabelResultsEvent(DataClassJsonMixin):
     custom: Dict[str, object] = dc_field(metadata=dc_config(field_name="custom"))
     type: str = dc_field(
         default="export.label_results.success", metadata=dc_config(field_name="type")
+    )
+    received_at: Optional[datetime] = dc_field(
+        default=None,
+        metadata=dc_config(
+            field_name="received_at",
+            encoder=encode_datetime,
+            decoder=datetime_from_unix_ns,
+            mm_field=fields.DateTime(format="iso"),
+        ),
+    )
+
+
+@dataclass
+class AsyncExportMessagesSuccessEvent(DataClassJsonMixin):
+    created_at: datetime = dc_field(
+        metadata=dc_config(
+            field_name="created_at",
+            encoder=encode_datetime,
+            decoder=datetime_from_unix_ns,
+            mm_field=fields.DateTime(format="iso"),
+        )
+    )
+    finished_at: datetime = dc_field(
+        metadata=dc_config(
+            field_name="finished_at",
+            encoder=encode_datetime,
+            decoder=datetime_from_unix_ns,
+            mm_field=fields.DateTime(format="iso"),
+        )
+    )
+    parts: int = dc_field(metadata=dc_config(field_name="parts"))
+    started_at: datetime = dc_field(
+        metadata=dc_config(
+            field_name="started_at",
+            encoder=encode_datetime,
+            decoder=datetime_from_unix_ns,
+            mm_field=fields.DateTime(format="iso"),
+        )
+    )
+    task_id: str = dc_field(metadata=dc_config(field_name="task_id"))
+    custom: Dict[str, object] = dc_field(metadata=dc_config(field_name="custom"))
+    type: str = dc_field(
+        default="export.messages.success", metadata=dc_config(field_name="type")
     )
     received_at: Optional[datetime] = dc_field(
         default=None,
@@ -4423,6 +4605,8 @@ class BroadcastDailyRollup(DataClassJsonMixin):
     day: str = dc_field(metadata=dc_config(field_name="day"))
     dead_air_s: int = dc_field(metadata=dc_config(field_name="dead_air_s"))
     hours_watched: float = dc_field(metadata=dc_config(field_name="hours_watched"))
+    # Number of the day's interruption incidents, host-side restarts included. Deprecated: Use delivery_incident_windows and source_incident_windows, which split this count in two.
+    # Deprecated
     incident_windows: int = dc_field(metadata=dc_config(field_name="incident_windows"))
     max_peak_concurrent_viewers: int = dc_field(
         metadata=dc_config(field_name="max_peak_concurrent_viewers")
@@ -4436,11 +4620,26 @@ class BroadcastDailyRollup(DataClassJsonMixin):
     top_broadcasts: "List[TopBroadcast]" = dc_field(
         metadata=dc_config(field_name="top_broadcasts")
     )
+    # Deprecated
     poor_viewers_by_cause: "PoorByCause" = dc_field(
         metadata=dc_config(field_name="poor_viewers_by_cause")
     )
     broadcasts_with_screenshare: Optional[int] = dc_field(
         default=None, metadata=dc_config(field_name="broadcasts_with_screenshare")
+    )
+    # Number of the day's quality.delivery_incidents.
+    delivery_incident_windows: Optional[int] = dc_field(
+        default=None, metadata=dc_config(field_name="delivery_incident_windows")
+    )
+    # Number of the day's quality.source_incidents.
+    source_incident_windows: Optional[int] = dc_field(
+        default=None, metadata=dc_config(field_name="source_incident_windows")
+    )
+    received_resolution: "Optional[RollupReceivedResolution]" = dc_field(
+        default=None, metadata=dc_config(field_name="received_resolution")
+    )
+    unstable_viewers_by_cause: "Optional[UnstableByCause]" = dc_field(
+        default=None, metadata=dc_config(field_name="unstable_viewers_by_cause")
     )
 
 
@@ -4451,11 +4650,18 @@ class BroadcastDigest(DataClassJsonMixin):
     broadcast: "BroadcastInfo" = dc_field(metadata=dc_config(field_name="broadcast"))
     coverage: "Coverage" = dc_field(metadata=dc_config(field_name="coverage"))
     joins: "Joins" = dc_field(metadata=dc_config(field_name="joins"))
+    # Deprecated
     poor_tail: "PoorTail" = dc_field(metadata=dc_config(field_name="poor_tail"))
     quality: "Quality" = dc_field(metadata=dc_config(field_name="quality"))
     segments: "Segments" = dc_field(metadata=dc_config(field_name="segments"))
     source: "SourceHealth" = dc_field(metadata=dc_config(field_name="source"))
     viewers: "ViewerBehavior" = dc_field(metadata=dc_config(field_name="viewers"))
+    received_resolution: "Optional[ReceivedResolution]" = dc_field(
+        default=None, metadata=dc_config(field_name="received_resolution")
+    )
+    unstable_tail: "Optional[UnstableTail]" = dc_field(
+        default=None, metadata=dc_config(field_name="unstable_tail")
+    )
 
 
 @dataclass
@@ -4483,11 +4689,17 @@ class BroadcastSegment(DataClassJsonMixin):
     p5_quality_score: Optional[float] = dc_field(
         default=None, metadata=dc_config(field_name="p5_quality_score")
     )
+    # Share of the bucket's scored connections under 70. Deprecated: Use unstable_pct, the same value.
+    # Deprecated
     poor_pct: Optional[float] = dc_field(
         default=None, metadata=dc_config(field_name="poor_pct")
     )
     share_pct: Optional[float] = dc_field(
         default=None, metadata=dc_config(field_name="share_pct")
+    )
+    # Share of the bucket's scored connections under 70 (below grade B).
+    unstable_pct: Optional[float] = dc_field(
+        default=None, metadata=dc_config(field_name="unstable_pct")
     )
     watch_share_pct: Optional[float] = dc_field(
         default=None, metadata=dc_config(field_name="watch_share_pct")
@@ -4665,6 +4877,27 @@ class BulkDeleteActionConfigRequest(DataClassJsonMixin):
 class BulkDeleteActionConfigResponse(DataClassJsonMixin):
     # Number of action configs deleted
     deleted: int = dc_field(metadata=dc_config(field_name="deleted"))
+    duration: str = dc_field(metadata=dc_config(field_name="duration"))
+
+
+@dataclass
+class BulkDismissNoraInsightsRequest(DataClassJsonMixin):
+    # Insight card ids, at most 100
+    ids: List[str] = dc_field(metadata=dc_config(field_name="ids"))
+    # Never reopen these cards
+    never_again: Optional[bool] = dc_field(
+        default=None, metadata=dc_config(field_name="never_again")
+    )
+    # Why the cards were dismissed, up to 500 characters. Nora reads it before writing a similar card
+    reason: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="reason")
+    )
+
+
+@dataclass
+class BulkDismissNoraInsightsResponse(DataClassJsonMixin):
+    # Open cards dismissed by this request
+    dismissed: int = dc_field(metadata=dc_config(field_name="dismissed"))
     duration: str = dc_field(metadata=dc_config(field_name="duration"))
 
 
@@ -6226,6 +6459,23 @@ class CallStateResponseFields(DataClassJsonMixin):
 
 
 @dataclass
+class CallStatsListeningStream(DataClassJsonMixin):
+    ssrc: int = dc_field(metadata=dc_config(field_name="ssrc"))
+    # Estimated listening quality of this stream alone, 1-5. It covers the network and the receiver's jitter buffer only, not echo, noise, the microphone, the device or the delay.
+    estimated_listening_quality: Optional[float] = dc_field(
+        default=None, metadata=dc_config(field_name="estimated_listening_quality")
+    )
+    # Estimated mouth-to-ear delay of this stream in milliseconds, when the publisher's round trip time is known.
+    estimated_mouth_to_ear_ms: Optional[int] = dc_field(
+        default=None, metadata=dc_config(field_name="estimated_mouth_to_ear_ms")
+    )
+    # The session that published the stream, when known.
+    publisher_user_session_id: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="publisher_user_session_id")
+    )
+
+
+@dataclass
 class CallStatsLocation(DataClassJsonMixin):
     accuracy_radius_meters: Optional[int] = dc_field(
         default=None, metadata=dc_config(field_name="accuracy_radius_meters")
@@ -6358,8 +6608,37 @@ class CallStatsParticipantCounts(DataClassJsonMixin):
     call_event_count: Optional[int] = dc_field(
         default=None, metadata=dc_config(field_name="call_event_count")
     )
+    cq_grade: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="cq_grade")
+    )
+    cq_network_score: Optional[int] = dc_field(
+        default=None, metadata=dc_config(field_name="cq_network_score")
+    )
     cq_score: Optional[int] = dc_field(
         default=None, metadata=dc_config(field_name="cq_score")
+    )
+    cq_stable_pct: Optional[int] = dc_field(
+        default=None, metadata=dc_config(field_name="cq_stable_pct")
+    )
+    # Listening-time-weighted mean of the users' estimated listening quality, 1-5. It covers the network and the receiver's jitter buffer only, not echo, noise, the microphone, the device or the delay.
+    estimated_listening_quality: Optional[float] = dc_field(
+        default=None, metadata=dc_config(field_name="estimated_listening_quality")
+    )
+    failed_join_attempts: Optional[int] = dc_field(
+        default=None, metadata=dc_config(field_name="failed_join_attempts")
+    )
+    # Share (0-100) of the scored listening time made of time without audio, plus the received audio of users whose received audio as a whole was estimated below fair (3.6). It is not the share of time in which audio was below fair: a user whose audio was estimated fair or better overall adds only their time without audio.
+    listening_quality_below_fair_pct: Optional[int] = dc_field(
+        default=None, metadata=dc_config(field_name="listening_quality_below_fair_pct")
+    )
+    # Number of users whose estimated listening quality was below fair (3.6).
+    listening_quality_below_fair_users: Optional[int] = dc_field(
+        default=None,
+        metadata=dc_config(field_name="listening_quality_below_fair_users"),
+    )
+    # Number of users with an estimated listening quality.
+    listening_quality_users: Optional[int] = dc_field(
+        default=None, metadata=dc_config(field_name="listening_quality_users")
     )
     max_freezes_duration_ms: Optional[int] = dc_field(
         default=None, metadata=dc_config(field_name="max_freezes_duration_ms")
@@ -6369,6 +6648,12 @@ class CallStatsParticipantCounts(DataClassJsonMixin):
     )
     total_participant_duration: Optional[int] = dc_field(
         default=None, metadata=dc_config(field_name="total_participant_duration")
+    )
+    users_failed_to_join: Optional[int] = dc_field(
+        default=None, metadata=dc_config(field_name="users_failed_to_join")
+    )
+    cq_affected_by: Optional[List[str]] = dc_field(
+        default=None, metadata=dc_config(field_name="cq_affected_by")
     )
 
 
@@ -6384,6 +6669,12 @@ class CallStatsParticipantSession(DataClassJsonMixin):
     )
     browser_version: Optional[str] = dc_field(
         default=None, metadata=dc_config(field_name="browser_version")
+    )
+    cq_grade: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="cq_grade")
+    )
+    cq_network_score: Optional[int] = dc_field(
+        default=None, metadata=dc_config(field_name="cq_network_score")
     )
     cq_score: Optional[int] = dc_field(
         default=None, metadata=dc_config(field_name="cq_score")
@@ -6406,6 +6697,14 @@ class CallStatsParticipantSession(DataClassJsonMixin):
             mm_field=fields.DateTime(format="iso"),
         ),
     )
+    # Estimated listening quality of the audio this session received, on the 1-5 MOS scale. An estimate from the client's received-audio statistics (concealment and jitter-buffer delay), calibrated against a perceptual reference; time in which the session should have received audio and got none scores 1. It covers the network and the receiver's jitter buffer only, not echo, noise, the microphone, the device or the delay. Missing with less than 10 s of received audio.
+    estimated_listening_quality: Optional[float] = dc_field(
+        default=None, metadata=dc_config(field_name="estimated_listening_quality")
+    )
+    # Estimated delay from the publisher's microphone to this session's speaker, in milliseconds: half of each side's round trip to its SFU, the receiver's jitter-buffer delay and a fixed 30 ms. A lower bound: it leaves out the link between SFUs and the devices' own audio buffers.
+    estimated_mouth_to_ear_ms: Optional[int] = dc_field(
+        default=None, metadata=dc_config(field_name="estimated_mouth_to_ear_ms")
+    )
     freezes_duration_ms: Optional[int] = dc_field(
         default=None, metadata=dc_config(field_name="freezes_duration_ms")
     )
@@ -6417,6 +6716,10 @@ class CallStatsParticipantSession(DataClassJsonMixin):
     )
     latency_ms: Optional[int] = dc_field(
         default=None, metadata=dc_config(field_name="latency_ms")
+    )
+    # Seconds in which the session should have received audio and got none, scored as 1 in estimated_listening_quality.
+    listening_no_audio_seconds: Optional[int] = dc_field(
+        default=None, metadata=dc_config(field_name="listening_no_audio_seconds")
     )
     os: Optional[str] = dc_field(default=None, metadata=dc_config(field_name="os"))
     publisher_type: Optional[str] = dc_field(
@@ -6441,6 +6744,13 @@ class CallStatsParticipantSession(DataClassJsonMixin):
     webrtc_version: Optional[str] = dc_field(
         default=None, metadata=dc_config(field_name="webrtc_version")
     )
+    cq_affected_by: Optional[List[str]] = dc_field(
+        default=None, metadata=dc_config(field_name="cq_affected_by")
+    )
+    # Estimated listening quality per received audio stream, after the session has left.
+    listening_streams: "Optional[List[CallStatsListeningStream]]" = dc_field(
+        default=None, metadata=dc_config(field_name="listening_streams")
+    )
     location: "Optional[CallStatsLocation]" = dc_field(
         default=None, metadata=dc_config(field_name="location")
     )
@@ -6462,7 +6772,7 @@ class CallStatsReportReadyEvent(DataClassJsonMixin):
     counts: "CallStatsParticipantCounts" = dc_field(
         metadata=dc_config(field_name="counts")
     )
-    # The type of event, "call.report_ready" in this case
+    # The type of event, "call.stats_report_ready" in this case
     type: str = dc_field(
         default="call.stats_report_ready", metadata=dc_config(field_name="type")
     )
@@ -6503,6 +6813,9 @@ class CallStatsReportSummaryResponse(DataClassJsonMixin):
     )
     min_user_rating: Optional[int] = dc_field(
         default=None, metadata=dc_config(field_name="min_user_rating")
+    )
+    quality_grade: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="quality_grade")
     )
     quality_score: Optional[int] = dc_field(
         default=None, metadata=dc_config(field_name="quality_score")
@@ -8744,6 +9057,10 @@ class ChannelRewoundEvent(DataClassJsonMixin):
     )
     # The team ID
     team: Optional[str] = dc_field(default=None, metadata=dc_config(field_name="team"))
+    # The channel's merged hidden created_at ranges after the rewind, every earlier rewind's included, sorted by `from`, at most 100. `to` is always hidden, `from` only when `from_inclusive` is true. Ranges only grow and events can arrive out of order, so union them with the ranges already held
+    hidden_ranges: "Optional[List[HiddenRangeResponse]]" = dc_field(
+        default=None, metadata=dc_config(field_name="hidden_ranges")
+    )
     channel_custom: Optional[Dict[str, object]] = dc_field(
         default=None, metadata=dc_config(field_name="channel_custom")
     )
@@ -9476,6 +9793,9 @@ class ChatMessageResponse(DataClassJsonMixin):
     show_in_channel: Optional[bool] = dc_field(
         default=None, metadata=dc_config(field_name="show_in_channel")
     )
+    collection_refs: Optional[List[str]] = dc_field(
+        default=None, metadata=dc_config(field_name="collection_refs")
+    )
     mentioned_group_ids: Optional[List[str]] = dc_field(
         default=None, metadata=dc_config(field_name="mentioned_group_ids")
     )
@@ -9490,6 +9810,9 @@ class ChatMessageResponse(DataClassJsonMixin):
     )
     thread_participants: "Optional[List[UserResponse]]" = dc_field(
         default=None, metadata=dc_config(field_name="thread_participants")
+    )
+    collections: "Optional[Dict[str, EnrichedCollectionResponse]]" = dc_field(
+        default=None, metadata=dc_config(field_name="collections")
     )
     # User response object
     deleted_by: "Optional[UserResponse]" = dc_field(
@@ -11705,6 +12028,10 @@ class CreateDeviceRequest(DataClassJsonMixin):
     hardware_id: Optional[str] = dc_field(
         default=None, metadata=dc_config(field_name="hardware_id")
     )
+    # What 'id' holds for a firebase device: 'token' (an FCM registration token, the default) or 'fid' (a Firebase Installation ID). Only firebase push providers accept 'fid'. When omitted on re-registration, the stored value is kept.
+    id_type: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="id_type")
+    )
     # Push provider name
     push_provider_name: Optional[str] = dc_field(
         default=None, metadata=dc_config(field_name="push_provider_name")
@@ -12645,6 +12972,7 @@ class DeleteActivitiesRequest(DataClassJsonMixin):
     hard_delete: Optional[bool] = dc_field(
         default=None, metadata=dc_config(field_name="hard_delete")
     )
+    # Server-side only. The user the delete is made for (user.id works too; if both are set they must match). A soft delete records this user as the deleter, so they can restore the activities client-side; without it, no client can restore a server-side delete.
     user_id: Optional[str] = dc_field(
         default=None, metadata=dc_config(field_name="user_id")
     )
@@ -13266,11 +13594,17 @@ class DeliveryZoneSegment(DataClassJsonMixin):
     p5_quality_score: Optional[float] = dc_field(
         default=None, metadata=dc_config(field_name="p5_quality_score")
     )
+    # Share of the bucket's scored connections under 70. Deprecated: Use unstable_pct, the same value.
+    # Deprecated
     poor_pct: Optional[float] = dc_field(
         default=None, metadata=dc_config(field_name="poor_pct")
     )
     share_pct: Optional[float] = dc_field(
         default=None, metadata=dc_config(field_name="share_pct")
+    )
+    # Share of the bucket's scored connections under 70 (below grade B).
+    unstable_pct: Optional[float] = dc_field(
+        default=None, metadata=dc_config(field_name="unstable_pct")
     )
     watch_share_pct: Optional[float] = dc_field(
         default=None, metadata=dc_config(field_name="watch_share_pct")
@@ -13343,12 +13677,28 @@ class DeviceResponse(DataClassJsonMixin):
     hardware_id: Optional[str] = dc_field(
         default=None, metadata=dc_config(field_name="hardware_id")
     )
+    # What 'id' holds for a firebase device: 'token' (an FCM registration token) or 'fid' (a Firebase Installation ID). Omitted means 'token'.
+    id_type: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="id_type")
+    )
     # Push provider name
     push_provider_name: Optional[str] = dc_field(
         default=None, metadata=dc_config(field_name="push_provider_name")
     )
     # When true the token is for Apple VoIP push notifications
     voip: Optional[bool] = dc_field(default=None, metadata=dc_config(field_name="voip"))
+
+
+@dataclass
+class DismissNoraInsightRequest(DataClassJsonMixin):
+    # Never reopen this card
+    never_again: Optional[bool] = dc_field(
+        default=None, metadata=dc_config(field_name="never_again")
+    )
+    # Why the card was dismissed, up to 500 characters. Nora reads it before writing a similar card
+    reason: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="reason")
+    )
 
 
 @dataclass
@@ -13408,6 +13758,10 @@ class DraftPayloadResponse(DataClassJsonMixin):
     # Array of message attachments
     attachments: "Optional[List[Attachment]]" = dc_field(
         default=None, metadata=dc_config(field_name="attachments")
+    )
+    # Feeds collections this message references, as name:id
+    collection_refs: Optional[List[str]] = dc_field(
+        default=None, metadata=dc_config(field_name="collection_refs")
     )
     # List of mentioned users
     mentioned_users: "Optional[List[UserResponse]]" = dc_field(
@@ -13565,6 +13919,9 @@ class EncodingProfile(DataClassJsonMixin):
     )
     simulcast_layers: Optional[int] = dc_field(
         default=None, metadata=dc_config(field_name="simulcast_layers")
+    )
+    video: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="video")
     )
 
 
@@ -14074,6 +14431,9 @@ class EventHook(DataClassJsonMixin):
     webhook_url: Optional[str] = dc_field(
         default=None, metadata=dc_config(field_name="webhook_url")
     )
+    channel_types: Optional[List[str]] = dc_field(
+        default=None, metadata=dc_config(field_name="channel_types")
+    )
     event_types: Optional[List[str]] = dc_field(
         default=None, metadata=dc_config(field_name="event_types")
     )
@@ -14240,6 +14600,52 @@ class ExportFeedsByTypeRequest(DataClassJsonMixin):
 class ExportFeedsResponse(DataClassJsonMixin):
     duration: str = dc_field(metadata=dc_config(field_name="duration"))
     # The task ID for the export task
+    task_id: str = dc_field(metadata=dc_config(field_name="task_id"))
+
+
+@dataclass
+class ExportMessagesRequest(DataClassJsonMixin):
+    # Start of the export window (inclusive)
+    since: datetime = dc_field(
+        metadata=dc_config(
+            field_name="since",
+            encoder=encode_datetime,
+            decoder=datetime_from_unix_ns,
+            mm_field=fields.DateTime(format="iso"),
+        )
+    )
+    # End of the export window (exclusive)
+    until: datetime = dc_field(
+        metadata=dc_config(
+            field_name="until",
+            encoder=encode_datetime,
+            decoder=datetime_from_unix_ns,
+            mm_field=fields.DateTime(format="iso"),
+        )
+    )
+    # Set if deleted message text should be cleared
+    clear_deleted_message_text: Optional[bool] = dc_field(
+        default=None, metadata=dc_config(field_name="clear_deleted_message_text")
+    )
+    # Set if you want to include messages of deleted channels
+    include_soft_deleted_channels: Optional[bool] = dc_field(
+        default=None, metadata=dc_config(field_name="include_soft_deleted_channels")
+    )
+    # Set if you want to include messages hidden by channel truncation
+    include_truncated_messages: Optional[bool] = dc_field(
+        default=None, metadata=dc_config(field_name="include_truncated_messages")
+    )
+    # Subset of message columns to include (defaults to a standard set)
+    include_fields: Optional[List[str]] = dc_field(
+        default=None, metadata=dc_config(field_name="include_fields")
+    )
+
+
+@dataclass
+class ExportMessagesResponse(DataClassJsonMixin):
+    # Duration of the request in milliseconds
+    duration: str = dc_field(metadata=dc_config(field_name="duration"))
+    # ID of the task to export messages
     task_id: str = dc_field(metadata=dc_config(field_name="task_id"))
 
 
@@ -16441,6 +16847,16 @@ class FollowRequest(DataClassJsonMixin):
     source: str = dc_field(metadata=dc_config(field_name="source"))
     # Fully qualified ID of the target feed
     target: str = dc_field(metadata=dc_config(field_name="target"))
+    # Only activities created at or after this time are copied from the target feed when the follow is first materialized. An older activity that is later restored, re-tagged, given a new visibility or added to the target feed can still appear. Combined with activity_copy_limit, the later bound wins. Must be after 1970-01-01T00:00:00Z and not in the future. Applies to new follows only.
+    activity_copy_after: Optional[datetime] = dc_field(
+        default=None,
+        metadata=dc_config(
+            field_name="activity_copy_after",
+            encoder=encode_datetime,
+            decoder=datetime_from_unix_ns,
+            mm_field=fields.DateTime(format="iso"),
+        ),
+    )
     # Maximum number of historical activities to copy from the target feed when the follow is first materialized. Not set = unlimited (default). 0 = copy nothing. Range: 0-1000.
     activity_copy_limit: Optional[int] = dc_field(
         default=None, metadata=dc_config(field_name="activity_copy_limit")
@@ -17069,14 +17485,39 @@ class GetActivityResponse(DataClassJsonMixin):
 class GetAgentReviewStatusResponse(DataClassJsonMixin):
     # Actions Nora took in the last 7 days
     applied: int = dc_field(metadata=dc_config(field_name="applied"))
+    # Label reviews in the last 7 days that Nora would have let through
+    clean: int = dc_field(metadata=dc_config(field_name="clean"))
     duration: str = dc_field(metadata=dc_config(field_name="duration"))
     # Items Nora escalated in the last 7 days
     escalated: int = dc_field(metadata=dc_config(field_name="escalated"))
+    # Reviews that failed permanently in the last 7 UTC days
+    failed: int = dc_field(metadata=dc_config(field_name="failed"))
+    # Queue and call-fire reviews in the last 7 days that Nora called a false positive
+    false_positive: int = dc_field(metadata=dc_config(field_name="false_positive"))
+    # Label reviews in the last 7 days that Nora called missed harm
+    missed_harm: int = dc_field(metadata=dc_config(field_name="missed_harm"))
+    # Distinct queue items Nora flagged from unflagged messages in the last 7 UTC days
+    possible_false_negatives: int = dc_field(
+        metadata=dc_config(field_name="possible_false_negatives")
+    )
     # Reviews that finished in the last 7 days
     reviewed: int = dc_field(metadata=dc_config(field_name="reviewed"))
+    # Reviews skipped without a verdict in the last 7 UTC days
+    skipped: int = dc_field(metadata=dc_config(field_name="skipped"))
+    # Queue and call-fire reviews in the last 7 days that Nora was not sure about
+    uncertain: int = dc_field(metadata=dc_config(field_name="uncertain"))
+    # Queue and call-fire reviews in the last 7 days that Nora confirmed
+    violation: int = dc_field(metadata=dc_config(field_name="violation"))
     # Why the latest review failed. Absent unless that review failed
     last_error: Optional[str] = dc_field(
         default=None, metadata=dc_config(field_name="last_error")
+    )
+    # Reviewed per agent_review task, one entry per task type. Absent while the agent reviewer is off
+    tasks: "Optional[List[AgentReviewTaskStatusResponse]]" = dc_field(
+        default=None, metadata=dc_config(field_name="tasks")
+    )
+    review_agreement: "Optional[AgentReviewAgreementResponse]" = dc_field(
+        default=None, metadata=dc_config(field_name="review_agreement")
     )
 
 
@@ -17740,6 +18181,9 @@ class GetImportV2TaskResponse(DataClassJsonMixin):
     settings: "ImportV2TaskSettings" = dc_field(
         metadata=dc_config(field_name="settings")
     )
+    validation_errors: "Optional[List[ImportV2FileValidationErrors]]" = dc_field(
+        default=None, metadata=dc_config(field_name="validation_errors")
+    )
     result: Optional[Dict[str, object]] = dc_field(
         default=None, metadata=dc_config(field_name="result")
     )
@@ -18267,6 +18711,12 @@ class GetRetentionPolicyResponse(DataClassJsonMixin):
     channel_type_rules: "Optional[List[ChannelTypeRuleResponse]]" = dc_field(
         default=None, metadata=dc_config(field_name="channel_type_rules")
     )
+    old_messages_channel_type_rules: "Optional[List[ChannelTypeRuleResponse]]" = (
+        dc_field(
+            default=None,
+            metadata=dc_config(field_name="old_messages_channel_type_rules"),
+        )
+    )
 
 
 @dataclass
@@ -18443,6 +18893,16 @@ class GoogleVisionConfig(DataClassJsonMixin):
 
 
 @dataclass
+class GradeShares(DataClassJsonMixin):
+    a: Optional[float] = dc_field(default=None, metadata=dc_config(field_name="a"))
+    b: Optional[float] = dc_field(default=None, metadata=dc_config(field_name="b"))
+    c: Optional[float] = dc_field(default=None, metadata=dc_config(field_name="c"))
+    d: Optional[float] = dc_field(default=None, metadata=dc_config(field_name="d"))
+    e: Optional[float] = dc_field(default=None, metadata=dc_config(field_name="e"))
+    f: Optional[float] = dc_field(default=None, metadata=dc_config(field_name="f"))
+
+
+@dataclass
 class GroupedChannelsBucket(DataClassJsonMixin):
     # Channels returned for this bucket
     channels: "List[ChannelStateResponseFields]" = dc_field(
@@ -18520,6 +18980,9 @@ class HLSSettings(DataClassJsonMixin):
     quality_tracks: List[str] = dc_field(
         metadata=dc_config(field_name="quality_tracks")
     )
+    follow_recording: Optional[bool] = dc_field(
+        default=None, metadata=dc_config(field_name="follow_recording")
+    )
     layout: "Optional[LayoutSettings]" = dc_field(
         default=None, metadata=dc_config(field_name="layout")
     )
@@ -18539,6 +19002,10 @@ class HLSSettingsRequest(DataClassJsonMixin):
     enabled: Optional[bool] = dc_field(
         default=None, metadata=dc_config(field_name="enabled")
     )
+    # Whether HLS is the live version of the composite recording. When true, HLS renders with the recording's layout, starts and stops with the recording (a recording started in backstage starts HLS at go live), and cannot be started or stopped on its own. Requires auto_on false, broadcasting and HLS enabled, a video recording that is not disabled, and the highest quality track matching the recording quality
+    follow_recording: Optional[bool] = dc_field(
+        default=None, metadata=dc_config(field_name="follow_recording")
+    )
     layout: "Optional[LayoutSettingsRequest]" = dc_field(
         default=None, metadata=dc_config(field_name="layout")
     )
@@ -18548,6 +19015,8 @@ class HLSSettingsRequest(DataClassJsonMixin):
 class HLSSettingsResponse(DataClassJsonMixin):
     auto_on: bool = dc_field(metadata=dc_config(field_name="auto_on"))
     enabled: bool = dc_field(metadata=dc_config(field_name="enabled"))
+    # Whether HLS is the live version of the composite recording: it renders with the recording's layout and starts and stops with the recording
+    follow_recording: bool = dc_field(metadata=dc_config(field_name="follow_recording"))
     quality_tracks: List[str] = dc_field(
         metadata=dc_config(field_name="quality_tracks")
     )
@@ -18570,6 +19039,30 @@ class HarmConfig(DataClassJsonMixin):
     )
     harm_types: Optional[List[str]] = dc_field(
         default=None, metadata=dc_config(field_name="harm_types")
+    )
+
+
+@dataclass
+class HiddenRangeResponse(DataClassJsonMixin):
+    # Lower bound: the created_at of the message a rewind rewound to. Hidden only when `from_inclusive` is true
+    _from: datetime = dc_field(
+        metadata=dc_config(
+            field_name="from",
+            encoder=encode_datetime,
+            decoder=datetime_from_unix_ns,
+            mm_field=fields.DateTime(format="iso"),
+        )
+    )
+    # Whether a message created exactly at `from` is hidden too
+    from_inclusive: bool = dc_field(metadata=dc_config(field_name="from_inclusive"))
+    # Upper bound, always hidden: a message created after it is visible
+    to: datetime = dc_field(
+        metadata=dc_config(
+            field_name="to",
+            encoder=encode_datetime,
+            decoder=datetime_from_unix_ns,
+            mm_field=fields.DateTime(format="iso"),
+        )
     )
 
 
@@ -18841,6 +19334,20 @@ class ImportTaskHistory(DataClassJsonMixin):
 
 
 @dataclass
+class ImportV2FileValidationErrors(DataClassJsonMixin):
+    # Path of the file in the import source
+    file: str = dc_field(metadata=dc_config(field_name="file"))
+    # Validation of the file stopped early, or its failures were too many to summarise in full, so the file may hold more failing rows than total
+    stopped_early: bool = dc_field(metadata=dc_config(field_name="stopped_early"))
+    # Number of failing rows recorded for the file
+    total: int = dc_field(metadata=dc_config(field_name="total"))
+    # One entry per distinct reason, in order of first failing line. At most 50 reasons are listed per import, so a file can have total > 0 and no entries
+    errors: "List[ImportV2ValidationError]" = dc_field(
+        metadata=dc_config(field_name="errors")
+    )
+
+
+@dataclass
 class ImportV2TaskItem(DataClassJsonMixin):
     app_pk: int = dc_field(metadata=dc_config(field_name="app_pk"))
     created_at: datetime = dc_field(
@@ -18864,6 +19371,9 @@ class ImportV2TaskItem(DataClassJsonMixin):
     )
     settings: "ImportV2TaskSettings" = dc_field(
         metadata=dc_config(field_name="settings")
+    )
+    validation_errors: "Optional[List[ImportV2FileValidationErrors]]" = dc_field(
+        default=None, metadata=dc_config(field_name="validation_errors")
     )
     result: Optional[Dict[str, object]] = dc_field(
         default=None, metadata=dc_config(field_name="result")
@@ -18900,6 +19410,20 @@ class ImportV2TaskSettingsS3(DataClassJsonMixin):
     dir: Optional[str] = dc_field(default=None, metadata=dc_config(field_name="dir"))
     region: Optional[str] = dc_field(
         default=None, metadata=dc_config(field_name="region")
+    )
+
+
+@dataclass
+class ImportV2ValidationError(DataClassJsonMixin):
+    # Number of failures with this reason, including those not listed in lines
+    count: int = dc_field(metadata=dc_config(field_name="count"))
+    # Why the rows failed
+    reason: str = dc_field(metadata=dc_config(field_name="reason"))
+    # 1-based file lines that failed with this reason, at most 100. Empty when the whole file failed
+    lines: "List[int]" = dc_field(metadata=dc_config(field_name="lines"))
+    # Type of the failing rows, e.g. user or activity. Empty when the whole file failed
+    item_type: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="item_type")
     )
 
 
@@ -19570,6 +20094,40 @@ class LabelResponse(DataClassJsonMixin):
 
 
 @dataclass
+class LabelResultAgentReviewResponse(DataClassJsonMixin):
+    # labelled when the classifier flagged the content, snapshot when the result is a clean snapshot row the classifier let through
+    kind: str = dc_field(metadata=dc_config(field_name="kind"))
+    # Only completed reviews appear. A done review has a verdict. Skipped and failed reviews have none.
+    status: str = dc_field(metadata=dc_config(field_name="status"))
+    # Why the agent reviewer reached the verdict. It can quote or paraphrase the moderated content. Set once the review is done
+    reason: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="reason")
+    )
+    # When the agent reviewer reached the verdict. Set once the review is done
+    reviewed_at: Optional[datetime] = dc_field(
+        default=None,
+        metadata=dc_config(
+            field_name="reviewed_at",
+            encoder=encode_datetime,
+            decoder=datetime_from_unix_ns,
+            mm_field=fields.DateTime(format="iso"),
+        ),
+    )
+    # Why the result was not reviewed. Set when status is skipped
+    skip_reason: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="skip_reason")
+    )
+    # Whether the content should have been flagged. violation and false_positive judge a labelled result, missed_harm and clean a snapshot result, uncertain either. Set once the review is done
+    verdict: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="verdict")
+    )
+    # Exact quotes from the moderated content that support the verdict. Set once the review is done
+    evidence: Optional[List[str]] = dc_field(
+        default=None, metadata=dc_config(field_name="evidence")
+    )
+
+
+@dataclass
 class LabelResultResponse(DataClassJsonMixin):
     # Category
     category: str = dc_field(metadata=dc_config(field_name="category"))
@@ -19621,6 +20179,9 @@ class LabelResultResponse(DataClassJsonMixin):
     # Customer-supplied user identifier for the content author
     user_id: Optional[str] = dc_field(
         default=None, metadata=dc_config(field_name="user_id")
+    )
+    agent_review: "Optional[LabelResultAgentReviewResponse]" = dc_field(
+        default=None, metadata=dc_config(field_name="agent_review")
     )
 
 
@@ -21338,6 +21899,10 @@ class MessageRequest(DataClassJsonMixin):
     attachments: "Optional[List[Attachment]]" = dc_field(
         default=None, metadata=dc_config(field_name="attachments")
     )
+    # Feeds collections this message references, as name:id. Each is returned with its current data in the message's collections when the message is read. Max 10
+    collection_refs: Optional[List[str]] = dc_field(
+        default=None, metadata=dc_config(field_name="collection_refs")
+    )
     # List of user group IDs to mention. Group members who are also channel members will receive push notifications. Max 10 groups
     mentioned_group_ids: Optional[List[str]] = dc_field(
         default=None, metadata=dc_config(field_name="mentioned_group_ids")
@@ -21506,6 +22071,10 @@ class MessageResponse(DataClassJsonMixin):
     show_in_channel: Optional[bool] = dc_field(
         default=None, metadata=dc_config(field_name="show_in_channel")
     )
+    # Feeds collections this message references, as name:id
+    collection_refs: Optional[List[str]] = dc_field(
+        default=None, metadata=dc_config(field_name="collection_refs")
+    )
     # List of user group IDs mentioned in the message. Group members who are also channel members will receive push notifications based on their push preferences. Max 10 groups
     mentioned_group_ids: Optional[List[str]] = dc_field(
         default=None, metadata=dc_config(field_name="mentioned_group_ids")
@@ -21525,6 +22094,10 @@ class MessageResponse(DataClassJsonMixin):
     # List of users who participate in thread
     thread_participants: "Optional[List[UserResponse]]" = dc_field(
         default=None, metadata=dc_config(field_name="thread_participants")
+    )
+    # The collections in collection_refs with their current data, keyed by reference. A reference that does not resolve has status notfound
+    collections: "Optional[Dict[str, EnrichedCollectionResponse]]" = dc_field(
+        default=None, metadata=dc_config(field_name="collections")
     )
     draft: "Optional[DraftResponse]" = dc_field(
         default=None, metadata=dc_config(field_name="draft")
@@ -21956,6 +22529,10 @@ class MessageWithChannelResponse(DataClassJsonMixin):
     show_in_channel: Optional[bool] = dc_field(
         default=None, metadata=dc_config(field_name="show_in_channel")
     )
+    # Feeds collections this message references, as name:id
+    collection_refs: Optional[List[str]] = dc_field(
+        default=None, metadata=dc_config(field_name="collection_refs")
+    )
     # List of user group IDs mentioned in the message. Group members who are also channel members will receive push notifications based on their push preferences. Max 10 groups
     mentioned_group_ids: Optional[List[str]] = dc_field(
         default=None, metadata=dc_config(field_name="mentioned_group_ids")
@@ -21975,6 +22552,10 @@ class MessageWithChannelResponse(DataClassJsonMixin):
     # List of users who participate in thread
     thread_participants: "Optional[List[UserResponse]]" = dc_field(
         default=None, metadata=dc_config(field_name="thread_participants")
+    )
+    # The collections in collection_refs with their current data, keyed by reference. A reference that does not resolve has status notfound
+    collections: "Optional[Dict[str, EnrichedCollectionResponse]]" = dc_field(
+        default=None, metadata=dc_config(field_name="collections")
     )
     # User response object
     deleted_by: "Optional[UserResponse]" = dc_field(
@@ -22358,6 +22939,35 @@ class ModerationConfig(DataClassJsonMixin):
 
 
 @dataclass
+class ModerationContextCaptionResponse(DataClassJsonMixin):
+    content_id: str = dc_field(metadata=dc_config(field_name="content_id"))
+    entity_creator_id: str = dc_field(
+        metadata=dc_config(field_name="entity_creator_id")
+    )
+    published_at: datetime = dc_field(
+        metadata=dc_config(
+            field_name="published_at",
+            encoder=encode_datetime,
+            decoder=datetime_from_unix_ns,
+            mm_field=fields.DateTime(format="iso"),
+        )
+    )
+    received_at: datetime = dc_field(
+        metadata=dc_config(
+            field_name="received_at",
+            encoder=encode_datetime,
+            decoder=datetime_from_unix_ns,
+            mm_field=fields.DateTime(format="iso"),
+        )
+    )
+    text: str = dc_field(metadata=dc_config(field_name="text"))
+    timestamp_source: str = dc_field(metadata=dc_config(field_name="timestamp_source"))
+    truncated: Optional[bool] = dc_field(
+        default=None, metadata=dc_config(field_name="truncated")
+    )
+
+
+@dataclass
 class ModerationCustomActionEvent(DataClassJsonMixin):
     # The ID of the custom action that was executed
     action_id: str = dc_field(metadata=dc_config(field_name="action_id"))
@@ -22691,6 +23301,9 @@ class ModerationFlagResponse(DataClassJsonMixin):
     moderation_payload: "Optional[ModerationPayloadResponse]" = dc_field(
         default=None, metadata=dc_config(field_name="moderation_payload")
     )
+    review_context: "Optional[ModerationReviewContextResponse]" = dc_field(
+        default=None, metadata=dc_config(field_name="review_context")
+    )
     review_queue_item: "Optional[ReviewQueueItemResponse]" = dc_field(
         default=None, metadata=dc_config(field_name="review_queue_item")
     )
@@ -22968,6 +23581,38 @@ class ModerationResponse(DataClassJsonMixin):
     spam: float = dc_field(metadata=dc_config(field_name="spam"))
     # Toxicity score
     toxic: float = dc_field(metadata=dc_config(field_name="toxic"))
+
+
+@dataclass
+class ModerationReviewContextResponse(DataClassJsonMixin):
+    available: bool = dc_field(metadata=dc_config(field_name="available"))
+    captured_at: datetime = dc_field(
+        metadata=dc_config(
+            field_name="captured_at",
+            encoder=encode_datetime,
+            decoder=datetime_from_unix_ns,
+            mm_field=fields.DateTime(format="iso"),
+        )
+    )
+    cutoff_at: datetime = dc_field(
+        metadata=dc_config(
+            field_name="cutoff_at",
+            encoder=encode_datetime,
+            decoder=datetime_from_unix_ns,
+            mm_field=fields.DateTime(format="iso"),
+        )
+    )
+    kind: str = dc_field(metadata=dc_config(field_name="kind"))
+    version: int = dc_field(metadata=dc_config(field_name="version"))
+    captions: "List[ModerationContextCaptionResponse]" = dc_field(
+        metadata=dc_config(field_name="captions")
+    )
+    reason: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="reason")
+    )
+    truncated: Optional[bool] = dc_field(
+        default=None, metadata=dc_config(field_name="truncated")
+    )
 
 
 @dataclass
@@ -23316,6 +23961,356 @@ class NetworkMetricsReportResponse(DataClassJsonMixin):
 class NoiseCancellationSettings(DataClassJsonMixin):
     # Whether a call feature is available, disabled, or turned on automatically.
     mode: "str" = dc_field(metadata=dc_config(field_name="mode"))
+
+
+@dataclass
+class NoraEvidence(DataClassJsonMixin):
+    # The card's strength: how many items it is based on
+    count: int = dc_field(metadata=dc_config(field_name="count"))
+    # Items with a moderator action matching the prior Nora recommendation
+    moderator_confirmed: int = dc_field(
+        metadata=dc_config(field_name="moderator_confirmed")
+    )
+    # Items with a moderator action differing from the prior Nora recommendation
+    moderator_disagreed: int = dc_field(
+        metadata=dc_config(field_name="moderator_disagreed")
+    )
+    # Up to 10 examples
+    items: "List[NoraEvidenceItem]" = dc_field(metadata=dc_config(field_name="items"))
+    # Up to 2 figures the card shows
+    metrics: "List[NoraMetric]" = dc_field(metadata=dc_config(field_name="metrics"))
+    assessment_at: Optional[datetime] = dc_field(
+        default=None,
+        metadata=dc_config(
+            field_name="assessment_at",
+            encoder=encode_datetime,
+            decoder=datetime_from_unix_ns,
+            mm_field=fields.DateTime(format="iso"),
+        ),
+    )
+    assessment_count: Optional[int] = dc_field(
+        default=None, metadata=dc_config(field_name="assessment_count")
+    )
+    assessment_hash: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="assessment_hash")
+    )
+    # Days the items fall on
+    distinct_days: Optional[int] = dc_field(
+        default=None, metadata=dc_config(field_name="distinct_days")
+    )
+    guidance_hash: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="guidance_hash")
+    )
+    # No moderator decides these items
+    nora_only: Optional[bool] = dc_field(
+        default=None, metadata=dc_config(field_name="nora_only")
+    )
+    policy_key: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="policy_key")
+    )
+    # The write-up prompt the card was written with
+    prompt_version: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="prompt_version")
+    )
+    # Evidence team scope
+    team: Optional[str] = dc_field(default=None, metadata=dc_config(field_name="team"))
+    # Days the detector read
+    window_days: Optional[int] = dc_field(
+        default=None, metadata=dc_config(field_name="window_days")
+    )
+    # Exact source record IDs when the finding can enumerate them
+    affected_record_ids: Optional[List[str]] = dc_field(
+        default=None, metadata=dc_config(field_name="affected_record_ids")
+    )
+    # Source references cited by the assessment
+    assessment_references: "Optional[List[NoraEvidenceItem]]" = dc_field(
+        default=None, metadata=dc_config(field_name="assessment_references")
+    )
+    # The blocklist terms that matched most often
+    matched_terms: Optional[List[str]] = dc_field(
+        default=None, metadata=dc_config(field_name="matched_terms")
+    )
+    related_subjects: Optional[List[str]] = dc_field(
+        default=None, metadata=dc_config(field_name="related_subjects")
+    )
+    assessment: "Optional[Assessment]" = dc_field(
+        default=None, metadata=dc_config(field_name="assessment")
+    )
+    link: "Optional[NoraLink]" = dc_field(
+        default=None, metadata=dc_config(field_name="link")
+    )
+    # The one concrete change a Nora insight card asks a moderator to make
+    proposal: "Optional[NoraProposal]" = dc_field(
+        default=None, metadata=dc_config(field_name="proposal")
+    )
+    review_link: "Optional[NoraLink]" = dc_field(
+        default=None, metadata=dc_config(field_name="review_link")
+    )
+    subject_link: "Optional[NoraLink]" = dc_field(
+        default=None, metadata=dc_config(field_name="subject_link")
+    )
+
+
+@dataclass
+class NoraEvidenceItem(DataClassJsonMixin):
+    created_at: datetime = dc_field(
+        metadata=dc_config(
+            field_name="created_at",
+            encoder=encode_datetime,
+            decoder=datetime_from_unix_ns,
+            mm_field=fields.DateTime(format="iso"),
+        )
+    )
+    account_created_at: Optional[datetime] = dc_field(
+        default=None,
+        metadata=dc_config(
+            field_name="account_created_at",
+            encoder=encode_datetime,
+            decoder=datetime_from_unix_ns,
+            mm_field=fields.DateTime(format="iso"),
+        ),
+    )
+    author_id: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="author_id")
+    )
+    channel_id: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="channel_id")
+    )
+    entity_type: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="entity_type")
+    )
+    label_result_id: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="label_result_id")
+    )
+    native_message_id: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="native_message_id")
+    )
+    reason: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="reason")
+    )
+    record_id: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="record_id")
+    )
+    review_queue_item_id: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="review_queue_item_id")
+    )
+    role: Optional[str] = dc_field(default=None, metadata=dc_config(field_name="role"))
+    text: Optional[str] = dc_field(default=None, metadata=dc_config(field_name="text"))
+    time_basis: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="time_basis")
+    )
+    verdict: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="verdict")
+    )
+
+
+@dataclass
+class NoraGuidancePayload(DataClassJsonMixin):
+    instructions: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="instructions")
+    )
+    skills: "Optional[List[NoraSkillPayload]]" = dc_field(
+        default=None, metadata=dc_config(field_name="skills")
+    )
+
+
+@dataclass
+class NoraInsightCardResponse(DataClassJsonMixin):
+    duration: str = dc_field(metadata=dc_config(field_name="duration"))
+    # One Nora insight card
+    insight: "NoraInsightResponse" = dc_field(metadata=dc_config(field_name="insight"))
+
+
+@dataclass
+class NoraInsightEvent(DataClassJsonMixin):
+    # created or reopened
+    change: str = dc_field(metadata=dc_config(field_name="change"))
+    created_at: datetime = dc_field(
+        metadata=dc_config(
+            field_name="created_at",
+            encoder=encode_datetime,
+            decoder=datetime_from_unix_ns,
+            mm_field=fields.DateTime(format="iso"),
+        )
+    )
+    # The card id
+    insight_id: str = dc_field(metadata=dc_config(field_name="insight_id"))
+    # suggestion, category_spike or user_finding
+    kind: str = dc_field(metadata=dc_config(field_name="kind"))
+    # low, medium, high or critical
+    priority: str = dc_field(metadata=dc_config(field_name="priority"))
+    # What Nora recommends
+    recommendation: str = dc_field(metadata=dc_config(field_name="recommendation"))
+    # Who or what the card is about
+    subject_id: str = dc_field(metadata=dc_config(field_name="subject_id"))
+    # user, rule, blocklist, label or policy
+    subject_type: str = dc_field(metadata=dc_config(field_name="subject_type"))
+    # What the card says
+    summary: str = dc_field(metadata=dc_config(field_name="summary"))
+    # One line
+    title: str = dc_field(metadata=dc_config(field_name="title"))
+    custom: Dict[str, object] = dc_field(metadata=dc_config(field_name="custom"))
+    type: str = dc_field(
+        default="moderation.nora_insight", metadata=dc_config(field_name="type")
+    )
+    received_at: Optional[datetime] = dc_field(
+        default=None,
+        metadata=dc_config(
+            field_name="received_at",
+            encoder=encode_datetime,
+            decoder=datetime_from_unix_ns,
+            mm_field=fields.DateTime(format="iso"),
+        ),
+    )
+
+
+@dataclass
+class NoraInsightResponse(DataClassJsonMixin):
+    # What is wrong, in the policy's own terms
+    category: str = dc_field(metadata=dc_config(field_name="category"))
+    # When the card was first opened
+    created_at: datetime = dc_field(
+        metadata=dc_config(
+            field_name="created_at",
+            encoder=encode_datetime,
+            decoder=datetime_from_unix_ns,
+            mm_field=fields.DateTime(format="iso"),
+        )
+    )
+    # Stable key of the card's subject
+    fingerprint: str = dc_field(metadata=dc_config(field_name="fingerprint"))
+    # Card id
+    id: str = dc_field(metadata=dc_config(field_name="id"))
+    # Detector kind that wrote the card
+    kind: str = dc_field(metadata=dc_config(field_name="kind"))
+    # When a run last found the subject over the bar
+    last_seen_at: datetime = dc_field(
+        metadata=dc_config(
+            field_name="last_seen_at",
+            encoder=encode_datetime,
+            decoder=datetime_from_unix_ns,
+            mm_field=fields.DateTime(format="iso"),
+        )
+    )
+    # The card is never reopened
+    never_again: bool = dc_field(metadata=dc_config(field_name="never_again"))
+    # How soon a person should look: low, medium, high or critical. Empty on a card written before priority existed
+    priority: str = dc_field(metadata=dc_config(field_name="priority"))
+    # What Nora recommends
+    recommendation: str = dc_field(metadata=dc_config(field_name="recommendation"))
+    # open, dismissed, applied or resolved
+    status: str = dc_field(metadata=dc_config(field_name="status"))
+    # User id, rule id, blocklist name, label or policy key
+    subject_id: str = dc_field(metadata=dc_config(field_name="subject_id"))
+    # user, rule, blocklist, label or policy
+    subject_type: str = dc_field(metadata=dc_config(field_name="subject_type"))
+    # Nora's explanation in plain words, one or two sentences
+    summary: str = dc_field(metadata=dc_config(field_name="summary"))
+    # One line
+    title: str = dc_field(metadata=dc_config(field_name="title"))
+    # When the card last changed
+    updated_at: datetime = dc_field(
+        metadata=dc_config(
+            field_name="updated_at",
+            encoder=encode_datetime,
+            decoder=datetime_from_unix_ns,
+            mm_field=fields.DateTime(format="iso"),
+        )
+    )
+    # What a Nora insight card is based on and the change it proposes
+    evidence: "NoraEvidence" = dc_field(metadata=dc_config(field_name="evidence"))
+    # Why the card was dismissed
+    dismiss_reason: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="dismiss_reason")
+    )
+    # The Users queue item a user finding opened
+    review_queue_item_id: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="review_queue_item_id")
+    )
+
+
+@dataclass
+class NoraLink(DataClassJsonMixin):
+    kind: str = dc_field(metadata=dc_config(field_name="kind"))
+    params: Optional[Dict[str, object]] = dc_field(
+        default=None, metadata=dc_config(field_name="params")
+    )
+
+
+@dataclass
+class NoraMetric(DataClassJsonMixin):
+    label: str = dc_field(metadata=dc_config(field_name="label"))
+    value: str = dc_field(metadata=dc_config(field_name="value"))
+    hint: Optional[str] = dc_field(default=None, metadata=dc_config(field_name="hint"))
+
+
+@dataclass
+class NoraProposal(DataClassJsonMixin):
+    # What to change
+    change: str = dc_field(metadata=dc_config(field_name="change"))
+    # One short sentence a moderator can follow
+    steps: str = dc_field(metadata=dc_config(field_name="steps"))
+    # The exact name the change applies to: a blocklist name, rule name, label, policy key or user id
+    target: str = dc_field(metadata=dc_config(field_name="target"))
+    # The setting's current value, for change_setting
+    _from: Optional[str] = dc_field(default=None, metadata=dc_config(field_name="from"))
+    # The label's new action, for change_label_action
+    action: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="action")
+    )
+    # The rule or blocklist setting to change, for change_setting
+    setting: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="setting")
+    )
+    # The exact sentence to paste, for add_instruction, edit_rule and add_policy_label
+    text: Optional[str] = dc_field(default=None, metadata=dc_config(field_name="text"))
+    # The setting's new value, for change_setting
+    to: Optional[str] = dc_field(default=None, metadata=dc_config(field_name="to"))
+    # The exact words to add or remove, for remove_blocklist_terms, add_allowlist_terms and add_blocklist_terms
+    terms: Optional[List[str]] = dc_field(
+        default=None, metadata=dc_config(field_name="terms")
+    )
+
+
+@dataclass
+class NoraSkillPayload(DataClassJsonMixin):
+    content: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="content")
+    )
+    name: Optional[str] = dc_field(default=None, metadata=dc_config(field_name="name"))
+
+
+@dataclass
+class NoraSkipDetailsResponse(DataClassJsonMixin):
+    skipped_at: datetime = dc_field(
+        metadata=dc_config(
+            field_name="skipped_at",
+            encoder=encode_datetime,
+            decoder=datetime_from_unix_ns,
+            mm_field=fields.DateTime(format="iso"),
+        )
+    )
+    age_seconds: Optional[int] = dc_field(
+        default=None, metadata=dc_config(field_name="age_seconds")
+    )
+    daily_limit: Optional[int] = dc_field(
+        default=None, metadata=dc_config(field_name="daily_limit")
+    )
+    flag_created_at: Optional[datetime] = dc_field(
+        default=None,
+        metadata=dc_config(
+            field_name="flag_created_at",
+            encoder=encode_datetime,
+            decoder=datetime_from_unix_ns,
+            mm_field=fields.DateTime(format="iso"),
+        ),
+    )
+    max_age_seconds: Optional[int] = dc_field(
+        default=None, metadata=dc_config(field_name="max_age_seconds")
+    )
+    queue_capacity: Optional[int] = dc_field(
+        default=None, metadata=dc_config(field_name="queue_capacity")
+    )
 
 
 @dataclass
@@ -25940,6 +26935,8 @@ class Quality(DataClassJsonMixin):
     viewer_interruption_note: str = dc_field(
         metadata=dc_config(field_name="viewer_interruption_note")
     )
+    # Windows where many viewers were interrupted at once, host-side restarts included. Deprecated: Use delivery_incidents and source_incidents, which split these incidents in two.
+    # Deprecated
     interruption_incidents: "List[Incident]" = dc_field(
         metadata=dc_config(field_name="interruption_incidents")
     )
@@ -25949,9 +26946,11 @@ class Quality(DataClassJsonMixin):
     connection_avg_latency_ms: "Percentiles" = dc_field(
         metadata=dc_config(field_name="connection_avg_latency_ms")
     )
+    # Deprecated
     score_bands_by_connection_pct: "ScoreBands" = dc_field(
         metadata=dc_config(field_name="score_bands_by_connection_pct")
     )
+    # Deprecated
     score_bands_by_watch_time_pct: "ScoreBands" = dc_field(
         metadata=dc_config(field_name="score_bands_by_watch_time_pct")
     )
@@ -25964,10 +26963,25 @@ class Quality(DataClassJsonMixin):
     viewer_interruption_rate_pct: Optional[float] = dc_field(
         default=None, metadata=dc_config(field_name="viewer_interruption_rate_pct")
     )
+    # The interruption incidents not caused by the host: viewers interrupted at once by delivery.
+    delivery_incidents: "Optional[List[Incident]]" = dc_field(
+        default=None, metadata=dc_config(field_name="delivery_incidents")
+    )
+    # The interruption incidents caused by the host's own restart: viewers rejoined in sync while the host's stream restarted on an SFU that stayed up.
+    source_incidents: "Optional[List[Incident]]" = dc_field(
+        default=None, metadata=dc_config(field_name="source_incidents")
+    )
+    grade_shares_by_connection_pct: "Optional[GradeShares]" = dc_field(
+        default=None, metadata=dc_config(field_name="grade_shares_by_connection_pct")
+    )
+    grade_shares_by_watch_time_pct: "Optional[GradeShares]" = dc_field(
+        default=None, metadata=dc_config(field_name="grade_shares_by_watch_time_pct")
+    )
 
 
 @dataclass
 class QualityScoreReport(DataClassJsonMixin):
+    scheme: str = dc_field(metadata=dc_config(field_name="scheme"))
     histogram: "List[ReportByHistogramBucket]" = dc_field(
         metadata=dc_config(field_name="histogram")
     )
@@ -27744,6 +28758,49 @@ class QueryModerationRulesResponse(DataClassJsonMixin):
 
 
 @dataclass
+class QueryNoraInsightsRequest(DataClassJsonMixin):
+    # Only cards of this detector kind, such as user_finding, suggestion or category_spike. Do not set this together with kinds
+    kind: Optional[str] = dc_field(default=None, metadata=dc_config(field_name="kind"))
+    # How many cards to return, 0 to 100. Defaults to 25
+    limit: Optional[int] = dc_field(
+        default=None, metadata=dc_config(field_name="limit")
+    )
+    # Cursor for the next page
+    next: Optional[str] = dc_field(default=None, metadata=dc_config(field_name="next"))
+    # Cursor for the previous page
+    prev: Optional[str] = dc_field(default=None, metadata=dc_config(field_name="prev"))
+    # Only these insight IDs, within this app and the enabled detector kinds
+    ids: Optional[List[str]] = dc_field(
+        default=None, metadata=dc_config(field_name="ids")
+    )
+    # Only cards of these detector kinds. Do not set this together with kind
+    kinds: Optional[List[str]] = dc_field(
+        default=None, metadata=dc_config(field_name="kinds")
+    )
+    # Only cards in these statuses: open, dismissed, applied, resolved
+    status: Optional[List[str]] = dc_field(
+        default=None, metadata=dc_config(field_name="status")
+    )
+
+
+@dataclass
+class QueryNoraInsightsResponse(DataClassJsonMixin):
+    duration: str = dc_field(metadata=dc_config(field_name="duration"))
+    # Insight types this app can filter to, apart from user findings
+    available_kinds: List[str] = dc_field(
+        metadata=dc_config(field_name="available_kinds")
+    )
+    # The cards of this page
+    insights: "List[NoraInsightResponse]" = dc_field(
+        metadata=dc_config(field_name="insights")
+    )
+    # Cursor for the next page. Absent on the last page
+    next: Optional[str] = dc_field(default=None, metadata=dc_config(field_name="next"))
+    # Cursor for the previous page. Absent on the first page
+    prev: Optional[str] = dc_field(default=None, metadata=dc_config(field_name="prev"))
+
+
+@dataclass
 class QueryPinnedActivitiesRequest(DataClassJsonMixin):
     enrich_own_fields: Optional[bool] = dc_field(
         default=None, metadata=dc_config(field_name="enrich_own_fields")
@@ -28995,6 +30052,38 @@ class ReadStateResponse(DataClassJsonMixin):
 
 
 @dataclass
+class ReceivedResolution(DataClassJsonMixin):
+    note: str = dc_field(metadata=dc_config(field_name="note"))
+    coverage: "ReceivedResolutionCoverage" = dc_field(
+        metadata=dc_config(field_name="coverage")
+    )
+    publisher_seconds_by_tier: "Optional[Dict[str, int]]" = dc_field(
+        default=None, metadata=dc_config(field_name="publisher_seconds_by_tier")
+    )
+    viewer_bytes_by_tier: "Optional[Dict[str, int]]" = dc_field(
+        default=None, metadata=dc_config(field_name="viewer_bytes_by_tier")
+    )
+    viewer_seconds_by_tier: "Optional[Dict[str, int]]" = dc_field(
+        default=None, metadata=dc_config(field_name="viewer_seconds_by_tier")
+    )
+    viewers_by_max_tier: "Optional[Dict[str, int]]" = dc_field(
+        default=None, metadata=dc_config(field_name="viewers_by_max_tier")
+    )
+
+
+@dataclass
+class ReceivedResolutionCoverage(DataClassJsonMixin):
+    sfus: int = dc_field(metadata=dc_config(field_name="sfus"))
+    usage_reports_found: bool = dc_field(
+        metadata=dc_config(field_name="usage_reports_found")
+    )
+    user_sessions: int = dc_field(metadata=dc_config(field_name="user_sessions"))
+    absent_reason: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="absent_reason")
+    )
+
+
+@dataclass
 class RecordSettings(DataClassJsonMixin):
     mode: str = dc_field(metadata=dc_config(field_name="mode"))
     audio_only: Optional[bool] = dc_field(
@@ -29041,6 +30130,14 @@ class RecordingType:
     COMPOSITE: Final[RecordingTypeType] = "composite"
     INDIVIDUAL: Final[RecordingTypeType] = "individual"
     RAW: Final[RecordingTypeType] = "raw"
+
+
+@dataclass
+class RefreshGuestRequest(DataClassJsonMixin):
+    # Previous guest access token (may also be supplied in the Authorization header)
+    token: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="token")
+    )
 
 
 @dataclass
@@ -29525,6 +30622,57 @@ class RestrictReplies:
 
 
 @dataclass
+class RetentionChannelsDeletedEvent(DataClassJsonMixin):
+    # Date/time of creation
+    created_at: datetime = dc_field(
+        metadata=dc_config(
+            field_name="created_at",
+            encoder=encode_datetime,
+            decoder=datetime_from_unix_ns,
+            mm_field=fields.DateTime(format="iso"),
+        )
+    )
+    # The retention policy run that deleted the channels, e.g. inactive-channels or inactive-channels@type:messaging
+    policy: str = dc_field(metadata=dc_config(field_name="policy"))
+    # The channels the batch deleted
+    channels: "List[RetentionDeletedChannel]" = dc_field(
+        metadata=dc_config(field_name="channels")
+    )
+    custom: Dict[str, object] = dc_field(metadata=dc_config(field_name="custom"))
+    # The type of event: "retention.channels.deleted" in this case
+    type: str = dc_field(
+        default="retention.channels.deleted", metadata=dc_config(field_name="type")
+    )
+    # The channel type the run was limited to, set only for per-channel-type runs
+    channel_type: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="channel_type")
+    )
+    received_at: Optional[datetime] = dc_field(
+        default=None,
+        metadata=dc_config(
+            field_name="received_at",
+            encoder=encode_datetime,
+            decoder=datetime_from_unix_ns,
+            mm_field=fields.DateTime(format="iso"),
+        ),
+    )
+
+
+@dataclass
+class RetentionDeletedChannel(DataClassJsonMixin):
+    # The CID of the deleted channel
+    cid: str = dc_field(metadata=dc_config(field_name="cid"))
+    # The ID of the deleted channel
+    id: str = dc_field(metadata=dc_config(field_name="id"))
+    # The number of members the channel had
+    member_count: int = dc_field(metadata=dc_config(field_name="member_count"))
+    # The type of the deleted channel
+    type: str = dc_field(metadata=dc_config(field_name="type"))
+    # IDs of the channel's members, at most 100; member_count gives the full count
+    member_ids: List[str] = dc_field(metadata=dc_config(field_name="member_ids"))
+
+
+@dataclass
 class RetentionPolicy(DataClassJsonMixin):
     app_pk: int = dc_field(metadata=dc_config(field_name="app_pk"))
     enabled_at: datetime = dc_field(
@@ -29548,6 +30696,7 @@ class RetentionPolicyType:
         "inactive-channels-by-type"
     )
     OLD_MESSAGES: Final[RetentionPolicyTypeType] = "old-messages"
+    OLD_MESSAGES_BY_TYPE: Final[RetentionPolicyTypeType] = "old-messages-by-type"
 
 
 @dataclass
@@ -30134,6 +31283,18 @@ class Role(DataClassJsonMixin):
     )
     # List of scopes where this role is currently present. `.app` means that role is present in app-level grants
     scopes: List[str] = dc_field(metadata=dc_config(field_name="scopes"))
+
+
+@dataclass
+class RollupReceivedResolution(DataClassJsonMixin):
+    broadcasts_total: int = dc_field(metadata=dc_config(field_name="broadcasts_total"))
+    broadcasts_with_usage: int = dc_field(
+        metadata=dc_config(field_name="broadcasts_with_usage")
+    )
+    note: str = dc_field(metadata=dc_config(field_name="note"))
+    viewer_seconds_by_tier: "Optional[Dict[str, int]]" = dc_field(
+        default=None, metadata=dc_config(field_name="viewer_seconds_by_tier")
+    )
 
 
 @dataclass
@@ -31243,6 +32404,10 @@ class ScheduledMessageContentResponse(DataClassJsonMixin):
     attachments: "Optional[List[Attachment]]" = dc_field(
         default=None, metadata=dc_config(field_name="attachments")
     )
+    # Feeds collections this message references, as name:id
+    collection_refs: Optional[List[str]] = dc_field(
+        default=None, metadata=dc_config(field_name="collection_refs")
+    )
     # IDs of the user groups mentioned in the message
     mentioned_group_ids: Optional[List[str]] = dc_field(
         default=None, metadata=dc_config(field_name="mentioned_group_ids")
@@ -31559,11 +32724,19 @@ class SearchAllMessagesSection(DataClassJsonMixin):
 
 @dataclass
 class SearchAllRequest(DataClassJsonMixin):
+    # Also match the query as a prefix of a member's name, so a channel without a name, such as a one-to-one conversation, can be found by who is in it. Any member's name counts, the caller's included. Defaults to false
+    channels_match_member_names: Optional[bool] = dc_field(
+        default=None, metadata=dc_config(field_name="channels_match_member_names")
+    )
     # Number of results per section, 1-30. Defaults to 10. Applies to every requested section; there is no per-section limit
     limit: Optional[int] = dc_field(
         default=None, metadata=dc_config(field_name="limit")
     )
-    # Free-text search phrase, 1-80 characters after trimming whitespace. Required. Matched as a prefix of a user's name or username and of a channel's name, and as full-text against message text
+    # Include the first members of each result's channel, oldest first, the same members the channels section returns. Defaults to false, which returns each result's channel without members
+    messages_include_members: Optional[bool] = dc_field(
+        default=None, metadata=dc_config(field_name="messages_include_members")
+    )
+    # Free-text search phrase, 1-80 characters after trimming whitespace. Required. Matched as a prefix of a user's name and of a channel's name, and as full-text against message text
     query: Optional[str] = dc_field(
         default=None, metadata=dc_config(field_name="query")
     )
@@ -31604,7 +32777,7 @@ class SearchAllSectionError(DataClassJsonMixin):
 class SearchAllUsersSection(DataClassJsonMixin):
     # Opaque cursor for the next page of this section, present only when more results exist. Pass it back under next.users with the same query
     next: Optional[str] = dc_field(default=None, metadata=dc_config(field_name="next"))
-    # Users whose name or username starts with the query, in the same shape as the query users endpoint's results
+    # Users whose name starts with the query, in the same shape as the query users endpoint's results
     users: "Optional[List[FullUserResponse]]" = dc_field(
         default=None, metadata=dc_config(field_name="users")
     )
@@ -31798,6 +32971,9 @@ class SearchResultMessage(DataClassJsonMixin):
     show_in_channel: Optional[bool] = dc_field(
         default=None, metadata=dc_config(field_name="show_in_channel")
     )
+    collection_refs: Optional[List[str]] = dc_field(
+        default=None, metadata=dc_config(field_name="collection_refs")
+    )
     mentioned_group_ids: Optional[List[str]] = dc_field(
         default=None, metadata=dc_config(field_name="mentioned_group_ids")
     )
@@ -31816,6 +32992,9 @@ class SearchResultMessage(DataClassJsonMixin):
     # Represents channel in chat
     channel: "Optional[ChannelResponse]" = dc_field(
         default=None, metadata=dc_config(field_name="channel")
+    )
+    collections: "Optional[Dict[str, EnrichedCollectionResponse]]" = dc_field(
+        default=None, metadata=dc_config(field_name="collections")
     )
     draft: "Optional[DraftResponse]" = dc_field(
         default=None, metadata=dc_config(field_name="draft")
@@ -33112,6 +34291,10 @@ class SubmitAgentFeedbackResponse(DataClassJsonMixin):
     )
     # Labels Nora matched on this review
     labels: List[str] = dc_field(metadata=dc_config(field_name="labels"))
+    # What Nora concluded about the item in the corrected review
+    nora_verdict: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="nora_verdict")
+    )
 
 
 @dataclass
@@ -33854,8 +35037,14 @@ class TopBroadcast(DataClassJsonMixin):
     peak_concurrent_viewers: int = dc_field(
         metadata=dc_config(field_name="peak_concurrent_viewers")
     )
+    # Share of the broadcast's scored connections under 70. Deprecated: Use unstable_pct, the same value.
+    # Deprecated
     poor_pct: Optional[float] = dc_field(
         default=None, metadata=dc_config(field_name="poor_pct")
+    )
+    # Share of the broadcast's scored connections under 70 (below grade B).
+    unstable_pct: Optional[float] = dc_field(
+        default=None, metadata=dc_config(field_name="unstable_pct")
     )
 
 
@@ -33931,6 +35120,8 @@ class TrackStatsResponse(DataClassJsonMixin):
 class TranscribeMessageResponse(DataClassJsonMixin):
     # Duration of the request in milliseconds
     duration: str = dc_field(metadata=dc_config(field_name="duration"))
+    # Represents any chat message
+    message: "MessageResponse" = dc_field(metadata=dc_config(field_name="message"))
 
 
 @dataclass
@@ -34503,6 +35694,47 @@ class UnreadCountsThread(DataClassJsonMixin):
     )
     # The number of unread replies inside the thread.
     unread_count: int = dc_field(metadata=dc_config(field_name="unread_count"))
+
+
+@dataclass
+class UnstableByCause(DataClassJsonMixin):
+    delivery: int = dc_field(metadata=dc_config(field_name="delivery"))
+    edge: int = dc_field(metadata=dc_config(field_name="edge"))
+    isolated_local: int = dc_field(metadata=dc_config(field_name="isolated_local"))
+    source: int = dc_field(metadata=dc_config(field_name="source"))
+    unattributed: int = dc_field(metadata=dc_config(field_name="unattributed"))
+
+
+@dataclass
+class UnstableSupporting(DataClassJsonMixin):
+    delivery_incident_windows: "List[Incident]" = dc_field(
+        metadata=dc_config(field_name="delivery_incident_windows")
+    )
+    edge_outlier_zones: List[str] = dc_field(
+        metadata=dc_config(field_name="edge_outlier_zones")
+    )
+    source_drop_windows: "List[TimeWindow]" = dc_field(
+        metadata=dc_config(field_name="source_drop_windows")
+    )
+    source_incident_windows: "List[Incident]" = dc_field(
+        metadata=dc_config(field_name="source_incident_windows")
+    )
+
+
+@dataclass
+class UnstableTail(DataClassJsonMixin):
+    note: str = dc_field(metadata=dc_config(field_name="note"))
+    stable_viewers: int = dc_field(metadata=dc_config(field_name="stable_viewers"))
+    unstable_total: int = dc_field(metadata=dc_config(field_name="unstable_total"))
+    supporting: "UnstableSupporting" = dc_field(
+        metadata=dc_config(field_name="supporting")
+    )
+    unstable_by_cause: "UnstableByCause" = dc_field(
+        metadata=dc_config(field_name="unstable_by_cause")
+    )
+    stable_pct: Optional[float] = dc_field(
+        default=None, metadata=dc_config(field_name="stable_pct")
+    )
 
 
 @dataclass

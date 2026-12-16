@@ -13,14 +13,16 @@ from types import SimpleNamespace
 from typing import cast
 
 import pytest
-from rerun_samples import (  # type: ignore[import-not-found]
+
+from pytest_gremlins import plugin
+from pytest_gremlins import verdicts as verdicts_module
+from tests.rerun_samples import (
     GREMLIN_ARGS,
     SAMPLE,
     verdicts,
 )
 
-from pytest_gremlins import plugin
-from pytest_gremlins import verdicts as verdicts_module
+pytestmark = pytest.mark.usefixtures('utf8_child_output')
 
 STRONG_TEST = """
 from sample import classify
@@ -32,12 +34,6 @@ def test_big():
 """
 
 SCORED_VERDICTS = {'Zapped': 2, 'Survived': 0, 'Error': 0}
-
-
-@pytest.fixture(autouse=True)
-def utf8_child_output(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Make child pytest processes write UTF-8 so the parent decodes their output on any platform."""
-    monkeypatch.setenv('PYTHONIOENCODING', 'utf-8')
 
 
 @pytest.fixture
@@ -72,7 +68,8 @@ def _session_config(
     """A session config as pytest resolves it: the ``confcutdir`` defaults to the config file's directory."""
     default_confcutdir = inipath.parent if inipath else rootdir
     resolved_confcutdir = confcutdir or default_confcutdir.as_posix()
-    return cast(
+    # cast: pytest.Config is final, so no fake can subclass it; the fake has what the code under test reads
+    return cast(  # ty: ignore[disjoint-cast]  # ty rejects any cast to a final class
         'pytest.Config',
         SimpleNamespace(
             option=SimpleNamespace(inifilename=given_config_file),

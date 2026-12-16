@@ -14,6 +14,7 @@ from ...capture import outputs as _outputs
 from ..launch import preempt as _preempt
 from ..losses import LossKind, render_finish_lines, to_finish_lines
 from .pod_spill import SPILL_SECONDS, UNLISTED_DETAIL, get_run_queue, send_run_spill
+from ...delivery.outbox.home_copy import describe_copy_fate
 from ...delivery.journal.flusher import flush_journal
 from ...delivery.outbox.waiter.outcome import SET_ASIDE_WHY
 
@@ -529,7 +530,8 @@ class CloseMixin:
         _diagnostics.warn(
             warning or (f"probe: run {self.id} {ended} with {undelivered} write(s) lost with this machine: the "
                         f"outbox is on {lost_with}, which goes with this machine, and {unsent}; they stay in {folder} "
-                        "until it goes, and Probe's service here sends them if it can first (probe_finish.undelivered)."),
+                        "until it goes, and Probe's service here sends them if it can first (probe_finish.undelivered). "
+                        f"{describe_copy_fate()}"),
             stacklevel=5,
         )
         self._warn_unrecoverable(accounting, recorded=getattr(self, "_closed_status", None) is not None)

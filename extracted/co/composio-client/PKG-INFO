@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: composio-client
-Version: 2.6.1
+Version: 2.7.0
 Summary: The official Python library for the Composio API, generated from the v3.1 OpenAPI spec with hey-api
 Project-URL: Homepage, https://github.com/ComposioHQ/composio-client
 Project-URL: Repository, https://github.com/ComposioHQ/composio-client
@@ -203,6 +203,25 @@ try:
 except NotFoundError as error:
     print(error.status_code)
 ```
+
+## Validate webhook payloads
+
+`composio_client.webhooks` has one Pydantic model per webhook Composio sends, with the same names as
+the TypeScript types: `composio.trigger.message` is `ComposioTriggerMessageWebhookPayload`. The
+models validate the body. They do not check the signature.
+
+```python
+from composio_client.webhooks import ComposioTriggerMessageWebhookPayload
+
+
+def handle(body: bytes) -> None:
+    # Verify the webhook-signature header against body before you trust it.
+    event = ComposioTriggerMessageWebhookPayload.model_validate_json(body)
+    print(event.metadata.trigger_slug, event.metadata.user_id)
+```
+
+`metadata.user_id` is `None` when the connection has no user. Fields the platform adds later are
+kept rather than rejected.
 
 ## Execution results
 

@@ -185,6 +185,7 @@ class Constraint(Enum):
     NULL = "NULL"
     NOT_NULL = "NOT_NULL"
     UNIQUE = "UNIQUE"
+    NOT_NULL_UNIQUE = "NOT_NULL_UNIQUE"
     PRIMARY_KEY = "PRIMARY_KEY"
 
 

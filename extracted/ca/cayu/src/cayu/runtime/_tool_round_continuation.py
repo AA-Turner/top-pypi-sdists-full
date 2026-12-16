@@ -6,10 +6,12 @@ secret sealing, restarted-stage fencing and ordered terminal publication.
 
 from __future__ import annotations
 
-from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
 from contextlib import aclosing
 from datetime import datetime
+from typing import Any
 
+from cayu.approvals.tools import PendingToolCallApproval
 from cayu.events import Event, EventType, event_with_runtime_payload_authority
 from cayu.execution_profiles import (
     ExecutionProfileIdentity,
@@ -22,15 +24,28 @@ from cayu.runtime import _tool_execution as tool_execution
 from cayu.runtime import _tool_results as tool_results
 from cayu.runtime import _tool_round_recovery as tool_round_recovery
 from cayu.runtime._event_writer import RuntimeEventWriter
+from cayu.runtime._fork_simulation import (
+    SimulatedCall,
+    SimulatedCallAnswerer,
+    simulated_call,
+    simulated_refusal,
+)
 from cayu.runtime._invocation_lifecycle import InvocationContext
+from cayu.runtime._never_ran_terminals import terminal_never_ran
+from cayu.runtime._resume_ledger import policy_result_from_pending_tool_call
 from cayu.runtime._tool_round_staging import (
     ToolTerminalPublisher,
     _staged_terminal_argument_projections,
     _ToolRoundPublicationCoordinator,
 )
 from cayu.sessions import _staged_tool_terminal_reader as staged_terminal_reader
+from cayu.sessions._pending_approval_reader import (
+    effective_tool_policy_evidence,
+    tool_call_plan_refused,
+)
 from cayu.sessions.records import Session
 from cayu.sessions.store import SessionStore
+from cayu.tools import _argument_publication as tool_argument_publication
 from cayu.tools._redaction import InvocationRedactorSnapshot
 from cayu.tools.base import ToolResult
 from cayu.tools.exposure import ResolvedToolExposureAuthority
@@ -65,6 +80,7 @@ class ToolRoundContinuation:
         terminal_payload_limits: Mapping[str, int | None] | None,
         pause_authority: dict[str, str],
         idempotency_options: dict[str, str],
+        answer_simulated_call: SimulatedCallAnswerer,
     ) -> None:
         self._session = session
         self._identity = tool_round_identity
@@ -84,6 +100,8 @@ class ToolRoundContinuation:
         self._emit_terminal = emit_terminal
         self._pause_authority = pause_authority
         self._idempotency_options = idempotency_options
+        # The one answer of a simulated call, as live dispatch gives it.
+        self._answer_simulated_call = answer_simulated_call
         self._hook_modes: dict[str, tuple[bool, bool]] = {}
         self._admitted = False
         self._coordinator = (
@@ -181,17 +199,14 @@ class ToolRoundContinuation:
         if coordinator is None:
             raise AssertionError("Continuation terminal staging has no coordinator.")
         prepared_event = self._event_writer.prepare(event)
-        exposure_blocked = (
-            prepared_event.type is EventType.TOOL_CALL_BLOCKED
-            and prepared_event.payload.get("blocked_by") == "tool_exposure"
-        )
+        never_ran = terminal_never_ran(prepared_event)
         staged = await coordinator.stage_terminal(
             tool_call_id=outcome.call.id,
             event=prepared_event,
             snapshot=snapshot,
             hooks_state=(
                 "completed"
-                if exposure_blocked
+                if never_ran
                 else (
                     "observational"
                     if publish_before_hooks
@@ -230,9 +245,14 @@ class ToolRoundContinuation:
         self,
         *,
         recorded_ids: set[str],
+        planned_calls: Sequence[PendingToolCallApproval],
         resume_undispatched_siblings: bool = False,
     ) -> set[str]:
-        """Close a partially staged continuation without re-executing siblings."""
+        """Close a partially staged continuation without re-executing siblings.
+
+        A sibling the round's plan already refused is left to its own rejection
+        path, which runs after this, so a restart never changes its answer.
+        """
         coordinator = self._require_admitted()
         if coordinator is None:
             return set()
@@ -273,8 +293,20 @@ class ToolRoundContinuation:
             # Dynamic or unknown scopes never take this continuation entrance.
             return staged_ids
 
+        planned_by_id = {call.tool_call_id: call for call in planned_calls}
         for tool_call in self._tool_calls:
             if tool_call.id in recorded_ids or tool_call.id in staged_ids:
+                continue
+            if tool_call_plan_refused(planned_by_id[tool_call.id]):
+                continue
+            simulated = simulated_call(self._session, self._registered_agent, tool_call)
+            if simulated is not None:
+                # A simulated call needs no secret scope to answer: nothing runs.
+                # It gets the answer a live round gives it, marked, with no hook.
+                await self._stage_simulated_sibling(
+                    coordinator, tool_call, simulated, planned_by_id[tool_call.id]
+                )
+                staged_ids.add(tool_call.id)
                 continue
             result = ToolResult(
                 content=(
@@ -326,6 +358,78 @@ class ToolRoundContinuation:
             await coordinator.complete_terminal_hooks(staged_event)
             staged_ids.add(tool_call.id)
         return staged_ids
+
+    async def _stage_simulated_sibling(
+        self,
+        coordinator: Any,
+        tool_call: runtime_records.ToolCallRequest,
+        simulated: SimulatedCall,
+        planned: PendingToolCallApproval,
+    ) -> None:
+        registered_tool = self._registered_agent.executable_tool(tool_call.name)
+        assert registered_tool is not None
+        if simulated.refusal is not None:
+            result, fields = simulated_refusal(
+                simulated,
+                simulated.refusal,
+                tool_name=tool_call.name,
+                registered_tool=registered_tool,
+                secret_resolution_scope="unknown",
+            )
+            event_type = EventType.TOOL_CALL_BLOCKED
+        else:
+            # Answered as live dispatch answers it, so a crash never changes what
+            # the model is told: a trusted stand-in's bounded answer, else the
+            # fixed result.
+            result, source = await self._answer_simulated_call(
+                self._session,
+                simulated,
+                tool_call,
+                registered_tool,
+                planned=policy_result_from_pending_tool_call(planned),
+                planned_evidence=effective_tool_policy_evidence(planned),
+            )
+            fields = simulated.fields(source)
+            event_type = (
+                EventType.TOOL_CALL_FAILED if result.is_error else EventType.TOOL_CALL_COMPLETED
+            )
+        event = event_with_execution_profile_authority(
+            Event(
+                type=event_type,
+                session_id=self._session.id,
+                agent_name=self._registered_agent.spec.name,
+                environment_name=self._environment_name,
+                tool_name=tool_call.name,
+                payload={
+                    **coordinator.tool_round_identity.payload(),
+                    **self._pause_authority,
+                    "tool_call_id": tool_call.id,
+                    "idempotency_key": tool_execution.tool_idempotency_key(
+                        session_id=self._session.id,
+                        tool_round_id=coordinator.tool_round_identity.tool_round_id,
+                        tool_call_id=tool_call.id,
+                        **self._idempotency_options,
+                    ),
+                    "recovered": True,
+                    # The round's secret scope is gone, so its arguments can't be
+                    # published; they are unavailable, never an empty object.
+                    **tool_argument_publication.unavailable_argument_projection().payload_fields(),
+                    **fields,
+                    "result": result.model_dump(mode="json"),
+                },
+            ),
+            self._execution_profile,
+        )
+        await coordinator.stage_terminal(
+            tool_call_id=tool_call.id,
+            event=self._event_writer.prepare(event),
+            snapshot=invocation_secrets.InvocationPublicationSnapshot(
+                redactor=coordinator.redactor,
+                unsafe_output=False,
+                secret_scope_incomplete=False,
+            ),
+            hooks_state="completed",
+        )
 
     async def publish(
         self,

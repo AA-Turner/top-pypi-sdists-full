@@ -81,12 +81,31 @@ QUERYABLE FIELDS
   planning.waveRank                              integer     Authored rank within a custom wave, used for UI ordering. Not derived from the dependency graph.
   scriptBindings                                 object      Shell-injected variable bindings the script body and its dependencies reference. Populated at conversion time from the script AST. Field is omitted entirely for non-script kinds.
   source                                         object      Source database object metadata
-  source.canonicalName                           string      Computed canonical identifier. Shape varies by kind. databaseObject uses 'database.schema[.package].name' (or 'database.schema[.package].name(paramTypes)' for procedures/functions). script uses 'platform:format:path' where path is files.source.path on this side (e.g. 'teradata:bteq:source/etl/daily/load_sales.bteq'). etl uses the same shape.
+  source.canonicalName                           string      Computed searchable name, not a unique identity. Most database objects use 'database.schema[.package].name'; procedures/functions add '(paramTypes)'. PostgreSQL extensions and foreign servers use '[database.]name'; operators use '[database.]schema.symbol([left,]right)'; casts use '[database.]CAST(from AS to)'. Script and ETL use 'platform:format:path' from files.source.path.
   source.customKind                              string      Type of a custom code unit, in camelCase (e.g. 'powerBiReport', 'dbtCloudJob', 'ssasCube'). Required on at least one side when kind=custom; forbidden on every other kind.
   source.database                                string      Source database name
   source.format                                  enum        bteq, dtsx, fload, hql, mload, plsql, sql, sqlPlus, tpump, tpt, tSql, xml (Supported source body-language or script-format identifier.)
+  source.identity                                object      Typed PostgreSQL source identity. Set exactly operatorOperands for an operator or castTypes for a cast.
+  source.identity.castTypes                      object      Ordered PostgreSQL cast types. Both types are in the source database; to is not a registry target.
+  source.identity.castTypes.from                 object      Resolved PostgreSQL type in the source database. Keep the resolved schema and name spellings. Array identity does not include dimensions or bounds.
+  source.identity.castTypes.from.form            enum        scalar, array (Whether the resolved type is scalar or an array)
+  source.identity.castTypes.from.name            string      Resolved type name
+  source.identity.castTypes.from.schema          string      Resolved type schema
+  source.identity.castTypes.to                   object      Resolved PostgreSQL type in the source database. Keep the resolved schema and name spellings. Array identity does not include dimensions or bounds.
+  source.identity.castTypes.to.form              enum        scalar, array (Whether the resolved type is scalar or an array)
+  source.identity.castTypes.to.name              string      Resolved type name
+  source.identity.castTypes.to.schema            string      Resolved type schema
+  source.identity.operatorOperands               object      Ordered operand types for a PostgreSQL operator. A prefix operator has no left operand.
+  source.identity.operatorOperands.left          object      Resolved PostgreSQL type in the source database. Keep the resolved schema and name spellings. Array identity does not include dimensions or bounds.
+  source.identity.operatorOperands.left.form     enum        scalar, array (Whether the resolved type is scalar or an array)
+  source.identity.operatorOperands.left.name     string      Resolved type name
+  source.identity.operatorOperands.left.schema   string      Resolved type schema
+  source.identity.operatorOperands.right         object      Resolved PostgreSQL type in the source database. Keep the resolved schema and name spellings. Array identity does not include dimensions or bounds.
+  source.identity.operatorOperands.right.form    enum        scalar, array (Whether the resolved type is scalar or an array)
+  source.identity.operatorOperands.right.name    string      Resolved type name
+  source.identity.operatorOperands.right.schema  string      Resolved type schema
   source.name                                    string      Original object name preserving casing
-  source.objectType                              enum        database, schema, table, externalTable, view, materializedView, dynamicView, function, procedure, macro, stage, udfHelper, sequence, tableType, temporalTable, trigger, index, joinIndex, synonym, type, typeBody, package, packageBody, dbLink, job, constraint, role, grant, pipe, stream, task, workflow, mapping, sequenceJob, parallelJob, sharedContainer, fileFormat, policy, tag, alert, integration, query, other (Type of database object)
+  source.objectType                              enum        database, schema, table, externalTable, view, materializedView, dynamicView, function, procedure, macro, stage, udfHelper, sequence, tableType, temporalTable, trigger, index, joinIndex, synonym, type, typeBody, package, packageBody, dbLink, job, constraint, role, grant, pipe, stream, task, workflow, mapping, sequenceJob, parallelJob, sharedContainer, fileFormat, policy, tag, alert, integration, query, other, extension, foreignServer, foreignTable, collation, rule, operator, cast (Type of database object. extension, foreignServer, foreignTable, collation, rule, operator, and cast are PostgreSQL source-only types.)
   source.package                                 string      Source package name
   source.platform                                enum        ansi, apacheHop, azureSynapse, bigQuery, databricksSql, dataStage, db2, druid, greenplum, hive, informatica, netezza, odi, oracle, pentaho, postgres, redshift, snowflake, spark, sqlServer, ssis, sybaseIq, teradata, vertica (Supported source platform identifier.)
   source.schema                                  string      Source schema name
@@ -96,7 +115,7 @@ QUERYABLE FIELDS
   target.database                                string      Database name
   target.format                                  enum        dbt, java, javascriptInSnowflakeSQL, python, scala, snowflakeSQL, snowflakeScripting (Supported target body-language or output-format identifier.)
   target.name                                    string      Object name preserving casing
-  target.objectType                              enum        database, schema, table, externalTable, view, materializedView, dynamicView, function, procedure, macro, stage, udfHelper, sequence, tableType, temporalTable, trigger, index, joinIndex, synonym, type, typeBody, package, packageBody, dbLink, job, constraint, role, grant, pipe, stream, task, workflow, mapping, sequenceJob, parallelJob, sharedContainer, fileFormat, policy, tag, alert, integration, query, other (Type of database object)
+  target.objectType                              enum        database, schema, table, externalTable, view, materializedView, dynamicView, function, procedure, macro, stage, udfHelper, sequence, tableType, temporalTable, trigger, index, joinIndex, synonym, type, typeBody, package, packageBody, dbLink, job, constraint, role, grant, pipe, stream, task, workflow, mapping, sequenceJob, parallelJob, sharedContainer, fileFormat, policy, tag, alert, integration, query, other, extension, foreignServer, foreignTable, collation, rule, operator, cast (Type of database object. extension, foreignServer, foreignTable, collation, rule, operator, and cast are PostgreSQL source-only types.)
   target.schema                                  string      Schema name
 
 EXAMPLES

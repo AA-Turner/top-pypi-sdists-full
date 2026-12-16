@@ -12,8 +12,6 @@
 # *******************************************************
 
 """
-Author: Gideon Mendels
-
 This module contains the main components of comet client side
 
 """

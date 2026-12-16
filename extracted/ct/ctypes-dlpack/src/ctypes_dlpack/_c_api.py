@@ -45,7 +45,6 @@ class _Enum(ctypes.c_int32, metaclass=_EnumType):
 
 
 class DLDeviceType(_Enum):
-    pass
     kDLCPU = 1
     kDLCUDA = 2
     kDLCUDAHost = 3
@@ -65,7 +64,6 @@ class DLDeviceType(_Enum):
 
 
 class DLDataTypeCode(_Enum):
-    pass
     kDLInt = 0
     kDLUInt = 1
     kDLFloat = 2
@@ -127,21 +125,21 @@ DLPackManagedTensorAllocator = ctypes.CFUNCTYPE(
 )
 
 
-DLPackManagedTensorFromPyObjectNoSync = ctypes.CFUNCTYPE(
+DLPackManagedTensorFromPyObjectNoSync = ctypes.PYFUNCTYPE(
     ctypes.c_int,
     ctypes.c_void_p,
     ctypes.POINTER(ctypes.POINTER(DLManagedTensorVersioned)),
 )
 
 
-DLPackDLTensorFromPyObjectNoSync = ctypes.CFUNCTYPE(
+DLPackDLTensorFromPyObjectNoSync = ctypes.PYFUNCTYPE(
     ctypes.c_int,
     ctypes.c_void_p,
     ctypes.POINTER(DLTensor),
 )
 
 
-DLPackCurrentWorkStream = ctypes.CFUNCTYPE(
+DLPackCurrentWorkStream = ctypes.PYFUNCTYPE(
     ctypes.c_int,
     DLDeviceType,
     ctypes.c_int32,
@@ -149,7 +147,7 @@ DLPackCurrentWorkStream = ctypes.CFUNCTYPE(
 )
 
 
-DLPackManagedTensorToPyObjectNoSync = ctypes.CFUNCTYPE(
+DLPackManagedTensorToPyObjectNoSync = ctypes.PYFUNCTYPE(
     ctypes.c_int,
     ctypes.POINTER(DLManagedTensorVersioned),
     ctypes.POINTER(ctypes.c_void_p),

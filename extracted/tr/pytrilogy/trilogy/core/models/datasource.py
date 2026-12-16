@@ -15,6 +15,7 @@ from trilogy.core.enums import (
     ComparisonOperator,
     DatasourceState,
     DatePart,
+    Derivation,
     Modifier,
 )
 from trilogy.core.exceptions import MissingSourceArgumentException
@@ -35,6 +36,7 @@ from trilogy.core.models.author import (
     Parenthetical,
     SubselectComparison,
     WhereClause,
+    get_concept_arguments,
 )
 
 LOGGER_PREFIX = "[MODELS_DATASOURCE]"
@@ -234,6 +236,9 @@ class Address:
     # The source a multi-source program serves (``file `x.py#name```), passed
     # to it as ``--source name``.
     source_name: str | None = None
+    # The `file ...` clause as written: its paths resolve when parsed, so
+    # this is how it renders back.
+    written: str | None = field(default=None, compare=False, repr=False)
     # The call's arguments: a table function's (``address fn(col, k := 'v')``)
     # or a program's (``file `x.py`('a', k := 1)``, ahead of ``--source`` and
     # pushed-down filters). None for an address that is not called.
@@ -492,6 +497,10 @@ class DatasourceTemplate:
     extends: list[str] = field(default_factory=list)
     # A concrete base's location, inherited when the child names none.
     address: "Address | None" = None
+    # script paths as written, keyed by the path they resolved to
+    written_paths: dict[str, str] = field(
+        default_factory=dict, compare=False, repr=False
+    )
 
     @property
     def identifier(self) -> str:
@@ -535,6 +544,35 @@ class DatasourceTemplate:
             extends=[address_with_namespace(e, namespace) for e in self.extends],
             address=self.address,
         )
+
+
+ConceptLookup = Callable[[str], Concept | None]
+
+
+def resolves_from(address: str, stored: set[str], lookup: ConceptLookup) -> bool:
+    """`address` is a stored column, a constant, or a row-level derivation of
+    those. A concept that does not resolve yet is left to runtime."""
+    if address in stored:
+        return True
+    concept = lookup(address)
+    if concept is None or concept.derivation == Derivation.CONSTANT:
+        return True
+    if concept.derivation != Derivation.BASIC or concept.lineage is None:
+        return False
+    return all(
+        resolves_from(ref.address, stored, lookup)
+        for ref in concept.lineage.concept_arguments
+    )
+
+
+def _and_atoms(condition: Any) -> list[Any]:
+    """The conjuncts of a top-level AND, through parentheses; any other
+    condition is one atom."""
+    if isinstance(condition, Parenthetical):
+        return _and_atoms(condition.content)
+    if isinstance(condition, Conditional) and condition.operator == BooleanOperator.AND:
+        return _and_atoms(condition.left) + _and_atoms(condition.right)
+    return [condition]
 
 
 def _and_where(parts: list[WhereClause | None]) -> WhereClause | None:
@@ -685,6 +723,10 @@ class Datasource(HasUUID, Namespaced):
     # the declaration renders as written rather than flattened.
     extends: list[str] = field(default_factory=list)
     authored: DatasourceTemplate | None = None
+    # script paths as written, keyed by the path they resolved to
+    written_paths: dict[str, str] = field(
+        default_factory=dict, compare=False, repr=False
+    )
     is_root: bool = False
     is_partial: bool = False
     # Addresses of columns that carried Modifier.PARTIAL *before* the
@@ -741,6 +783,34 @@ class Datasource(HasUUID, Namespaced):
 
     def duplicate(self) -> "Datasource":
         return copy.deepcopy(self)
+
+    def self_scope(self, lookup: ConceptLookup) -> WhereClause | None:
+        """The part of its `complete where` a read of this datasource alone can
+        check: the conjuncts its columns store or derive row by row. The rest
+        reads through other datasources, and a build holds it by construction
+        (`process_persist` injects the whole clause), so it is taken as held."""
+        if self.non_partial_for is None:
+            return None
+        stored = {c.concept.address for c in self.columns}
+        atoms = _and_atoms(self.non_partial_for.conditional)
+        kept = [
+            atom
+            for atom in atoms
+            if all(
+                resolves_from(ref.address, stored, lookup)
+                for ref in get_concept_arguments(atom)
+            )
+        ]
+        if len(kept) == len(atoms):
+            return self.non_partial_for
+        if not kept:
+            return None
+        combined = kept[0]
+        for atom in kept[1:]:
+            combined = Conditional(
+                left=combined, right=atom, operator=BooleanOperator.AND
+            )
+        return WhereClause(conditional=combined)
 
     @property
     def concrete_columns(self) -> dict[str, ColumnAssignment]:
@@ -880,6 +950,7 @@ class Datasource(HasUUID, Namespaced):
             column_level_partial_addresses=set(self.column_level_partial_addresses),
             extends=list(self.extends),
             address=self.address if isinstance(self.address, Address) else None,
+            written_paths=dict(self.written_paths),
         )
 
     def create_update_statement(

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: PraisonAI
-Version: 4.9.1
+Version: 4.9.2
 Summary: Open-source Python AI agent framework that runs on your own computers, even fully offline.
 Author: Mervin Praison
 License: MIT
@@ -11,14 +11,14 @@ Description-Content-Type: text/markdown
 Requires-Dist: rich>=13.7
 Requires-Dist: markdown>=3.5
 Requires-Dist: pyparsing>=3.0.0
-Requires-Dist: praisonaiagents>=1.9.1
-Requires-Dist: praisonai-code>=0.3.1
-Requires-Dist: praisonai-bot>=0.3.1
-Requires-Dist: praisonai-train>=0.3.1
-Requires-Dist: praisonai-browser>=0.3.1
-Requires-Dist: praisonai-mcp>=0.3.1
-Requires-Dist: praisonai-sandbox>=0.3.1
-Requires-Dist: praisonai-deploy>=0.3.1
+Requires-Dist: praisonaiagents>=1.9.3
+Requires-Dist: praisonai-code>=0.3.3
+Requires-Dist: praisonai-bot>=0.3.3
+Requires-Dist: praisonai-train>=0.3.3
+Requires-Dist: praisonai-browser>=0.3.3
+Requires-Dist: praisonai-mcp>=0.3.3
+Requires-Dist: praisonai-sandbox>=0.3.3
+Requires-Dist: praisonai-deploy>=0.3.3
 Requires-Dist: python-dotenv>=0.19.0
 Requires-Dist: litellm<1.114,>=1.101.0
 Requires-Dist: PyYAML>=6.0
@@ -97,7 +97,7 @@ Requires-Dist: flaml[automl]>=2.3.1; extra == "call"
 Requires-Dist: pyngrok>=1.4.0; extra == "call"
 Requires-Dist: rich; extra == "call"
 Provides-Extra: train
-Requires-Dist: praisonai-train[llm]; extra == "train"
+Requires-Dist: praisonai-train[cuda]; extra == "train"
 Provides-Extra: browser
 Requires-Dist: praisonai-browser[all]; extra == "browser"
 Provides-Extra: mcp
@@ -239,15 +239,18 @@ Requires-Dist: pytest-asyncio>=0.21.0; extra == "dev"
 
 [2M+ downloads](https://pepy.tech/projects/praisonai) · [9.3K stars](https://github.com/MervinPraison/PraisonAI) · [600+ releases in the last year](https://github.com/MervinPraison/PraisonAI/releases) · [80+ contributors](https://github.com/MervinPraison/PraisonAI/graphs/contributors) · MIT
 
+## AI team chat
+
+Four agents work as one team, each taking its turn under its own name, with spend caps (per member, per chat). Try it in your browser (no bot tokens needed, only your model's API key, such as `OPENAI_API_KEY`):
+
+```bash
+pip install "praisonai[dashboard]"
+praisonai-bot claw --config examples/yaml/team-chat.yaml
+```
+
+Then run the same team in a Telegram group, each agent as its own bot, with a 07:00 local-time run: `praisonai-bot gateway start --config examples/yaml/team-chat.yaml`. Setup steps are at the top of [`team-chat.yaml`](examples/yaml/team-chat.yaml).
+
 <table>
-<tr>
-<td colspan="3">
-<b>Private AI</b> <i>(early access)</i><br />
-Private AI that earns trust one task at a time. Each task moves to your own AI only after it passes a test. If quality slips, it moves back automatically, and every step is recorded for regulators. For banks, insurers and hospitals.<br />
-<a href="https://praison.ai/enterprise/"><img src=".github/images/readme/talk-to-us.svg" alt="Talk to us" width="168" height="40" align="right" /></a>
-<a href="#how-the-handover-works-early-access">How the handover works</a> · <a href="#whats-new">What's new</a>
-</td>
-</tr>
 <tr>
 <td width="33%" valign="top">
 <a href="src/praisonai-agents"><b>Agents</b></a><br />
@@ -257,8 +260,8 @@ Private AI that earns trust one task at a time. Each task moves to your own AI o
 </td>
 <td width="33%" valign="top">
 <a href="src/praisonai-bot"><b>Bot</b></a><br />
-<sub>Your agent on Telegram, Discord, Slack and WhatsApp, 24/7.</sub><br />
-<code>pip install "praisonai-bot[gateway,bot]"</code><br />
+<sub>Your agent on Telegram, Discord, Slack and WhatsApp, 24/7. Add <code>[bot]</code> for Discord and Slack.</sub><br />
+<code>pip install praisonai-bot</code><br />
 <code>praisonai-bot onboard</code>
 </td>
 <td width="33%" valign="top">
@@ -278,7 +281,7 @@ Private AI that earns trust one task at a time. Each task moves to your own AI o
 <td valign="top">
 <a href="src/praisonai-train"><b>Train</b></a><br />
 <sub>Fine-tune an open model on your own GPUs, and train agents on past runs.</sub><br />
-<code>pip install "praisonai-train[llm]"</code><br />
+<code>pip install "praisonai-train[cuda]"</code><br />
 <code>praisonai-train --help</code>
 </td>
 <td valign="top">

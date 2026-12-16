@@ -21,12 +21,20 @@ from collections.abc import Sequence
 from datetime import datetime
 
 from .literals import (
+    ApiAuthorizationTypeType,
+    ApiEndpointSchemaTypeType,
+    ApiEndpointTypeType,
+    ApiIntegrationProtocolTypeType,
+    ApiQuickLaunchStatusType,
+    ApiTypeType,
+    BatchGetErrorCodeType,
     DeployedOnAwsStatusType,
     DimensionLabelTypeType,
     FulfillmentOptionTypeType,
     LegalDocumentTypeType,
     ListingAttributeTypeType,
     ListingBadgeTypeType,
+    PriceProtectionType,
     PricingModelTypeType,
     PricingUnitTypeType,
     PurchaseIndicatorTypeType,
@@ -63,15 +71,33 @@ __all__ = (
     "AmazonMachineImageOperatingSystemTypeDef",
     "AmazonMachineImageRecommendationTypeDef",
     "AmazonMachineImageSecurityGroupTypeDef",
+    "ApiAccessConfigurationTypeDef",
+    "ApiAgenticCommerceConfigurationTypeDef",
+    "ApiEndpointSchemaTypeDef",
+    "ApiEndpointTypeDef",
+    "ApiEndpointUrlParameterTypeDef",
     "ApiFulfillmentOptionTypeDef",
+    "ApiIntegrationProtocolTypeDef",
+    "ApiJwksKeySourceTypeDef",
+    "ApiKmsKeySourceTypeDef",
+    "ApiPublicKeySourceTypeDef",
+    "ApiRegistrationWithSellerConfigurationTypeDef",
     "AwsSupportedServiceTypeDef",
     "AwsVpcSseConnectFulfillmentOptionTypeDef",
+    "BatchGetErrorTypeDef",
+    "BatchGetOfferInputTypeDef",
+    "BatchGetOfferOutputTypeDef",
+    "BatchGetOfferRequestEntryTypeDef",
+    "BatchGetProductInputTypeDef",
+    "BatchGetProductOutputTypeDef",
+    "BatchGetProductRequestEntryTypeDef",
     "ByolPricingTermTypeDef",
     "CaseStudiesSummaryTypeDef",
     "CaseStudyResourceTypeDef",
     "CaseStudyTypeDef",
     "CategoryTypeDef",
     "CloudFormationFulfillmentOptionTypeDef",
+    "CommitmentTermTypeDef",
     "ConfigurableUpfrontPricingTermTypeDef",
     "ConfigurableUpfrontRateCardItemTypeDef",
     "ConstraintsTypeDef",
@@ -80,7 +106,12 @@ __all__ = (
     "DataArtifactTypeDef",
     "DataAsAServiceFulfillmentOptionTypeDef",
     "DataExchangeFulfillmentOptionTypeDef",
+    "DimensionDiscountTypeDef",
     "DimensionLabelTypeDef",
+    "DiscountAppliesToTypeDef",
+    "DiscountPricingTermTypeDef",
+    "DiscountProductTypeDef",
+    "DiscountRuleTypeDef",
     "DocumentItemTypeDef",
     "Ec2ImageBuilderComponentFulfillmentOptionTypeDef",
     "EcrPublicFulfillmentOptionTypeDef",
@@ -96,13 +127,20 @@ __all__ = (
     "GetListingOutputTypeDef",
     "GetOfferInputTypeDef",
     "GetOfferOutputTypeDef",
+    "GetOfferResultTypeDef",
     "GetOfferSetInputTypeDef",
     "GetOfferSetOutputTypeDef",
     "GetOfferTermsInputPaginateTypeDef",
     "GetOfferTermsInputTypeDef",
     "GetOfferTermsOutputTypeDef",
+    "GetPrincipalOfferInputTypeDef",
+    "GetPrincipalOfferOutputTypeDef",
+    "GetPrincipalOfferTermsInputPaginateTypeDef",
+    "GetPrincipalOfferTermsInputTypeDef",
+    "GetPrincipalOfferTermsOutputTypeDef",
     "GetProductInputTypeDef",
     "GetProductOutputTypeDef",
+    "GetProductResultTypeDef",
     "GrantItemTypeDef",
     "HelmFulfillmentOptionTypeDef",
     "HelmOperatingSystemTypeDef",
@@ -129,6 +167,7 @@ __all__ = (
     "OfferSetInformationTypeDef",
     "OfferTermTypeDef",
     "PaginatorConfigTypeDef",
+    "PaymentProtocolTypeDef",
     "PaymentScheduleEntryTypeDef",
     "PaymentScheduleTermTemplateTypeDef",
     "PaymentScheduleTermTypeDef",
@@ -136,6 +175,7 @@ __all__ = (
     "PriceIncreaseTypeDef",
     "PricingModelTypeDef",
     "PricingUnitTypeDef",
+    "PrincipalOfferTermTypeDef",
     "ProductInformationTypeDef",
     "ProfessionalServicesFulfillmentOptionTypeDef",
     "PromotionalEmbeddedImageTypeDef",
@@ -215,10 +255,33 @@ class AmazonMachineImageSecurityGroupTypeDef(TypedDict):
     toPort: int
     cidrIpAddresses: list[str]
 
+class ApiRegistrationWithSellerConfigurationTypeDef(TypedDict):
+    fulfillmentUrl: str
+
+class ApiEndpointSchemaTypeDef(TypedDict):
+    endpointSchemaType: ApiEndpointSchemaTypeType
+    schemaUrl: str
+
+class ApiEndpointUrlParameterTypeDef(TypedDict):
+    name: str
+    description: NotRequired[str]
+    defaultValue: NotRequired[str]
+
+class ApiIntegrationProtocolTypeDef(TypedDict):
+    integrationProtocolType: ApiIntegrationProtocolTypeType
+    usageInstructions: str
+
 class AwsSupportedServiceTypeDef(TypedDict):
     supportedServiceType: str
     displayName: str
     description: str
+
+class ApiJwksKeySourceTypeDef(TypedDict):
+    jwksUri: str
+
+class ApiKmsKeySourceTypeDef(TypedDict):
+    aliasArn: str
+    roleArn: str
 
 class AwsVpcSseConnectFulfillmentOptionTypeDef(TypedDict):
     fulfillmentOptionId: str
@@ -226,6 +289,26 @@ class AwsVpcSseConnectFulfillmentOptionTypeDef(TypedDict):
     fulfillmentOptionDisplayName: str
     usageInstructions: NotRequired[str]
     fulfillmentUrl: NotRequired[str]
+
+class BatchGetErrorTypeDef(TypedDict):
+    identifier: str
+    code: BatchGetErrorCodeType
+    message: str
+
+class BatchGetOfferRequestEntryTypeDef(TypedDict):
+    offerId: str
+    locale: NotRequired[str]
+
+class ResponseMetadataTypeDef(TypedDict):
+    RequestId: str
+    HTTPStatusCode: int
+    HTTPHeaders: dict[str, str]
+    RetryAttempts: int
+    HostId: NotRequired[str]
+
+class BatchGetProductRequestEntryTypeDef(TypedDict):
+    productId: str
+    locale: NotRequired[str]
 
 ByolPricingTermTypeDef = TypedDict(
     "ByolPricingTermTypeDef",
@@ -266,6 +349,16 @@ class CloudFormationFulfillmentOptionTypeDef(TypedDict):
     shortDescription: NotRequired[str]
     longDescription: NotRequired[str]
 
+CommitmentTermTypeDef = TypedDict(
+    "CommitmentTermTypeDef",
+    {
+        "id": str,
+        "type": TermTypeType,
+        "currencyCode": str,
+        "totalAmount": str,
+    },
+)
+
 class ConstraintsTypeDef(TypedDict):
     multipleDimensionSelection: RateCardConstraintTypeType
     quantityConfiguration: RateCardConstraintTypeType
@@ -295,11 +388,23 @@ class DataAsAServiceFulfillmentOptionTypeDef(TypedDict):
     usageInstructions: NotRequired[str]
     fulfillmentUrl: NotRequired[str]
 
+class DimensionDiscountTypeDef(TypedDict):
+    dimensionKey: str
+    displayName: str
+    discountPercentage: str
+
 class DimensionLabelTypeDef(TypedDict):
     labelType: DimensionLabelTypeType
     labelValue: str
     displayName: NotRequired[str]
 
+DiscountProductTypeDef = TypedDict(
+    "DiscountProductTypeDef",
+    {
+        "id": str,
+        "productName": str,
+    },
+)
 DocumentItemTypeDef = TypedDict(
     "DocumentItemTypeDef",
     {
@@ -364,13 +469,6 @@ class ResourceTypeDef(TypedDict):
     value: str
     displayName: NotRequired[str]
 
-class ResponseMetadataTypeDef(TypedDict):
-    RequestId: str
-    HTTPStatusCode: int
-    HTTPHeaders: dict[str, str]
-    RetryAttempts: int
-    HostId: NotRequired[str]
-
 class SellerEngagementTypeDef(TypedDict):
     engagementType: SellerEngagementTypeType
     contentType: Literal["LINK"]
@@ -405,6 +503,16 @@ class PaginatorConfigTypeDef(TypedDict):
 
 class GetOfferTermsInputTypeDef(TypedDict):
     offerId: str
+    locale: NotRequired[str]
+    maxResults: NotRequired[int]
+    nextToken: NotRequired[str]
+
+class GetPrincipalOfferInputTypeDef(TypedDict):
+    principalOfferId: str
+    locale: NotRequired[str]
+
+class GetPrincipalOfferTermsInputTypeDef(TypedDict):
+    principalOfferId: str
     locale: NotRequired[str]
     maxResults: NotRequired[int]
     nextToken: NotRequired[str]
@@ -472,6 +580,10 @@ class ListingFacetTypeDef(TypedDict):
     displayName: str
     count: int
     parent: NotRequired[str]
+
+class PaymentProtocolTypeDef(TypedDict):
+    paymentProtocolType: Literal["X402"]
+    displayName: str
 
 NetPaymentTermTypeDef = TypedDict(
     "NetPaymentTermTypeDef",
@@ -611,12 +723,26 @@ class AmazonMachineImageRecommendationTypeDef(TypedDict):
     instanceType: str
     securityGroups: NotRequired[list[AmazonMachineImageSecurityGroupTypeDef]]
 
-class ApiFulfillmentOptionTypeDef(TypedDict):
-    fulfillmentOptionId: str
-    fulfillmentOptionType: FulfillmentOptionTypeType
-    fulfillmentOptionDisplayName: str
-    awsSupportedServices: list[AwsSupportedServiceTypeDef]
-    usageInstructions: NotRequired[str]
+class ApiEndpointTypeDef(TypedDict):
+    name: NotRequired[str]
+    endpointType: NotRequired[ApiEndpointTypeType]
+    endpointUrl: NotRequired[str]
+    description: NotRequired[str]
+    authorizationTypes: NotRequired[list[ApiAuthorizationTypeType]]
+    integrationProtocols: NotRequired[list[ApiIntegrationProtocolTypeDef]]
+    schemas: NotRequired[list[ApiEndpointSchemaTypeDef]]
+    endpointUrlParameters: NotRequired[list[ApiEndpointUrlParameterTypeDef]]
+    estimatedCostDescription: NotRequired[str]
+
+class ApiPublicKeySourceTypeDef(TypedDict):
+    jwksKeySource: NotRequired[ApiJwksKeySourceTypeDef]
+    kmsKeySource: NotRequired[ApiKmsKeySourceTypeDef]
+
+class BatchGetOfferInputTypeDef(TypedDict):
+    requests: Sequence[BatchGetOfferRequestEntryTypeDef]
+
+class BatchGetProductInputTypeDef(TypedDict):
+    requests: Sequence[BatchGetProductRequestEntryTypeDef]
 
 class CaseStudyTypeDef(TypedDict):
     caseStudyId: str
@@ -665,6 +791,9 @@ class GrantItemTypeDef(TypedDict):
     dimensionLabels: NotRequired[list[DimensionLabelTypeDef]]
     maxQuantity: NotRequired[int]
 
+class DiscountAppliesToTypeDef(TypedDict):
+    products: list[DiscountProductTypeDef]
+
 LegalTermTypeDef = TypedDict(
     "LegalTermTypeDef",
     {
@@ -699,8 +828,25 @@ class ProductInformationTypeDef(TypedDict):
     productName: str
     manufacturer: SellerInformationTypeDef
 
+class GetPrincipalOfferOutputTypeDef(TypedDict):
+    locale: str
+    principalOfferId: str
+    catalog: str
+    principalOfferName: str
+    availableFromTime: datetime
+    expirationTime: datetime
+    sellerOfRecord: SellerInformationTypeDef
+    agreementProposalId: str
+    badges: list[PurchaseOptionBadgeTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+
 class GetOfferTermsInputPaginateTypeDef(TypedDict):
     offerId: str
+    locale: NotRequired[str]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+class GetPrincipalOfferTermsInputPaginateTypeDef(TypedDict):
+    principalOfferId: str
     locale: NotRequired[str]
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
@@ -865,6 +1011,10 @@ class AmazonMachineImageFulfillmentOptionTypeDef(TypedDict):
     ebsVolume: NotRequired[AmazonMachineImageEbsVolumeTypeDef]
     shortDescription: NotRequired[str]
 
+class ApiAgenticCommerceConfigurationTypeDef(TypedDict):
+    paymentProtocols: list[Literal["X402"]]
+    publicKeySource: ApiPublicKeySourceTypeDef
+
 FixedUpfrontPricingTermTypeDef = TypedDict(
     "FixedUpfrontPricingTermTypeDef",
     {
@@ -885,6 +1035,11 @@ FreeTrialPricingTermTypeDef = TypedDict(
         "duration": NotRequired[str],
     },
 )
+
+class DiscountRuleTypeDef(TypedDict):
+    appliesTo: DiscountAppliesToTypeDef
+    dimensionDiscounts: list[DimensionDiscountTypeDef]
+    priceProtection: PriceProtectionType
 
 class ListingAssociatedEntityTypeDef(TypedDict):
     product: NotRequired[ProductInformationTypeDef]
@@ -929,6 +1084,25 @@ class GetProductOutputTypeDef(TypedDict):
     purchaseIndicators: list[PurchaseIndicatorTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
 
+class GetProductResultTypeDef(TypedDict):
+    productId: str
+    catalog: str
+    productName: str
+    manufacturer: SellerInformationTypeDef
+    deployedOnAws: DeployedOnAwsStatusType
+    shortDescription: str
+    longDescription: str
+    logoThumbnailUrl: str
+    fulfillmentOptionSummaries: list[FulfillmentOptionSummaryTypeDef]
+    categories: list[CategoryTypeDef]
+    highlights: list[str]
+    promotionalMedia: list[PromotionalMediaTypeDef]
+    resources: list[ResourceTypeDef]
+    sellerEngagements: list[SellerEngagementTypeDef]
+    listingId: str
+    purchaseIndicators: list[PurchaseIndicatorTypeDef]
+    locale: NotRequired[str]
+
 class ConfigurableUpfrontRateCardItemTypeDef(TypedDict):
     selector: SelectorTypeDef
     constraints: ConstraintsTypeDef
@@ -954,6 +1128,19 @@ class SpecializationDetailTypeDef(TypedDict):
 
 class UseCaseSummaryTypeDef(TypedDict):
     useCases: list[UseCaseSummaryEntryTypeDef]
+
+class ApiAccessConfigurationTypeDef(TypedDict):
+    registrationWithSeller: NotRequired[ApiRegistrationWithSellerConfigurationTypeDef]
+    agenticCommerce: NotRequired[ApiAgenticCommerceConfigurationTypeDef]
+
+DiscountPricingTermTypeDef = TypedDict(
+    "DiscountPricingTermTypeDef",
+    {
+        "id": str,
+        "type": TermTypeType,
+        "discounts": list[DiscountRuleTypeDef],
+    },
+)
 
 class GetListingOutputTypeDef(TypedDict):
     locale: str
@@ -997,6 +1184,22 @@ class GetOfferOutputTypeDef(TypedDict):
     sellerComplianceDocuments: dict[str, list[SellerComplianceDocumentTypeDef]]
     ResponseMetadata: ResponseMetadataTypeDef
 
+class GetOfferResultTypeDef(TypedDict):
+    offerId: str
+    catalog: str
+    sellerOfRecord: SellerInformationTypeDef
+    associatedEntities: list[OfferAssociatedEntityTypeDef]
+    agreementProposalId: str
+    pricingModel: PricingModelTypeDef
+    badges: list[PurchaseOptionBadgeTypeDef]
+    locale: NotRequired[str]
+    offerName: NotRequired[str]
+    expirationTime: NotRequired[datetime]
+    availableFromTime: NotRequired[datetime]
+    replacementAgreementId: NotRequired[str]
+    amendmentAgreementId: NotRequired[str]
+    sellerComplianceDocuments: NotRequired[dict[str, list[SellerComplianceDocumentTypeDef]]]
+
 class GetOfferSetOutputTypeDef(TypedDict):
     locale: str
     offerSetId: str
@@ -1033,6 +1236,12 @@ RenewalTermTypeDef = TypedDict(
         "termTemplates": NotRequired[list[TermTemplateTypeDef]],
     },
 )
+
+class BatchGetProductOutputTypeDef(TypedDict):
+    products: list[GetProductResultTypeDef]
+    errors: list[BatchGetErrorTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+
 ConfigurableUpfrontPricingTermTypeDef = TypedDict(
     "ConfigurableUpfrontPricingTermTypeDef",
     {
@@ -1051,26 +1260,6 @@ UsageBasedPricingTermTypeDef = TypedDict(
         "rateCards": list[UsageBasedRateCardItemTypeDef],
     },
 )
-
-class FulfillmentOptionTypeDef(TypedDict):
-    amazonMachineImageFulfillmentOption: NotRequired[AmazonMachineImageFulfillmentOptionTypeDef]
-    apiFulfillmentOption: NotRequired[ApiFulfillmentOptionTypeDef]
-    cloudFormationFulfillmentOption: NotRequired[CloudFormationFulfillmentOptionTypeDef]
-    containerFulfillmentOption: NotRequired[ContainerFulfillmentOptionTypeDef]
-    helmFulfillmentOption: NotRequired[HelmFulfillmentOptionTypeDef]
-    eksAddOnFulfillmentOption: NotRequired[EksAddOnFulfillmentOptionTypeDef]
-    ec2ImageBuilderComponentFulfillmentOption: NotRequired[
-        Ec2ImageBuilderComponentFulfillmentOptionTypeDef
-    ]
-    dataExchangeFulfillmentOption: NotRequired[DataExchangeFulfillmentOptionTypeDef]
-    professionalServicesFulfillmentOption: NotRequired[ProfessionalServicesFulfillmentOptionTypeDef]
-    saasFulfillmentOption: NotRequired[SaasFulfillmentOptionTypeDef]
-    sageMakerAlgorithmFulfillmentOption: NotRequired[SageMakerAlgorithmFulfillmentOptionTypeDef]
-    sageMakerModelFulfillmentOption: NotRequired[SageMakerModelFulfillmentOptionTypeDef]
-    rtbModuleFulfillmentOption: NotRequired[RtbModuleFulfillmentOptionTypeDef]
-    ecrPublicFulfillmentOption: NotRequired[EcrPublicFulfillmentOptionTypeDef]
-    dataAsAServiceFulfillmentOption: NotRequired[DataAsAServiceFulfillmentOptionTypeDef]
-    awsVpcSseConnectFulfillmentOption: NotRequired[AwsVpcSseConnectFulfillmentOptionTypeDef]
 
 class ListingAttributeResultsTypeDef(TypedDict):
     caseStudy: NotRequired[CaseStudyTypeDef]
@@ -1100,6 +1289,29 @@ class ListingSummaryTypeDef(TypedDict):
     caseStudiesSummary: NotRequired[CaseStudiesSummaryTypeDef]
     useCaseSummary: NotRequired[UseCaseSummaryTypeDef]
     sellerEngagements: NotRequired[list[SellerEngagementTypeDef]]
+    paymentProtocols: NotRequired[list[PaymentProtocolTypeDef]]
+
+class ApiFulfillmentOptionTypeDef(TypedDict):
+    fulfillmentOptionId: str
+    fulfillmentOptionType: FulfillmentOptionTypeType
+    fulfillmentOptionDisplayName: str
+    awsSupportedServices: list[AwsSupportedServiceTypeDef]
+    endpoints: list[ApiEndpointTypeDef]
+    accessModels: list[ApiAccessConfigurationTypeDef]
+    usageInstructions: NotRequired[str]
+    availableFromTime: NotRequired[datetime]
+    apiType: NotRequired[ApiTypeType]
+    quickLaunch: NotRequired[ApiQuickLaunchStatusType]
+
+class PrincipalOfferTermTypeDef(TypedDict):
+    discountPricingTerm: NotRequired[DiscountPricingTermTypeDef]
+    validityTerm: NotRequired[ValidityTermTypeDef]
+    legalTerm: NotRequired[LegalTermTypeDef]
+
+class BatchGetOfferOutputTypeDef(TypedDict):
+    offers: list[GetOfferResultTypeDef]
+    errors: list[BatchGetErrorTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
 
 class ListPurchaseOptionsOutputTypeDef(TypedDict):
     purchaseOptions: list[PurchaseOptionSummaryTypeDef]
@@ -1120,12 +1332,7 @@ class OfferTermTypeDef(TypedDict):
     validityTerm: NotRequired[ValidityTermTypeDef]
     variablePaymentTerm: NotRequired[VariablePaymentTermTypeDef]
     netPaymentTerm: NotRequired[NetPaymentTermTypeDef]
-
-class ListFulfillmentOptionsOutputTypeDef(TypedDict):
-    locale: str
-    fulfillmentOptions: list[FulfillmentOptionTypeDef]
-    ResponseMetadata: ResponseMetadataTypeDef
-    nextToken: NotRequired[str]
+    commitmentTerm: NotRequired[CommitmentTermTypeDef]
 
 class ListListingAttributesOutputTypeDef(TypedDict):
     locale: str
@@ -1139,8 +1346,40 @@ class SearchListingsOutputTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
     nextToken: NotRequired[str]
 
+class FulfillmentOptionTypeDef(TypedDict):
+    amazonMachineImageFulfillmentOption: NotRequired[AmazonMachineImageFulfillmentOptionTypeDef]
+    apiFulfillmentOption: NotRequired[ApiFulfillmentOptionTypeDef]
+    cloudFormationFulfillmentOption: NotRequired[CloudFormationFulfillmentOptionTypeDef]
+    containerFulfillmentOption: NotRequired[ContainerFulfillmentOptionTypeDef]
+    helmFulfillmentOption: NotRequired[HelmFulfillmentOptionTypeDef]
+    eksAddOnFulfillmentOption: NotRequired[EksAddOnFulfillmentOptionTypeDef]
+    ec2ImageBuilderComponentFulfillmentOption: NotRequired[
+        Ec2ImageBuilderComponentFulfillmentOptionTypeDef
+    ]
+    dataExchangeFulfillmentOption: NotRequired[DataExchangeFulfillmentOptionTypeDef]
+    professionalServicesFulfillmentOption: NotRequired[ProfessionalServicesFulfillmentOptionTypeDef]
+    saasFulfillmentOption: NotRequired[SaasFulfillmentOptionTypeDef]
+    sageMakerAlgorithmFulfillmentOption: NotRequired[SageMakerAlgorithmFulfillmentOptionTypeDef]
+    sageMakerModelFulfillmentOption: NotRequired[SageMakerModelFulfillmentOptionTypeDef]
+    rtbModuleFulfillmentOption: NotRequired[RtbModuleFulfillmentOptionTypeDef]
+    ecrPublicFulfillmentOption: NotRequired[EcrPublicFulfillmentOptionTypeDef]
+    dataAsAServiceFulfillmentOption: NotRequired[DataAsAServiceFulfillmentOptionTypeDef]
+    awsVpcSseConnectFulfillmentOption: NotRequired[AwsVpcSseConnectFulfillmentOptionTypeDef]
+
+class GetPrincipalOfferTermsOutputTypeDef(TypedDict):
+    locale: str
+    terms: list[PrincipalOfferTermTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    nextToken: NotRequired[str]
+
 class GetOfferTermsOutputTypeDef(TypedDict):
     locale: str
     offerTerms: list[OfferTermTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    nextToken: NotRequired[str]
+
+class ListFulfillmentOptionsOutputTypeDef(TypedDict):
+    locale: str
+    fulfillmentOptions: list[FulfillmentOptionTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
     nextToken: NotRequired[str]

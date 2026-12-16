@@ -773,7 +773,9 @@ def build_instanced_scene(
         local_runs = prepared_local_curves_cache.get(def_id)
         if local_runs is None:
             builder = d["builder"]
-            prepared_runs, curve_counts = _prepare_definition_curves(builder, layer_id_to_name)
+            prepared_runs, curve_counts = _prepare_definition_curves(
+                builder, layer_id_to_name, include_hidden=include_hidden
+            )
             local_runs = []
             for eids, local_verts, closed, explicit_layer in prepared_runs:
                 pts = [
@@ -943,7 +945,14 @@ def build_instanced_scene(
             if any(mesh_origin):
                 # The resource's positions are relative to mesh_origin, so the
                 # node translates by it before its own placement transform.
+                # Children inherit node_matrix, so undo that shift on each
+                # direct child first so nested components stay in place
+                # (openskp#903).
                 node_matrix = _mul4(node_matrix, _translation4(mesh_origin))
+                if children:
+                    undo = _translation4((-mesh_origin[0], -mesh_origin[1], -mesh_origin[2]))
+                    for child in children:
+                        child.matrix = _mul4(undo, child.matrix)
 
             nodes.append(
                 InstancedNode(
@@ -981,6 +990,11 @@ def build_instanced_scene(
         else (0.0, 0.0, 0.0)
     )
 
+    if any(root_mesh_origin) and root_children:
+        undo = _translation4((-root_mesh_origin[0], -root_mesh_origin[1], -root_mesh_origin[2]))
+        for child in root_children:
+            child.matrix = _mul4(undo, child.matrix)
+
     scene_hierarchy = InstancedNode(
         name="ROOT",
         definition_name="ROOT_MODEL",
@@ -1012,11 +1026,12 @@ def build_instanced_scene(
         if res:
             lo = [float("inf")] * 3
             hi = [float("-inf")] * 3
-            shift = res.origin
+            # Stored positions are already in the placing node's shifted
+            # local frame (world = parent @ node.matrix includes res.origin).
             for prim in res.primitives:
                 for i in range(0, len(prim.positions), 3):
                     for k in range(3):
-                        v = prim.positions[i + k] + shift[k]
+                        v = prim.positions[i + k]
                         if v < lo[k]:
                             lo[k] = v
                         if v > hi[k]:

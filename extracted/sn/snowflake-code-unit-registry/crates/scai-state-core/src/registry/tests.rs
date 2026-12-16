@@ -431,7 +431,11 @@ fn test_durable_write_through_a_path_longer_than_max_path() {
         vec![("source.name", Value::String("Renamed".to_string()))],
     )];
     let result = registry.update_batch(&batch, None).unwrap();
-    assert!(result.failed.is_empty(), "failed units: {:?}", result.failed);
+    assert!(
+        result.failed.is_empty(),
+        "failed units: {:?}",
+        result.failed
+    );
     assert_eq!(
         registry
             .get_by_id("id1", None)
@@ -469,7 +473,11 @@ fn test_durable_write_round_trip_under_a_long_folder_chain() {
         vec![("source.name", Value::String("Renamed".to_string()))],
     )];
     let result = registry.update_batch(&batch, None).unwrap();
-    assert!(result.failed.is_empty(), "failed units: {:?}", result.failed);
+    assert!(
+        result.failed.is_empty(),
+        "failed units: {:?}",
+        result.failed
+    );
     let loaded = registry.get_by_id("id1", None).unwrap();
     assert_eq!(loaded.source.unwrap().name.as_deref(), Some("Renamed"));
 
@@ -1324,6 +1332,11 @@ fn make_all_properties_required(value: &mut serde_json::Value) {
     if let Some(keys) = obj
         .get("properties")
         .and_then(|p| p.as_object())
+        .filter(|p| {
+            obj.get("maxProperties")
+                .and_then(|v| v.as_u64())
+                .is_none_or(|max| p.len() as u64 <= max)
+        })
         .map(|p| p.keys().cloned().collect::<Vec<_>>())
     {
         obj.insert("required".to_string(), serde_json::json!(keys));
@@ -1356,6 +1369,10 @@ fn test_example_json_covers_all_schema_fields() {
         serde_json::from_str(include_str!("../../examples/script-code-unit.example.json")).unwrap();
     let custom_example: serde_json::Value =
         serde_json::from_str(include_str!("../../examples/custom-code-unit.example.json")).unwrap();
+    let postgres_examples: Vec<serde_json::Value> = serde_json::from_str(include_str!(
+        "../../examples/postgres-source-identities.example.json"
+    ))
+    .unwrap();
 
     make_all_properties_required(&mut schema);
 
@@ -1383,16 +1400,25 @@ fn test_example_json_covers_all_schema_fields() {
     // fields (scriptBindings, scriptMetadata.*) live solely in the script
     // example; databaseObject- and etl-only fields in their own examples;
     // customKind solely in the custom example.
-    let uncovered: Vec<String> = sql_missing
-        .intersection(&etl_missing)
-        .cloned()
-        .collect::<std::collections::HashSet<String>>()
-        .intersection(&script_missing)
-        .cloned()
-        .collect::<std::collections::HashSet<String>>()
-        .intersection(&custom_missing)
-        .map(|s| format!("  {s}"))
-        .collect();
+    let mut uncovered = sql_missing;
+    for missing in [etl_missing, script_missing, custom_missing] {
+        uncovered.retain(|issue| missing.contains(issue));
+    }
+    for example in &postgres_examples {
+        let missing: std::collections::HashSet<_> = validator
+            .iter_errors(example)
+            .map(|e| format!("{} (at {})", e, e.instance_path()))
+            .collect();
+        assert!(
+            !missing
+                .iter()
+                .any(|issue| issue.contains("(at /source/identity")),
+            "{missing:?}"
+        );
+        uncovered.retain(|issue| missing.contains(issue));
+    }
+    let mut uncovered: Vec<_> = uncovered.into_iter().collect();
+    uncovered.sort();
 
     assert!(
         uncovered.is_empty(),
@@ -7404,6 +7430,443 @@ fn sorted_values(units: Vec<CodeUnit>) -> Vec<serde_json::Value> {
     values
 }
 
+fn postgres_source_row(id: &str, source: serde_json::Value) -> serde_json::Value {
+    let mut row = serde_json::json!({
+        "id": id, "schemaVersion": crate::CURRENT_SCHEMA_VERSION, "kind": "databaseObject",
+        "source": { "platform": "postgres", "database": "db" },
+        "codeStatus": { "conversion": { "status": "excluded" } }
+    });
+    deep_merge(&mut row["source"], &source);
+    row
+}
+
+#[test]
+fn postgres_source_identities_round_trip_and_filter() {
+    use serde_json::json;
+
+    let dir = temp_dir();
+    let registry = CodeUnitRegistry::init(dir.path()).unwrap();
+    let int4 = json!({"schema": "pg_catalog", "name": "int4", "form": "scalar"});
+    let text = json!({"schema": "pg_catalog", "name": "text", "form": "scalar"});
+    let array = json!({"schema": "\"Types\"", "name": "\"a.b\"", "form": "array"});
+    let fixtures = [
+        (
+            "ext",
+            json!({"objectType":"extension", "name":"same"}),
+            "db.same",
+        ),
+        (
+            "server",
+            json!({"objectType":"foreignServer", "name":"same"}),
+            "db.same",
+        ),
+        (
+            "quoted",
+            json!({"objectType":"extension", "name":"\"a.\"\"b\""}),
+            "db.\"a.\"\"b\"",
+        ),
+        (
+            "foreign",
+            json!({"objectType":"foreignTable", "schema":"s", "name":"f"}),
+            "db.s.f",
+        ),
+        (
+            "collation",
+            json!({"objectType":"collation", "schema":"s", "name":"\"C\""}),
+            "db.s.\"C\"",
+        ),
+        (
+            "rule",
+            json!({"objectType":"rule", "schema":"s", "name":"\"a.b\".audit"}),
+            "db.s.\"a.b\".audit",
+        ),
+        (
+            "operator",
+            json!({"objectType":"operator", "schema":"s", "name":"&&", "identity":{"operatorOperands":{"left":int4,"right":text}}}),
+            "db.s.&&(pg_catalog.int4,pg_catalog.text)",
+        ),
+        (
+            "reverse",
+            json!({"objectType":"operator", "schema":"s", "name":"&&", "identity":{"operatorOperands":{"left":text,"right":int4}}}),
+            "db.s.&&(pg_catalog.text,pg_catalog.int4)",
+        ),
+        (
+            "prefix",
+            json!({"objectType":"operator", "schema":"s", "name":"&&", "identity":{"operatorOperands":{"right":text}}}),
+            "db.s.&&(pg_catalog.text)",
+        ),
+        (
+            "cast",
+            json!({"objectType":"cast", "identity":{"castTypes":{"from":array,"to":int4}}}),
+            "db.CAST(\"Types\".\"a.b\"[] AS pg_catalog.int4)",
+        ),
+        (
+            "cast-back",
+            json!({"objectType":"cast", "identity":{"castTypes":{"from":int4,"to":array}}}),
+            "db.CAST(pg_catalog.int4 AS \"Types\".\"a.b\"[])",
+        ),
+        (
+            "domain",
+            json!({"objectType":"type", "schema":"s", "name":"same"}),
+            "db.s.same",
+        ),
+        (
+            "table",
+            json!({"objectType":"table", "name":"same"}),
+            "db.UNKNOWN_SCHEMA.same",
+        ),
+    ];
+    let rows: Vec<_> = fixtures
+        .iter()
+        .map(|(id, source, _)| postgres_source_row(id, source.clone()))
+        .collect();
+    for ((id, _, _), row) in fixtures.iter().zip(&rows) {
+        let mut row = row.clone();
+        if *id == "table" {
+            row["target"] = json!({"objectType":"table", "name":"SAME"});
+            row["files"] = json!({"converted":{"path":"converted/same.sql"}});
+            row["codeStatus"]["conversion"]["status"] = json!("completed");
+        }
+        let mut unit = serde_json::from_value(row).unwrap();
+        registry.create(&mut unit, None).unwrap();
+    }
+    let mut no_database =
+        postgres_source_row("unbound", json!({"objectType":"extension", "name":"same"}));
+    no_database["source"]
+        .as_object_mut()
+        .unwrap()
+        .remove("database");
+    registry
+        .create(&mut serde_json::from_value(no_database).unwrap(), None)
+        .unwrap();
+    drop(registry);
+
+    let registry = CodeUnitRegistry::open(dir.path()).unwrap();
+    for ((id, _, canonical), row) in fixtures.iter().zip(&rows) {
+        let stored = read_raw_value(&registry, id);
+        let mut want = row["source"].clone();
+        want["canonicalName"] = json!(canonical);
+        assert_eq!(stored["source"], want, "{id}");
+        let reopened = serde_json::to_value(registry.get_by_id(id, None).unwrap()).unwrap();
+        assert_eq!(reopened["source"], want, "{id}");
+    }
+    assert_eq!(
+        read_raw_value(&registry, "unbound")["source"]["canonicalName"],
+        "same"
+    );
+
+    let report = registry.validate(ChecksumMode::NONE).unwrap();
+    assert!(report.is_valid, "{:?}", report.issues);
+    assert_eq!(report.files_checked, fixtures.len() + 1);
+
+    for (filter, expected) in [
+        ("source.canonicalName = 'db.same'", vec!["ext", "server"]),
+        (
+            "source.canonicalName = 'db.same' AND source.objectType = 'extension'",
+            vec!["ext"],
+        ),
+        (
+            "source.canonicalName = 'db.same' AND source.objectType = 'foreignServer'",
+            vec!["server"],
+        ),
+        (
+            "source.objectType = 'cast' AND source.identity.castTypes.from.form = 'array'",
+            vec!["cast"],
+        ),
+        (
+            "source.canonicalName = 'db.s.&&(pg_catalog.int4,pg_catalog.text)'",
+            vec!["operator"],
+        ),
+        ("source.objectType = 'table'", vec!["table"]),
+    ] {
+        for fields in [
+            None,
+            Some(["id", "source.objectType", "source.identity"].as_slice()),
+        ] {
+            let options = FindOptions {
+                filter: Some(filter),
+                fields,
+                ..FindOptions::default()
+            };
+            let found = sorted_values(
+                index_served(&registry, filter, || registry.find_all(options)).unwrap(),
+            );
+            assert_eq!(
+                found,
+                sorted_values(test_hooks::without_index(|| registry.find_all(options)).unwrap())
+            );
+            assert_eq!(
+                found
+                    .iter()
+                    .map(|v| v["id"].as_str().unwrap())
+                    .collect::<Vec<_>>(),
+                expected,
+                "{filter}"
+            );
+        }
+    }
+}
+
+#[test]
+fn legacy_metadata_reads_projects_and_updates_losslessly() {
+    use serde_json::json;
+
+    let dir = temp_dir();
+    let registry = CodeUnitRegistry::init(dir.path()).unwrap();
+    for (i, identity) in [
+        json!(null),
+        json!("legacy-id"),
+        json!(17),
+        json!(false),
+        json!(["legacy", {"id": 42}]),
+        json!({"operatorOperands": "legacy shape", "id": 42}),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let id = format!("legacy-{i}");
+        let mut row = json!({
+            "id": id, "schemaVersion": crate::CURRENT_SCHEMA_VERSION, "kind": "script",
+            "source": {"platform":"postgres", "format":"sql", "identity":identity, "customField":17},
+            "target": {"format":"python", "identity":{"unrecognized":true}},
+            "files": {"source":{"path":"source/script.sql"}}
+        });
+        write_raw_value(&registry, &id, &row);
+        let read = serde_json::to_value(registry.get_by_id(&id, None).unwrap()).unwrap();
+        assert_eq!(read["source"], row["source"]);
+        assert_eq!(read["target"], json!({"format":"python"}));
+        let fields = ["source.identity"];
+        let projection =
+            serde_json::to_value(registry.get_by_id(&id, Some(&fields)).unwrap()).unwrap();
+        assert_eq!(projection["source"], json!({"identity":identity}));
+        if identity.is_object() {
+            let projection = registry
+                .get_by_id(&id, Some(&["source.identity.id"]))
+                .unwrap();
+            assert_eq!(
+                serde_json::to_value(projection).unwrap()["source"],
+                json!({"identity":{"id":42}})
+            );
+        }
+        let report = registry.validate_unit(&id, ChecksumMode::NONE).unwrap();
+        assert!(report.issues.is_empty(), "{:?}", report.issues);
+
+        registry
+            .update(&id, &[("inScope", json!(true))], None)
+            .unwrap();
+        let updated = read_raw_value(&registry, &id);
+        row["source"]["canonicalName"] = json!("postgres:sql:source/script.sql");
+        assert_eq!(updated["source"], row["source"]);
+        assert_eq!(updated["target"], row["target"]);
+        assert_eq!(updated["inScope"], json!(true));
+    }
+
+    let id = "legacy-part";
+    let row = json!({
+        "id": id, "schemaVersion": crate::CURRENT_SCHEMA_VERSION, "kind": "etl",
+        "source": {"platform":"ssis"},
+        "parts":[{"issues":[], "target":{"objectType":"cast"}}]
+    });
+    write_raw_value(&registry, id, &row);
+    assert_eq!(
+        serde_json::to_value(registry.get_by_id(id, None).unwrap()).unwrap()["parts"],
+        row["parts"]
+    );
+    let report = registry.validate_unit(id, ChecksumMode::NONE).unwrap();
+    assert!(report.issues.is_empty(), "{:?}", report.issues);
+    registry
+        .update(id, &[("inScope", json!(true))], None)
+        .unwrap();
+    assert_eq!(read_raw_value(&registry, id)["parts"], row["parts"]);
+}
+
+#[test]
+fn postgres_pair_leaf_projects_the_atomic_identity_in_every_query() {
+    use serde_json::json;
+
+    let dir = temp_dir();
+    let registry = CodeUnitRegistry::init(dir.path()).unwrap();
+    let from = json!({"schema":"s", "name":"a", "form":"array"});
+    let to = json!({"schema":"s", "name":"b", "form":"scalar"});
+    for (id, source, leaf) in [
+        (
+            "cast",
+            json!({"objectType":"cast", "identity":{"castTypes":{"from":from,"to":to}}}),
+            "source.identity.castTypes.from.name",
+        ),
+        (
+            "operator",
+            json!({"objectType":"operator", "schema":"s", "name":"+", "identity":{"operatorOperands":{"right":from}}}),
+            "source.identity.operatorOperands.right.schema",
+        ),
+    ] {
+        let row = postgres_source_row(id, source.clone());
+        registry
+            .create(&mut serde_json::from_value(row).unwrap(), None)
+            .unwrap();
+        let fields = ["id", leaf];
+        let expected = json!({
+            "id":id, "schemaVersion":crate::CURRENT_SCHEMA_VERSION,
+            "inScope":true, "isMissing":false, "extensions":{},
+            "source":{"identity":source["identity"]}
+        });
+        let filter = format!("id = '{id}'");
+        let options = FindOptions {
+            filter: Some(&filter),
+            fields: Some(&fields),
+            ..FindOptions::default()
+        };
+        assert_eq!(
+            serde_json::to_value(registry.get_by_id(id, Some(&fields)).unwrap()).unwrap(),
+            expected
+        );
+        assert_eq!(
+            sorted_values(registry.find_all(options).unwrap()),
+            vec![expected.clone()]
+        );
+        assert_eq!(
+            sorted_values(
+                registry
+                    .find_by_object(&json!({"id":id}), Some(&fields))
+                    .unwrap()
+            ),
+            vec![expected.clone()]
+        );
+        let unfiltered = FindOptions {
+            filter: None,
+            ..options
+        };
+        let wanted = sorted_values(registry.find_all(unfiltered).unwrap());
+        assert_eq!(wanted.iter().find(|row| row["id"] == id), Some(&expected));
+        assert_eq!(
+            wanted,
+            sorted_values(
+                test_hooks::without_fast_projection(|| registry.find_all(unfiltered)).unwrap()
+            )
+        );
+    }
+}
+
+#[test]
+fn postgres_source_identities_reject_invalid_rows_and_effective_writes() {
+    use serde_json::json;
+
+    let dir = temp_dir();
+    let registry = CodeUnitRegistry::init(dir.path()).unwrap();
+    for (label, patch) in [
+        ("wrong platform", json!({"source":{"platform":"redshift"}})),
+        (
+            "wrong kind",
+            json!({"kind":"custom", "source":{"customKind":"custom"}}),
+        ),
+        ("schema on database scope", json!({"source":{"schema":"s"}})),
+        ("package", json!({"source":{"package":"p"}})),
+        ("empty name", json!({"source":{"name":"  "}})),
+        (
+            "target",
+            json!({"target":{"objectType":"table","name":"TARGET"}}),
+        ),
+        (
+            "converted",
+            json!({"files":{"converted":{"path":"converted/foo.sql"}}}),
+        ),
+        (
+            "receipt",
+            json!({"extensions":{"snowconvert":{"publishedArtifact":{"id":"old"}}}}),
+        ),
+        (
+            "completed",
+            json!({"codeStatus":{"conversion":{"status":"completed"}}}),
+        ),
+        (
+            "wrong side",
+            json!({"source":{"objectType":"table"},"target":{"objectType":"extension","name":"TARGET"}}),
+        ),
+        (
+            "target identity on source-only row",
+            json!({"target":{"identity":{}}}),
+        ),
+        (
+            "missing schema",
+            json!({"source":{"objectType":"foreignTable"}}),
+        ),
+        (
+            "unscoped rule",
+            json!({"source":{"objectType":"rule","schema":"s"}}),
+        ),
+        (
+            "parts on source-only row",
+            json!({"parts":[{"target":{"objectType":"table"}}]}),
+        ),
+        (
+            "signature target",
+            json!({"source":{"objectType":"foreignTable","schema":"s"},"signature":{"columns":[{"targetName":"TARGET"}]}}),
+        ),
+    ] {
+        let mut row = postgres_source_row("probe", json!({"objectType":"extension","name":"test"}));
+        deep_merge(&mut row, &patch);
+        let mut unit = serde_json::from_value(row.clone()).unwrap();
+        assert!(registry.create(&mut unit, None).is_err(), "wrote {label}");
+        assert!(!stored(&registry, "probe"), "persisted {label}");
+        write_raw_value(&registry, "probe", &row);
+        let report = registry.validate_unit("probe", ChecksumMode::NONE).unwrap();
+        assert!(
+            report
+                .issues
+                .iter()
+                .any(|i| i.kind == ValidationIssueKind::PerKindStructure),
+            "{label}: {:?}",
+            report.issues
+        );
+        registry.delete("probe").unwrap();
+    }
+
+    // None of the malformed wire pairs may be persisted or pass validation.
+    let malformed_dir = temp_dir();
+    let malformed = init_bare(malformed_dir.path());
+    let type_ref = json!({"schema":"s", "name":"t", "form":"scalar"});
+    for (index, identity) in [
+        json!({}),
+        json!({"castTypes":{"from":type_ref}}),
+        json!({"castTypes":{"from":type_ref,"to":{"schema":"s","name":"t","form":"matrix"}}}),
+        json!({"castTypes":{"from":type_ref,"to":type_ref},"operatorOperands":{"right":type_ref}}),
+        json!({"castTypes":{"from":type_ref,"to":type_ref,"target":type_ref}}),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let id = format!("invalid-pair-{index}");
+        let row = postgres_source_row(&id, json!({"objectType":"cast","identity":identity}));
+        if let Ok(mut unit) = serde_json::from_value(row.clone()) {
+            assert!(malformed.create(&mut unit, None).is_err(), "wrote {row}");
+        }
+        write_raw_value(&malformed, &id, &row);
+        assert!(
+            !malformed
+                .validate_unit(&id, ChecksumMode::NONE)
+                .unwrap()
+                .is_valid,
+            "validated {row}"
+        );
+    }
+
+    // A sparse type update must not ignore a target left in the merged row.
+    let mut old = serde_json::from_value(postgres_source_row(
+        "old",
+        json!({"objectType":"table","name":"test"}),
+    ))
+    .unwrap();
+    registry.create(&mut old, None).unwrap();
+    let mut raw = read_raw_value(&registry, "old");
+    raw["files"] = json!({"converted":{"extra":"claim survives typed serialization"}});
+    write_raw_value(&registry, "old", &raw);
+    let before = read_raw_text(&registry, "old");
+    assert!(registry
+        .update("old", &[("source.objectType", json!("extension"))], None)
+        .is_err());
+    assert_eq!(read_raw_text(&registry, "old"), before);
+}
+
 #[test]
 fn pushdown_find_all_matches_full_load() {
     let dir = temp_dir();
@@ -9382,3 +9845,6 @@ fn calls_from_another_rayon_pool_do_not_reenter_its_jobs() {
         .recv_timeout(std::time::Duration::from_secs(120))
         .expect("registry calls from another rayon pool deadlocked");
 }
+
+mod dependency_refresh_skip;
+mod unit_edits;

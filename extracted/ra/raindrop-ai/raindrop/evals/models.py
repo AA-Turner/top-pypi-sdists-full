@@ -6,6 +6,7 @@ from typing import Annotated, Any, Callable, Literal, Union
 from uuid import UUID
 
 from pydantic import (
+    AliasChoices,
     BaseModel,
     ConfigDict,
     Field,
@@ -260,6 +261,13 @@ class Dataset(Model):
     dataset: DatasetIdentity
     rows: list[DatasetRow]
 
+    @property
+    def scenarios(self) -> list[ReplayRow]:
+        """Project raw rows into the scenarios passed to the agent's input mapper."""
+        from .datasets import replay_row
+
+        return [replay_row(self.dataset.columns, row) for row in self.rows]
+
     @model_validator(mode="after")
     def unique_rows(self) -> Dataset:
         if len({row.id for row in self.rows}) != len(self.rows):
@@ -283,8 +291,12 @@ class ReferenceOutput(Model):
 
 
 class ProgramIdentity(Model):
-    eval_id: UUID
+    eval_id: UUID = Field(validation_alias=AliasChoices("evalId", "graderId", "grader_id"))
     program_version: StrictInt = Field(gt=0)
+
+    @property
+    def grader_id(self) -> UUID:
+        return self.eval_id
 
 
 class EvalProgram(Model):
@@ -317,7 +329,7 @@ class LocalEvaluator(Model):
 
 
 class SuiteVerdictCriteria(Model):
-    """Pass/fail limits on an evaluator's figure for the whole run.
+    """Pass/fail limits on a grader's figure for the whole run.
 
     `min` and `max` bound the figure (pass rate, mean score, mean, or win rate);
     `max_drop` and `max_rise` bound its change from the baseline run.
@@ -330,9 +342,13 @@ class SuiteVerdictCriteria(Model):
 
 
 class Evaluator(Model):
-    evaluator: Any
+    evaluator: Any = Field(validation_alias=AliasChoices("evaluator", "grader"))
     threshold: Threshold | None = None
     criteria: SuiteVerdictCriteria | None = None
+
+    @property
+    def grader(self) -> Any:
+        return self.evaluator
 
     @model_validator(mode="after")
     def check(self) -> Evaluator:
@@ -340,15 +356,22 @@ class Evaluator(Model):
         if isinstance(value, str):
             self.evaluator = value.strip()
             if not self.evaluator:
-                raise ValueError("Evaluator reference cannot be empty")
+                raise ValueError("Grader reference cannot be empty")
         elif (
             not isinstance(value, (LocalEvaluator, EvalProgram))
             and getattr(value, "kind", None) != "portable"
         ):
-            raise ValueError("Expected a saved evaluator slug or defined evaluator")
+            raise ValueError("Expected a saved grader slug or defined grader")
         else:
             validate_threshold(value.output, self.threshold)
         return self
+
+
+class Eval(Model):
+    """One scenario paired with the graders that assess it."""
+
+    scenario: ReplayRow
+    graders: list[Evaluator] = Field(min_length=1)
 
 
 MAX_REPETITIONS = 20
@@ -375,17 +398,41 @@ class EvalSuite(Model):
     name: str = Field(min_length=1)
     dataset: UUID
     dataset_version_id: UUID | None = None
-    evaluators: list[Evaluator] = Field(min_length=1)
+    evaluators: list[Evaluator] = Field(
+        min_length=1, validation_alias=AliasChoices("evaluators", "graders")
+    )
     concurrency: StrictInt = Field(default=4, gt=0)
     trace_wait_ms: StrictFloat = Field(default=60000, ge=0)
-    eval_wait_ms: StrictFloat = Field(default=600000, ge=0)
-    eval_poll_interval_ms: StrictFloat = Field(default=2000, gt=0)
+    eval_wait_ms: StrictFloat = Field(
+        default=600000,
+        ge=0,
+        validation_alias=AliasChoices("evalWaitMs", "graderWaitMs", "grader_wait_ms"),
+    )
+    eval_poll_interval_ms: StrictFloat = Field(
+        default=2000,
+        gt=0,
+        validation_alias=AliasChoices(
+            "evalPollIntervalMs", "graderPollIntervalMs", "grader_poll_interval_ms"
+        ),
+    )
     repetitions: Repetitions | None = None
     """Run rows more than once (1 to 20). Retries (`attempt`) stay inside one repetition."""
     baseline: str | None = Field(default=None, min_length=1, max_length=400)
     """Branch name or commit SHA whose newest completed run `max_drop`/`max_rise` compare to."""
     run: Callable[[JsonValue], Any] | None = Field(default=None, exclude=True)
     agent: Any = Field(default=None, exclude=True)
+
+    @property
+    def graders(self) -> list[Evaluator]:
+        return self.evaluators
+
+    @property
+    def grader_wait_ms(self) -> float:
+        return self.eval_wait_ms
+
+    @property
+    def grader_poll_interval_ms(self) -> float:
+        return self.eval_poll_interval_ms
 
     @field_validator("dataset", mode="before")
     @classmethod
@@ -398,17 +445,17 @@ class EvalSuite(Model):
             raise ValueError("Bind exactly one local run callback or agent")
         names = [evaluator_name(entry) for entry in self.evaluators]
         if len(set(names)) != len(names):
-            raise ValueError("Suite evaluators must be unique")
+            raise ValueError("Graders in an eval set must be unique")
         self.name = self.name.strip()
         if not self.name:
-            raise ValueError("Suite name cannot be empty")
+            raise ValueError("Eval set name cannot be empty")
         return self
 
 
 def suite_verdict_config(
     suite: EvalSuite, baseline: str | None
 ) -> dict[str, Any] | None:
-    """The run's stored pass/fail criteria; None when no evaluator sets any."""
+    """The run's stored pass/fail criteria, or None if no grader sets any."""
     if all(entry.criteria is None for entry in suite.evaluators):
         return None
     return {
@@ -438,7 +485,13 @@ class Destination(Model):
 
 class Selection(Model):
     dataset: Dataset
-    row_ids: list[str] = Field(min_length=1)
+    row_ids: list[str] = Field(
+        min_length=1, validation_alias=AliasChoices("rowIds", "scenarioIds", "scenario_ids")
+    )
+
+    @property
+    def scenario_ids(self) -> list[str]:
+        return self.row_ids
 
 
 class Counts(Model):
@@ -450,12 +503,16 @@ class Counts(Model):
 
 class VerdictAssessment(Model):
     state: Literal["passed", "failed", "measurement", "errored", "ungraded"]
-    evaluator: str
+    evaluator: str = Field(validation_alias=AliasChoices("evaluator", "grader"))
     verdict: dict[str, Any]
+
+    @property
+    def grader(self) -> str:
+        return self.evaluator
 
 
 class RowResult(ReplayRow):
-    """One run of a dataset row. `id` is the run's own key, unique in the suite run."""
+    """One run of a dataset row. `id` is the run's own key, unique in the eval set run."""
 
     dataset_row_id: str | None = None
     """The dataset row this run belongs to; equals `id` for a row's first run."""
@@ -469,14 +526,14 @@ class RowResult(ReplayRow):
 
 
 class RepetitionSummary(Model):
-    """How one evaluator did across the repetitions of each row.
+    """How one grader did across the repetitions of each row.
 
-    Only a verdict of fail is a fail. A run the evaluator errored on is counted in
+    Only a verdict of fail is a fail. A run the grader errored on is counted in
     `grader_errors`; it, an ungraded run and a run with no trace to grade are left
     out of the three shares.
     """
 
-    evaluator: str
+    evaluator: str = Field(validation_alias=AliasChoices("evaluator", "grader"))
     rows: StrictInt = Field(ge=0)
     """Rows with at least one passed or failed run."""
     runs: StrictInt = Field(ge=0)
@@ -487,6 +544,10 @@ class RepetitionSummary(Model):
     pass_pow_k: float | None = Field(...)
     """Share of rows where every run passed."""
     grader_errors: StrictInt = Field(ge=0)
+
+    @property
+    def grader(self) -> str:
+        return self.evaluator
 
 
 def summarize_repetitions(rows: list[RowResult]) -> list[RepetitionSummary]:
@@ -541,13 +602,17 @@ class SuiteRunVerdictComparison(Model):
 class SuiteRunVerdictCheck(Model):
     model_config = ConfigDict(extra="ignore")
 
-    evaluator: str | None
-    """The evaluator the check is on; None for the run's agent."""
+    evaluator: str | None = Field(validation_alias=AliasChoices("evaluator", "grader"))
+    """The grader the check is on; None for the run's agent."""
     check: str
     result: Literal["passed", "failed", "skipped"]
     value: float | None
     limit: float | None
     note: str | None
+
+    @property
+    def grader(self) -> str | None:
+        return self.evaluator
 
 
 class SuiteRunVerdict(Model):
@@ -567,14 +632,28 @@ class SuiteResult(Model):
     counts: Counts
     traces_expire_at: str | None = None
     traces_expired: bool
-    evaluators: list[dict[str, Any]]
+    evaluators: list[dict[str, Any]] = Field(
+        validation_alias=AliasChoices("evaluators", "graders")
+    )
     rows: list[RowResult]
     repetitions: list[RepetitionSummary] | None = None
-    """Present when a row ran more than once: average, pass@k and pass^k per evaluator."""
+    """Present when a row ran more than once: average, pass@k and pass^k per grader."""
     agent_errors: StrictInt | None = None
     """Present with `repetitions`: runs that ended with an error and no trace to grade."""
     verdict: SuiteRunVerdict | None = None
-    """Present when an evaluator set `criteria`: Raindrop's pass/fail decision for the run."""
+    """Present when a grader set `criteria`: Raindrop's pass/fail decision for the run."""
+
+    @field_validator("evaluators")
+    @classmethod
+    def wire_summaries(cls, entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        for entry in entries:
+            if "grader" in entry and "evaluator" not in entry:
+                entry["evaluator"] = entry.pop("grader")
+        return entries
+
+    @property
+    def graders(self) -> list[dict[str, Any]]:
+        return [grader_summary(entry) for entry in self.evaluators]
 
     @property
     def passed(self) -> bool:
@@ -595,6 +674,17 @@ class SuiteResult(Model):
         )
 
 
+def grader_summary(summary: dict[str, Any]) -> dict[str, Any]:
+    """Translate only SDK-owned metadata. Preserve each grader's output verbatim."""
+    names = {
+        "evaluator": "grader",
+        "evaluatorId": "graderId",
+        "evalId": "graderId",
+        "evalSlug": "graderSlug",
+    }
+    return {names.get(key, key): value for key, value in summary.items()}
+
+
 def evaluator_name(entry: Evaluator) -> str:
     return entry.evaluator if isinstance(entry.evaluator, str) else entry.evaluator.slug
 
@@ -603,13 +693,13 @@ def validate_threshold(output: Output, threshold: Threshold | None) -> None:
     if threshold is None:
         return
     if output == "preference":
-        raise ValueError("Preference evaluators do not accept thresholds")
+        raise ValueError("Preference graders do not accept thresholds")
     if output == "boolean":
         if not isinstance(threshold, BooleanThreshold):
-            raise ValueError("Boolean evaluators require a boolean threshold")
+            raise ValueError("Boolean graders require a boolean threshold")
     else:
         if not isinstance(threshold, NumericThreshold):
-            raise ValueError("Numeric evaluators require a numeric threshold")
+            raise ValueError("Numeric graders require a numeric threshold")
         if output == "score" and any(
             v is not None and not 1 <= v <= 5 for v in (threshold.gte, threshold.lte)
         ):

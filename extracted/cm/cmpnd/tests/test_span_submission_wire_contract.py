@@ -149,6 +149,14 @@ def write_fixtures():
         body = deepcopy(fixture["span"])
         body[field] = value
         invalid.append({"name": f"invalid_{field}_{value!s}", "kind": "span", "field": field, "payload": body})
+    for name, field, cost, currency in (
+        ("malformed_provider_cost", "provider_cost", "1.5e-05", "USD"),
+        ("negative_provider_cost", "provider_cost", "-0.25", "USD"),
+        ("lowercase_provider_cost_currency", "provider_cost_currency", "0.25", "usd"),
+    ):
+        body = deepcopy(fixture["span"])
+        body["lm_usage"]["provider_cost"], body["lm_usage"]["provider_cost_currency"] = cost, currency
+        invalid.append({"name": name, "kind": "span", "field": f"lm_usage.{field}", "payload": body})
     body = deepcopy(fixture["full"])
     body["spans"][0]["trace_id"] = "34b1e16b-5d35-421e-9c12-056f9cecdcf7"
     invalid.append(

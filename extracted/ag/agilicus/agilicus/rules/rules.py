@@ -781,6 +781,45 @@ def replace_ruleset(
     ).to_dict()
 
 
+def put_ruleset_rule_tree(ctx, ruleset_id, rule_tree_name, priority=0, **kwargs):
+    token = context.get_token(ctx)
+    apiclient = context.get_apiclient(ctx, token)
+    org_id = get_org_from_input_or_ctx(ctx, **kwargs)
+    body = agilicus.StandaloneRulesetRuleTreeAssignment(
+        org_id=org_id,
+        rule_tree_name=agilicus.StandaloneRuleName(rule_tree_name),
+        priority=priority,
+    )
+    return apiclient.rules_api.put_standalone_ruleset_rule_tree(
+        ruleset_id,
+        rule_tree_name,
+        body,
+    )
+
+
+def patch_ruleset_rule_tree(ctx, ruleset_id, rule_tree_name, priority, **kwargs):
+    token = context.get_token(ctx)
+    apiclient = context.get_apiclient(ctx, token)
+    org_id = get_org_from_input_or_ctx(ctx, **kwargs)
+    return apiclient.rules_api.patch_standalone_ruleset_rule_tree_merge(
+        ruleset_id,
+        rule_tree_name,
+        org_id,
+        {"priority": priority},
+    )
+
+
+def delete_ruleset_rule_tree(ctx, ruleset_id, rule_tree_name, **kwargs):
+    token = context.get_token(ctx)
+    apiclient = context.get_apiclient(ctx, token)
+    org_id = get_org_from_input_or_ctx(ctx, **kwargs)
+    return apiclient.rules_api.delete_standalone_ruleset_rule_tree(
+        ruleset_id,
+        rule_tree_name,
+        org_id=org_id,
+    )
+
+
 def format_rulesets(ctx, rulesets):
     trees_table = [column("priority"), column("rule_tree_name", "name")]
     columns = [

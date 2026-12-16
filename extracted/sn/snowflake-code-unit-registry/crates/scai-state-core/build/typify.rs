@@ -3,13 +3,33 @@
 //! Output goes to `src/generated/types.rs`.
 
 pub fn generate_with_typify(schema: &str) -> String {
-    use typify::{TypeSpace, TypeSpaceSettings};
+    use typify::{TypeSpace, TypeSpacePatch, TypeSpaceSettings};
 
-    let schema: schemars::schema::RootSchema =
+    let mut schema: schemars::schema::RootSchema =
         serde_json::from_str(schema).expect("Failed to parse JSON schema");
+
+    // Typify models fields, not the source/target sibling constraints.
+    // Keep the full schema for registry validation.
+    let fields = &mut schema
+        .schema
+        .object
+        .as_mut()
+        .expect("CodeUnit object")
+        .properties;
+    for field in ["source", "target"] {
+        let Some(schemars::schema::Schema::Object(side)) = fields.get_mut(field) else {
+            panic!("{field} metadata object");
+        };
+        side.subschemas = None;
+    }
 
     let mut settings = TypeSpaceSettings::default();
     settings.with_struct_builder(false);
+    // Typify does not infer Default when a struct has a flattened extension map.
+    settings.with_patch(
+        "SourceMetadata",
+        TypeSpacePatch::default().with_derive("Default"),
+    );
 
     let mut type_space = TypeSpace::new(&settings);
     type_space

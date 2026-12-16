@@ -13,6 +13,7 @@ if TYPE_CHECKING:
 
 import numpy as np
 import numpy.typing as npt
+from PIL import Image
 
 from supervision.config import (
     CLASS_HEADING_METADATA_FIELD,
@@ -26,14 +27,19 @@ from supervision.detection._data import (
     metadata_values_equal,
 )
 from supervision.detection.core import Detections
-from supervision.detection.overlap.iou import OverlapFilter, OverlapMetric
+from supervision.detection.overlap.iou import (
+    OverlapFilter,
+    OverlapMetric,
+    _validate_iou_threshold,
+)
 from supervision.detection.shapes.boxes import move_boxes, move_oriented_boxes
 from supervision.detection.shapes.compact_mask import CompactMask
 from supervision.detection.shapes.masks import move_masks
 from supervision.image.ops import crop_image, get_image_resolution_wh
 from supervision.image.types import ImageType
-from supervision.utils.internal import SupervisionWarnings
+from supervision.utils.internal import SupervisionWarnings, warn_deprecated
 from supervision.utils.iterables import create_batches
+from supervision.validators import _is_integer
 
 
 @runtime_checkable
@@ -60,11 +66,94 @@ def _is_windowed_raster(image: object) -> TypeGuard[WindowedRasterDataset]:
     Avoids importing rasterio so it remains an optional dependency. numpy arrays and PIL
     images do not expose this combination of attributes.
     """
+    # Windowed raster dataset; in-memory images take the whole-array crop path.
     return (
+        # The windowed `read` that fetches one tile without loading the whole image.
         callable(getattr(image, "read", None))
+        # CRS, width and height: a PIL image has no CRS, a NumPy array none of them.
         and hasattr(image, "crs")
         and hasattr(image, "width")
         and hasattr(image, "height")
+    )
+
+
+def _crop_slice(image: ImageType, offset: npt.NDArray[Any]) -> ImageType:
+    """Crop a tile while preserving the input image type and channel order.
+
+    Args:
+        image: A NumPy array or Pillow image.
+        offset: Tile bounds in `(x_min, y_min, x_max, y_max)` order.
+
+    Returns:
+        A NumPy array or Pillow image matching the input.
+
+    Example:
+        ```pycon
+        >>> from PIL import Image
+        >>> image = Image.new("RGB", (3, 2))
+        >>> image.putpixel((1, 0), (10, 20, 30))
+        >>> _crop_slice(image, np.array([1, 0, 3, 1])).getpixel((0, 0))
+        (10, 20, 30)
+
+        ```
+    """
+    tile: ImageType = crop_image(image=image, xyxy=offset)
+    return tile
+
+
+def _is_size_dimension(value: object) -> bool:
+    """Check whether a value is supported in a size pair.
+
+    Args:
+        value: Candidate width or height.
+
+    Returns:
+        True for integer pixel counts, booleans and finite floats.
+
+    Example:
+        ```pycon
+        >>> _is_size_dimension(float("inf"))
+        False
+
+        ```
+    """
+    if isinstance(value, (float, np.floating)):
+        return bool(np.isfinite(value))
+    return _is_integer(value) or isinstance(value, (bool, np.bool_))
+
+
+def _normalize_size_pair(size: tuple[int, int], *, name: str) -> tuple[int, int]:
+    """Normalize size pairs for stride arithmetic without rounding fractions.
+
+    Args:
+        size: Validated width and height.
+        name: Parameter name for the deprecation warning.
+
+    Returns:
+        Python integers for integer pairs. Legacy pairs retain their values
+        with NumPy booleans converted to Python booleans.
+
+    Example:
+        ```pycon
+        >>> pair = _normalize_size_pair((np.int32(4), np.int64(2)), name="slice_wh")
+        >>> pair, all(type(v) is int for v in pair)
+        ((4, 2), True)
+
+        ```
+    """
+    if _is_integer(size[0]) and _is_integer(size[1]):
+        return int(size[0]), int(size[1])
+
+    warn_deprecated(
+        f"Passing booleans or tuple elements of type float for `{name}` is "
+        "deprecated in `0.34.0` and will raise ValueError in `0.37.0`. "
+        "Pass integer pixel counts instead."
+    )
+    # NumPy forbids subtracting two booleans when computing the stride.
+    width, height = size
+    return (
+        bool(width) if isinstance(width, np.bool_) else width,
+        bool(height) if isinstance(height, np.bool_) else height,
     )
 
 
@@ -72,11 +161,14 @@ def _differing_class_names(first: object, second: object) -> list[str]:
     """List classes whose frozen heading differs or appears in only one map."""
     if not isinstance(first, dict) or not isinstance(second, dict):
         return []
+    # Keep each class named in either map unless both maps hold the same heading.
     return sorted(
         str(name)
         for name in first.keys() | second.keys()
+        # The class appears in only one map: a heading added or removed.
         if name not in first
         or name not in second
+        # Both maps name it, so indexing is safe; keep it when the headings differ.
         or not metadata_values_equal(first[name], second[name])
     )
 
@@ -123,6 +215,8 @@ def move_detections(
     detections: Detections,
     offset: npt.NDArray[Any],
     resolution_wh: tuple[int, int] | None = None,
+    *,
+    round_mask_offset: bool = False,
 ) -> Detections:
     """Translate detections by a pixel offset, repositioning boxes and masks.
 
@@ -134,6 +228,8 @@ def move_detections(
         resolution_wh: The width and height of the destination coordinate frame.
             Updates existing image-dimensions metadata and sets the desired mask
             resolution. Required for segmentation detections.
+        round_mask_offset: Match rounded in-memory crops instead of truncating
+            to raster window coordinates. Box offsets are unchanged.
 
     Returns:
         Repositioned Detections object.
@@ -165,20 +261,26 @@ def move_detections(
             offset=offset,
         )
     moved_mask: npt.NDArray[np.bool_] | CompactMask | None
+    # Only masks follow the pixel grid. In-memory crops round, raster reads truncate.
+    mask_offset = offset
+    if detections.mask is not None and isinstance(offset[0], (float, np.floating)):
+        if round_mask_offset:
+            mask_offset = np.asarray(offset, dtype=np.float64).round()
+        mask_offset = np.asarray(mask_offset, dtype=np.intp)
     if detections.mask is None:
         moved_mask = None
     elif isinstance(detections.mask, CompactMask):
         assert resolution_wh is not None
         # Snapshot callback-owned run arrays before the callback can reuse them.
         moved_mask = detections.mask[:].with_offset(
-            dx=int(offset[0]),
-            dy=int(offset[1]),
+            dx=int(mask_offset[0]),
+            dy=int(mask_offset[1]),
             new_image_shape=(resolution_wh[1], resolution_wh[0]),
         )
     else:
         assert resolution_wh is not None
         moved_mask = move_masks(
-            masks=detections.mask, offset=offset, resolution_wh=resolution_wh
+            masks=detections.mask, offset=mask_offset, resolution_wh=resolution_wh
         )
     return Detections(
         xyxy=moved_xyxy,
@@ -214,38 +316,53 @@ class InferenceSlicer:
 
     Args:
         callback: Inference function called for each slice (or batch of slices).
+            NumPy arrays and rasters yield NumPy tiles. Pillow images yield
+            Pillow tiles. Receiving Pillow tiles is
+            deprecated in ``0.34.0``. From ``0.37.0``, Pillow inputs will yield
+            NumPy tiles (BGR for color images, two-dimensional for grayscale).
+            To opt in now, pass the result of
+            :func:`~supervision.image.conversion.pillow_to_cv2` to the slicer.
 
             When ``batch_size=1`` (default) the function receives a single
-            ``np.ndarray`` and must return a single
-            :class:`~supervision.detection.core.Detections` — the original
-            single-image contract, fully backward-compatible.
+            tile and must return a single
+            :class:`~supervision.detection.core.Detections`.
 
-            When ``batch_size > 1`` the function receives
-            ``list[np.ndarray]`` (one array per slice) and must return
-            ``list[Detections]`` of the **same length** in the same order.
+            When ``batch_size > 1`` the function receives a list of tiles and
+            must return ``list[Detections]`` of the **same length** in the
+            same order.
             A length mismatch or non-list return raises :exc:`ValueError`.
 
             The two signatures are **not interchangeable**: a callback written
             for ``batch_size=1`` will fail when ``batch_size > 1``, and vice
             versa.
-        slice_wh: Size of each slice `(width, height)`. If int, both width and
-            height are set to this value.
-        overlap_wh: Overlap size `(width, height)` between slices. If int, both
-            width and height are set to this value.
+        slice_wh: Positive slice size `(width, height)` in pixels. Pass a Python
+            or NumPy integer to use the same size for both dimensions.
+            For both ``slice_wh`` and ``overlap_wh``, scalar booleans and tuples
+            containing booleans or finite floats are deprecated in ``0.34.0``
+            and will raise :exc:`ValueError` in ``0.37.0``. Until then, validation
+            and tile positions use the original values, including fractional
+            offsets for boxes. Mask origins use integer pixel indices.
+        overlap_wh: Non-negative overlap `(width, height)` in pixels, smaller
+            than the slice in each dimension. A single Python or NumPy integer
+            sets both dimensions.
         overlap_filter: Strategy to merge overlapping detections
             (`NON_MAX_SUPPRESSION`, `NON_MAX_MERGE`, or `KEEP_ALL`). Detections
             with `class_id` are filtered per class; detections without it are
-            filtered class-agnostically.
-        iou_threshold: IOU threshold used in merging overlap filtering.
+            filtered class-agnostically. The default `NON_MAX_SUPPRESSION`
+            and `NON_MAX_MERGE` require confidence scores. With `KEEP_ALL`,
+            the callback may omit scores if it does so for every non-empty tile.
+        iou_threshold: IoU threshold for overlap filtering, between 0 and 1
+            inclusive. Values outside this range are deprecated in ``0.34.0``
+            and will raise :exc:`ValueError` at construction in ``0.37.0``.
+            Currently they raise only when filtering non-empty detections.
         overlap_metric: Metric to compute overlap (`IOU` or `IOS`).
         thread_workers: Number of threads for concurrent slice inference.
-            Must be a positive integer. When the first slice returns oriented
-            bounding boxes (OBB), Supervision probes additional slices until a
-            non-empty result is found, then falls back to sequential processing
-            for all remaining slices to avoid thread-safety issues in common OBB
-            inference backends. When passing a rasterio-style dataset, tile reads
-            are serialized via an internal lock regardless of this setting —
-            model inference runs in parallel, but ``raster.read()`` is protected.
+            Must be a positive integer. Supervision probes slices until it finds
+            oriented bounding boxes (OBB) or a non-empty result. For OBB, it
+            processes the remaining slices sequentially to avoid thread-safety
+            issues in common OBB inference backends. For rasterio-style datasets,
+            an internal lock serializes ``raster.read()`` calls even when
+            model inference runs in parallel.
             Note: the first slice always runs synchronously
             regardless of this setting, so for grids with few slices
             (e.g. two-slice images) effective parallelism is reduced.
@@ -263,10 +380,8 @@ class InferenceSlicer:
             coordinates to image coordinates. Masks returned in compact form keep
             their existing crops, clipped to the image as needed.
         batch_size: Number of slices passed to the callback per call.
-            Defaults to ``1``, which uses the single-image callback contract
-            (``np.ndarray`` → :class:`~supervision.detection.core.Detections`).
-            Set to ``> 1`` to enable the batch callback contract
-            (``list[np.ndarray]`` → ``list[Detections]``).
+            Defaults to ``1`` for a single tile. Set to ``> 1`` to pass a list
+            of tiles instead.
 
             For GPU-backed models, prefer ``batch_size > 1`` with
             ``thread_workers=1``. A single batched forward pass is faster than
@@ -275,8 +390,8 @@ class InferenceSlicer:
             Must be a positive integer.
 
     Raises:
-        ValueError: If ``slice_wh`` is invalid.
-        ValueError: If ``overlap_wh`` is invalid or inconsistent with ``slice_wh``.
+        ValueError: If ``slice_wh`` or ``overlap_wh`` is a scalar float, contains
+            non-finite or unsupported values, or has invalid dimensions.
         ValueError: If ``thread_workers`` is invalid.
         ValueError: If ``batch_size < 1``.
         ValueError: If the callback returns a non-list when ``batch_size > 1``.
@@ -315,7 +430,7 @@ class InferenceSlicer:
         slicer = sv.InferenceSlicer(callback, slice_wh=640, overlap_wh=100)
 
         image = Image.open("example.png")
-        detections = slicer(image)
+        detections = slicer(sv.pillow_to_cv2(image))
         ```
 
         ```python
@@ -364,6 +479,7 @@ class InferenceSlicer:
         callback: (
             Callable[[ImageType], Detections]
             | Callable[[list[npt.NDArray[Any]]], list[Detections]]
+            | Callable[[list[Image.Image]], list[Detections]]
         ),
         slice_wh: int | tuple[int, int] = 640,
         overlap_wh: int | tuple[int, int] = 100,
@@ -374,10 +490,19 @@ class InferenceSlicer:
         compact_masks: bool = False,
         batch_size: int = 1,
     ):
+        """Configure the callback, tile grid, concurrency and overlap filtering."""
         slice_wh_norm = self._normalize_slice_wh(slice_wh)
         overlap_wh_norm = self._normalize_overlap_wh(overlap_wh)
 
         self._validate_overlap(slice_wh=slice_wh_norm, overlap_wh=overlap_wh_norm)
+        try:
+            _validate_iou_threshold(iou_threshold)
+        except ValueError:
+            warn_deprecated(
+                "Passing an `iou_threshold` outside [0, 1] to InferenceSlicer is "
+                "deprecated in `0.34.0` and will raise ValueError at construction "
+                "in `0.37.0`. Pass a threshold between 0 and 1 inclusive."
+            )
 
         if thread_workers < 1:
             raise ValueError(
@@ -394,16 +519,15 @@ class InferenceSlicer:
         self.iou_threshold = iou_threshold
         self.overlap_metric = OverlapMetric.from_value(overlap_metric)
         self.overlap_filter = OverlapFilter.from_value(overlap_filter)
-        # Stored as single-image type; batch path calls with list[ndarray] via
-        # _run_callback_batch which suppresses the arg-type mismatch there.
-        self.callback: Callable[[npt.NDArray[Any]], Detections] = callback  # type: ignore[assignment]
+        # The batch path narrows the callback separately in _run_callback_batch.
+        self.callback = cast(
+            Callable[[npt.NDArray[Any] | Image.Image], Detections], callback
+        )
         self.thread_workers = thread_workers
         self.compact_masks = compact_masks
         self.batch_size = batch_size
         self._out_of_slice_bounds_warned: bool = False
         self._out_of_slice_bounds_lock = threading.Lock()
-        self._obb_thread_workers_warned: bool = False
-        self._obb_thread_workers_lock = threading.Lock()
         self._dropped_metadata_warned: bool = False
         self._dropped_tracker_ids_warned: bool = False
         self._merge_warning_lock = threading.Lock()
@@ -420,14 +544,13 @@ class InferenceSlicer:
         is known. If oriented bounding boxes are detected, all remaining slices are
         processed sequentially and a
         :class:`~supervision.utils.internal.SupervisionWarnings` warning is emitted
-        once per slicer instance.
+        once per call, even with ``thread_workers=1``.
 
-        Per-slice ``metadata`` is merged leniently: a key survives only when
-        every slice carries it with an equal value; otherwise it is dropped and
-        a :class:`~supervision.utils.internal.SupervisionWarnings` warning is
-        emitted once per slicer instance,
-        naming the dropped keys — a key meant to be global (``video_name``,
-        ``camera_id``, …) would otherwise vanish silently. The merged
+        A ``metadata`` key survives merging only when every non-empty slice
+        carries it with an equal value. The first time a slicer instance drops
+        keys because of missing or conflicting values, it emits a
+        :class:`~supervision.utils.internal.SupervisionWarnings` warning naming
+        those keys. Later merges can drop different keys without warning. The merged
         ``metadata`` dict returned is always freshly built, never the same
         dict object as any slice's own metadata.
 
@@ -477,7 +600,18 @@ class InferenceSlicer:
                 (e.g. with ``gdalwarp``) before calling.
             ValueError: If native OBB slices carry conflicting ``class_heading``
                 maps.
+            ValueError: If only some non-empty tiles have confidence scores,
+                or if scores are missing when the overlap filter requires them.
+            ValueError: If suppression or merging runs on non-empty detections
+                with an ``iou_threshold`` outside ``[0, 1]``.
         """
+        if isinstance(image, Image.Image):
+            warn_deprecated(
+                "Receiving Pillow tiles in an InferenceSlicer callback is deprecated "
+                "in `0.34.0`. From `0.37.0`, the callback will receive NumPy BGR "
+                "tiles for color images. Pass `sv.pillow_to_cv2(image)` to the "
+                "slicer to opt in now."
+            )
         detections_list: list[Detections] = []
         resolution_wh = self._get_resolution_wh(image)
 
@@ -499,18 +633,8 @@ class InferenceSlicer:
                 )
                 if obb_detected or any(len(det) > 0 for det in batch_results):
                     break
-            if obb_detected and self.thread_workers > 1:
-                with self._obb_thread_workers_lock:
-                    if not self._obb_thread_workers_warned:
-                        self._obb_thread_workers_warned = True
-                        warnings.warn(
-                            "InferenceSlicer detected oriented bounding boxes while "
-                            "`thread_workers > 1`. Remaining batches will be processed "
-                            "sequentially because many OBB inference backends are not "
-                            "thread-safe and can crash when shared across threads.",
-                            category=SupervisionWarnings,
-                            stacklevel=2,
-                        )
+            if obb_detected:
+                self._warn_obb_thread_workers("batches")
             if self.thread_workers == 1 or obb_detected:
                 for offset_batch in remaining_batches:
                     detections_list.extend(
@@ -533,10 +657,9 @@ class InferenceSlicer:
 
         remaining_offsets = offsets[1:]
         obb_detected = ORIENTED_BOX_COORDINATES in first_detections.data
-        should_run_sequentially = self.thread_workers <= 1 or obb_detected
 
         probe_index = 0
-        if not should_run_sequentially and len(first_detections) == 0:
+        if not obb_detected and len(first_detections) == 0:
             while probe_index < len(remaining_offsets):
                 probe_offset = remaining_offsets[probe_index]
                 probe_detections = self._run_callback(image, probe_offset)
@@ -545,7 +668,6 @@ class InferenceSlicer:
 
                 if ORIENTED_BOX_COORDINATES in probe_detections.data:
                     obb_detected = True
-                    should_run_sequentially = True
                     break
 
                 if len(probe_detections) > 0:
@@ -553,19 +675,9 @@ class InferenceSlicer:
 
         remaining_offsets = remaining_offsets[probe_index:]
 
-        if should_run_sequentially:
-            if self.thread_workers > 1 and obb_detected:
-                with self._obb_thread_workers_lock:
-                    if not self._obb_thread_workers_warned:
-                        self._obb_thread_workers_warned = True
-                        warnings.warn(
-                            "InferenceSlicer detected oriented bounding boxes while "
-                            "`thread_workers > 1`. Remaining slices will be processed "
-                            "sequentially because many OBB inference backends are not "
-                            "thread-safe and can crash when shared across threads.",
-                            category=SupervisionWarnings,
-                            stacklevel=2,
-                        )
+        if obb_detected:
+            self._warn_obb_thread_workers("slices")
+        if self.thread_workers == 1 or obb_detected:
             for offset in remaining_offsets:
                 detections_list.append(self._run_callback(image, offset))
         else:
@@ -610,14 +722,13 @@ class InferenceSlicer:
     ) -> tuple[Detections, bool]:
         """Merge per-slice detections, reconciling their metadata leniently.
 
-        Metadata keys that disagree across slices, or that only some slices carry,
-        are dropped rather than raising — slices legitimately differ in per-tile
+        Metadata keys that disagree across non-empty slices, or that only some
+        non-empty slices carry, are dropped because slices can differ in per-tile
         metadata. The source image is the one such key worth recovering: when any
         slice carried it, the caller restores the full input image — array or PIL
         alike, but not a windowed raster, which has no full in-memory image to hand
-        back. Any other key lost this way is reported once per slicer instance,
-        since a key the user meant to be global (``video_name``, ``camera_id``, …)
-        would otherwise vanish silently.
+        back. Each slicer instance warns only on the first merge that drops
+        keys because of missing or conflicting values.
 
         Tracker IDs are dropped when their presence differs across non-empty slices.
 
@@ -644,11 +755,23 @@ class InferenceSlicer:
         Raises:
             ValueError: If native OBB slices carry conflicting ``class_heading``
                 maps.
+            ValueError: If non-empty slices disagree on score presence or lack
+                scores required by the overlap filter.
         """
         # Check before the empty-slice filter below, which would hide an empty
         # native slice's contradicting class policy from the merge.
         _validate_native_class_headings(detections_list)
         metadata_slices = [d for d in detections_list if not d.is_empty()]
+        confidence_presence = {d.confidence is not None for d in metadata_slices}
+        requires_scores = self.overlap_filter != OverlapFilter.KEEP_ALL
+        missing_required_scores = requires_scores and False in confidence_presence
+        if len(confidence_presence) == 2 or missing_required_scores:
+            raise ValueError(
+                "The InferenceSlicer callback must provide confidence scores for "
+                "every detection or omit them for all non-empty tiles. For detections "
+                "without scores, set overlap_filter=sv.OverlapFilter.KEEP_ALL."
+            )
+
         tracker_id_presence = {d.tracker_id is not None for d in metadata_slices}
         mixed_tracker_ids = len(tracker_id_presence) == 2
         if mixed_tracker_ids:
@@ -657,9 +780,12 @@ class InferenceSlicer:
             for d in detections_list:
                 d.tracker_id = None
 
+        # Empty native OBB slices become metadata slices; headings reach the merge.
         if (
+            # Every slice is empty, and there is one, so `all` is not vacuously true.
             not metadata_slices
             and detections_list
+            # Every slice is a native OBB negative; the merge still needs its metadata.
             and all(
                 d.metadata.get(NATIVE_OBB_DATA_FIELD) is True for d in detections_list
             )
@@ -714,8 +840,8 @@ class InferenceSlicer:
             keys = ", ".join(sorted(dropped_keys))
             warnings.warn(
                 "InferenceSlicer dropped metadata keys that were not identical "
-                f"across all slices: {keys}. Metadata must agree on every slice to "
-                "survive merging. If the value is genuinely per-detection, store it "
+                f"across the slices being merged: {keys}. "
+                "If the value is genuinely per-detection, store it "
                 "in `Detections.data` instead, which is merged per detection.",
                 category=SupervisionWarnings,
                 stacklevel=2,
@@ -764,6 +890,67 @@ class InferenceSlicer:
         )
         return merged
 
+    @staticmethod
+    def _warn_obb_thread_workers(unit: str) -> None:
+        """Explain why oriented boxes require sequential inference."""
+        warnings.warn(
+            "InferenceSlicer detected oriented bounding boxes. "
+            f"Remaining {unit} will be processed sequentially because many "
+            "OBB inference backends are not thread-safe and can crash when "
+            "shared across threads.",
+            category=SupervisionWarnings,
+            stacklevel=3,
+        )
+
+    def _warn_if_out_of_slice(
+        self, detections: Detections, offset: npt.NDArray[Any]
+    ) -> None:
+        """Warn once per slicer when a callback returns boxes outside its slice.
+
+        Callers skip this call when the warning was already emitted or the slice has
+        no detections, so the lock is taken only while a warning is still possible.
+
+        Args:
+            detections: Callback output in slice coordinates.
+            offset: Slice coordinates `(x_min, y_min, x_max, y_max)`.
+
+        Example:
+            ```pycon
+            >>> slicer = InferenceSlicer(callback=lambda image: Detections.empty())
+            >>> wide = Detections(xyxy=np.array([[0.0, 0.0, 900.0, 10.0]]))
+            >>> with warnings.catch_warnings(record=True) as caught:
+            ...     warnings.simplefilter("always")
+            ...     slicer._warn_if_out_of_slice(wide, np.array([0, 0, 640, 640]))
+            ...     slicer._warn_if_out_of_slice(wide, np.array([0, 0, 640, 640]))
+            >>> len(caught)
+            1
+
+            ```
+        """
+        with self._out_of_slice_bounds_lock:
+            # Re-check under the lock to ensure correctness with multiple threads.
+            if self._out_of_slice_bounds_warned or len(detections) == 0:
+                return
+            slice_width = offset[2] - offset[0]
+            slice_height = offset[3] - offset[1]
+            x_exceeds = np.any(detections.xyxy[:, [0, 2]] > slice_width)
+            y_exceeds = np.any(detections.xyxy[:, [1, 3]] > slice_height)
+            x_negative = np.any(detections.xyxy[:, [0, 2]] < 0)
+            y_negative = np.any(detections.xyxy[:, [1, 3]] < 0)
+            # Out-of-slice coordinate: warn once; the callback may not use the slice.
+            if x_exceeds or y_exceeds or x_negative or y_negative:
+                self._out_of_slice_bounds_warned = True
+                warnings.warn(
+                    "Detections returned by the callback have coordinates outside "
+                    "the slice bounds. This may be caused by the callback running "
+                    "inference on the full image instead of the provided image "
+                    "slice. Ensure your callback uses the input slice for "
+                    "inference, not the original full-resolution image.",
+                    category=SupervisionWarnings,
+                    # Point at the caller of the callback runner, as before.
+                    stacklevel=3,
+                )
+
     def _run_callback(
         self, image: ImageType | WindowedRasterDataset, offset: npt.NDArray[Any]
     ) -> Detections:
@@ -779,6 +966,7 @@ class InferenceSlicer:
             Detections adjusted to the full image coordinate system.
         """
         if _is_windowed_raster(image):
+            round_mask_offset = False
             x_min, y_min, x_max, y_max = (int(v) for v in offset)
             # rasterio tuple window: ((row_start, row_stop), (col_start, col_stop))
             window = ((y_min, y_max), (x_min, x_max))
@@ -789,13 +977,17 @@ class InferenceSlicer:
             )  # -> (H, W, C)
             resolution_wh = (image.width, image.height)
         else:
-            image_slice = crop_image(image=image, xyxy=offset)
+            round_mask_offset = True
+            image_slice = _crop_slice(image=image, offset=offset)
             resolution_wh = get_image_resolution_wh(image)
 
         detections = self.callback(image_slice)
 
+        # Compact a dense mask the callback returned, when compact output is requested.
         if (
+            # Compact output requested; otherwise masks pass through as returned.
             self.compact_masks
+            # Only a dense NumPy mask; `CompactMask` is compact, `None` has nothing.
             and detections.mask is not None
             and isinstance(detections.mask, np.ndarray)
         ):
@@ -815,30 +1007,12 @@ class InferenceSlicer:
         )
 
         if needs_warning_check:
-            with self._out_of_slice_bounds_lock:
-                # Re-check under the lock to ensure correctness with multiple threads.
-                if not self._out_of_slice_bounds_warned and len(detections) > 0:
-                    slice_width = offset[2] - offset[0]
-                    slice_height = offset[3] - offset[1]
-                    x_exceeds = np.any(detections.xyxy[:, [0, 2]] > slice_width)
-                    y_exceeds = np.any(detections.xyxy[:, [1, 3]] > slice_height)
-                    x_negative = np.any(detections.xyxy[:, [0, 2]] < 0)
-                    y_negative = np.any(detections.xyxy[:, [1, 3]] < 0)
-                    if x_exceeds or y_exceeds or x_negative or y_negative:
-                        self._out_of_slice_bounds_warned = True
-                        msg = (
-                            "Detections returned by the callback have coordinates "
-                            "outside the slice bounds. This may be caused by the "
-                            "callback running inference on the full image instead of "
-                            "the provided image slice. Ensure your callback uses the "
-                            "input slice for inference, not the original "
-                            "full-resolution image."
-                        )
-                        warnings.warn(msg, category=SupervisionWarnings, stacklevel=2)
+            self._warn_if_out_of_slice(detections, offset)
         detections = move_detections(
             detections=detections,
             offset=offset[:2],
             resolution_wh=resolution_wh,
+            round_mask_offset=round_mask_offset,
         )
         return detections
 
@@ -857,6 +1031,7 @@ class InferenceSlicer:
             Detections adjusted to full-image coordinates, one per offset.
         """
         if _is_windowed_raster(image):
+            round_mask_offset = False
             slices = []
             for offset in offsets:
                 x_min, y_min, x_max, y_max = (int(v) for v in offset)
@@ -866,11 +1041,13 @@ class InferenceSlicer:
                 slices.append(np.ascontiguousarray(np.transpose(bands, (1, 2, 0))))
             resolution_wh = (image.width, image.height)
         else:
-            slices = [crop_image(image=image, xyxy=offset) for offset in offsets]
+            round_mask_offset = True
+            slices = [_crop_slice(image=image, offset=offset) for offset in offsets]
             resolution_wh = get_image_resolution_wh(image)
 
         batch_callback = cast(
-            Callable[[list[npt.NDArray[Any]]], list[Detections]], self.callback
+            Callable[[list[npt.NDArray[Any]] | list[Image.Image]], list[Detections]],
+            self.callback,
         )
         detections_in_slices = batch_callback(slices)
         if not isinstance(detections_in_slices, list):
@@ -904,30 +1081,14 @@ class InferenceSlicer:
             for det, offset in zip(detections_in_slices, offsets):
                 if self._out_of_slice_bounds_warned or len(det) == 0:
                     continue
-                with self._out_of_slice_bounds_lock:
-                    if not self._out_of_slice_bounds_warned and len(det) > 0:
-                        slice_width = offset[2] - offset[0]
-                        slice_height = offset[3] - offset[1]
-                        x_exceeds = np.any(det.xyxy[:, [0, 2]] > slice_width)
-                        y_exceeds = np.any(det.xyxy[:, [1, 3]] > slice_height)
-                        x_negative = np.any(det.xyxy[:, [0, 2]] < 0)
-                        y_negative = np.any(det.xyxy[:, [1, 3]] < 0)
-                        if x_exceeds or y_exceeds or x_negative or y_negative:
-                            self._out_of_slice_bounds_warned = True
-                            warnings.warn(
-                                "Detections returned by the callback have coordinates "
-                                "outside the slice bounds. This may be caused by the "
-                                "callback running inference on the full image instead "
-                                "of the provided image slice. Ensure your callback "
-                                "uses the input slice for inference, not the original "
-                                "full-resolution image.",
-                                category=SupervisionWarnings,
-                                stacklevel=2,
-                            )
+                self._warn_if_out_of_slice(det, offset)
 
         return [
             move_detections(
-                detections=det, offset=offset[:2], resolution_wh=resolution_wh
+                detections=det,
+                offset=offset[:2],
+                resolution_wh=resolution_wh,
+                round_mask_offset=round_mask_offset,
             )
             for det, offset in zip(detections_in_slices, offsets)
         ]
@@ -936,20 +1097,23 @@ class InferenceSlicer:
     def _normalize_slice_wh(
         slice_wh: int | tuple[int, int],
     ) -> tuple[int, int]:
-        if isinstance(slice_wh, int):
+        """Check positive slice dimensions before normalizing the pair."""
+        if _is_integer(slice_wh) or isinstance(slice_wh, bool):
             if slice_wh <= 0:
                 raise ValueError(
                     f"`slice_wh` must be a positive integer. Received: {slice_wh}"
                 )
-            return slice_wh, slice_wh
+            return _normalize_size_pair((slice_wh, slice_wh), name="slice_wh")
 
         if isinstance(slice_wh, tuple) and len(slice_wh) == 2:
             width, height = slice_wh
-            if width <= 0 or height <= 0:
-                raise ValueError(
-                    f"`slice_wh` values must be positive. Received: {slice_wh}"
-                )
-            return width, height
+            if _is_size_dimension(width) and _is_size_dimension(height):
+                # Check raw values so a positive fraction remains valid.
+                if width <= 0 or height <= 0:
+                    raise ValueError(
+                        f"`slice_wh` values must be positive. Received: {slice_wh}"
+                    )
+                return _normalize_size_pair(slice_wh, name="slice_wh")
 
         raise ValueError(
             "`slice_wh` must be an int or a tuple of two positive integers "
@@ -961,21 +1125,25 @@ class InferenceSlicer:
     def _normalize_overlap_wh(
         overlap_wh: int | tuple[int, int],
     ) -> tuple[int, int]:
-        if isinstance(overlap_wh, int):
+        """Check non-negative overlap dimensions before normalizing the pair."""
+        if _is_integer(overlap_wh) or isinstance(overlap_wh, bool):
             if overlap_wh < 0:
                 raise ValueError(
                     "`overlap_wh` must be a non negative integer. "
                     f"Received: {overlap_wh}"
                 )
-            return overlap_wh, overlap_wh
+            return _normalize_size_pair((overlap_wh, overlap_wh), name="overlap_wh")
 
         if isinstance(overlap_wh, tuple) and len(overlap_wh) == 2:
             overlap_w, overlap_h = overlap_wh
-            if overlap_w < 0 or overlap_h < 0:
-                raise ValueError(
-                    f"`overlap_wh` values must be non negative. Received: {overlap_wh}"
-                )
-            return overlap_w, overlap_h
+            if _is_size_dimension(overlap_w) and _is_size_dimension(overlap_h):
+                # A negative fraction must not become zero.
+                if overlap_w < 0 or overlap_h < 0:
+                    raise ValueError(
+                        "`overlap_wh` values must be non negative. "
+                        f"Received: {overlap_wh}"
+                    )
+                return _normalize_size_pair(overlap_wh, name="overlap_wh")
 
         raise ValueError(
             "`overlap_wh` must be an int or a tuple of two non negative integers "

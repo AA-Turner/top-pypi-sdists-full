@@ -37,6 +37,14 @@ class RetentionConfiguration(BaseModel):
             title="Activity Comments Retention Period (days)",
         ),
     ]
+    activityStreamRetentionPeriod: Annotated[
+        int | None,
+        Field(
+            description="Enter the retention period in days for activity stream events: the entity change entries shown in the activity feed. Events older than this are deleted, except those with comments, which stay until the Activity Comments retention removes their comments. Use 0 to retain them forever.",
+            ge=0,
+            title="Activity Stream Retention Period (days)",
+        ),
+    ] = 90
     testCaseResultsRetentionPeriod: Annotated[
         int,
         Field(

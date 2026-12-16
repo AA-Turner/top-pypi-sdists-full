@@ -71,6 +71,13 @@ class Config6(BaseModel):
             title="Approval Mode",
         ),
     ] = ApprovalMode.Default
+    triggeringBots: Annotated[
+        list[str] | None,
+        Field(
+            description="Names of the bots whose changes start this workflow. A change made by any other bot never starts it. Only bots an admin created can be listed: system bots and application bots cannot.",
+            title="Triggering Bots",
+        ),
+    ] = None
     include: Annotated[
         list[str] | None,
         Field(
@@ -125,6 +132,13 @@ class Config7(BaseModel):
             title="Approval Mode",
         ),
     ] = ApprovalMode.Default
+    triggeringBots: Annotated[
+        list[str] | None,
+        Field(
+            description="Names of the bots whose changes start this workflow. A change made by any other bot never starts it. Only bots an admin created can be listed: system bots and application bots cannot.",
+            title="Triggering Bots",
+        ),
+    ] = None
     include: Annotated[
         list[str] | None,
         Field(

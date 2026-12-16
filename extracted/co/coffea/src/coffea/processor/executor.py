@@ -3,6 +3,7 @@ import hashlib
 import json
 import math
 import pickle
+import threading
 import time
 import traceback
 import uuid
@@ -57,6 +58,7 @@ _PROTECTED_NAMES = {
     "numentries",
     "uuid",
     "clusters",
+    "row_groups",
     "preload",
 }
 
@@ -91,13 +93,15 @@ class FileMeta:
 
     def maybe_populate(self, cache):
         if cache and self in cache:
-            self.metadata = cache[self]
+            fetched = {k: v for k, v in cache[self].items() if k in _PROTECTED_NAMES}
+            self.metadata = {**(self.metadata or {}), **fetched}
 
-    def populated(self, clusters=False):
+    def populated(self, clusters=False, row_groups=False):
         """Return true if metadata is populated
 
         By default, only require bare minimum metadata (numentries, uuid)
-        If clusters is True, then require cluster metadata to be populated
+        If clusters is True, require cluster metadata to be populated
+        If row_groups is True, require parquet row-group metadata to be populated
         """
         if self.metadata is None:
             return False
@@ -105,20 +109,30 @@ class FileMeta:
             return False
         elif clusters and "clusters" not in self.metadata:
             return False
+        elif row_groups and "row_groups" not in self.metadata:
+            return False
         return True
 
-    def chunks(self, target_chunksize, align_clusters):
-        if not self.populated(clusters=align_clusters):
+    def chunks(self, target_chunksize, align_clusters=False, align_row_groups=False):
+        if align_clusters and align_row_groups:
+            raise ValueError("Cannot enable both align_clusters and align_row_groups")
+        if not self.populated(clusters=align_clusters, row_groups=align_row_groups):
             raise RuntimeError
         user_keys = set(self.metadata.keys()) - _PROTECTED_NAMES
         user_meta = {k: self.metadata[k] for k in user_keys}
-        if align_clusters:
+        boundary_key = (
+            "clusters"
+            if align_clusters
+            else ("row_groups" if align_row_groups else None)
+        )
+        if boundary_key is not None:
+            boundaries = self.metadata[boundary_key]
             chunks = [0]
-            for c in self.metadata["clusters"]:
+            for c in boundaries:
                 if c >= chunks[-1] + target_chunksize:
                     chunks.append(c)
-            if self.metadata["clusters"][-1] != chunks[-1]:
-                chunks.append(self.metadata["clusters"][-1])
+            if boundaries[-1] != chunks[-1]:
+                chunks.append(boundaries[-1])
             if chunks == [0]:
                 yield WorkItem(
                     self.dataset,
@@ -344,6 +358,7 @@ class _FuturesHolder:
         self.done = {"futures": 0, "merges": 0}
         self.running = len(self.futures)
         self.refresh = refresh
+        self.merged = None
 
     def update(self, refresh: int = None):
         if refresh is None:
@@ -464,6 +479,7 @@ def _watcher(
                         ),
                         executor.compression,
                     )
+                    FH.merged = merged
         # Add checkpointing
 
         if executor.merging:
@@ -493,6 +509,8 @@ def _wait_for_merges(FH: _FuturesHolder, executor: ExecutorBase) -> Accumulatabl
 
         FH.update()
         recovered = [future.result() for future in FH.completed if _good_future(future)]
+        if FH.merged is not None:
+            recovered.append(FH.merged)
         p_id_m = progress.add_task("Merging finished jobs", unit="merges")
         return _compress(
             accumulate(
@@ -1099,6 +1117,15 @@ class ParquetFileContext:
         self._get_handle()
         return self.filehandle.metadata.num_rows
 
+    @property
+    def row_group_offsets(self):
+        self._get_handle()
+        meta = self.filehandle.metadata
+        offsets = [0]
+        for i in range(meta.num_row_groups):
+            offsets.append(offsets[-1] + meta.row_group(i).num_rows)
+        return offsets
+
     def keys(self):
         self._get_handle()
         return self.branchnames
@@ -1119,6 +1146,45 @@ class ParquetFileContext:
     def __contains__(self, name):
         self._get_handle()
         return name in self.branchnames
+
+
+# The last ROOT file opened by each thread, kept open for the next chunk of the same file so that
+# its TTree metadata is read and interpreted once rather than for every chunk
+_open_root_file_cache = threading.local()
+
+
+def _close_cached_root_file() -> None:
+    entry = getattr(_open_root_file_cache, "entry", None)
+    _open_root_file_cache.entry = None
+    if entry is not None:
+        entry[1].close()
+
+
+def _open_root_file(filename, fileuuid, timeout, uproot_options):
+    key = (filename, fileuuid, timeout, repr(sorted(uproot_options.items())))
+    entry = getattr(_open_root_file_cache, "entry", None)
+    if entry is not None and entry[0] == key:
+        return entry[1]
+    _close_cached_root_file()
+    file = uproot.open({filename: None}, timeout=timeout, **uproot_options)
+    _open_root_file_cache.entry = (key, file)
+    return file
+
+
+@contextmanager
+def _reused_root_file(file):
+    """Use a cached open file without closing it; forget it if processing fails.
+
+    Its array cache is emptied after each chunk: the arrays are cached by entry
+    range, so the next chunk cannot use them."""
+    try:
+        yield file
+    except BaseException:
+        _close_cached_root_file()
+        raise
+    else:
+        if file.file.array_cache is not None:
+            file.file.array_cache.clear()
 
 
 @dataclass
@@ -1163,6 +1229,11 @@ class Runner:
             If this option is True, we attempt to read those clusters in sequence together,
             hopefully improving overall read performance.
             Defaults to False, only usable when input ``format`` is ``"root"``.
+        align_row_groups: bool, optional
+            Parquet files store groups of rows into row groups compressed as a unit.
+            If this option is True, chunks are aligned to row-group boundaries so no
+            partial row groups are decompressed and discarded.
+            Defaults to False, only usable when input ``format`` is ``"parquet"``.
         savemetrics: bool, optional
             If True, include timing, I/O, and memory usage metrics in the output result.
             Defaults to False.
@@ -1210,26 +1281,27 @@ class Runner:
     skipbadfiles: bool | tuple[type[BaseException], ...] = False
     xrootdtimeout: int | None = 60
     align_clusters: bool = False
+    align_row_groups: bool = False
     savemetrics: bool = False
     use_result_type: bool = False
     schema: schemas.BaseSchema | None = schemas.NanoAODSchema
     processor_compression: int = 1
     format: str = "root"
     checkpointer: CheckpointerABC | None = None
-    cachestrategy: None | (Literal["dask-worker"] | Callable[..., MutableMapping]) = (
-        None
-    )
+    cachestrategy: None | (
+        Literal["dask-worker"] | Callable[..., MutableMapping]
+    ) = None
 
     def __post_init__(self):
         if self.pre_executor is None:
             self.pre_executor = self.executor
 
-        assert isinstance(
-            self.executor, ExecutorBase
-        ), "Expected executor to derive from ExecutorBase"
-        assert isinstance(
-            self.pre_executor, ExecutorBase
-        ), "Expected pre_executor to derive from ExecutorBase"
+        assert isinstance(self.executor, ExecutorBase), (
+            "Expected executor to derive from ExecutorBase"
+        )
+        assert isinstance(self.pre_executor, ExecutorBase), (
+            "Expected pre_executor to derive from ExecutorBase"
+        )
 
         if self.metadata_cache is None:
             self.metadata_cache = DEFAULT_METADATA_CACHE
@@ -1238,6 +1310,8 @@ class Runner:
             raise ValueError(f"format must be 'root' or 'parquet', got {self.format!r}")
         if self.format == "parquet" and self.align_clusters:
             raise ValueError("align_clusters is only supported for ROOT input")
+        if self.format == "root" and self.align_row_groups:
+            raise ValueError("align_row_groups is only supported for parquet input")
 
         if self.use_result_type and self.skipbadfiles is False:
             raise ValueError(
@@ -1411,7 +1485,7 @@ class Runner:
         return out
 
     @staticmethod
-    def metadata_fetcher_parquet(item: FileMeta):
+    def metadata_fetcher_parquet(item: FileMeta, align_row_groups: bool = False):
         with ParquetFileContext(item.filename) as file:
             metadata = {}
             if item.metadata:
@@ -1422,6 +1496,8 @@ class Runner:
                     "uuid": hashlib.md5(item.filename.encode()).digest(),
                 }
             )
+            if align_row_groups:
+                metadata["row_groups"] = file.row_group_offsets
             out = set_accumulator(
                 [FileMeta(item.dataset, item.filename, item.treename, metadata)]
             )
@@ -1466,7 +1542,7 @@ class Runner:
         to_get = {
             filemeta
             for filemeta in fileset
-            if not filemeta.populated(clusters=self.align_clusters)
+            if not filemeta.populated(row_groups=self.align_row_groups)
         }
         if len(to_get) > 0:
             out = set_accumulator()
@@ -1484,7 +1560,10 @@ class Runner:
                 self.automatic_retries,
                 0 if isinstance(pre_executor, DaskExecutor) else self.retries,
                 self.skipbadfiles,
-                self.metadata_fetcher_parquet,
+                partial(
+                    self.metadata_fetcher_parquet,
+                    align_row_groups=self.align_row_groups,
+                ),
                 use_result_type=self.use_result_type,
             )
             out, _ = pre_executor(to_get, closure, out)
@@ -1505,7 +1584,9 @@ class Runner:
     def _filter_badfiles(self, fileset: dict) -> list:
         final_fileset = []
         for filemeta in fileset:
-            if filemeta.populated(clusters=self.align_clusters):
+            if filemeta.populated(
+                clusters=self.align_clusters, row_groups=self.align_row_groups
+            ):
                 final_fileset.append(filemeta)
             elif not self.skipbadfiles:
                 raise RuntimeError(
@@ -1600,6 +1681,7 @@ class Runner:
                 last_chunksize = yield from filemeta.chunks(
                     last_chunksize,
                     self.align_clusters,
+                    self.align_row_groups,
                 )
         else:
             # get just enough file info to compute chunking
@@ -1608,7 +1690,9 @@ class Runner:
             for filemeta in fileset:
                 if nchunks[filemeta.dataset] >= self.maxchunks:
                     continue
-                for chunk in filemeta.chunks(self.chunksize, self.align_clusters):
+                for chunk in filemeta.chunks(
+                    self.chunksize, self.align_clusters, self.align_row_groups
+                ):
                     chunks.append(chunk)
                     nchunks[filemeta.dataset] += 1
                     if nchunks[filemeta.dataset] >= self.maxchunks:
@@ -1662,10 +1746,10 @@ class Runner:
 
         try:
             if format == "root":
-                filecontext = uproot.open(
-                    {item.filename: None},
-                    timeout=xrootdtimeout,
-                    **uproot_options,
+                filecontext = _reused_root_file(
+                    _open_root_file(
+                        item.filename, item.fileuuid, xrootdtimeout, uproot_options
+                    )
                 )
             elif format == "parquet":
                 filecontext = ParquetFileContext(item.filename)
@@ -2080,14 +2164,18 @@ class Runner:
         trace: Callable | None = None,
     ) -> Accumulatable:
         with self._auto_dask_client():
-            out = self._run_impl(
-                fileset,
-                processor_instance,
-                treename=treename,
-                uproot_options=uproot_options,
-                iteritems_options=iteritems_options,
-                trace=trace,
-            )
+            try:
+                out = self._run_impl(
+                    fileset,
+                    processor_instance,
+                    treename=treename,
+                    uproot_options=uproot_options,
+                    iteritems_options=iteritems_options,
+                    trace=trace,
+                )
+            finally:
+                # executors that process chunks in this thread leave the last file open
+                _close_cached_root_file()
         if self.use_dataframes:
             return out
         exception = out.get("exception", 0)

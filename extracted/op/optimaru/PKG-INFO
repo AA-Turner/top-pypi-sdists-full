@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: optimaru
-Version: 0.19.0
+Version: 0.19.1
 Summary: Metaheuristic optimization engine for routing, scheduling, timetabling and allocation — 24 ready-to-use models.
 Author: optimaru
 License-Expression: Apache-2.0

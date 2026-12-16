@@ -22,14 +22,13 @@ def decode_body(request: httpx.Request) -> dict:
     return json.loads(raw)
 
 
-# The routes a whole trace goes to: one trace alone to /traces, several as a list to
-# /traces/batch.
-WHOLE_TRACE_PATHS = ("/api/v1/traces", "/api/v1/traces/batch")
+# The route a whole trace goes to, alone or in a list with others.
+WHOLE_TRACE_PATHS = ("/api/v1/traces",)
 
 
 def decode_records(request: httpx.Request) -> list[dict]:
-    """The records one captured request carries: each trace of a ``/traces/batch``
-    list, or the one body any other route takes."""
+    """The records one captured request carries: each trace of a ``/traces`` list,
+    or the one body any other route takes."""
     body = decode_body(request)
     return body if isinstance(body, list) else [body]
 

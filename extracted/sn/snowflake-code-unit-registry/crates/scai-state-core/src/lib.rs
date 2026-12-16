@@ -46,11 +46,11 @@ pub use error::TraceEntry;
 pub use filter::Filter;
 pub use registry::CodeUnitRegistry;
 pub use registry::FindOptions;
-pub use registry::UnitWrite;
 pub use registry::WriteOptions;
 pub use registry::INDEX_ENV_VAR;
 pub use registry::THREADS_ENV_VAR;
 pub use registry::UNKNOWN_ID;
+pub use registry::{TargetEdit, TriggerMetadataEdit, UnitEdit, UnitWrite};
 
 // Re-export validation types
 pub use validation::script_io::{validate_script_io, ProvidedIo, ScriptIoDiff};

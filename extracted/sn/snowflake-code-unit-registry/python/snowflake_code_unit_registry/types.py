@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 from enum import Enum
-from typing import Any, Literal
+from typing import Any, Dict, Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, RootModel, constr
 
@@ -183,7 +183,7 @@ class Dependency(BaseModel):
 
 class ObjectType(Enum):
     """
-    Type of database object
+    Type of database object. extension, foreignServer, foreignTable, collation, rule, operator, and cast are PostgreSQL source-only types.
     """
 
     database = 'database'
@@ -229,6 +229,22 @@ class ObjectType(Enum):
     integration = 'integration'
     query = 'query'
     other = 'other'
+    extension = 'extension'
+    foreignServer = 'foreignServer'
+    foreignTable = 'foreignTable'
+    collation = 'collation'
+    rule = 'rule'
+    operator = 'operator'
+    cast = 'cast'
+
+
+class PostgresTypeForm(Enum):
+    """
+    Whether the resolved type is scalar or an array
+    """
+
+    scalar = 'scalar'
+    array = 'array'
 
 
 class OperationStatus(Enum):
@@ -629,6 +645,9 @@ class SourceMetadata(BaseModel):
     model_config = ConfigDict(
         extra='allow',
     )
+    __annotations__ = {
+        '__pydantic_extra__': Dict[str, Any],
+    }
     objectType: ObjectType | None = None
     customKind: str | None = Field(
         None,
@@ -647,7 +666,7 @@ class SourceMetadata(BaseModel):
     name: str | None = Field(None, description='Original object name preserving casing')
     canonicalName: str | None = Field(
         None,
-        description="Computed canonical identifier. Shape varies by kind. databaseObject uses 'database.schema[.package].name' (or 'database.schema[.package].name(paramTypes)' for procedures/functions). script uses 'platform:format:path' where path is files.source.path on this side (e.g. 'teradata:bteq:source/etl/daily/load_sales.bteq'). etl uses the same shape.",
+        description="Computed searchable name, not a unique identity. Most database objects use 'database.schema[.package].name'; procedures/functions add '(paramTypes)'. PostgreSQL extensions and foreign servers use '[database.]name'; operators use '[database.]schema.symbol([left,]right)'; casts use '[database.]CAST(from AS to)'. Script and ETL use 'platform:format:path' from files.source.path.",
     )
 
 
@@ -904,3 +923,52 @@ class CodeUnit(BaseModel):
         title='ScriptBindings',
     )
     scriptMetadata: ScriptMetadata | None = None
+
+
+class PostgresTypeRef(BaseModel):
+    """
+    Resolved PostgreSQL type in the source database. Keep the resolved schema and name spellings. Array identity does not include dimensions or bounds.
+    """
+
+    model_config = ConfigDict(
+        extra='allow',
+    )
+    schema_: str = Field(..., alias='schema', description='Resolved type schema')
+    name: str = Field(..., description='Resolved type name')
+    form: PostgresTypeForm
+
+
+class PostgresOperatorOperands(BaseModel):
+    """
+    Ordered operand types for a PostgreSQL operator. A prefix operator has no left operand.
+    """
+
+    model_config = ConfigDict(
+        extra='allow',
+    )
+    left: PostgresTypeRef | None = None
+    right: PostgresTypeRef
+
+
+class PostgresCastTypes(BaseModel):
+    """
+    Ordered PostgreSQL cast types. Both types are in the source database; to is not a registry target.
+    """
+
+    model_config = ConfigDict(
+        extra='allow',
+    )
+    from_: PostgresTypeRef = Field(..., alias='from')
+    to: PostgresTypeRef
+
+
+class SourceIdentity(BaseModel):
+    """
+    Typed PostgreSQL source identity. Set exactly operatorOperands for an operator or castTypes for a cast.
+    """
+
+    model_config = ConfigDict(
+        extra='allow',
+    )
+    operatorOperands: PostgresOperatorOperands | None = None
+    castTypes: PostgresCastTypes | None = None

@@ -1,0 +1,247 @@
+# File generated from our OpenAPI spec by Stainless. See CONTRIBUTING.md for details.
+
+from __future__ import annotations
+
+from typing import Iterable
+
+import httpx
+
+from ..._types import Body, Query, Headers, NotGiven, not_given
+from ..._utils import path_template, maybe_transform, async_maybe_transform
+from ..._compat import cached_property
+from ..._resource import SyncAPIResource, AsyncAPIResource
+from ..._response import (
+    to_raw_response_wrapper,
+    to_streamed_response_wrapper,
+    async_to_raw_response_wrapper,
+    async_to_streamed_response_wrapper,
+)
+from ..._base_client import make_request_options
+from ...types.evaluations import score_create_params
+from ...types.evaluations.score_create_response import ScoreCreateResponse
+
+__all__ = ["ScoresResource", "AsyncScoresResource"]
+
+
+class ScoresResource(SyncAPIResource):
+    @cached_property
+    def with_raw_response(self) -> ScoresResourceWithRawResponse:
+        """
+        This property can be used as a prefix for any HTTP method call to return
+        the raw response object instead of the parsed content.
+
+        For more information, see https://www.github.com/wandb/core#accessing-raw-response-data-eg-headers
+        """
+        return ScoresResourceWithRawResponse(self)
+
+    @cached_property
+    def with_streaming_response(self) -> ScoresResourceWithStreamingResponse:
+        """
+        An alternative to `.with_raw_response` that doesn't eagerly read the response body.
+
+        For more information, see https://www.github.com/wandb/core#with_streaming_response
+        """
+        return ScoresResourceWithStreamingResponse(self)
+
+    def create(
+        self,
+        evaluation_id: str,
+        *,
+        namespace: str | None = None,
+        scope_id: str | None = None,
+        scores: Iterable[score_create_params.Score],
+        # Use the following arguments if you need to pass additional parameters to the API that aren't available via kwargs.
+        # The extra values given here take precedence over values defined on the client or passed to this method.
+        extra_headers: Headers | None = None,
+        extra_query: Query | None = None,
+        extra_body: Body | None = None,
+        timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        idempotency_key: str | None = None,
+    ) -> ScoreCreateResponse:
+        """
+        Creates missing Scorers from scalar values and selects their versions on the
+        pending Evaluation head. Reuses existing names and enforces their value types.
+        Targets must exist in the Scope and match the Evaluation's primary target kind.
+        This does not attach targets to the source Dataset or publish an
+        EvaluationVersion. Retry the same request with the same Idempotency-Key after a
+        failure. Registrations may remain even when Score publication fails.
+
+        Request bodies must be at most 16 MiB. Bodies larger than the limit are rejected
+        with 413 Request Entity Too Large.
+
+        Args:
+          namespace: Namespace that assigned the scope reference.
+
+          scope_id: For wandb, use the internal W&B project ID. Resolve an entity/project path with
+              GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+              the reference occupies one URL path segment. Only printable ASCII is accepted.
+
+          scores: At most 256 distinct Scorer names per request.
+
+          extra_headers: Send extra headers
+
+          extra_query: Add additional query parameters to the request
+
+          extra_body: Add additional JSON properties to the request
+
+          timeout: Override the client-level default timeout for this request, in seconds
+
+          idempotency_key: Specify a custom idempotency key for this request
+        """
+        if namespace is None:
+            namespace = self._client._get_namespace_path_param()
+        if not namespace:
+            raise ValueError(f"Expected a non-empty value for `namespace` but received {namespace!r}")
+        if scope_id is None:
+            scope_id = self._client._get_scope_id_path_param()
+        if not scope_id:
+            raise ValueError(f"Expected a non-empty value for `scope_id` but received {scope_id!r}")
+        if not evaluation_id:
+            raise ValueError(f"Expected a non-empty value for `evaluation_id` but received {evaluation_id!r}")
+        return self._post(
+            path_template(
+                "/v1/namespaces/{namespace}/scopes/{scope_id}/evaluations/{evaluation_id}/scores",
+                namespace=namespace,
+                scope_id=scope_id,
+                evaluation_id=evaluation_id,
+            ),
+            body=maybe_transform({"scores": scores}, score_create_params.ScoreCreateParams),
+            options=make_request_options(
+                extra_headers=extra_headers,
+                extra_query=extra_query,
+                extra_body=extra_body,
+                timeout=timeout,
+                idempotency_key=idempotency_key,
+            ),
+            cast_to=ScoreCreateResponse,
+        )
+
+
+class AsyncScoresResource(AsyncAPIResource):
+    @cached_property
+    def with_raw_response(self) -> AsyncScoresResourceWithRawResponse:
+        """
+        This property can be used as a prefix for any HTTP method call to return
+        the raw response object instead of the parsed content.
+
+        For more information, see https://www.github.com/wandb/core#accessing-raw-response-data-eg-headers
+        """
+        return AsyncScoresResourceWithRawResponse(self)
+
+    @cached_property
+    def with_streaming_response(self) -> AsyncScoresResourceWithStreamingResponse:
+        """
+        An alternative to `.with_raw_response` that doesn't eagerly read the response body.
+
+        For more information, see https://www.github.com/wandb/core#with_streaming_response
+        """
+        return AsyncScoresResourceWithStreamingResponse(self)
+
+    async def create(
+        self,
+        evaluation_id: str,
+        *,
+        namespace: str | None = None,
+        scope_id: str | None = None,
+        scores: Iterable[score_create_params.Score],
+        # Use the following arguments if you need to pass additional parameters to the API that aren't available via kwargs.
+        # The extra values given here take precedence over values defined on the client or passed to this method.
+        extra_headers: Headers | None = None,
+        extra_query: Query | None = None,
+        extra_body: Body | None = None,
+        timeout: float | httpx.Timeout | None | NotGiven = not_given,
+        idempotency_key: str | None = None,
+    ) -> ScoreCreateResponse:
+        """
+        Creates missing Scorers from scalar values and selects their versions on the
+        pending Evaluation head. Reuses existing names and enforces their value types.
+        Targets must exist in the Scope and match the Evaluation's primary target kind.
+        This does not attach targets to the source Dataset or publish an
+        EvaluationVersion. Retry the same request with the same Idempotency-Key after a
+        failure. Registrations may remain even when Score publication fails.
+
+        Request bodies must be at most 16 MiB. Bodies larger than the limit are rejected
+        with 413 Request Entity Too Large.
+
+        Args:
+          namespace: Namespace that assigned the scope reference.
+
+          scope_id: For wandb, use the internal W&B project ID. Resolve an entity/project path with
+              GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+              the reference occupies one URL path segment. Only printable ASCII is accepted.
+
+          scores: At most 256 distinct Scorer names per request.
+
+          extra_headers: Send extra headers
+
+          extra_query: Add additional query parameters to the request
+
+          extra_body: Add additional JSON properties to the request
+
+          timeout: Override the client-level default timeout for this request, in seconds
+
+          idempotency_key: Specify a custom idempotency key for this request
+        """
+        if namespace is None:
+            namespace = self._client._get_namespace_path_param()
+        if not namespace:
+            raise ValueError(f"Expected a non-empty value for `namespace` but received {namespace!r}")
+        if scope_id is None:
+            scope_id = self._client._get_scope_id_path_param()
+        if not scope_id:
+            raise ValueError(f"Expected a non-empty value for `scope_id` but received {scope_id!r}")
+        if not evaluation_id:
+            raise ValueError(f"Expected a non-empty value for `evaluation_id` but received {evaluation_id!r}")
+        return await self._post(
+            path_template(
+                "/v1/namespaces/{namespace}/scopes/{scope_id}/evaluations/{evaluation_id}/scores",
+                namespace=namespace,
+                scope_id=scope_id,
+                evaluation_id=evaluation_id,
+            ),
+            body=await async_maybe_transform({"scores": scores}, score_create_params.ScoreCreateParams),
+            options=make_request_options(
+                extra_headers=extra_headers,
+                extra_query=extra_query,
+                extra_body=extra_body,
+                timeout=timeout,
+                idempotency_key=idempotency_key,
+            ),
+            cast_to=ScoreCreateResponse,
+        )
+
+
+class ScoresResourceWithRawResponse:
+    def __init__(self, scores: ScoresResource) -> None:
+        self._scores = scores
+
+        self.create = to_raw_response_wrapper(
+            scores.create,
+        )
+
+
+class AsyncScoresResourceWithRawResponse:
+    def __init__(self, scores: AsyncScoresResource) -> None:
+        self._scores = scores
+
+        self.create = async_to_raw_response_wrapper(
+            scores.create,
+        )
+
+
+class ScoresResourceWithStreamingResponse:
+    def __init__(self, scores: ScoresResource) -> None:
+        self._scores = scores
+
+        self.create = to_streamed_response_wrapper(
+            scores.create,
+        )
+
+
+class AsyncScoresResourceWithStreamingResponse:
+    def __init__(self, scores: AsyncScoresResource) -> None:
+        self._scores = scores
+
+        self.create = async_to_streamed_response_wrapper(
+            scores.create,
+        )

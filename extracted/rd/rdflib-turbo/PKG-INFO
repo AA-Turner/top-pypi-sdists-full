@@ -1,14 +1,14 @@
 Metadata-Version: 2.4
 Name: rdflib-turbo
-Version: 0.2.1
+Version: 0.2.4
 Requires-Dist: rdflib>=7.3,<8
 Requires-Dist: packaging>=26.3 ; extra == 'test'
 Requires-Dist: owlrl==7.6.2 ; extra == 'test'
-Requires-Dist: pyshacl-turbo>=0.10.25,<0.11 ; extra == 'test'
+Requires-Dist: pyshacl-turbo>=0.10.27,<0.11 ; extra == 'test'
 Requires-Dist: pytest>=8,<10 ; extra == 'test'
 Requires-Dist: pytest-cov>=7.1,<8 ; extra == 'test'
 Requires-Dist: ruff>=0.12 ; extra == 'test'
-Requires-Dist: owlrl-turbo>=0.2.0a13,<0.3 ; extra == 'test'
+Requires-Dist: owlrl-turbo>=0.2.0a14,<0.3 ; extra == 'test'
 Provides-Extra: test
 License-File: LICENSE-MIT
 License-File: LICENSE-APACHE

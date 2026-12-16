@@ -22,10 +22,11 @@ process), is _not_ thread-safe.
 from __future__ import annotations
 
 import base64
+import contextvars
 import json
 import logging
 import warnings
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
 from typing import TYPE_CHECKING, Any, Generic, TypeVar
@@ -45,7 +46,7 @@ logger = logging.getLogger(__name__)
 
 _C = TypeVar("_C", bound=Callable[..., Any])
 _CM = TypeVar("_CM", bound=Callable[..., Message])
-_CN = TypeVar("_CN", bound=Callable[..., None])
+_CN = TypeVar("_CN", bound=Callable[..., Mapping[str, Any] | None])
 
 
 class HandlerHttpServer(ThreadingHTTPServer, Generic[_C]):
@@ -81,6 +82,7 @@ class HandlerHttpServer(ThreadingHTTPServer, Generic[_C]):
                 not used by this class and are passed to the superclass.
         """
         self.handler = handler
+        self.context = contextvars.copy_context()
         super().__init__(*args, **kwargs)
 
 
@@ -285,7 +287,11 @@ class MessageProducerHandler(SimpleHTTPRequestHandler, Generic[_CM]):
         # exception it raises has to be reported as a 500, and not leave the
         # client with a truncated 200 response.
         try:
-            message = self.server.handler(description, data)
+            message = self.server.context.copy().run(
+                self.server.handler,
+                description,
+                data,
+            )
         except Exception as e:
             logger.exception("Message handler for %s raised an exception.", description)
             self.send_error(
@@ -384,6 +390,10 @@ class StateCallback(Generic[_CN]):
                 - The state name as a string.
                 - The action as a string.
                 - The params as a dictionary.
+
+                If the handler returns a mapping, it is sent back to Pact as
+                the JSON body of the state change response. Pact uses these
+                values to fill in provider state generators.
 
             host:
                 The host to run the server on.
@@ -526,7 +536,12 @@ class StateCallbackHandler(SimpleHTTPRequestHandler, Generic[_CN]):
             return
 
         try:
-            self.server.handler(state, action, params)
+            result = self.server.context.copy().run(
+                self.server.handler,
+                state,
+                action,
+                params,
+            )
         except Exception as e:
             logger.exception("State handler for %s raised an exception.", state)
             self.send_error(
@@ -536,8 +551,45 @@ class StateCallbackHandler(SimpleHTTPRequestHandler, Generic[_CN]):
             )
             return
 
+        body = self._serialise_result(state, result)
         self.send_response(200, "OK")
+        if body is not None:
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
         self.end_headers()
+        if body is not None:
+            self.wfile.write(body)
+
+    @staticmethod
+    def _serialise_result(state: str, result: object) -> bytes | None:
+        """
+        Serialise the state handler's return value.
+
+        Only mappings are sent back to Pact. Handlers that return other values
+        (for example, a created model instance) keep working as before.
+
+        Args:
+            state:
+                The provider state name, used for logging.
+
+            result:
+                The value returned by the state handler.
+
+        Returns:
+            The JSON-encoded mapping, or `None` if there is no body to send.
+        """
+        if not isinstance(result, Mapping):
+            return None
+        try:
+            return json.dumps(result).encode()
+        except (TypeError, ValueError):
+            logger.warning(
+                "State handler for %r returned a mapping that is not JSON "
+                "serialisable. Provider state values will not be injected.",
+                state,
+                exc_info=True,
+            )
+            return None
 
     def do_GET(self) -> None:
         """

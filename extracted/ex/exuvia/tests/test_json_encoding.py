@@ -37,8 +37,10 @@ PINNED = [
     ("'nan'::double", "null"),
     ("'inf'::double", "null"),
     ("'-inf'::float", "null"),
-    ("123.450::decimal(10,3)", "123.45"),
-    ("12345678901234567890123456789.123::decimal(38,3)", "1.2345678901234568e+28"),
+    ("123.450::decimal(10,3)", '"123.450"'),
+    ("0.0000001::decimal(10,7)", '"0.0000001"'),
+    ("12345678901234567890123456789.123::decimal(38,3)", '"12345678901234567890123456789.123"'),
+    ("[9007199254740993::decimal(19,0), null]", '["9007199254740993",null]'),
     ("'héllo ☃ \"q\" \\n'", '"héllo ☃ \\"q\\" \\\\n"'),
     ("chr(1) || chr(10) || chr(127)", '"\\u0001\\n\x7f"'),
     ("'a'::enum('a','b')", '"a"'),
@@ -47,7 +49,9 @@ PINNED = [
     ("timestamp '2024-01-02 03:04:05'", '"2024-01-02T03:04:05"'),
     ("timestamp '2024-01-02 03:04:05.123456'", '"2024-01-02T03:04:05.123456"'),
     ("timestamp_ms '2024-01-02 03:04:05.120'", '"2024-01-02T03:04:05.120000"'),
-    ("timestamp_ns '2024-01-02 03:04:05.123456789'", '"2024-01-02T03:04:05.123456"'),
+    ("timestamp_ns '2024-01-02 03:04:05.123456789'", '"2024-01-02T03:04:05.123456789"'),
+    ("timestamp_ns '1969-12-31 23:59:59.999999999'", '"1969-12-31T23:59:59.999999999"'),
+    ("null::timestamp_ns", "null"),
     ("timestamp_s '2024-01-02 03:04:05'", '"2024-01-02T03:04:05"'),
     ("'infinity'::timestamp", '"9999-12-31T23:59:59.999999"'),
     ("timestamptz '2024-07-02 03:04:05.5+00'", '"2024-07-01T23:04:05.500000-04:00"'),
@@ -86,11 +90,24 @@ def con():
 
 
 @pytest.mark.parametrize(("expr", "want"), PINNED, ids=[e for e, _ in PINNED])
-def test_a_value_is_written_as_before(con, expr, want):
+def test_json_value_encoding(con, expr, want):
     raw = query_json(con, f"select {expr} as v", 10, raw=True)
     ready = query_json(con, f"select {expr} as v", 10)
     assert before(ready["rows"]) == f"[[{want}]]".encode()
     assert encode_json(raw) == before(ready)
+
+
+def test_timestamp_ns_round_trip(con):
+    # Repeated names must not cause the projection to select the wrong column.
+    sql = """select epoch_ns(ts) as v, ts as v from
+             (values (timestamp_ns '2024-06-01 07:00:00.123456789'),
+                     (timestamp_ns '2024-06-01 07:00:00.123456790')) t(ts) order by ts"""
+    answer = json.loads(encode_json(query_json(con, sql, 2, raw=True)))
+    assert answer["columns"] == [{"name": "v", "type": "BIGINT"}, {"name": "v", "type": "TIMESTAMP_NS"}]
+    first, second = answer["rows"]
+    assert first[0] + 1 == second[0]
+    for ns, stamp in answer["rows"]:
+        assert con.execute("select epoch_ns(?::timestamp_ns)", [stamp]).fetchall() == [(ns,)]
 
 
 def test_an_answer_of_every_type_at_once(con):

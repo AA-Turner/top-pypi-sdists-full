@@ -40,9 +40,15 @@ extensions = ['sphinx.ext.autodoc',
               'sphinx.ext.napoleon',
               'sphinx.ext.coverage',
               'sphinx.ext.viewcode',
+              'reno.sphinxext',
               'sphinxcontrib.autoprogram',
               'sphinx.ext.autosectionlabel',
+              'sphinx.ext.intersphinx',
               'sphinx_rtd_theme']
+
+intersphinx_mapping = {
+    'pexpect': ('https://pexpect.readthedocs.io/en/stable/', None),
+}
 
 # Add any paths that contain templates here, relative to this directory.
 templates_path = ['.templates']
@@ -58,7 +64,7 @@ master_doc = 'index'
 
 # General information about the project.
 project = 'labgrid'
-copyright = '2016-2025 Pengutronix, Jan Luebbe and Rouven Czerwinski'
+copyright = '2016-2026 Pengutronix, Jan Luebbe and Rouven Czerwinski'
 author = 'Jan Luebbe, Rouven Czerwinski'
 
 # The version info for the project you're documenting, acts as replacement for
@@ -80,7 +86,7 @@ language = 'en'
 # List of patterns, relative to source directory, that match files and
 # directories to ignore when looking for source files.
 # This patterns also effect to html_static_path and html_extra_path
-exclude_patterns = ['.build', 'Thumbs.db', '.DS_Store', 'RELEASE.rst']
+exclude_patterns = ['.build', 'Thumbs.db', '.DS_Store', 'RELEASE.rst', 'changes-pre-26.1.rst']
 
 # The name of the Pygments (syntax highlighting) style to use.
 pygments_style = 'sphinx'
@@ -188,6 +194,9 @@ texinfo_documents = [
 # -- Options for autodoc --------------------------------------------------
 
 autodoc_member_order = 'bysource'
+# Don't document members with docstrings inherited from (third-party) base
+# classes: their formatting is outside of our control and may break the build.
+autodoc_inherit_docstrings = False
 # TODO: __annotate_func__ can be dropped once
 # https://github.com/sphinx-doc/sphinx/commit/78148440556d3e5962771c1025c85b253ccd73c8
 # is part of a sphinx release
@@ -200,6 +209,7 @@ autodoc_mock_imports = ['onewire',
                         'gi.repository',
                         'vxi11',
                         'pysnmp',
+                        'pysnmp.hlapi.v3arch.asyncio',
                         'kasa',
                         'kasa.iot',
                         ]
@@ -223,7 +233,7 @@ def setup(app):
     # Make version and date stable when generating manpages as they will be tracked in git
     if app.outdir.parts[-1] == "man":
         app.config.version = ""
-        app.config.today = "2025"
+        app.config.today = "2026"
     app.connect('builder-inited', run_apidoc)
     app.connect('doctree-read', write_literal_blocks)
 

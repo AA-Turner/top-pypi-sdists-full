@@ -70,7 +70,7 @@ class ListBalancesParamsTypedDict(TypedDict):
     start_cursor: NotRequired[str]
     r"""Opaque pagination cursor. Empty string (default) requests the first page; use next_cursor from a prior response for subsequent pages."""
     statuses: NotRequired[List[ListBalancesStatusRequestBody]]
-    r"""Statuses to include. Defaults to active. A balance is expired when its plan expired, or when a standalone balance passed its expires_at."""
+    r"""Statuses to include. Defaults to active. A balance is expired when its plan expired, or when a standalone balance passed its expires_at or has nothing left to spend."""
     plan_id: NotRequired[Nullable[str]]
     r"""Only return balances from this plan. Pass null for standalone balances only (top-ups, balances.create, rollovers)."""
     feature_id: NotRequired[ListBalancesFeatureIDTypedDict]
@@ -91,7 +91,7 @@ class ListBalancesParams(BaseModel):
     r"""Opaque pagination cursor. Empty string (default) requests the first page; use next_cursor from a prior response for subsequent pages."""
 
     statuses: Optional[List[ListBalancesStatusRequestBody]] = None
-    r"""Statuses to include. Defaults to active. A balance is expired when its plan expired, or when a standalone balance passed its expires_at."""
+    r"""Statuses to include. Defaults to active. A balance is expired when its plan expired, or when a standalone balance passed its expires_at or has nothing left to spend."""
 
     plan_id: OptionalNullable[str] = UNSET
     r"""Only return balances from this plan. Pass null for standalone balances only (top-ups, balances.create, rollovers)."""

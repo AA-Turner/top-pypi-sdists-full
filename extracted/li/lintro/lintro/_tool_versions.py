@@ -91,7 +91,7 @@ TOOL_VERSIONS: dict[ToolName | str, str] = {
     # repo's own osv-scanner dogfood. install-tools.sh installs this exact pin
     # with ``uv tool install`` into an isolated venv instead. Renovate tracks
     # it against the pypi datasource (see renovate.json).
-    ToolName.CHECKOV: "3.4.14",
+    ToolName.CHECKOV: "3.4.15",
     # Bundled with the rustc toolchain — bump only alongside rustc (#2205).
     # Recorded as clippy reads itself: ``cargo clippy --version`` prints
     # ``clippy 0.1.<minor>`` with no patch level, which parses as
@@ -122,7 +122,7 @@ TOOL_VERSIONS: dict[ToolName | str, str] = {
     ToolName.TAPLO: "0.10.0",
     ToolName.TRUFFLEHOG: "3.100.1",
     ToolName.TYPOS: "1.53.0",
-    ToolName.VALE: "3.30.0",
+    ToolName.VALE: "3.31.0",
 }
 
 _NPM_PACKAGE_TO_TOOL: dict[str, ToolName] = {

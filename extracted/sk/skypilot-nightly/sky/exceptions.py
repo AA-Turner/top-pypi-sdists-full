@@ -309,6 +309,37 @@ class ProvisionUnsupportedError(Exception):
     pass
 
 
+class ProvisionPolicyError(Exception):
+    """A provisioning policy rejected this launch.
+
+    Other requested offers may still succeed.
+    """
+
+    def __reduce__(self):
+        # Older clients can still read the message when this error is pickled
+        # inside a launch's failover history.
+        return deserialize_exception, (serialize_exception(self),)
+
+
+class SpotPriceAboveCapError(ProvisionPolicyError, ResourcesUnavailableError):
+    """The policy rejected this offer at the current spot price."""
+
+    WAITING_REASON = ('Waiting for the spot price to fall to or below '
+                      'the policy cap.')
+
+
+def spot_price_retry_reason(
+        failover_history: Sequence[Exception]) -> Optional[str]:
+    """Explain the wait if price blocked every offer that could be retried."""
+    retryable = [
+        e for e in failover_history if isinstance(e, ResourcesUnavailableError)
+    ]
+    if retryable and all(
+            isinstance(e, SpotPriceAboveCapError) for e in retryable):
+        return SpotPriceAboveCapError.WAITING_REASON
+    return None
+
+
 class SkyPilotExcludeArgsBaseException(Exception):
     """Base class for exceptions that don't need args while serialization.
 
@@ -689,11 +720,17 @@ class RequestCancelled(Exception):
 class ApiServerConnectionError(RuntimeError):
     """Raised when the API server cannot be connected."""
 
-    def __init__(self, server_url: str):
+    def __init__(self,
+                 server_url: str,
+                 reason: Optional[str] = None,
+                 health_check_command: Optional[str] = None):
+        reason_str = f' ({reason})' if reason else ''
+        if health_check_command is None:
+            health_check_command = f'curl {server_url}/api/health'
         super().__init__(
-            f'Could not connect to SkyPilot API server at {server_url}. '
-            f'Please ensure that the server is running. '
-            f'Try: curl {server_url}/api/health')
+            f'Could not connect to SkyPilot API server at {server_url}'
+            f'{reason_str}. Please ensure that the server is running. '
+            f'Try: {health_check_command}')
 
 
 class ApiServerAuthenticationError(RuntimeError):

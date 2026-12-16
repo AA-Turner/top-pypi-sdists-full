@@ -136,7 +136,11 @@ def _identity_of(settings, transport=None) -> tuple[str, str] | None:
             return answer
     owned = transport is None
     if owned:
-        transport = Transport(settings, max_retries=0)
+        from probe.foundation.durable.home_look import build_off_home
+        from ....settings.settings import config_path
+
+        # Set up from home files (device id, CA bundle): bounded inside a drain's credential lookups.
+        transport = build_off_home(lambda: Transport(settings, max_retries=0), config_path().parent)
     try:
         response = transport.request("GET", "/v1/me", idempotent=True, timeout=5.0)
         who = response.json() if response.content else {}
@@ -177,8 +181,12 @@ def _login_base_of(context: dict | None, base_url: str | None) -> str | None:
     from ....settings.hosted import is_same_service
     from ....settings.settings import DEFAULT_BASE_URL, load_context
 
+    from probe.foundation.durable.home_look import HomeNotAnswering
+
     try:
         stored = load_context((context or {}).get("name"))
+    except HomeNotAnswering:
+        raise  # the home cannot say: never read as "no login" (fails closed)
     except Exception:  # noqa: BLE001
         return None
     base = (stored.get("base_url") or DEFAULT_BASE_URL).rstrip("/")
@@ -189,8 +197,12 @@ def _stored_login_fingerprint(context: dict | None) -> str | None:
     """The fingerprint of the login stored for ``context``'s context, or None."""
     from ....settings.settings import load_context
 
+    from probe.foundation.durable.home_look import HomeNotAnswering
+
     try:
         return credential_fingerprint(load_context((context or {}).get("name")).get("token"), None)
+    except HomeNotAnswering:
+        raise  # the home cannot say: never read as "no login" (fails closed)
     except Exception:  # noqa: BLE001 -- an unreadable config stores nothing
         return None
 
@@ -202,15 +214,21 @@ def _route_fingerprint(settings, ingest: bool) -> str | None:
     return credential_fingerprint(settings.token, settings.ingest_token)
 
 
+#: `_settings_for_op`'s ``adopted`` when its caller has not looked: it reads the adoption record itself.
+_LOOK_UP = object()
+
+
 def _settings_for_op(
     context: dict | None, *, ingest: bool = False, account: tuple[str, str] | None = None,
-    env: dict | None = None,
+    env: dict | None = None, adopted: "tuple[str, str] | None | object" = _LOOK_UP,
 ):
     """The credential to deliver an op with: the one that queued it (matched by fingerprint, per
     route), or none (`CredentialNotHere`, #2035). A stored login's write may follow a re-login only
     when `GET /v1/me` names the same account; an adopted credential uses the account recorded at
     adoption; never an environment token for someone else's write. ``env``: resolve from it, not
-    this process's environment (a queue's kept key, `get_kept_env`). DESIGN.md has every case."""
+    this process's environment (a queue's kept key, `get_kept_env`). ``adopted``: the account the
+    caller's route checks found its credential adopted for (or None), so both use one answer. DESIGN.md has
+    every case."""
     stamp = (context or {}).get("principal")
     if not isinstance(stamp, dict) or not stamp.get("fingerprint"):
         return _settings_for(context, env)
@@ -222,10 +240,14 @@ def _settings_for_op(
         )
     from ....settings.hosted import is_same_service
     from ....settings.settings import keep_stored_keys_home, load_context, resolve
+    from probe.foundation.durable.home_look import HomeNotAnswering
 
     name = (context or {}).get("name")
     pinned = ((context or {}).get("base_url") or "").rstrip("/")
-    adopted = None if ingest else adopted_account(stamp.get("fingerprint"))
+    if ingest:
+        adopted = None
+    elif adopted is _LOOK_UP:
+        adopted = adopted_account(stamp.get("fingerprint"))
     try:
         # D26 on the fast path too: a stored key `resolve` paired with an address from the environment
         # is dropped there (only the environment's own keys go to it), before any fingerprint match.
@@ -233,6 +255,8 @@ def _settings_for_op(
             keep_stored_keys_home(resolve(context=name, env=env), load_context(name), name, env)
             if adopted is None else None
         )
+    except HomeNotAnswering:
+        raise  # the home cannot say: the op waits (`CredentialNotRead`), never "not here"
     except Exception:  # noqa: BLE001 -- an unreadable config, or no key left for that address: no candidate
         ambient = None
     if (
@@ -248,6 +272,8 @@ def _settings_for_op(
     try:
         stored = _settings_for(context, env)
         failure = None
+    except HomeNotAnswering:
+        raise
     except Exception as exc:  # noqa: BLE001 -- raised below only where it applies
         stored, failure = None, exc
     if stored is not None and _route_fingerprint(stored, ingest) == wanted:
@@ -313,8 +339,8 @@ def _settings_for_op(
         )
     try:
         now_as = _identity_of(stored)
-    except errors.AuthError:
-        raise  # the new login is refused too: set aside with the rest of its writes
+    except (errors.AuthError, HomeNotAnswering):
+        raise  # refused too: set aside with the rest of its writes; or the home cannot say: it waits
     except Exception as exc:  # noqa: BLE001 -- cannot confirm: wait, never guess
         raise CredentialNotHere(
             f"could not confirm the account of context {name or '<default>'}'s login "

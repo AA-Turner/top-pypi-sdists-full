@@ -348,6 +348,10 @@ __all__ = (
     "CaseSlaConfigurationUnionTypeDef",
     "CategoriesAttributeAndConditionTypeDef",
     "CategoriesAttributeFilterTypeDef",
+    "ChannelsConfigOutputTypeDef",
+    "ChannelsConfigTypeDef",
+    "ChannelsConfigUnionTypeDef",
+    "ChannelsDistributionTypeDef",
     "ChatContactMetricsTypeDef",
     "ChatEntryPointParametersTypeDef",
     "ChatEventTypeDef",
@@ -2295,6 +2299,7 @@ class CampaignTypeDef(TypedDict):
 class CaseEntryTypeDef(TypedDict):
     CaseId: NotRequired[str]
     CaseReferenceNumber: NotRequired[str]
+    CaseReferenceId: NotRequired[str]
 
 
 class FieldValueUnionOutputTypeDef(TypedDict):
@@ -2302,6 +2307,11 @@ class FieldValueUnionOutputTypeDef(TypedDict):
     DoubleValue: NotRequired[float]
     EmptyValue: NotRequired[dict[str, Any]]
     StringValue: NotRequired[str]
+
+
+class ChannelsDistributionTypeDef(TypedDict):
+    Region: str
+    Enabled: bool
 
 
 class ChatContactMetricsTypeDef(TypedDict):
@@ -7035,6 +7045,14 @@ class FieldValueOutputTypeDef(TypedDict):
     Value: FieldValueUnionOutputTypeDef
 
 
+class ChannelsConfigOutputTypeDef(TypedDict):
+    Distributions: list[ChannelsDistributionTypeDef]
+
+
+class ChannelsConfigTypeDef(TypedDict):
+    Distributions: Sequence[ChannelsDistributionTypeDef]
+
+
 class ChatMetricsTypeDef(TypedDict):
     ChatContactMetrics: NotRequired[ChatContactMetricsTypeDef]
     AgentMetrics: NotRequired[ParticipantMetricsTypeDef]
@@ -9311,6 +9329,9 @@ class UpdateCaseActionDefinitionOutputTypeDef(TypedDict):
     Fields: list[FieldValueOutputTypeDef]
 
 
+ChannelsConfigUnionTypeDef = Union[ChannelsConfigTypeDef, ChannelsConfigOutputTypeDef]
+
+
 class DescribePhoneNumberResponseTypeDef(TypedDict):
     ClaimedPhoneNumberSummary: ClaimedPhoneNumberSummaryTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
@@ -10092,6 +10113,7 @@ class GetTrafficDistributionResponseTypeDef(TypedDict):
     Arn: str
     SignInConfig: SignInConfigOutputTypeDef
     AgentConfig: AgentConfigOutputTypeDef
+    ChannelsConfig: ChannelsConfigOutputTypeDef
     LastFailoverTime: datetime
     ResponseMetadata: ResponseMetadataTypeDef
 
@@ -10872,6 +10894,7 @@ class UpdateTrafficDistributionRequestTypeDef(TypedDict):
     TelephonyConfig: NotRequired[TelephonyConfigUnionTypeDef]
     SignInConfig: NotRequired[SignInConfigUnionTypeDef]
     AgentConfig: NotRequired[AgentConfigUnionTypeDef]
+    ChannelsConfig: NotRequired[ChannelsConfigUnionTypeDef]
 
 
 class SendOutboundEmailRequestTypeDef(TypedDict):

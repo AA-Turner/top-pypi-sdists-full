@@ -134,6 +134,16 @@ class RunWritersMixin:
         resp = self.transport.request("POST", f"/v1/runs/{run_id}/writer-gone", json_body=body)
         return resp.json() if resp.content else {}
 
+    def send_release_stage(self, run_id: str, body: dict, *, timeout: float = 10.0) -> dict:
+        """``POST /v1/runs/{id}/releases``: one stage of a person's release of the machine the run's attempt is on
+        (`probe compute disable --now`). ``body``: ``stage`` (stopping, withdrawn, gone, requeued), ``write_epoch``,
+        ``session_id``, ``machine``, ``timeout_seconds`` (stopping). Returns ``{recorded, skipped, ...}``. Sent once,
+        ``timeout`` s at most; the caller decides on a retry."""
+        with deadline_scope(time.monotonic() + timeout), disable_retries():
+            response = self.transport.request("POST", f"/v1/runs/{run_id}/releases", json_body=body, timeout=timeout,
+                                              idempotent=False)
+        return response.json() if response.content else {}
+
     def send_preemption_notice(self, run_id: str, body: dict, *, timeout: float = 3.0, tries: int = 2) -> dict:
         """``POST /v1/runs/{id}/interruptions``: this machine got its cloud's preemption notice
         (`run/launch/preempt_notice`). ``body``: ``session_id``, ``write_epoch``, ``source``, ``noticed_at``,

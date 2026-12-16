@@ -1859,11 +1859,26 @@ if TYPE_CHECKING:
         DecisionsChoiceQuestionType,
         DecisionsChoiceQuestionTypedDict,
     )
+    from .decisionsevidence import DecisionsEvidence, DecisionsEvidenceTypedDict
+    from .decisionsevidencesource import (
+        DecisionsEvidenceSource,
+        DecisionsEvidenceSourceTypedDict,
+        Path,
+        PathTypedDict,
+    )
     from .decisionsimageasset import (
         DecisionsImageAsset,
         DecisionsImageAssetFormat,
         DecisionsImageAssetType,
         DecisionsImageAssetTypedDict,
+    )
+    from .decisionsnativeevidencesource import (
+        DecisionsNativeEvidenceSource,
+        DecisionsNativeEvidenceSourceTypedDict,
+    )
+    from .decisionsnativepathsegment import (
+        DecisionsNativePathSegment,
+        DecisionsNativePathSegmentTypedDict,
     )
     from .decisionsnoulanswer import (
         DecisionsNoulAnswer,
@@ -7407,10 +7422,18 @@ __all__ = [
     "DecisionsChoiceQuestionInstructionsTypedDict",
     "DecisionsChoiceQuestionType",
     "DecisionsChoiceQuestionTypedDict",
+    "DecisionsEvidence",
+    "DecisionsEvidenceSource",
+    "DecisionsEvidenceSourceTypedDict",
+    "DecisionsEvidenceTypedDict",
     "DecisionsImageAsset",
     "DecisionsImageAssetFormat",
     "DecisionsImageAssetType",
     "DecisionsImageAssetTypedDict",
+    "DecisionsNativeEvidenceSource",
+    "DecisionsNativeEvidenceSourceTypedDict",
+    "DecisionsNativePathSegment",
+    "DecisionsNativePathSegmentTypedDict",
     "DecisionsNoulAnswer",
     "DecisionsNoulAnswerType",
     "DecisionsNoulAnswerTypedDict",
@@ -9387,6 +9410,8 @@ __all__ = [
     "PartialCoverage",
     "PartialCoverageTypedDict",
     "Partition",
+    "Path",
+    "PathTypedDict",
     "PayloadTooLargeResponseErrorData",
     "PayloadTooLargeResponseErrorDataTypedDict",
     "PaymentRequiredResponseErrorData",
@@ -11955,10 +11980,20 @@ _dynamic_imports: dict[str, str] = {
     "DecisionsChoiceQuestionInstructionsTypedDict": ".decisionschoicequestion",
     "DecisionsChoiceQuestionType": ".decisionschoicequestion",
     "DecisionsChoiceQuestionTypedDict": ".decisionschoicequestion",
+    "DecisionsEvidence": ".decisionsevidence",
+    "DecisionsEvidenceTypedDict": ".decisionsevidence",
+    "DecisionsEvidenceSource": ".decisionsevidencesource",
+    "DecisionsEvidenceSourceTypedDict": ".decisionsevidencesource",
+    "Path": ".decisionsevidencesource",
+    "PathTypedDict": ".decisionsevidencesource",
     "DecisionsImageAsset": ".decisionsimageasset",
     "DecisionsImageAssetFormat": ".decisionsimageasset",
     "DecisionsImageAssetType": ".decisionsimageasset",
     "DecisionsImageAssetTypedDict": ".decisionsimageasset",
+    "DecisionsNativeEvidenceSource": ".decisionsnativeevidencesource",
+    "DecisionsNativeEvidenceSourceTypedDict": ".decisionsnativeevidencesource",
+    "DecisionsNativePathSegment": ".decisionsnativepathsegment",
+    "DecisionsNativePathSegmentTypedDict": ".decisionsnativepathsegment",
     "DecisionsNoulAnswer": ".decisionsnoulanswer",
     "DecisionsNoulAnswerType": ".decisionsnoulanswer",
     "DecisionsNoulAnswerTypedDict": ".decisionsnoulanswer",

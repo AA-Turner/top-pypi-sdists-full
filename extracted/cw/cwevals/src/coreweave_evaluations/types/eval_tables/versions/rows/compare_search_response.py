@@ -16,6 +16,12 @@ class RowEvaluationRowScore(BaseModel):
 
     value: object
 
+    attributes: Optional[Dict[str, object]] = None
+    """
+    Canonical JSON object of score attributes, present when include_score_attributes
+    is true.
+    """
+
 
 class RowEvaluationRow(BaseModel):
     """Absent when this version has no row with the example key."""
@@ -24,9 +30,16 @@ class RowEvaluationRow(BaseModel):
 
     case_id: str
 
+    example_key: Optional[str] = None
+
+    input: object
+
     output: object
 
     scores: List[RowEvaluationRowScore]
+
+    tags: List[str]
+    """Tag names on this case, sorted."""
 
     variant: Optional[str] = None
 
@@ -42,19 +55,17 @@ class Row(BaseModel):
     id: str
     """
     Identifies the matched row within this comparison: the hash of its example key
-    in hex, a colon, and its occurrence within each version, counted from 0. A row
-    written before the service hashed example keys has its Case ID, a colon, and its
-    version's index in evaluations instead.
+    in hex, a colon, and its occurrence within each version, counted from 0.
+    Removing a Case leaves the other occurrences' numbers unchanged, so a version's
+    numbers can skip a value. A Case logged again for a removed example key takes
+    the next number, so comparing with a version cut before the removal shows it and
+    the removed Case as two unmatched rows. A row written before the service hashed
+    example keys has its Case ID, a colon, and its version's index in evaluations
+    instead.
     """
 
     evaluations: List[RowEvaluation]
     """One entry per compared version, reference first."""
-
-    input: object
-    """The input of the first version with the row.
-
-    Rows matched by a client example key can differ in input.
-    """
 
 
 class CompareSearchResponse(BaseModel):
@@ -64,3 +75,10 @@ class CompareSearchResponse(BaseModel):
     """Matched rows across every page."""
 
     next_cursor: Optional[str] = None
+
+    scorer_version_mismatches: Optional[List[str]] = None
+    """
+    Sorted score column names that use different versions of the same scorer across
+    the comparison. Missing columns and columns backed by different scorers do not
+    count as mismatches.
+    """

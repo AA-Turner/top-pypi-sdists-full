@@ -132,6 +132,7 @@ __all__ = (
     "ListRegistriesPaginatorName",
     "ListRegistryRecordsPaginatorName",
     "ListWorkloadIdentitiesPaginatorName",
+    "ListingFailureModeType",
     "ListingModeType",
     "MatchOperatorType",
     "MemoryCreatedWaiterName",
@@ -393,6 +394,7 @@ ListPolicySummariesPaginatorName = Literal["list_policy_summaries"]
 ListRegistriesPaginatorName = Literal["list_registries"]
 ListRegistryRecordsPaginatorName = Literal["list_registry_records"]
 ListWorkloadIdentitiesPaginatorName = Literal["list_workload_identities"]
+ListingFailureModeType = Literal["FAIL_FAST", "SKIP_FAILED"]
 ListingModeType = Literal["DEFAULT", "DYNAMIC"]
 MatchOperatorType = Literal["StringEquals", "StringLike"]
 MemoryCreatedWaiterName = Literal["memory_created"]
@@ -620,6 +622,8 @@ ServiceName = Literal[
     "cloudtrail-data",
     "cloudwatch",
     "cloudwatchomni",
+    "coda",
+    "coda-access",
     "codeartifact",
     "codebuild",
     "codecatalyst",

@@ -12,8 +12,6 @@
 # *******************************************************
 
 """
-Author: Guy Avnon
-
 This module contains asset processing methods.
 
 """

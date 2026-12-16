@@ -1,4 +1,4 @@
-"""Pytest plugin: .eval.py modules export suite and client. No writes during collection."""
+"""Pytest plugin: .eval.py modules export eval_set and client. No writes during collection."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ import pytest
 
 from .client import EvalClient
 from .datasets import read_dataset
+from .definitions import module_eval_set
 from .models import EvalSuite, LocalEvaluator, Selection
 from .runner import create_eval_suite_run, run_eval_suite
 
@@ -67,7 +68,7 @@ class SuiteState:
             if row.status != "done":
                 problems.append(f"{row.id}: {row.error or row.status}")
             elif len(row.verdicts) != len(self.suite.evaluators):
-                problems.append(f"{row.id}: Missing evaluator verdicts")
+                problems.append(f"{row.id}: Missing grader verdicts")
             problems.extend(
                 f"{row.id} {v.evaluator}: {v.state} {v.verdict}"
                 if len(result.rows) > 1
@@ -134,13 +135,10 @@ class EvalFile(pytest.File):
         module = importlib.util.module_from_spec(spec)
         sys.modules[spec.name] = module
         spec.loader.exec_module(module)
-        if not isinstance(module.suite, EvalSuite) or not isinstance(
-            module.client, EvalClient
-        ):
-            raise ValueError(
-                "Eval module must export suite = define_eval_suite(...) and client = EvalClient(...)"
-            )
-        state = SuiteState(module.suite, module.client)
+        definition = module_eval_set(module)
+        if not isinstance(getattr(module, "client", None), EvalClient):
+            raise ValueError("Eval module must export client = EvalClient(...)")
+        state = SuiteState(definition, module.client)
         states = getattr(self.config, "_raindrop_eval_states", [])
         states.append(state)
         self.config._raindrop_eval_states = states
@@ -211,4 +209,6 @@ def pytest_terminal_summary(terminalreporter: Any) -> None:
         if state.result:
             terminalreporter.write_line(f"Raindrop run: {state.result.run_id}")
             for evaluator in state.result.evaluators:
-                terminalreporter.write_line(evaluator.get("url", ""))
+                url = evaluator.get("url")
+                if isinstance(url, str) and url:
+                    terminalreporter.write_line(url)

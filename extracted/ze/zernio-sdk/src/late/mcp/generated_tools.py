@@ -26672,7 +26672,7 @@ def register_generated_tools(mcp, _get_client):
                 mention_author: (LinkedIn only) When true, the reply starts with an @mention of the author of `commentId` (a member or a page), tagged with their URN and the name LinkedIn returns for them. Requires `commentId`.
 
         - Returns 400 `platform_not_supported` on other platforms.
-        - Returns 400 `linkedin_mention_name_unavailable` with `details.authorUrn` when LinkedIn does not return the author's name (for example a page the account does not administer); mention them in `message` as @[Name](urn) instead.
+        - Returns 400 `linkedin_mention_name_unavailable` with `details.authorUrn` when LinkedIn does not return the author's name (for example when its name lookup fails); mention them in `message` as @[Name](urn) instead.
         - If LinkedIn rejects any mention in the reply, it is posted once more with every mention as plain text.
                 parent_cid: (Bluesky only) Parent content identifier
                 root_uri: (Bluesky only) Root post URI
@@ -59240,7 +59240,7 @@ def register_generated_tools(mcp, _get_client):
 
         Opens a Stripe hosted invoice page for a top-up of your balance (which also funds ad accounts by Zernio), for a workspace with no saved card or when the bank asks for 3D Secure. A person pays on `pageUrl`. Charges nothing itself.
 
-        Send one `fundingKey` per payment attempt: a new key ends any hosted page of the workspace still open, so reuse the key to retry.
+        Use one `fundingKey` per payment attempt. Keep the same key and body to resume the original checkout. With funding protection off, a new attempt ends the billing owner's other open Stripe checkout. When enabled, protection keeps the original checkout open and rejects competing attempts.
 
         Resend the same body with the same key to read where it stands, until `status` is `credited`. Get `expectedTotalCents` from `POST /v1/balance/top-ups/preview` first: tax is added on top of `amountCents`, as with `POST /v1/balance/top-ups`.
 
@@ -59250,7 +59250,7 @@ def register_generated_tools(mcp, _get_client):
 
         ### Errors
 
-        - 400 `billing_address_required`: the total is over EUR 400 (at the day's ECB rate) and the billing details hold no name and street address. Set `name` and `address` with `PATCH ...
+        - 400 ...
 
         Args:
             funding_key: One per payment attempt. Resend the same body with the same key to read where it stands. (required)
@@ -61081,7 +61081,9 @@ def register_generated_tools(mcp, _get_client):
         1. Call this endpoint and register the browser with the returned session.
         2. Once registered, call `POST /v1/voice/calls/web/dial` with the returned `credentialId` to place the call.
 
-        The split avoids bridging to a browser that has not finished registering. The token lives ~1 hour (it must outlive the whole call, not only the handshake)."""
+        The split avoids bridging to a browser that has not finished registering. The token lives ~1 hour (it must outlive the whole call, not only the handshake).
+
+        The session answers about 5 seconds after its credential is created, so the browser can log in at once. If the SDK still reports a login failure (46001), retry the login with the same token after a short backoff; minting a new session restarts the wait."""
         client = _get_client()
         try:
             response = client.voice.create_voice_web_session()

@@ -1,0 +1,12 @@
+id: canonical-api
+language: python
+severity: warning
+message: This external API bypasses the project's declared canonical implementation.
+rule:
+  kind: module
+metadata:
+  rustAnalyzer: true
+  fixPlan:
+    kind: replaceNode
+    target: statement
+    example: "from billing.distributions import Normal"

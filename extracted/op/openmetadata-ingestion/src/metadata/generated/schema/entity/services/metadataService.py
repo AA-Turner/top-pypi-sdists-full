@@ -27,6 +27,7 @@ from .connections.metadata import (
     collibraConnection,
     metadataESConnection,
     openMetadataConnection,
+    purviewConnection,
 )
 
 
@@ -38,6 +39,7 @@ class MetadataServiceType(Enum):
     Alation = "Alation"
     AlationSink = "AlationSink"
     Collibra = "Collibra"
+    Purview = "Purview"
 
 
 class MetadataConnection(BaseModel):
@@ -52,6 +54,7 @@ class MetadataConnection(BaseModel):
         | alationConnection.AlationConnection
         | alationSinkConnection.AlationSinkConnection
         | collibraConnection.CollibraConnection
+        | purviewConnection.PurviewConnection
         | None
     ) = None
 

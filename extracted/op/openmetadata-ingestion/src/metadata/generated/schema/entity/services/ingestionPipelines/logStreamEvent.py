@@ -37,13 +37,19 @@ class LogStreamEvent(BaseModel):
     logs: Annotated[
         str | None,
         Field(
-            description="Log content appended since the previous event. Empty on `complete` and `error` events."
+            description="The initial log window or log content appended since the previous event. Empty on `complete` and `error` events."
         ),
     ] = None
     after: Annotated[
         str | None,
         Field(
             description="Opaque cursor pointing just past `logs`. Pass it back as the `after` query parameter to resume the stream without re-reading what was already delivered."
+        ),
+    ] = None
+    before: Annotated[
+        str | None,
+        Field(
+            description="Opaque cursor pointing to the start of the initial runner log window. Pass it as the `before` query parameter to the runner logs REST endpoint to fetch older lines. Absent when there are no older lines in the chunk."
         ),
     ] = None
     replay: Annotated[

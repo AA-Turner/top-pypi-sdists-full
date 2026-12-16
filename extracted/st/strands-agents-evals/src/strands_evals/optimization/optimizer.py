@@ -13,6 +13,7 @@ import threading
 import warnings
 from collections import Counter
 from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -42,7 +43,7 @@ from ..types.optimization import (
     near,
 )
 from .candidate import Candidate, changed_keys
-from .declaration.space import Marker, Space
+from .declaration.space import TEXT_LIKE_KINDS, Marker, Space
 from .declaration.tunable import BuildContext, TunableFactory, _FactoryArgumentError
 from .end_phase import (
     PARETO_MIN_FINALISTS,
@@ -86,7 +87,7 @@ from .scoring.objectives import (
     measured_metrics,
     score,
 )
-from .search.blocks import Block, ScheduleContext, Search, Step
+from .search.blocks import Block, ScheduleContext, Search, Step, _outermost_first
 from .search.proposer import ProposalRequest, Proposer
 from .selection.base import Selection, SelectionContext
 from .selection.top_ranked import TopRanked
@@ -94,7 +95,12 @@ from .setup.budget import Budget, BudgetTracker, end_phase_reserve
 from .setup.splits import Split
 
 _DEFAULT_BASE_DIR = Path("optimization/runs")
+_UNREADABLE = object()  # `_loop_executor_threads`: the loop has no readable default executor
 _BINDING = threading.Lock()  # one optimizer at a time checks and binds proposers, across threads
+# Setup warns when a full step has more than this many trials per worker.
+_SLOW_STEP_RATIO = 10
+# The warning suggests at most this many workers, and setup doesn't warn when `max_workers` is this or more.
+_SUGGESTED_MAX_WORKERS = 32
 
 
 class Optimizer:
@@ -184,7 +190,8 @@ class Optimizer:
             environment: Per-attempt resources passed to the factory by name.
             proposals_per_iteration: Candidates per step, its full width (a step's candidates merge one
                 patch of each of its blocks). The schedule may give a step fewer (`Step.n_candidates`).
-            max_workers: Parallel trials, shared by the candidates scored at once.
+            max_workers: Parallel trials, shared by the candidates scored at once; keep it within what your model
+                provider's rate limits allow.
             rerun_passes: Max re-run passes per scoring call: trials still `infrastructure_invalid` are re-run, and
                 evaluators that failed are re-judged on the saved output (0 rollouts). The end phase's reserves
                 include room for these re-runs (`end_phase_reserve`). A trial whose agent or evaluator failed on
@@ -283,11 +290,16 @@ class Optimizer:
             agent_failure_score=agent_failure_score,
             feasibility_threshold=feasibility_threshold,
         )
-        if agent_failure_score == "worst" and all(registry.is_usage(m) for m in self._criteria.goal_metrics):
+        # A Derived metric reading usage is computed from a crash's real usage, so it can look cheap too; one reading
+        # only evaluator scores doesn't, but what fn reads isn't known until it runs.
+        criteria = self._criteria
+        if agent_failure_score == "worst" and all(
+            criteria.registry.is_usage(m) or criteria.registry.is_derived(m) for m in criteria.goal_metrics
+        ):
             warnings.warn(
-                'every goal is a usage metric and agent_failure_score="worst" scores only evaluators, so a run that '
-                "crashes early counts its real, small usage and looks cheap; add an evaluator term to the objective "
-                "or an AtLeast constraint on one",
+                'every goal is a usage metric or a Derived metric, and agent_failure_score="worst" scores only '
+                "evaluators, so a run that crashes early counts its real, small usage and can look cheap; add an "
+                "evaluator term to the objective or an AtLeast constraint on one",
                 UserWarning,
                 stacklevel=2,
             )
@@ -370,8 +382,8 @@ class Optimizer:
 
         Built the same way at `run_async` and at `resume`, since `load_state` compares the fields
         `Optimizer.resume` is given again (cases, space, objective, constraints, search, selection, score
-        model) with the saved ones. Text in the space (a text default, `edit_instructions`) is stored as
-        sha256 + length, never the text.
+        model) with the saved ones. A text default is stored as sha256 + length, never the text (the
+        baseline's `propose` event holds it); `edit_instructions` is stored as written.
         """
 
         def text(value: str | None) -> dict[str, Any] | None:
@@ -389,13 +401,15 @@ class Optimizer:
                 "key": info.key,
                 "name": info.name,
                 "kind": info.kind,
-                "default": text(info.default) if info.kind == "text" else info.default,  # type: ignore[arg-type]
+                "default": text(info.default)  # type: ignore[arg-type]
+                if info.kind in TEXT_LIKE_KINDS
+                else info.default,
                 "min_value": info.min_value,
                 "max_value": info.max_value,
                 "log": info.log,
                 "options": None if info.options is None else list(info.options),
                 "size_cap": info.size_cap,
-                "edit_instructions": text(info.edit_instructions),
+                "edit_instructions": info.edit_instructions,
                 "active_when": None if info.active_when is None else list(info.active_when),
                 "source": None
                 if info.source is None
@@ -411,8 +425,9 @@ class Optimizer:
         metrics: dict[str, dict[str, Any]] = {}
         for metric in criteria.goal_metrics:
             low, high = registry.range(metric)
+            kind = "usage" if registry.is_usage(metric) else "derived" if registry.is_derived(metric) else "evaluator"
             metrics[metric] = {
-                "kind": "usage" if registry.is_usage(metric) else "evaluator",
+                "kind": kind,
                 "roles": [],
                 "range": [low, high],
             }
@@ -422,8 +437,14 @@ class Optimizer:
             if len(directions) > 1:
                 low, high = registry.range(direction.metric)
                 entry["weight"] = direction.weight
-                # None means the range width; an unbounded metric without scale= was rejected by Criteria.
-                entry["scale"] = direction.scale if direction.scale is not None else high - low  # type: ignore[operator]
+                # scale=None means the range width; an unbounded metric without scale= (only a Pareto allows
+                # one) takes the baseline's train mean, set after run.json is written, so it is stored as None.
+                if direction.scale is not None:
+                    entry["scale"] = direction.scale
+                elif low is not None and high is not None:
+                    entry["scale"] = high - low
+                else:
+                    entry["scale"] = None
         for constraint in criteria.constraints:
             if "constraint" not in metrics[constraint.metric]["roles"]:
                 metrics[constraint.metric]["roles"].append("constraint")
@@ -484,6 +505,11 @@ class Optimizer:
     def run(self) -> OptimizationResult:
         """Run the search and the end phase; the sync form of `run_async`.
 
+        Runs on a new event loop in a worker thread. Strands runs each Bedrock model call (judges' included)
+        and each sync tool call in a thread of the loop's default executor (`asyncio.to_thread`), and one
+        trial can use several at once, so that executor gets 8 threads per `max_workers`, at least 32 and at most
+        256.
+
         A Ctrl-C cancels the run, waits for the cancellation to finish, then raises `KeyboardInterrupt`; a second
         Ctrl-C stops the wait, and the cancellation finishes in the background. Trials and proposer calls in flight
         are cancelled, and a cancelled trial isn't saved. Work in a thread can't be stopped. The wait covers such
@@ -500,10 +526,28 @@ class Optimizer:
             KeyboardInterrupt: A Ctrl-C, once the run is cancelled.
             ValueError: As `run_async`.
         """
-        return _run_in_thread(self.run_async)
+
+        async def with_wide_executor() -> OptimizationResult:
+            self._widen_loop_executor()
+            return await self.run_async()
+
+        return _run_in_thread(with_wide_executor)
+
+    def _widen_loop_executor(self) -> None:
+        """Give the running loop, which the caller owns, the default executor `run()` gives its own."""
+        asyncio.get_running_loop().set_default_executor(
+            ThreadPoolExecutor(max_workers=_executor_threads(self._max_workers), thread_name_prefix="optimizer")
+        )
 
     async def run_async(self) -> OptimizationResult:
         """Score the baseline, run the search until it stops, then the end phase.
+
+        Strands runs each Bedrock model call and each sync tool call in a thread of the running loop's
+        default executor (`asyncio.to_thread`), which asyncio sizes min(32, cpus + 4). A trial waiting for a
+        thread has the wait counted in its `Usage.seconds`. This warns when that executor has fewer threads than
+        `max_workers`, a lower bound: one trial can hold several threads at once, so a larger executor can still
+        make trials wait, and a rollout that uses no threads never waits. Give the loop a larger executor first
+        (`loop.set_default_executor`); `run()` sizes its own loop's executor.
 
         The run directory is locked (`RunDirectory.lock`) until this returns or raises: a resumed run before its
         first write, a new run as soon as it is created.
@@ -514,18 +558,29 @@ class Optimizer:
         Raises:
             RuntimeError: The baseline isn't eligible after its re-run passes (some train case has no
                 counted run), no train trial of it completed (every one an `agent_failure`), or a goal
-                metric has no value on any train case. A `stop` event with
-                reason `"setup"` is written first, and the message names the unmeasured cases or the
-                metric, the trial status counts, and the first error. Also: this optimizer has already started a
-                run (an Optimizer runs once; continue its run with `Optimizer.resume` and a new `Search`); or,
-                before writing to a resumed run, another process or Optimizer is writing it, or wrote to it after
-                `resume` read it.
+                metric has no value on any train case. A `stop` event with reason `"setup"` is written first, and the
+                message names the unmeasured cases or the metric, the trial status counts, and the first error. Also:
+                this optimizer has already started a run (an Optimizer runs once; continue its run with
+                `Optimizer.resume` and a new `Search`); or, before writing to a resumed run, another process or
+                Optimizer is writing it, or wrote to it after `resume` read it.
             ProposerError: A proposer raised. The search stops before the end phase, with the
                 `proposer_error` event and no `stop` event, so `Optimizer.resume` continues it as it would a
                 killed run.
             ValueError: Another optimizer holds one of the search's proposers; checked before the run directory is
                 created or a `resume` event written.
         """
+        threads = _loop_executor_threads(asyncio.get_running_loop())
+        if threads is not None and threads < self._max_workers:
+            warnings.warn(
+                f"the event loop's default executor has {threads} threads but max_workers is {self._max_workers}: "
+                "Strands runs each Bedrock model call (judges' included) and each sync tool call in a thread of it, "
+                "so trials that call these will wait for a thread and their measured seconds include the wait (one "
+                "trial can hold several threads, so a larger executor can still be too small); before run_async, "
+                "give the loop a larger one, e.g. "
+                f"loop.set_default_executor(ThreadPoolExecutor({_executor_threads(self._max_workers)}))",
+                UserWarning,
+                stacklevel=1,  # here: `run_async` is a coroutine, so the frame above it is the event loop's
+            )
         try:
             await self._start()
             resumed = self._resumed
@@ -594,9 +649,8 @@ class Optimizer:
         self._set_baseline_bounds(scores)
         self._candidates[self._baseline.id] = self._baseline
         self._train[self._baseline.id] = scores
-        self._refit(scored=True)
+        _, assessments = self._refit(scored=True) or self._rank()
         assert self._run is not None
-        _, assessments = self._rank()
         assessment = assessments.get(self._baseline.id)
         label = label_candidate(scores, assessment, criteria=self._criteria)
         baseline_bounds = [str(c) for c in self._criteria.constraints if c.is_relative]
@@ -734,6 +788,8 @@ class Optimizer:
             self._transcripts[candidate_id] = {key: s["transcript"] for key, s in saved.items()}
             train = [r for r in records.values() if r.split == "train"]
             if train:
+                if candidate_id == self._baseline.id:  # first: as at setup, it sets the scales a Pareto leaves to it
+                    self._criteria.set_baseline_scales(train)
                 self._candidates[candidate_id] = candidate
                 scores = score(candidate_id, train, self._criteria, self._case_split).train
                 assert scores is not None
@@ -1060,7 +1116,7 @@ class Optimizer:
                 final={c: (assessments[c].objective, i + 1) for i, c in enumerate(ranking)},
                 trial_counts={c: self._trial_count(c) for c in self._candidates},
                 failures={c: s.failures for c, s in self._train.items()},
-                metrics=[*criteria.registry.evaluators, *USAGE_METRICS],
+                metrics=[*criteria.registry.evaluators, *USAGE_METRICS, *(d.name for d in criteria.registry.derived)],
                 goal_metrics=list(criteria.goal_metrics),
                 constraints=[str(c) for c in criteria.constraints],
                 validation=report,
@@ -1214,20 +1270,30 @@ class Optimizer:
         )
         return rank(assessments, eligible, is_pareto=self._criteria.is_pareto), assessments
 
-    def _refit(self, *, scored: bool) -> None:
-        """Refit on every eligible candidate and write the `fit` event; with nothing new scored, or when the
-        model returns None, keep the fit in use.
+    def _refit(self, *, scored: bool) -> tuple[list[str], dict[str, Assessment]] | None:
+        """Refit on every eligible candidate and write the `fit` event, with each candidate's estimates as the
+        ranking takes them from the new fit; with nothing new scored, or when the model returns None, keep the fit
+        in use.
 
         A refit that raises is caught: the error goes in the event (a warning once per distinct error) and
         measured means are used until a later refit succeeds, which still gets the last successful fit as
         `previous`.
+
+        Returns:
+            `_rank()` under the new fit, which the event's estimates are read from; None without a new fit.
         """
         assert self._run is not None
         eligible = [c for c in self._candidates if self._train[c].is_eligible]
-        event = {"iteration": self._iteration, "candidates": eligible, "flagged": [], "diagnostics": {}}
+        event = {
+            "iteration": self._iteration,
+            "candidates": eligible,
+            "flagged": [],
+            "diagnostics": {},
+            "estimates": {},
+        }
         if not scored:
             self._run.events.append("fit", **event, is_fitted=False, error=None)
-            return
+            return None
         data = self._fit_data(eligible, "train", self._train)
         try:
             fit = self._score_model.fit(data, previous=self._last_fit)
@@ -1242,23 +1308,30 @@ class Optimizer:
                 )
             self._fit, self._fit_error = None, text
             self._run.events.append("fit", **event, is_fitted=False, error=text)
-            return
+            return None
         if fit is None:  # the model declined to fit: the fit in use stays (as a step that scored nothing)
             self._run.events.append("fit", **event, is_fitted=False, error=None)
-            return
+            return None
         self._fit = self._last_fit = fit
         self._fit_error = None
-        event.update(flagged=list(fit.flagged), diagnostics=dict(fit.diagnostics))
+        # `assess` decides which estimates the ranking takes from the fit, so they are read from its assessments.
+        ranking, assessments = self._rank()
+        event.update(
+            flagged=list(fit.flagged),
+            diagnostics=dict(fit.diagnostics),
+            estimates={c: a.estimates for c, a in assessments.items() if a.estimates},
+        )
         self._run.events.append("fit", **event, is_fitted=True, error=None)
+        return ranking, assessments
 
     def _fit_data(self, ids: Sequence[str], split: SplitName, scores: Mapping[str, CandidateScores]) -> FitData:
         """What the score model fits: `ids` (the baseline first, when among them) with their scores on `split`."""
         return FitData(
             space=self._space,
             text_blocks={
-                _block_name(block): [k for k in keys if self._space.param(k).kind == "text"]
+                _block_name(block): [k for k in keys if self._space.param(k).kind in TEXT_LIKE_KINDS]
                 for block, keys in self._blocks
-                if any(self._space.param(k).kind == "text" for k in keys)
+                if any(self._space.param(k).kind in TEXT_LIKE_KINDS for k in keys)
             },
             candidates={c: self._candidates[c].values for c in ids},
             cases=list(getattr(self._case_split, split)),
@@ -1484,8 +1557,7 @@ class Optimizer:
         for (candidate, _, _), scores in zip(to_score, results, strict=True):
             self._candidates.setdefault(candidate.id, candidate)
             self._train[candidate.id] = scores
-        self._refit(scored=bool(to_score))
-        ranking, assessments = self._rank()
+        ranking, assessments = self._refit(scored=bool(to_score)) or self._rank()
 
         # Label each scored candidate, then tell each patch's proposer (an opener's waits for its round's end).
         labels = {}
@@ -1584,26 +1656,33 @@ class Optimizer:
         """Up to `need` proposals on `parent`, each merging one patch of every block of the step.
 
         One block: its proposer asked once for `need` patches (a concurrent one: `need` calls at once). Several
-        blocks: each slot built in turn, structural blocks first (each later block asked for 1 patch on the
-        slot's values so far, so it sees the structure chosen for the slot), a block with no key active under
-        those values skipped; the slots drawn at once when any of the step's proposers is concurrent. Every
-        request gets `trials`, the parent's train trials.
+        blocks: each slot built in turn, every block asked for 1 patch on the slot's values so far, so it sees
+        the structure chosen before it. The structural blocks are asked first, in `_outermost_first` order (a
+        block holding a key that exists only under another step block's choice is asked after that block,
+        unless they form a cycle), then the rest in step order. A block with no key active under the slot's
+        values is skipped. The slots are drawn at once when any of the step's proposers is concurrent.
+        Every request gets `trials`, the parent's train trials.
         """
         fill = self._fill(ranking)
         if len(step.blocks) == 1:
             block = step.blocks[0]
             patches = await self._ask(block, parent, parent, need, redraw, summaries, trials)
             return [self._merge(parent, {_block_name(block): p}, fill) for p in patches[:need]]
-        order = sorted(step.blocks, key=lambda b: not self._is_structural(b))
         keys = dict((_block_name(b), k) for b, k in self._blocks)
+        structural = [(b, keys[_block_name(b)]) for b in step.blocks if self._is_structural(b)]
+        order = [
+            *_outermost_first(structural, self._space, strict=False),
+            *(b for b in step.blocks if not self._is_structural(b)),
+        ]
 
         async def slot() -> _Draw | None:
             """One candidate of the step: each block's patch on the values the blocks before it chose.
 
-            Blocks are asked in `order` (structural first) for 1 patch each, so a later block proposes under the
-            structure this slot chose; a block with no key active under those values is skipped, as is one that
-            returns nothing. A structural patch is merged at once, so `current` carries it to the next block. An
-            invalid merge returns straight away, leaving the rest of the blocks unasked; no patch at all -> None.
+            Blocks are asked in `order` (structural first, outermost first) for 1 patch each, so a later block
+            proposes under the structure this slot chose; a block with no key active under those values is
+            skipped, as is one that returns nothing. A structural patch is merged at once, so `current` carries
+            it to the next block. An invalid merge returns straight away, leaving the rest of the blocks unasked;
+            no patch at all -> None.
             """
             current = parent
             patches: dict[str, Patch] = {}
@@ -1945,11 +2024,17 @@ class Optimizer:
             name: role for role in SPLIT_NAMES for name in getattr(self._case_split, role)
         }
         need = self._proposals_per_iteration * len(self._case_split.train) * self._runs_per_candidate
-        if self._proposals_per_iteration > 1 and need > self._max_workers:
+        if (
+            self._proposals_per_iteration > 1
+            and self._max_workers < _SUGGESTED_MAX_WORKERS
+            and need > _SLOW_STEP_RATIO * self._max_workers
+        ):
             warnings.warn(
-                f"a step scores {self._proposals_per_iteration} candidates x {len(self._case_split.train)} train "
-                f"cases x {self._runs_per_candidate} runs = {need} trials, but max_workers is {self._max_workers}, "
-                f"so steps run in batches and take longer; give max_workers={need} to run them at once",
+                f"a full step scores {self._proposals_per_iteration} candidates x {len(self._case_split.train)} "
+                f"train cases x {self._runs_per_candidate} runs = {need} trials, but max_workers is "
+                f"{self._max_workers}, so they run {self._max_workers} at a time and steps take longer; raise "
+                f"max_workers as far as your model provider's rate limits allow, for example to "
+                f"{min(need, _SUGGESTED_MAX_WORKERS)}",
                 UserWarning,
                 stacklevel=3,
             )
@@ -2032,13 +2117,15 @@ class Optimizer:
         allowance: int,
         rejudge: bool = False,
         limiter: asyncio.Semaphore | None = None,
+        sets_scales: bool = False,
     ) -> CandidateScores:
         """Score one candidate on one split's cases and count the rollouts; `_score_event` writes its event.
 
         Every trial is saved as it finishes (`TrialRunner` writes the `trial` events); the caller guarantees the
         first pass fits (an explicit `can_afford`, the step's `n` cut, or the end phase's reserves), and
-        `allowance` caps the re-run passes. Candidates
-        scored at once write their `score` events afterwards, in proposal order.
+        `allowance` caps the re-run passes. Candidates scored at once write their `score` events afterwards, in proposal
+        order. `sets_scales` (the baseline on train only): its records first set the scales a `Pareto` leaves to the
+        baseline.
         """
         assert self._run is not None
         case_names = list(getattr(self._case_split, split))
@@ -2052,6 +2139,8 @@ class Optimizer:
             limiter=limiter,
         )
         self._budget.spend(rollouts)
+        if sets_scales:
+            self._criteria.set_baseline_scales(records)
         scores = getattr(score(candidate.id, records, self._criteria, self._case_split), split)
         assert scores is not None  # every requested trial has a record on this split
         held = self._records.setdefault(candidate.id, {})
@@ -2095,8 +2184,15 @@ class Optimizer:
             self._score_event(candidate, split, scores)
         return list(results)
 
-    def _score_event(self, candidate: Candidate, split: SplitName, scores: CandidateScores) -> None:
-        """The `score` event of a `_score` call."""
+    def _score_event(
+        self,
+        candidate: Candidate,
+        split: SplitName,
+        scores: CandidateScores,
+        *,
+        baseline_scales: Mapping[str, float] | None = None,
+    ) -> None:
+        """The `score` event of a `_score` call; `baseline_scales`, when not empty, the scales the baseline set."""
         assert self._run is not None
         case_names = list(getattr(self._case_split, split))
         records = [r for r in self._records[candidate.id].values() if r.split == split]
@@ -2110,6 +2206,7 @@ class Optimizer:
             objective_by_run=scores.objective_by_run,
             statuses=dict(Counter(r.status.value for r in records)),
             unavailable=scores.unavailable,
+            **({"baseline_scales": dict(baseline_scales)} if baseline_scales else {}),
         )
 
     async def _score_baseline(self) -> CandidateScores:
@@ -2122,8 +2219,8 @@ class Optimizer:
         assert self._run is not None
         baseline = self._baseline = Candidate.baseline(self._space)
         self._run.save_candidate(baseline, changed_keys=[], round=None, role=None)
-        scores = await self._score(baseline, "train", allowance=self._budget.allowance(phase="train"))
-        self._score_event(baseline, "train", scores)
+        scores = await self._score(baseline, "train", allowance=self._budget.allowance(phase="train"), sets_scales=True)
+        self._score_event(baseline, "train", scores, baseline_scales=self._criteria.baseline_scales)
         records = list(self._records[baseline.id].values())
         measured = {metric for metrics in scores.metrics_by_case.values() for metric in metrics}
         never = [m for m in self._criteria.goal_metrics if m not in measured]
@@ -2154,6 +2251,20 @@ class Optimizer:
             else:
                 evaluator, error_type = next(iter(first.evaluator_errors.items()))
                 message += f"; first error ({first.case_name}): evaluator {evaluator} raised {error_type}"
+        # Why scoring dropped a goal value, for the metrics never measured if any, so a dropped value isn't silent.
+        explained = never or self._criteria.goal_metrics
+        taken_out = next(
+            (
+                (case, reason)
+                for case, by_run in scores.unavailable.items()
+                for reasons in by_run.values()
+                for metric, reason in reasons.items()
+                if metric in explained
+            ),
+            None,
+        )
+        if taken_out is not None:
+            message += f"; first goal value taken out ({taken_out[0]}): {taken_out[1]}"
         self._run.events.append("stop", reason="setup", message=message)
         raise RuntimeError(message)
 
@@ -2184,12 +2295,12 @@ class Optimizer:
         score model. Of those, the cases, the space, the objective, constraints, search, selection, and score
         model are compared with `run.json` (`ValueError` naming the field). The names of the factory (or
         `build_task`) and `rollout_fn` are compared too, with a warning when one changed (a module run as
-        `__main__` matches any module name); their code, `environment`, and the evaluators can't be compared and
-        are the caller's to keep. Everything else
-        is read from `run.json`, never passed again: the split (with the seed it used), the final pick
-        (`FinalPick.from_config`), `runs_per_candidate`, `agent_failure_score`, `feasibility_threshold`, seed,
-        `proposals_per_iteration`, and `rerun_passes`. Only `budget`, `max_workers`, and `on_iteration` may differ
-        (`None` keeps the saved value).
+        `__main__` matches any module name); their code, `environment`, the evaluators, and `Derived` functions
+        can't be compared and are the caller's to keep (the saved trials' `Derived` values are computed again with
+        the functions passed). Everything else is read from `run.json`, never passed again: the split (with the seed
+        it used), the final pick (`FinalPick.from_config`), `runs_per_candidate`, `agent_failure_score`,
+        `feasibility_threshold`, seed, `proposals_per_iteration`, and `rerun_passes`. Only `budget`, `max_workers`, and
+        `on_iteration` may differ (`None` keeps the saved value).
 
         Resume continues a run that was killed, or whose search a proposer stopped by raising (it stops as a
         killed run does, before the end phase); it never extends a finished one. Every `stop` event runs the
@@ -2202,8 +2313,8 @@ class Optimizer:
         `ProposerError` message gives the `Budget`).
         A killed search may get a larger `Budget`, which only moves where it stops; a `budget` that would let a
         stopped search go further warns that it can't. If you changed cases,
-        evaluators, judge settings, or agent code, start a new run instead: resuming would mix results from
-        the old and new setups.
+        evaluators, `Derived` metrics, judge settings, or agent code, start a new run instead: resuming would
+        mix results from the old and new setups.
 
         The killed iteration runs again on the proposals its `draw` event recorded, without asking the
         proposers, so the candidates it scored come back with their trials even from a proposer that answers
@@ -2401,6 +2512,37 @@ async def _gather_or_cancel(awaitables: Sequence[Any]) -> list[Any]:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
         raise
+
+
+def _executor_threads(max_workers: int) -> int:
+    """The default executor size `run()` gives its loop: 8 threads per trial, at least 32 and at most 256.
+
+    `max_workers` is meant to limit the trials, so the executor shouldn't. One trial can use several threads at
+    once (`Experiment` runs a case's evaluators together, and Strands runs one turn's tool calls together); 8 is
+    chosen, not measured. A thread starts only when no idle one is free, so unused threads aren't created, except on
+    Python 3.12: its workers count as idle only when they find the queue empty, so a long run can start every
+    thread; they wait idle and are joined when the loop closes. 32 is the most asyncio's own default executor has.
+    256 keeps a high `max_workers` within the OS's thread limits (`ulimit -u`, which the user's other programs
+    share, and macOS's per-process cap), at the cost of trials waiting for a thread above 32 workers.
+    """
+    return min(256, max(32, 8 * max_workers))
+
+
+def _loop_executor_threads(loop: asyncio.AbstractEventLoop) -> int | None:
+    """How many threads `loop`'s default executor has, or will have when asyncio creates it; None when that can't
+    be read.
+
+    Neither value has a public getter, so this reads `BaseEventLoop._default_executor` and
+    `ThreadPoolExecutor._max_workers`. A loop that doesn't expose that attribute, or an executor of another kind,
+    gives None.
+    """
+    executor = getattr(loop, "_default_executor", _UNREADABLE)
+    if executor is None:  # created on first use as `ThreadPoolExecutor()`
+        executor = ThreadPoolExecutor()  # starts no thread until something is submitted
+    if not isinstance(executor, ThreadPoolExecutor):
+        return None
+    threads = getattr(executor, "_max_workers", None)
+    return threads if isinstance(threads, int) else None
 
 
 class ProposerError(RuntimeError):

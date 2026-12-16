@@ -26,6 +26,7 @@ from cayu.execution_profiles import (
     ExecutionProfileIdentityStrength,
     ModelFailoverCandidateProfile,
     ModelFailoverProfileBinding,
+    _execution_profile_with_simulated_tools,
     changed_execution_profile_components,
     execution_profile_provider_target_component,
     execution_profile_with_component,
@@ -49,6 +50,7 @@ from cayu.sessions._execution_profile_checkpoint import (
     active_invocation_execution_profile_from_checkpoint,
     active_invocation_execution_profile_matches_session_epoch,
 )
+from cayu.sessions._fork_simulation import fork_simulated_tools, fork_stand_in_tools
 from cayu.sessions._model_failover import (
     ModelFailoverCandidate,
     ModelFailoverPlan,
@@ -71,8 +73,8 @@ from cayu.tools.targeted_projection import (
 from cayu.vaults.redaction import SecretRedactor
 
 _MODEL_FINALIZATION_MATERIAL_KIND = "cayu:model-finalization:v2"
-_MODEL_COMPACTOR_MATERIAL_VERSION = 3
-_PROMPT_CACHE_COMPACTOR_MATERIAL_VERSION = 3
+_MODEL_COMPACTOR_MATERIAL_VERSION = 4
+_PROMPT_CACHE_COMPACTOR_MATERIAL_VERSION = 4
 _EGRESS_AUTHORITY_SCHEMA_KEYS = frozenset(
     {
         "allowed_destinations",
@@ -898,7 +900,23 @@ def prepare_execution_profile_continuation(
             # When only authenticating a stored invocation, its authoritative
             # components replace these temporary construction inputs below.
             finalization={} if finalization is None else finalization,
-            tool_capability_ceiling=tool_capability_ceiling,
+            # A tool a later release dropped is profile drift, not a malformed
+            # ceiling: leaving it out yields a candidate that differs from the
+            # stored profile, so recovery refuses with a profile mismatch and a
+            # session stranded by it can still be closed.
+            tool_capability_ceiling=(
+                None
+                if tool_capability_ceiling is None
+                else tuple(
+                    name for name in tool_capability_ceiling if name in registered_agent.tools
+                )
+            ),
+        )
+        # A simulating fork's tools have their effects taken away, as when it ran.
+        candidate = _execution_profile_with_simulated_tools(
+            candidate,
+            sorted(fork_simulated_tools(session.metadata)),
+            stand_ins=sorted(fork_stand_in_tools(session.metadata)),
         )
         if invocation_loop_policies is None and expected.schema_version >= 2:
             candidate = execution_profile_with_component(

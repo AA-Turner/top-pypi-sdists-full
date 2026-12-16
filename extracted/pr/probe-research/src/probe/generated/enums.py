@@ -1342,6 +1342,15 @@ class GitHubSetupFlow(StrEnum):
     integration_detail = 'integration_detail'
 
 
+class GoodbyeReason(StrEnum):
+    """
+    Why a chat stopped polling on purpose: its switch moved to `off`, or it ended cleanly (SessionEnd).
+    """
+
+    off = 'off'
+    ended = 'ended'
+
+
 class GpuUnsupported(StrEnum):
     """
     Why a sample can hold no GPU readings at all, known up front (stored as the part's `extras.gpu_unsupported`).
@@ -2147,6 +2156,17 @@ class PaneAnchorKind(StrEnum):
     run = 'run'
 
 
+class PaneChange(StrEnum):
+    """
+    What a version records (`pane_versions.change`, 0621).
+    """
+
+    baseline = 'baseline'
+    push = 'push'
+    delete = 'delete'
+    restore = 'restore'
+
+
 class PaneCheckErrorKind(StrEnum):
     """
     What kind of error a check state saw.
@@ -2171,7 +2191,8 @@ class PaneCheckOnData(StrEnum):
 
 class PaneCheckReason(StrEnum):
     """
-    Why a render check was `skipped`: the pane-check service's reasons, then the API's own.
+    Why a render check was `skipped` (a saved push's `timeout` says `published_unverified`): the
+    pane-check service's reasons, then the API's own.
     """
 
     timeout = 'timeout'
@@ -2205,6 +2226,7 @@ class PaneCheckStatus(StrEnum):
     passed = 'passed'
     failed = 'failed'
     skipped = 'skipped'
+    published_unverified = 'published_unverified'
 
 
 class PaneErrorCode(StrEnum):

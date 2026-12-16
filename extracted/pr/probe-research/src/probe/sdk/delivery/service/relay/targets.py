@@ -17,8 +17,6 @@ from urllib.parse import urlsplit
 HANDED_OUT_S = 3600.0
 #: Storage origins kept, at most (the oldest goes first).
 MAX_HANDED_OUT = 256
-#: The service's own API origins are read again after this.
-CONFIG_TTL_S = 30.0
 #: An answer is read for URLs only up to this size.
 MAX_SCANNED_BYTES = 512 * 1024
 #: Where the API hands out storage URLs, by name (H-1), and nowhere else: top-level keys of an answer
@@ -34,6 +32,12 @@ METADATA_NAMES = frozenset({"metadata.google.internal", "metadata", "instance-da
 SHARED_SPACE = ipaddress.ip_network("100.64.0.0/10")
 #: The SDK that started a delivery service names its API here (plan M-5): reachable like the config's.
 STARTER_API_ENV = "PROBE_SERVICE_STARTER_API"
+#: The config's API origins a fenced call is checked against were read this recently (an origin removed since is
+#: refused within it, as main's 30 s re-read did); read again in the background from half of it. Older (a home that
+#: stopped answering): the built-in ones only.
+CONFIG_MAX_AGE_S = 30.0
+#: `check_key`'s answer for a destination that is neither an API nor a storage URL one handed out.
+REFUSED_TARGET = "a caller in a sandbox reaches only the Probe API and the storage it hands out"
 
 
 def get_origin(url: str) -> str | None:
@@ -114,13 +118,20 @@ def is_metadata_host(host: str) -> bool:
 class AllowedTargets:
     def __init__(self, *, accounts=None) -> None:
         from .accounts import KeyAccounts
+        from .background_read import BackgroundRead
 
         #: Which key a fenced call to the API may carry (N1, Q5).
         self.accounts = accounts or KeyAccounts()
         self._lock = threading.Lock()
         self._handed_out: dict[str, float] = {}
-        self._api: set[str] = set()
-        self._api_read_at = float("-inf")
+        #: The API origins the service's own config names; its file is in the home (`BackgroundRead`).
+        self._configured_apis = BackgroundRead(lambda: {o for o in map(get_origin, get_configured_apis()) if o},
+                                               name="probe-relay-config", max_age_s=CONFIG_MAX_AGE_S)
+
+    def start_reads(self) -> None:
+        """Starts reading the config's API origins and the machine login (each on its own thread)."""
+        self._configured_apis.start()
+        self.accounts.start_reads()
 
     def is_allowed(self, url: str, *, is_fenced: bool) -> bool:
         """An unfenced caller may go anywhere it could go itself; a fenced one only to the API and
@@ -130,6 +141,7 @@ class AllowedTargets:
         origin = get_origin(url)
         if origin is None:
             return False
+        self.accounts.start_reads()  # its key check's read runs beside this one: a call waits for both at once
         host = urlsplit(url).hostname or ""
         if origin in self._get_api_origins():
             return not is_metadata_host(host)
@@ -141,11 +153,16 @@ class AllowedTargets:
 
     def check_key(self, url: str, headers: list, *, is_fenced: bool) -> str | None:
         """Why a fenced call to the API may not go with the key it carries (`accounts.KeyAccounts`), or None.
-        A storage URL needs none: its grant came from the API with a key checked here. Blocking: a relay thread."""
-        origin = get_origin(url)
-        if not is_fenced or origin not in self._get_api_origins():
+        A storage URL needs none: its grant came from the API with a key checked here. Anything else is refused
+        (the API origins may have changed since `is_allowed`). Blocking: a relay thread."""
+        if not is_fenced:
             return None
-        return self.accounts.check(headers)
+        origin = get_origin(url)
+        if origin in self._get_api_origins():
+            return self.accounts.check(headers)
+        with self._lock:
+            until = self._handed_out.get(origin) if origin else None
+        return None if until is not None and until > time.monotonic() else REFUSED_TARGET
 
     def record_answer(self, method: str, url: str, status: int, content_type: str, body: bytes) -> None:
         """A 2xx JSON answer of a storage grant route (`routes.is_storage_grant`, D-N1-6: never any other
@@ -174,26 +191,19 @@ class AllowedTargets:
                 self._handed_out.pop(next(iter(self._handed_out)))
 
     def _get_api_origins(self) -> set[str]:
-        with self._lock:
-            if time.monotonic() - self._api_read_at < CONFIG_TTL_S:
-                return set(self._api)
-        origins = {o for o in map(get_origin, get_configured_apis()) if o}
-        with self._lock:
-            self._api, self._api_read_at = origins, time.monotonic()
-            return set(origins)
-
+        """The API origins: the config's, read on a thread of its own (`BackgroundRead`), else the hosted API and the
+        starter's (`get_builtin_apis`) until it answers."""
+        configured = self._configured_apis.get()
+        return configured if configured is not None else {o for o in map(get_origin, get_builtin_apis()) if o}
 
 def get_configured_apis() -> list[str]:
     """The API addresses this service's own CLI config names (every context's `base_url`), the hosted
     API under every name, and the API of the SDK that started a delivery service (`STARTER_API_ENV`).
-    Never a fenced caller's: its `PROBE_BASE_URL` or config could name any address."""
-    from probe.sdk.settings.hosted import HOSTED_API_URLS
+    Never a fenced caller's: its `PROBE_BASE_URL` or config could name any address. Blocking (the config's file):
+    `AllowedTargets` reads it on a thread of its own."""
     from probe.sdk.settings.settings import CONTEXTS_KEY, load_file
 
-    found = list(HOSTED_API_URLS)
-    starter = os.environ.get(STARTER_API_ENV)
-    if starter:
-        found.append(starter)
+    found = get_builtin_apis()
     try:
         contexts = load_file().get(CONTEXTS_KEY)
     except Exception:  # noqa: BLE001 -- an unreadable config: the hosted API only
@@ -201,6 +211,17 @@ def get_configured_apis() -> list[str]:
     if isinstance(contexts, dict):
         found += [row["base_url"] for row in contexts.values()
                   if isinstance(row, dict) and isinstance(row.get("base_url"), str)]
+    return found
+
+
+def get_builtin_apis() -> list[str]:
+    """The API addresses no file names: the hosted API under every name and the starter's (`STARTER_API_ENV`)."""
+    from probe.sdk.settings.hosted import HOSTED_API_URLS
+
+    found = list(HOSTED_API_URLS)
+    starter = os.environ.get(STARTER_API_ENV)
+    if starter:
+        found.append(starter)
     return found
 
 

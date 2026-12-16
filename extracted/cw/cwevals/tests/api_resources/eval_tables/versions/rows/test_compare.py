@@ -37,8 +37,10 @@ class TestCompare:
             namespace="wandb",
             scope_id="scope_id",
             compare_to=["string"],
+            columns="columns",
             cursor="cursor",
             filter="filter",
+            include_score_attributes=True,
             limit=1,
             order_by="order_by",
         )
@@ -117,8 +119,10 @@ class TestCompare:
             namespace="wandb",
             scope_id="scope_id",
             compare_to=["182bd5e5-6e1a-4fe4-a799-aa6d9a6ab26e"],
+            columns="columns",
             cursor="cursor",
             filter="filter",
+            include_score_attributes=True,
             limit=1,
             order_by="order_by",
         )
@@ -203,8 +207,10 @@ class TestAsyncCompare:
             namespace="wandb",
             scope_id="scope_id",
             compare_to=["string"],
+            columns="columns",
             cursor="cursor",
             filter="filter",
+            include_score_attributes=True,
             limit=1,
             order_by="order_by",
         )
@@ -283,8 +289,10 @@ class TestAsyncCompare:
             namespace="wandb",
             scope_id="scope_id",
             compare_to=["182bd5e5-6e1a-4fe4-a799-aa6d9a6ab26e"],
+            columns="columns",
             cursor="cursor",
             filter="filter",
+            include_score_attributes=True,
             limit=1,
             order_by="order_by",
         )

@@ -1,6 +1,6 @@
 [package]
 name = "uv"
-version = "0.13.15"
+version = "0.13.16"
 description = "A Python package and project manager"
 edition = { workspace = true }
 rust-version = { workspace = true }
@@ -94,6 +94,7 @@ tempfile = { workspace = true }
 textwrap = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }
+toml = { workspace = true }
 tracing = { workspace = true }
 tracing-durations-export = { workspace = true, features = ["plot"], optional = true }
 tracing-subscriber = { workspace = true, features = ["env-filter", "registry"] }
@@ -144,7 +145,6 @@ tempfile = { workspace = true }
 test-case = { workspace = true }
 tokio-stream = { workspace = true }
 tokio-util = { workspace = true }
-toml = { workspace = true }
 toml_edit = { workspace = true }
 wiremock = { workspace = true }
 

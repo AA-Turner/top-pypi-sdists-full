@@ -52,16 +52,18 @@ import time
 
 import pytest
 
+import _lab_egress
 from _evidence_with_files import FailureEvidenceWithFiles
 from _host_address import this_host_address
+from _socks_servers import EXIT
 from _waits import wait_until
 from _udp_line import (declared_udp, egress_by_proxy, expected_protocols, h3_attempts, judge_visits, measure_servers,
                        no_https_record, relay_activity, visits_for)
 
 pytestmark = [pytest.mark.e2e, pytest.mark.usefixtures("the_udp_line")]
 
-#: What the product's own probe of the egress is told when there is no proxy: RFC 5737 TEST-NET-3.
-EXIT_DIRECT = "203.0.113.7"
+#: What the product's own probe of the egress is told when there is no proxy: the exit of the fake proxy (RFC 5737 TEST-NET-1).
+EXIT_DIRECT = EXIT
 #: What the core is expected to have measured, by road.
 _DECLARED = {"socks5_coherent": "coherent", "socks5_no_udp": "no", "socks5_mismatched": "no", "socks5_unmeasured": "unmeasured"}
 #: The pause after each load (the retail method), and the nextHopProtocol of the document.
@@ -107,7 +109,7 @@ def _visits(road, server, monkeypatch, discover, relay=None, trace=None, **launc
     from invisible_core import _geo
     from invisible_playwright import InvisiblePlaywright
 
-    monkeypatch.setattr(_geo, "discover_egress_ip", discover)
+    monkeypatch.setattr(_geo, "_http_get", discover)
     # Failure evidence, only listening: a folder for the engine's own log of this launch, and a list this function fills, visit by visit.
     engine_log = launch.pop("engine_log", None)
     visit_log = launch.pop("visit_log", None)
@@ -267,7 +269,7 @@ def test_a_page_behind_an_http_proxy_reads_h2_on_every_visit_and_never_tries_h3(
             proxy = ProxyToTheServer("http1", doh)
             proxy.target = (host, server.port)
             try:
-                protocols = _visits("http_proxy", server, monkeypatch, lambda *_a, **_k: EXIT_DIRECT, proxy=proxy.proxy)
+                protocols = _visits("http_proxy", server, monkeypatch, _lab_egress.echoes_of(EXIT_DIRECT), proxy=proxy.proxy)
                 connects = [c for c in proxy.connects if c == (host, server.port)]
             finally:
                 proxy.close()

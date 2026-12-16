@@ -15,12 +15,14 @@
 //! that cannot name a value declines, and the pair stays undecided.
 
 use crate::descr::regular::{Alphabet, RegularSet};
-use crate::ir::{ClassIx, CollKind, ConstIx, Constraint, REACHED, Schema, SeqKind};
+use crate::ir::{
+    ClassIx, CollKind, ConstIx, Constraint, Field, MapClause, REACHED, Schema, SeqKind, name_order,
+};
 use crate::kind::{Kind, Region, Regions};
 use crate::verdict::{Relation, Verdict};
 
 use super::constraints::{Multiples, integer, longest, shortest};
-use super::emptiness::{holds_apart, most_keys, value_count_bounds};
+use super::emptiness::{a_dict_of, holds_apart, keys_beside, most_keys, value_count_bounds};
 use super::literals::literal_constants;
 use super::{Cx, LeafRelations, NoLeafRelations};
 
@@ -261,12 +263,11 @@ impl Schema {
     /// What a container's length settles of the pair, where a sized value or a
     /// refinement of one is the subject: `Holds` for a refinement whose length
     /// is at most zero -- the empty container of its kind and nothing else --
-    /// below a supertype admitting that container, `Fails` for a record whose
-    /// required fields alone are a length the supertype refuses
-    /// ([`required_fields_refused`](Self::required_fields_refused)), a
-    /// subject holding a length the supertype's bounds leave out
+    /// below a supertype admitting that container, `Fails` for a subject
+    /// holding a length the supertype's bounds leave out
     /// ([`length_refused`](Self::length_refused)) -- a sequence or a set one
-    /// longer than the supertype's maximum among them -- or one holding the
+    /// longer than the supertype's maximum among them, or a record of its
+    /// required fields alone -- or one holding the
     /// empty container of its kind, which the supertype refuses
     /// ([`the_empty_refused`](Self::the_empty_refused)), `Unknown` otherwise.
     ///
@@ -284,8 +285,7 @@ impl Schema {
         {
             return Relation::Holds;
         }
-        if self.required_fields_refused(other, cx)
-            || self.length_refused(other, cx)
+        if self.length_refused(other, cx)
             || self.the_empty_refused(other)
             || self.a_refined_branch_refused(other, cx)
         {
@@ -336,28 +336,6 @@ impl Schema {
             self.holds_the_exact_empty(kind) == Some(true)
                 && other.holds_the_exact_empty(kind) == Some(false)
         })
-    }
-
-    /// Whether a record's value of its required fields alone has a length the
-    /// supertype's bounds refuse.
-    ///
-    /// A record's length is the count of its keys, and the value holding its
-    /// required fields and nothing else is one of its values wherever the
-    /// record holds any: its required fields then each hold a value, and no
-    /// key is left for a clause to cover. So a record requiring more fields
-    /// than the supertype's maximum length, or fewer than its minimum, holds a
-    /// value the bound refuses -- `{"a": int, "b": int}` below
-    /// `Annotated[dict[str, int], MaxLen(1)]`, or `{"a?": int}` below one with
-    /// `MinLen(1)`, whose value `{}` is shorter.
-    fn required_fields_refused(&self, other: &Schema, cx: &mut Cx<'_>) -> bool {
-        let (Schema::KeyedMap { fields, .. }, Schema::Refine { constraints, .. }) = (self, other)
-        else {
-            return false;
-        };
-        let required = fields.iter().filter(|field| field.required).count();
-        let refused = required < shortest(constraints.iter())
-            || longest(constraints.iter()).is_some_and(|most| required > most);
-        refused && self.verdict_rec(cx) == Verdict::Inhabited
     }
 
     /// Whether this sequence's repeated element holds no value, which leaves it the
@@ -419,8 +397,9 @@ impl Schema {
     /// A base written bare is its refinement under no bound: every length is
     /// at least zero, so `str` and `Annotated[str, MinLen(0)]` are one set,
     /// and read alike. A set holds a set of each length up to the values its
-    /// element holds apart under `==` ([`holds_apart`]), which the length
-    /// asked is held to. So a shape written bare is refuted one past a
+    /// element holds apart under `==` ([`holds_apart`]), and a mapping a dict of
+    /// each from its required keys up to the keys it is counted to hold
+    /// ([`a_dict_of`]), which the length asked is held to. So a shape written bare is refuted one past a
     /// maximum: `list[int]` below `Annotated[list[int], MaxLen(1)]` on
     /// `[0, 0]`, and `set[Literal[1, 2]]` below `MaxLen(1)` on `{1, 2}`.
     fn length_refused(&self, other: &Schema, cx: &mut Cx<'_>) -> bool {
@@ -461,6 +440,9 @@ impl Schema {
         }
         let from = match base {
             Schema::Coll { .. } => Some(0),
+            Schema::KeyedMap { fields, .. } => {
+                Some(fields.iter().filter(|field| field.required).count())
+            }
             _ => base.every_length_from(cx),
         };
         let Some(from) = from else {
@@ -486,16 +468,17 @@ impl Schema {
         length <= most
             && match base {
                 Schema::Coll { element, .. } => holds_apart(element, length, cx.oracle),
+                Schema::KeyedMap { fields, defaults } => {
+                    a_dict_of(fields, defaults, length, cx) == Verdict::Inhabited
+                }
                 _ => true,
             }
     }
 
     /// The least length from which this shape holds a value of every length,
     /// or `None` where it is not read: a word of any length for `str` and
-    /// `bytes`; a sequence with a repeated element, each position holding a
-    /// value, from its prefix on; and a mapping with one clause and no field,
-    /// whose key holds every value of a kind with no end of them -- a name,
-    /// a byte string, an integer -- and whose value holds one, from empty.
+    /// `bytes`, and a sequence with a repeated element, each position holding a
+    /// value, from its prefix on.
     pub(super) fn every_length_from(&self, cx: &mut Cx<'_>) -> Option<usize> {
         #[cfg(test)]
         let _crossing = super::goal_tests::goals::crossing();
@@ -509,16 +492,6 @@ impl Schema {
                     .chain([tail])
                     .all(|position| position.verdict_rec(cx) == Verdict::Inhabited)
                     .then_some(shape.prefix.len())
-            }
-            Schema::KeyedMap { fields, defaults } if fields.is_empty() => {
-                let [clause] = &defaults[..] else {
-                    return None;
-                };
-                ([Kind::Str, Kind::Bytes, Kind::Int]
-                    .iter()
-                    .any(|kind| clause.key.holds_every_value_of(*kind, cx.oracle))
-                    && clause.value.verdict_rec(cx) == Verdict::Inhabited)
-                    .then_some(0)
             }
             _ => None,
         }
@@ -770,6 +743,17 @@ impl Schema {
         a_container_of_anything(inner).map(|kind| EVERY_KIND & !bit(kind))
     }
 
+    /// Whether `guard` is the complement of a container of anything
+    /// ([`kinds_a_guard_holds`](Self::kinds_a_guard_holds)) and this schema of that
+    /// container's kind, so the two share no value [FCB08, Def. 4.1]. `list[X]` is apart
+    /// from `~list[Any]` whatever `X` is, which the sets cannot say of an `X` they do not
+    /// lower.
+    pub(super) fn a_guard_leaves_out(&self, guard: &Schema) -> bool {
+        guard
+            .kinds_a_guard_holds()
+            .is_some_and(|held| self.type_tag().is_some_and(|kind| held & bit(kind) == 0))
+    }
+
     /// Whether this schema is a guard ([`kinds_a_guard_holds`](Self::kinds_a_guard_holds))
     /// that may hold no kind some member of a meet other than the one at `at` may,
     /// where `kinds` are what each member may hold: a value is of one kind
@@ -790,18 +774,6 @@ impl Schema {
                 .enumerate()
                 .any(|(beside, theirs)| beside != at && held & theirs == 0)
         })
-    }
-
-    /// Whether every value this schema holds is of `kind`, or of a kind a value of
-    /// `kind` also has: the walk above reads no other. `int` spans `bool`, a boolean
-    /// being an integer.
-    pub(super) fn holds_no_kind_beyond(
-        &self,
-        kind: Kind,
-        oracle: &dyn LeafRelations,
-        defs: &[Schema],
-    ) -> bool {
-        self.kinds_possibly_held(oracle, defs) & !sharing(kind) == 0
     }
 
     /// Whether this schema is a table with no constant of some builtin kind `other`
@@ -902,10 +874,17 @@ impl Schema {
     /// conservative. Literals, instances, refinements, content-bearing
     /// containers, and references are not scalar-decidable, so any combination
     /// holding one is `Unknown`.
+    #[inline]
     pub(crate) fn region_set(&self) -> Regions {
         if let Some(region) = self.atom_region() {
             return Regions::Known(region);
         }
+        self.region_set_of_its_parts()
+    }
+
+    /// [`region_set`](Self::region_set) of a node that is no scalar atom.
+    #[inline(never)]
+    fn region_set_of_its_parts(&self) -> Regions {
         Regions::Known(match self {
             Schema::Nothing => Region::EMPTY,
             Schema::Anything(_) => Region::ALL,
@@ -1174,11 +1153,207 @@ pub(crate) fn a_meet_of_sequences_as_one(members: &[Schema], defs: &[Schema]) ->
     Some(Schema::meet_within(rest, defs))
 }
 
+/// A meet holding two containers of one kind, read as the one container of their parts'
+/// meets: the one sequence of a meet of sequences, or the one set or mapping. Records
+/// meet in one in a question's asking by leaves alone: the rules read a meet of maps by its
+/// record R◦ in every asking, and asked of their one record as well the first askings
+/// spent the steps 22 answers of 60,000 drawn associativity questions are given with.
+pub(super) fn a_meet_as_one_container(members: &[Schema], cx: &Cx<'_>) -> Option<Schema> {
+    a_meet_of_sequences_as_one(members, cx.defs)
+        .or_else(|| a_meet_of_containers_as_one(members, cx.defs, cx.is_asked_by_leaves()))
+}
+
+/// A meet of sets of one container, or of mappings, read as the one set or mapping of
+/// their parts' meets under every bound.
+///
+/// A meet of powersets is the powerset of the meet [FCB08, Lem. 6.30], two map atoms
+/// meet pointwise [Cas23, (12)] ([`one_mapping`]), and a refinement is its base met with
+/// the bound [JV20, §3.2], so the one denotes what the meet does. A length written over
+/// every value is a length of the one. So `dict[str, int]` met with `Annotated[dict[str,
+/// Any], MinLen(1)]`, the meet a translation from JSON Schema writes for `minProperties`,
+/// is `Annotated[dict[str, int], MinLen(1)]`, the one spelling the rules read a refinement
+/// of a mapping in.
+///
+/// One member may be a record, or a mapping of several clauses, where each other mapping
+/// reads its names alike ([`reads_every_name`]); past that the mappings of one clause are
+/// read as one beside the records. With `records_meet`, two records or more are read as
+/// one too, where every mapping reads every name alike ([`one_record`]). `None` where the
+/// meet holds no two members to read as one, or sets of two kinds or a set beside a
+/// mapping, whose meet the kinds read.
+pub(super) fn a_meet_of_containers_as_one(
+    members: &[Schema],
+    defs: &[Schema],
+    records_meet: bool,
+) -> Option<Schema> {
+    if members.iter().filter(|m| a_container(m).is_some()).count() < 2 {
+        return None;
+    }
+    let mut sets: Vec<(CollKind, &Schema)> = Vec::new();
+    let (mut maps, mut records): (Vec<Entries<'_>>, Vec<Entries<'_>>) = (Vec::new(), Vec::new());
+    let (mut bounds, mut rest) = (Vec::new(), Vec::new());
+    for member in members {
+        let Some((part, held)) = a_container(member) else {
+            rest.push(member.clone());
+            continue;
+        };
+        match part {
+            Container::Members(kind, element) => sets.push((kind, element)),
+            Container::Entries([], clauses @ ([] | [_])) => maps.push((&[], clauses)),
+            Container::Entries(fields, clauses) => records.push((fields, clauses)),
+            Container::Every => {}
+        }
+        bounds.extend(held.iter().cloned());
+    }
+    let one = match (&sets[..], &maps[..], &records[..]) {
+        ([(kind, _), others @ ..], [], []) if others.iter().all(|(other, _)| other == kind) => {
+            let elements: Vec<&Schema> = sets.iter().map(|(_, element)| *element).collect();
+            let element = absorbed(&elements, defs);
+            match kind {
+                CollKind::Set => Schema::set(element),
+                CollKind::FrozenSet => Schema::frozen_set(element),
+            }
+        }
+        ([], maps, [record]) if maps.iter().all(reads_every_name) => {
+            one_mapping(*record, maps, defs)
+        }
+        ([], maps, [_, _, ..])
+            if records_meet && maps.iter().chain(&records).all(reads_every_name) =>
+        {
+            one_record(&[&records[..], maps].concat(), defs)
+        }
+        ([], [map, others @ ..], records) if records.is_empty() || !others.is_empty() => {
+            rest.extend(
+                records
+                    .iter()
+                    .map(|(fields, clauses)| Schema::keyed_map(fields.to_vec(), clauses.to_vec())),
+            );
+            one_mapping(*map, others, defs)
+        }
+        _ => return None,
+    };
+    rest.push(if bounds.is_empty() {
+        one
+    } else {
+        Schema::refine(one, bounds)
+    });
+    Some(Schema::meet_within(rest, defs))
+}
+
+/// A mapping's fields and its clauses.
+type Entries<'a> = (&'a [Field], &'a [MapClause]);
+
+/// Whether a mapping of one clause or none reads every field's name alike: under its
+/// clause, keyed by `str` or by every value, or under none.
+fn reads_every_name((_, clauses): &Entries<'_>) -> bool {
+    clauses
+        .iter()
+        .all(|clause| matches!(clause.key, Schema::Str | Schema::Anything(_)))
+}
+
+/// The mapping `first` is met with `maps`, each of one clause or none: each name takes
+/// the meet of its type and of the values `maps` read it under ([`reads_every_name`]),
+/// and each clause the meet of its key and of its value with theirs [Cas23, (12)]. A
+/// mapping with no clause reads a key under no value.
+fn one_mapping(first: Entries<'_>, maps: &[Entries<'_>], defs: &[Schema]) -> Schema {
+    let theirs = || maps.iter().map(|(_, clauses)| clauses.first());
+    let keys: Vec<&Schema> = theirs().flatten().map(|clause| &clause.key).collect();
+    let values: Vec<&Schema> = theirs()
+        .map(|clause| clause.map_or(&Schema::Nothing, |clause| &clause.value))
+        .collect();
+    let met = |own, theirs: &[&Schema]| {
+        let parts: Vec<&Schema> = core::iter::once(own)
+            .chain(theirs.iter().copied())
+            .collect();
+        absorbed(&parts, defs)
+    };
+    let (fields, clauses) = first;
+    let fields = fields.iter().map(|field| Field {
+        name: field.name.clone(),
+        schema: met(&field.schema, &values),
+        required: field.required,
+    });
+    let clauses = clauses
+        .iter()
+        .map(|clause| MapClause {
+            key: met(&clause.key, &keys),
+            value: met(&clause.value, &values),
+        })
+        .filter(|clause| !matches!(clause.value, Schema::Nothing));
+    Schema::keyed_map(fields.collect(), clauses.collect())
+}
+
+/// The record `maps` meet in, each of one clause or none that reads every name alike
+/// ([`reads_every_name`]): a name one of them declares takes the meet of what each reads
+/// it under, its field or its clause, and is required where one requires it, and the
+/// clauses meet in one [Cas23, (12)]. A mapping with no clause leaves the record none.
+fn one_record(maps: &[Entries<'_>], defs: &[Schema]) -> Schema {
+    let mut declared: Vec<(&Field, usize)> = maps
+        .iter()
+        .enumerate()
+        .flat_map(|(at, (fields, _))| fields.iter().map(move |field| (field, at)))
+        .collect();
+    declared.sort_by(|(a, _), (b, _)| name_order(&a.name, &b.name));
+    let fields = declared.chunk_by(|(a, _), (b, _)| a.name == b.name);
+    let fields = fields.filter_map(|of_a_name| {
+        let (first, _) = of_a_name.first()?;
+        let undeclared = maps
+            .iter()
+            .enumerate()
+            .filter(|(at, _)| of_a_name.iter().all(|(_, of)| of != at))
+            .map(|(_, (_, clauses))| clauses.first().map_or(&Schema::Nothing, |c| &c.value));
+        let types = of_a_name.iter().map(|(field, _)| &field.schema);
+        Some(Field {
+            name: first.name.clone(),
+            schema: absorbed(&types.chain(undeclared).collect::<Vec<_>>(), defs),
+            required: of_a_name.iter().any(|(field, _)| field.required),
+        })
+    });
+    let clauses: Option<Vec<&MapClause>> =
+        maps.iter().map(|(_, clauses)| clauses.first()).collect();
+    let clause = clauses.map(|clauses| MapClause {
+        key: absorbed(&clauses.iter().map(|c| &c.key).collect::<Vec<_>>(), defs),
+        value: absorbed(&clauses.iter().map(|c| &c.value).collect::<Vec<_>>(), defs),
+    });
+    Schema::keyed_map(fields.collect(), clause.into_iter().collect())
+}
+
+/// What a meet of sets or of mappings reads of one member.
+enum Container<'a> {
+    /// A set of a kind, by its element.
+    Members(CollKind, &'a Schema),
+    /// A mapping, by its fields and its clauses.
+    Entries(&'a [Field], &'a [MapClause]),
+    /// Every value of a length, which names no container of its own.
+    Every,
+}
+
+/// The set or the mapping `member` is, or is a refinement of, with its bounds, or the
+/// lengths it writes over every value.
+fn a_container(member: &Schema) -> Option<(Container<'_>, &[Constraint])> {
+    let (shape, bounds) = match member {
+        Schema::Refine { base, constraints } => (&**base, &constraints[..]),
+        shape => (shape, &[][..]),
+    };
+    let part = match shape {
+        Schema::Coll { container, element } => Container::Members(*container, element),
+        Schema::KeyedMap { fields, defaults } => Container::Entries(fields, defaults),
+        Schema::Anything(_) if bounds.iter().all(a_length) => Container::Every,
+        _ => return None,
+    };
+    Some((part, bounds))
+}
+
+/// Whether a constraint bounds a length and nothing else.
+fn a_length(constraint: &Constraint) -> bool {
+    matches!(constraint, Constraint::MinLen(_) | Constraint::MaxLen(_))
+}
+
 /// The meet of `items`, less each that is a union holding another of them as a branch,
 /// `a ∩ (a ∪ b)` being `a` by absorption [FCB08, Def. 4.1], so `str` met with the JSON
 /// values is `str`. A reference is read through its definition, and the branches are
-/// compared as written.
-fn absorbed(items: &[&Schema], defs: &[Schema]) -> Schema {
+/// compared as written. An item written twice is read once, as the records of a clause of
+/// a distributed meet write one name's type.
+pub(super) fn absorbed(items: &[&Schema], defs: &[Schema]) -> Schema {
     fn branches<'a>(item: &'a Schema, defs: &'a [Schema]) -> Option<&'a [Schema]> {
         let item = match item {
             Schema::Ref(at) => defs.get(at.get())?,
@@ -1189,6 +1364,16 @@ fn absorbed(items: &[&Schema], defs: &[Schema]) -> Schema {
             _ => None,
         }
     }
+    let mut distinct: Vec<&Schema> = Vec::with_capacity(items.len());
+    for item in items {
+        if !distinct.contains(item) {
+            distinct.push(item);
+        }
+    }
+    let items = match distinct[..] {
+        [item] => return item.clone(),
+        ref items => items,
+    };
     let kept = items.iter().enumerate().filter(|&(place, item)| {
         !branches(item, defs).is_some_and(|branches| {
             items
@@ -1850,5 +2035,85 @@ fn pinned(member: &Schema, name: &str) -> Option<ConstIx> {
             _ => None,
         },
         _ => None,
+    }
+}
+
+/// Whether a sequence, a set or a mapping outside `other` is outside it under
+/// `constraints` too, where each of them is a length: a container of an admitted length
+/// escapes as one of any length does. `base` is outside `other`, and the refinement holds a value, which
+/// the witness guard reads of every refutation.
+///
+/// A set is inside a set type where each member is inside its element [FCB08, Lem. 6.30],
+/// so a set outside one holds a member outside it, and that member refutes in any set
+/// holding it. A dict is inside a map type where it holds every key the type requires and
+/// each of its entries is the type's [Cas23, (21)], so a dict outside one holds an entry
+/// that refutes in any dict holding it, or lacks a key the type requires and refutes with
+/// any entries under others.
+///
+/// What stands beside the member is counted up to `==`, as a set and a dict keep their
+/// members apart. Of `least` values apart the one that escapes equals one at most, which
+/// leaves the rest of the length beside it. A dict stands the same over the keys `base`
+/// requires: of as many others as the length asks for past those ([`keys_beside`])
+/// the escaping entry's key is one at most, and of one more, so is a key lacked. One
+/// other is the escaping entry itself, or one the refinement's own value holds, and is
+/// not counted.
+///
+/// A sequence holds one value as often as its length asks. `list[S]` is the words `S*`
+/// [HVP05, §2.1], outside `list[T]` where an `S` is outside `T`, and that item repeated is
+/// a word of every length, outside `list[T]` at each but none.
+pub(super) fn an_escape_fits_the_lengths(
+    base: &Schema,
+    constraints: &[Constraint],
+    other: &Schema,
+    cx: &mut Cx<'_>,
+) -> bool {
+    if !constraints.iter().all(a_length) {
+        return false;
+    }
+    let least = shortest(constraints.iter());
+    let room_past = |held: usize| longest(constraints.iter()).is_none_or(|most| most > held);
+    match (base, other) {
+        (
+            Schema::Coll { container, element },
+            Schema::Coll {
+                container: theirs, ..
+            },
+        ) => {
+            container == theirs
+                && room_past(0)
+                && (least <= 1 || holds_apart(element, least, cx.oracle))
+        }
+        (
+            Schema::KeyedMap { fields, defaults },
+            Schema::KeyedMap {
+                fields: their_fields,
+                ..
+            },
+        ) => {
+            let required = || fields.iter().filter(|field| field.required);
+            let held = required().count();
+            let lacks = their_fields
+                .iter()
+                .filter(|theirs| theirs.required)
+                .any(|theirs| !required().any(|field| field.name == theirs.name));
+            let beside = least
+                .saturating_sub(held)
+                .saturating_add(usize::from(lacks));
+            room_past(held)
+                && (beside <= 1 || keys_beside(fields, defaults, beside, cx) == Verdict::Inhabited)
+        }
+        (
+            Schema::Seq { container, shape },
+            Schema::Seq {
+                container: theirs,
+                shape: their_shape,
+            },
+        ) => {
+            container == theirs
+                && shape.prefix.is_empty()
+                && their_shape.prefix.is_empty()
+                && room_past(0)
+        }
+        _ => false,
     }
 }

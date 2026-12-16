@@ -138,7 +138,7 @@ class HybridSearch(BaseModel):
     searchPipeline: Annotated[
         str | None,
         Field(
-            description="Name of the OpenSearch search pipeline used to normalize hybrid (BM25 + KNN) scores."
+            description="Ignored. Hybrid search no longer uses an OpenSearch search pipeline; the key is kept so that configuration files that still set it keep loading."
         ),
     ] = "hybrid-rrf"
     semanticScoreThreshold: Annotated[
@@ -166,7 +166,7 @@ class HybridSearch(BaseModel):
     paginationDepth: Annotated[
         int | None,
         Field(
-            description="Pagination depth used by the hybrid query for RRF normalization.",
+            description="Number of documents each leg of a hybrid search retrieves before the legs are fused.",
             ge=1,
         ),
     ] = 1000
@@ -186,13 +186,13 @@ class NaturalLanguageSearch(BaseModel):
     keywordWeight: Annotated[
         float | None,
         Field(
-            description="Weight for BM25 keyword search results in hybrid RRF pipeline (0.0-1.0)"
+            description="Weight for BM25 keyword search results in hybrid search (0.0-1.0)"
         ),
     ] = 0.6
     semanticWeight: Annotated[
         float | None,
         Field(
-            description="Weight for semantic vector search results in hybrid RRF pipeline (0.0-1.0)"
+            description="Weight for semantic vector search results in hybrid search (0.0-1.0)"
         ),
     ] = 0.4
     knnNumCandidatesMultiplier: Annotated[

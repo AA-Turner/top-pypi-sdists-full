@@ -36,6 +36,7 @@ from cayu.fork_controllers import (
     ForkCapPricing,
     ForkController,
     ForkControllerDenied,
+    fork_controller_tool_call_limits,
     fork_lineage_budget_limits,
     priced_fork_controller,
 )
@@ -65,7 +66,13 @@ from cayu.runtime.loop_policies import LoopPolicy, validate_loop_policies
 from cayu.runtime.mcp_manifest_policy import McpManifestPolicy, McpManifestPolicyAction
 from cayu.runtime.tool_effects import ToolEffectReconciliationRegistration
 from cayu.sessions.child_context import ChildSessionContextContributor
-from cayu.sessions.fork_overlays import FORK_CONTROLLER_AGENT_SEPARATOR, fork_controller_agent_name
+from cayu.sessions.fork_overlays import (
+    FORK_CONTROLLER_AGENT_SEPARATOR,
+    carries_fork_overlay,
+    fork_controller_agent_name,
+    fork_overlay_record_from_metadata,
+)
+from cayu.sessions.records import Session
 from cayu.sessions.store import SessionStore
 from cayu.tools._terminal_bounds import (
     MAX_TOOL_TERMINAL_PAYLOAD_BYTES,
@@ -111,6 +118,14 @@ def _session_store_survives_restart(store: SessionStore) -> bool:
     return not (isinstance(store, SQLiteSessionStore) and str(store.path) == ":memory:")
 
 
+#: Why a controller's own fork may not run: its agent is no longer enrolled for the controller.
+_FORK_AGENT_NOT_ENROLLED = (
+    "This fork's agent is no longer among its controller's enrolled agents, so the fork "
+    "cannot run. Ask the host to enroll the agent for the controller again, then resume "
+    "the fork, or leave the fork closed."
+)
+
+
 class ApplicationAgentRegistry:
     """Own admitted agent declarations and atomic publication of MCP catalogues.
 
@@ -154,6 +169,11 @@ class ApplicationAgentRegistry:
         # priced with the book that priced it.
         self._fork_cap_pricing: dict[str, ForkCapPricing] = {}
         self._priced_fork_controllers: dict[str, tuple[PriceBook, ForkController]] = {}
+        # Each controller's allowance for each agent, with the objects it was computed for.
+        self._fork_allowances: dict[
+            tuple[str, str],
+            tuple[ForkController, runtime_records.RegisteredAgentState, frozenset[str]],
+        ] = {}
         self._notification_refresh = (
             self._refresh_after_notification
             if notification_refresh is None
@@ -841,6 +861,123 @@ class ApplicationAgentRegistry:
         priced = self._priced_fork_controllers.get(name)
         return self.fork_controller(name) if priced is None else priced[1]
 
+    def require_fork_lineage_tools(self, owner: str, session: Session) -> None:
+        """Refuse one of ``owner``'s forks that holds a tool its allowance no longer does.
+
+        Read from the current enrollment and the session agent's current
+        registration, for a fork the controller made (it carries the overlay
+        record), as the controller's own resume checks it. A session the host
+        or a subagent tool created under the fork is not refused here; each of
+        its calls is checked instead (``fork_lineage_holds_tool``).
+        """
+        from cayu.fork_controllers import require_fork_controller_session_tools
+
+        if not carries_fork_overlay(session.metadata):
+            return
+        controller = self._fork_controllers.get(owner)
+        if controller is None:
+            from cayu.fork_controllers import FORK_CONTROLLER_NOT_ENROLLED
+
+            raise ForkControllerDenied(FORK_CONTROLLER_NOT_ENROLLED)
+        try:
+            registered_agent = self._get_registered_agent(session.agent_name)
+        except KeyError:
+            raise ForkControllerDenied(
+                self.unregistered_fork_refusal(session)
+                or "The session is not an agent this controller may fork."
+            ) from None
+        if registered_agent.policy_agent_name not in controller.agents:
+            # Checked as the controller's own resume checks it, whatever continues the fork.
+            raise ForkControllerDenied(_FORK_AGENT_NOT_ENROLLED)
+        require_fork_controller_session_tools(controller, session, registered_agent)
+
+    def unregistered_fork_refusal(self, session: Session) -> str | None:
+        """Why a controller's own fork can't continue because its agent isn't registered.
+
+        A fork that holds a controller's served tools runs as the controller's
+        body agent, which is registered only while the controller enrolls the
+        fork's agent. ``None`` when the session is not such a fork, or its agent
+        is registered (then the ordinary gates decide).
+        """
+        if not carries_fork_overlay(session.metadata):
+            return None
+        try:
+            self._get_registered_agent(session.agent_name)
+        except KeyError:
+            pass
+        else:
+            return None
+        from cayu.fork_controllers import FORK_CONTROLLER_NOT_ENROLLED
+
+        try:
+            record = fork_overlay_record_from_metadata(session.metadata)
+        except ValueError:
+            record = None
+        controller = (
+            None if record is None else self._fork_controllers.get(record.overlay.controller)
+        )
+        if controller is None:
+            return FORK_CONTROLLER_NOT_ENROLLED
+        base_agent = session.agent_name.partition(FORK_CONTROLLER_AGENT_SEPARATOR)[0]
+        if base_agent not in controller.agents:
+            return _FORK_AGENT_NOT_ENROLLED
+        return "This fork's agent is not registered on this host, so the fork cannot run."
+
+    def fork_lineage_holds_tool(
+        self,
+        owner: str,
+        registered_agent: runtime_records.RegisteredAgentState,
+        tool_name: str,
+        *,
+        own_fork: bool,
+        simulated: frozenset[str] = frozenset(),
+    ) -> bool:
+        """Whether a session of ``owner``'s lineage may run ``tool_name`` for real now.
+
+        No session of a lineage whose controller is no longer enrolled, or no
+        longer allowed to run models, runs anything: each is refused at its next
+        step already, and this stops the calls left in a round too. A fork the
+        controller made (``own_fork``) is also held to the allowance for its
+        agent. A session created under a fork keeps its own agent's ceiling.
+        A tool that fork simulates (``simulated``, from its record) is held: it
+        runs nothing, and its call is answered as simulated. It stays so once
+        simulation is turned off, which revokes the fork at its next step, so
+        a call left in a round is answered as recovery answers it.
+        """
+        controller = self._fork_controllers.get(owner)
+        if (
+            controller is None
+            or not controller.allow_model_runs
+            # A fork the controller made runs nothing once its agent is no
+            # longer among the controller's agents.
+            or (own_fork and registered_agent.policy_agent_name not in controller.agents)
+        ):
+            return False
+        if not own_fork or tool_name not in registered_agent.tools or tool_name in simulated:
+            return True
+        return tool_name in self._fork_allowance(controller, registered_agent)
+
+    def _fork_allowance(
+        self,
+        controller: ForkController,
+        registered_agent: runtime_records.RegisteredAgentState,
+    ) -> frozenset[str]:
+        """The allowance for one controller and agent, computed once per pair of objects.
+
+        Both are immutable; enrolling a controller again or registering the
+        agent again makes new objects, which miss the cache. The entry holds
+        the objects it was computed for, so identity is never reused.
+        """
+        from cayu.fork_controllers import fork_controller_host_tool_allowance
+
+        key = (controller.name, registered_agent.spec.name)
+        cached = self._fork_allowances.get(key)
+        if cached is not None and cached[0] is controller and cached[1] is registered_agent:
+            return cached[2]
+        allowed = fork_controller_host_tool_allowance(controller, registered_agent)
+        self._fork_allowances[key] = (controller, registered_agent, allowed)
+        return allowed
+
     def fork_lineage_budget_limits(
         self, owner: str | None, session_id: str, instance_id: str
     ) -> tuple[_EffectiveBudgetLimit, ...]:
@@ -853,6 +990,11 @@ class ApplicationAgentRegistry:
         if owner in self._priced_fork_controllers:
             controllers = {**controllers, owner: self._priced_fork_controllers[owner][1]}
         return fork_lineage_budget_limits(owner, session_id, instance_id, controllers)
+
+    @property
+    def fork_tool_call_limits(self) -> dict[str, int]:
+        """Each enrolled controller's ``max_tool_calls_per_fork``, by name, where one is set."""
+        return fork_controller_tool_call_limits(self._fork_controllers.values())
 
     async def price_fork_controller_caps(self, name: str) -> None:
         """Price the caps of a controller enrolled with ``cap_pricing`` from its hook.
@@ -897,22 +1039,29 @@ class ApplicationAgentRegistry:
 
         if type(controller) is not ForkController:
             raise TypeError("controller must be a ForkController.")
+        capped = (
+            controller.fork_budget_limit is not None or controller.total_budget_limit is not None
+        )
         if cap_pricing is not None:
             if not callable(cap_pricing):
                 raise TypeError("cap_pricing must be an async callable returning a PriceBook.")
-            if controller.fork_budget_limit is None:
-                raise ValueError("cap_pricing needs fork_budget_limit, the cap it prices.")
+            if not capped:
+                raise ValueError(
+                    "cap_pricing needs fork_budget_limit or total_budget_limit, a cap it prices."
+                )
         if (
             controller.allow_model_runs
+            and capped
             and type(budget_ledger) is InMemoryBudgetLedger
             and _session_store_survives_restart(self._session_store)
         ):
-            # Each fork's cap reserves through the ledger. Sessions that outlive
+            # Each cap reserves through the ledger; an uncapped controller reserves
+            # nothing, so it needs no durable ledger. Sessions that outlive
             # a process with reservations that do not would fail on their next
             # step after a restart, so refuse the configuration up front.
             raise ValueError(
                 "A fork controller with allow_model_runs=True needs a durable budget ledger "
-                "for its per-fork caps: pass CayuApp(budget_ledger=SQLiteBudgetLedger(...)) "
+                "for its caps: pass CayuApp(budget_ledger=SQLiteBudgetLedger(...)) "
                 "or PostgresBudgetLedger(...) alongside a durable session store."
             )
         if controller.name in self._fork_controllers:
@@ -946,12 +1095,46 @@ class ApplicationAgentRegistry:
                 "host_tools names tools that no enrolled agent registers: "
                 + ", ".join(unknown_host_tools)
             )
-        if controller.allow_model_runs and hosted_types.intersection(controller.host_tools):
-            # The per-fork cap is a strict budget, and provider-hosted tools have
-            # no hard per-response ceiling, so such a fork could never run.
+        if controller.stand_in_tools:
+            # A stand-in runs on a thread nothing can stop, so it needs the limit a
+            # real call has; enrollment is the earliest place to say so.
+            if self._tool_timeout_seconds is None:
+                raise ValueError(
+                    "stand_in_tools needs a tool timeout, the limit a stand-in runs under: "
+                    "set tool_execution.tool_timeout_seconds, for example "
+                    "CayuConfig(tool_execution=ToolExecutionConfig(tool_timeout_seconds=30))."
+                )
+            from cayu.tools.base import Tool
+
+            with_stand_ins = {
+                name
+                for base in enrolled_bases
+                for name, registered in base.tools.items()
+                if type(registered.tool).stand_in is not Tool.stand_in
+            }
+            unknown_stand_ins = [
+                name for name in controller.stand_in_tools if name not in with_stand_ins
+            ]
+            if unknown_stand_ins:
+                raise ValueError(
+                    "stand_in_tools names tools that no enrolled agent registers with a "
+                    "stand_in: "
+                    + ", ".join(unknown_stand_ins)
+                    + ". Remove them from the controller's stand_in_tools "
+                    "(CAYU_FORK_CONTROLLER_STAND_IN_TOOLS), or give each tool its stand_in "
+                    "method back."
+                )
+        if (
+            controller.allow_model_runs
+            and capped
+            and hosted_types.intersection(controller.host_tools)
+        ):
+            # A cap is a strict budget, and provider-hosted tools have no hard
+            # per-response ceiling, so such a fork could never run. An uncapped
+            # controller has no cap for them to pass.
             raise ValueError(
-                "A controller allowed to run models cannot be allowed provider-hosted tools; "
-                "the per-fork cap cannot bound their spend."
+                "A controller allowed to run models under a cap cannot be allowed "
+                "provider-hosted tools; the cap cannot bound their spend."
             )
         bodies: dict[str, runtime_records.RegisteredAgentState] = {}
         for agent_name, base in zip(controller.agents, enrolled_bases, strict=True):

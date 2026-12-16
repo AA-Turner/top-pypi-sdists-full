@@ -474,10 +474,15 @@ class _RunClient:
         assert self.client is not None
         self.client.close()
 
+    def _url(self, method: str, path: str) -> str:
+        """Where ``method path`` goes. The first call may ask the platform for its
+        addresses, so callers resolve it before they measure what is left of a budget."""
+        return self.endpoints.url(method, path)
+
     def _send(
         self,
         method: str,
-        path: str,
+        url: str,
         *,
         timeout: float,
         body: dict[str, Any] | None = None,
@@ -485,21 +490,20 @@ class _RunClient:
         headers: dict[str, str] | None = None,
     ) -> httpx.Response:
         assert self.client is not None
-        return self.client.request(
-            method, self.endpoints.url(method, path), json=body, params=params, headers=headers, timeout=timeout
-        )
+        return self.client.request(method, url, json=body, params=params, headers=headers, timeout=timeout)
 
     def get(
         self, path: str, deadline: float | None, *, run_id: str | None = None, params: dict[str, str] | None = None
     ) -> httpx.Response:
         """Send one read bounded by the deadline and record its poll hint."""
+        url = self._url("GET", path)
         remaining = _remaining(deadline)
         if remaining is not None and remaining <= 0:
             if run_id is not None:
                 raise RunWaitTimeout(run_id)
             raise TimeoutError("Deployment run read timed out before it was sent")
         response = self._send(
-            "GET", path, timeout=_READ_TIMEOUT if remaining is None else min(remaining, _READ_TIMEOUT), params=params
+            "GET", url, timeout=_READ_TIMEOUT if remaining is None else min(remaining, _READ_TIMEOUT), params=params
         )
         self.retry_after = _retry_after(response)
         return response
@@ -523,6 +527,7 @@ class _RunClient:
         connection that never opened sent nothing, so it is attempted again while the
         budget allows, and then raises ``RunNotSubmitted``.
         """
+        url = self._url("POST", path or f"/api/v1/deployments/{deployment_id}/runs")
         attempt = 0
         while True:
             attempt += 1
@@ -536,7 +541,7 @@ class _RunClient:
             try:
                 response = self._send(
                     "POST",
-                    path or f"/api/v1/deployments/{deployment_id}/runs",
+                    url,
                     timeout=read_timeout,
                     body=body,
                     headers={"Prefer": f"wait={prefer}"} if prefer > 0 else None,

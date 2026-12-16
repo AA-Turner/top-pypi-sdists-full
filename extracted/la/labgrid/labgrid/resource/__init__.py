@@ -12,15 +12,20 @@ from .udev import (
     AndroidUSBFastboot,
     DFUDevice,
     DeditecRelais8,
+    FTDIGPIO,
     HIDRelay,
     IMXUSBLoader,
     LXAUSBMux,
     MatchedSysfsGPIO,
     MXSUSBLoader,
     RKUSBLoader,
+    SamsungUSBLoader,
+    SFEmulator,
     SiSPMPowerPort,
     SigrokUSBDevice,
     SigrokUSBSerialDevice,
+    SunxiUSBLoader,
+    TegraUSBLoader,
     USBAudioInput,
     USBDebugger,
     USBFlashableDevice,
@@ -52,3 +57,4 @@ from .eth008 import Eth008DigitalOutput
 from .laa import LAASerialPort, LAAPowerPort, LAAUSBGadgetMassStorage, \
                  LAAUSBPort, LAAButtonPort, \
                  LAALed, LAATempSensor, LAAWattMeter, LAAProvider
+from .adb import NetworkADBDevice, RemoteUSBADBDevice, USBADBDevice

@@ -99,6 +99,7 @@ from .literals import (
     ScopeTypeType,
     SecurityControlsProviderType,
     SecurityHubFeatureType,
+    SecurityHubPlanType,
     SeverityLabelType,
     SeverityRatingType,
     SoftwareGroupByFieldType,
@@ -1637,6 +1638,8 @@ __all__ = (
     "UpdateOrganizationConfigurationRequestTypeDef",
     "UpdateSecurityControlRequestTypeDef",
     "UpdateSecurityHubConfigurationRequestTypeDef",
+    "UpdateSecurityHubV2RequestTypeDef",
+    "UpdateSecurityHubV2ResponseTypeDef",
     "UpdateStandardsControlRequestTypeDef",
     "UserAccountTypeDef",
     "VolumeMountTypeDef",
@@ -4137,6 +4140,7 @@ class EnableSecurityHubRequestTypeDef(TypedDict):
 
 class EnableSecurityHubV2RequestTypeDef(TypedDict):
     Tags: NotRequired[Mapping[str, str]]
+    SecurityHubPlan: NotRequired[SecurityHubPlanType]
 
 class S3ExportDestinationTypeDef(TypedDict):
     BucketArn: str
@@ -4736,6 +4740,9 @@ class UpdateFindingAggregatorRequestTypeDef(TypedDict):
 class UpdateSecurityHubConfigurationRequestTypeDef(TypedDict):
     AutoEnableControls: NotRequired[bool]
     ControlFindingGenerator: NotRequired[ControlFindingGeneratorType]
+
+class UpdateSecurityHubV2RequestTypeDef(TypedDict):
+    SecurityHubPlan: SecurityHubPlanType
 
 class UpdateStandardsControlRequestTypeDef(TypedDict):
     StandardsControlArn: str
@@ -6878,6 +6885,10 @@ class UpdateFindingAggregatorResponseTypeDef(TypedDict):
     Regions: list[str]
     ResponseMetadata: ResponseMetadataTypeDef
 
+class UpdateSecurityHubV2ResponseTypeDef(TypedDict):
+    HubV2Arn: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
 class BatchDeleteAutomationRulesResponseTypeDef(TypedDict):
     ProcessedAutomationRules: list[str]
     UnprocessedAutomationRules: list[UnprocessedAutomationRuleTypeDef]
@@ -7145,6 +7156,7 @@ class DescribeSecurityHubV2ResponseTypeDef(TypedDict):
     HubV2Arn: str
     SubscribedAt: str
     Features: dict[str, FeatureDetailTypeDef]
+    SecurityHubPlan: SecurityHubPlanType
     ResponseMetadata: ResponseMetadataTypeDef
 
 class DescribeStandardsControlsResponseTypeDef(TypedDict):

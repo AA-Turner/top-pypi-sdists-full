@@ -10,15 +10,16 @@ import shutil
 from collections import defaultdict
 from contextlib import contextmanager
 from threading import Condition, Thread
-from typing import Any, Dict, Generator, List, Optional, Tuple, TYPE_CHECKING, Union
+from typing import Any, Collection, Dict, Generator, List, Optional, Tuple, TYPE_CHECKING, Union
 
 from .. import global_config
-from ..dcs import Cluster, Leader
+from ..dcs import Cluster, Leader, slot_name_from_member_name
 from ..file_perm import pg_perm
 from ..psycopg import OperationalError
 from ..tags import Tags
 from .connection import get_connection_cursor
 from .misc import format_lsn, fsync_dir, PostgresqlRole
+from .sync import SYNC_STRICT_PLACEHOLDER
 
 if TYPE_CHECKING:  # pragma: no cover
     from psycopg import Cursor
@@ -192,6 +193,8 @@ class SlotsHandler:
         self._replication_slots: Dict[str, Dict[str, Any]] = {}  # already existing replication slots
         self._logical_slots_processing_queue: Dict[str, Optional[int]] = {}
         self.pg_replslot_dir = os.path.join(self._postgresql.data_dir, 'pg_replslot')
+        # Track the last known state of manage_synchronized_standby_slots feature to detect toggles
+        self._last_manage_sync_slots_enabled: Optional[bool] = None
         self.schedule()
 
     def _query(self, sql: str, *params: Any) -> List[Tuple[Any, ...]]:
@@ -204,6 +207,75 @@ class SlotsHandler:
         """
         return self._postgresql.query(sql, *params, retry=False)
 
+    def handle_manage_sync_slots_toggle(self, sync_members: Collection[str], num: Optional[int] = None) -> None:
+        """Handle ``manage_synchronized_standby_slots`` feature toggle.
+
+        Detects edges between the feature being enabled and disabled and either pushes
+        a fresh dynamic value (when toggled on) or restores the user-configured value
+        (when toggled off).
+
+        :param sync_members: currently active synchronous standby members, used to compute
+                              the dynamic value of ``synchronized_standby_slots`` when the
+                              feature is being toggled on.
+        :param num: number of nodes to sync to, forwarded to :meth:`update_synchronized_standby_slots`.
+                    It is set only when quorum commit is enabled.
+        """
+        if not self._postgresql.supports_synchronized_standby_slots:
+            return
+
+        if self._last_manage_sync_slots_enabled == global_config.manage_synchronized_standby_slots_enabled:
+            return
+
+        self.update_synchronized_standby_slots(sync_members, num=num, reload=True)
+
+    def update_synchronized_standby_slots(self, sync_members: Collection[str],
+                                          num: Optional[int] = None, reload: bool = False) -> bool:
+        """Update ``synchronized_standby_slots`` based on sync members for PostgreSQL 17+.
+
+        Converts *sync_members* to their corresponding slot names and writes them to the
+        ``synchronized_standby_slots`` GUC. Does nothing if running on PostgreSQL older than 17.
+
+        Also detects ``manage_synchronized_standby_slots`` feature toggles on every call, regardless
+        of the calling code path: when the feature is switched off, the user-configured value of
+        ``synchronized_standby_slots`` is restored (or the parameter is cleared if none configured).
+        This way a toggle-off is never missed, even when it is observed from a call that is otherwise
+        a no-op (e.g. *sync_members* unchanged).
+
+        :param sync_members: set of currently active synchronous standby member names.
+                             If it contains ``*`` (any standby is allowed to be synchronous), or is empty
+                             while *num* is >= 1, the ``synchronized_standby_slots`` GUC is set to the
+                             strict sync placeholder. If empty and *num* is not set, the GUC is cleared.
+        :param num: number of nodes to sync to. It is set only when quorum commit is enabled.
+        :param reload: whether to write ``postgresql.conf`` and reload PostgreSQL if the value changed.
+
+        :returns: ``True`` if the value of ``synchronized_standby_slots`` was updated, ``False`` otherwise.
+        """
+        if not self._postgresql.supports_synchronized_standby_slots:
+            return False
+
+        feature_enabled = global_config.manage_synchronized_standby_slots_enabled
+        just_disabled = self._last_manage_sync_slots_enabled and not feature_enabled
+        self._last_manage_sync_slots_enabled = feature_enabled
+
+        if just_disabled:
+            value = self._postgresql.config.synchronized_standby_slots
+            return self._postgresql.config.set_synchronized_standby_slots(value, reload=reload)
+
+        if not feature_enabled:
+            return False
+
+        # Special case. If sync_members contains the '*' wildcard, or the set is empty while the
+        # requested num of sync nodes is >= 1, we want to set synchronized_standby_slots to
+        # '__patroni_strict_sync_replica_placeholder__'
+        sync_strict = '*' in sync_members or num and num >= 1 and not sync_members
+        if sync_strict:
+            slot_names = [SYNC_STRICT_PLACEHOLDER]
+        else:
+            slot_names = [slot_name_from_member_name(member) for member in sorted(sync_members) if member != '*']
+
+        sync_param = None if not slot_names else ','.join(slot_names)
+        return self._postgresql.config.set_synchronized_standby_slots(sync_param, reload=reload)
+
     def copy_slot_items(self, src: Dict[str, Any], dst: Dict[str, Any], is_logical: bool = True) -> None:
         """Select values from *src* slots dictionary to update in *dst* slots dictionary.
 
@@ -213,6 +285,8 @@ class SlotsHandler:
         """
         if is_logical:
             keys = ('datoid', 'catalog_xmin', 'confirmed_flush_lsn')
+            if self._postgresql.major_version >= 170000:
+                keys += ('failover', 'synced')
         else:
             keys = ('restart_lsn', 'xmin')
         if self._postgresql.major_version >= 130000:
@@ -267,6 +341,7 @@ class SlotsHandler:
 
         Query retrieves replication slot's ``name``, ``type``, ``plugin``, ``database`` and ``datoid``.
         If PostgreSQL version is 10 or newer also retrieves ``catalog_xmin`` and ``confirmed_flush_lsn``.
+        If PostgreSQL version is 17 or above also retrieves ``failover`` and ``synced``.
 
         :param use_function: whether to use ``pg_get_replication_slots()`` function or ``pg_replication_slots`` view
                              in the query.
@@ -278,9 +353,10 @@ class SlotsHandler:
         extra = f", catalog_xmin, {pg_wal_lsn_diff}(confirmed_flush_lsn, '0/0')::bigint AS confirmed_flush_lsn" \
             if self._postgresql.major_version >= 100000 else ""
         extra += ", wal_status" if self._postgresql.major_version >= 130000 else ""
+        extra += ", failover, synced" if self._postgresql.major_version >= 170000 else ""
 
         filter_columns = ["NOT temporary"] if self._postgresql.major_version >= 100000 else []
-        filter_columns += ["NOT failover"] if self._postgresql.major_version >= 170000 else []
+        filter_columns += ["(NOT failover OR NOT synced)"] if self._postgresql.major_version >= 170000 else []
 
         where_filter = ' AND '.join(filter_columns)
         where_condition = f' WHERE {where_filter}' if where_filter else ''
@@ -308,6 +384,8 @@ class SlotsHandler:
                     value.update(plugin=r[4], database=r[5], datoid=r[6])
                     if self._postgresql.major_version >= 100000:
                         value.update(catalog_xmin=r[7], confirmed_flush_lsn=r[8])
+                    if self._postgresql.major_version >= 170000:
+                        value.update(failover=r[10], synced=r[11])
                 else:
                     value.update(xmin=r[2], restart_lsn=r[3])
                 if self._postgresql.major_version >= 130000:
@@ -315,10 +393,6 @@ class SlotsHandler:
                 replication_slots[r[0]] = value
             self._replication_slots = replication_slots
             self._schedule_load_slots = False
-            if self._force_readiness_check:
-                self._logical_slots_processing_queue = {n: None for n, v in replication_slots.items()
-                                                        if v['type'] == 'logical'}
-                self._force_readiness_check = False
 
     def ignore_replication_slot(self, cluster: Cluster, name: str) -> bool:
         """Check if slot *name* should not be managed by Patroni.
@@ -368,14 +442,25 @@ class SlotsHandler:
         active, dropped = self.drop_replication_slot(name)
         if dropped:
             logger.info("Dropped replication slot '%s'", name)
-            if name in self._replication_slots:
-                del self._replication_slots[name]
+            self._replication_slots.pop(name, None)
+            self._logical_slots_processing_queue.pop(name, None)
         else:
             self._schedule_load_slots = True
             if active:
                 logger.warning("Unable to drop replication slot '%s', slot is active", name)
             else:
                 logger.error("Failed to drop replication slot '%s'", name)
+
+    def _drop_incorrect_failover_synced_slots(self) -> None:
+        """Drop logical failover slots with synced=false on standby.
+
+        Try to workaround nasty bug in Postgres when it refuses to sync logical
+        failover slots after switchover on the former primary node.
+        """
+        for name, value in list(self._replication_slots.items()):
+            if value['type'] == 'logical' and value['failover'] and not value['synced']:
+                logger.info("Trying to drop logical replication slot '%s' with failover=true and synced=false", name)
+                self._drop_replication_slot(name)
 
     def _drop_incorrect_slots(self, cluster: Cluster, slots: Dict[str, Any]) -> None:
         """Compare required slots and configured as permanent slots with those found, dropping extraneous ones.
@@ -392,6 +477,10 @@ class SlotsHandler:
         """
         # drop old replication slots which are not presented in desired slots.
         for name, value in list(self._replication_slots.items()):
+            # However, take into account that it could be a logical failover slot, and we have to skip it.
+            if self._postgresql.major_version >= 170000 and value['type'] == 'logical' and value['failover']:
+                continue
+
             wal_status_lost = name in slots and \
                 self._postgresql.major_version >= 130000 and value['wal_status'] == 'lost'
 
@@ -593,7 +682,20 @@ class SlotsHandler:
             try:
                 self.load_replication_slots()
 
+                # Workaround for broken logical failover synced slots after switchover.
+                # We have to drop slots with failover=true, synced=false on former primary.
+                if self._postgresql.major_version >= 170000 and not self._postgresql.is_primary() and \
+                        not cluster.is_unlocked() and (cluster.leader and cluster.leader.name != self._postgresql.name):
+                    self._drop_incorrect_failover_synced_slots()
+
                 slots = cluster.get_replication_slots(self._postgresql, tags, show_error=True)
+
+                if self._force_readiness_check:
+                    self._logical_slots_processing_queue = {
+                        n: None for n, v in self._replication_slots.items()
+                        if v['type'] == 'logical' and not self.ignore_replication_slot(cluster, n)
+                        and (self._postgresql.major_version < 170000 or not v['failover'])}
+                    self._force_readiness_check = False
 
                 self._drop_incorrect_slots(cluster, slots)
 
@@ -629,7 +731,7 @@ class SlotsHandler:
         :yields: connection cursor object, note implementation varies depending on version of ``psycopg``.
         """
         conn_kwargs = leader.conn_kwargs(self._postgresql.config.rewind_credentials)
-        conn_kwargs['dbname'] = self._postgresql.database
+        conn_kwargs.update(dbname=self._postgresql.database, **self._postgresql.config.keepalive_params)
         with get_connection_cursor(**conn_kwargs) as cur:
             yield cur
 

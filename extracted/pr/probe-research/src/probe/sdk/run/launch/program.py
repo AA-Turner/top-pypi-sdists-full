@@ -17,14 +17,84 @@ import contextlib
 import json
 import os
 import select
+import shutil
 import socket
 import subprocess
 import time
+from dataclasses import dataclass
 
 from ....foundation.service_api.env import SERVICE_OWNED_ENV
 
 #: The fd of this command's launcher channel to its shim (set by the service, never the caller).
 LAUNCHER_FD_ENV = "PROBE_LAUNCHER_FD"
+
+
+class ProgramRefused(OSError):
+    """The program never started: the shim answered `{"error": ...}`, or starting it here raised (a confirmed
+    refusal, never a lost reply). Raised only where the program is started, never by what runs after it."""
+
+
+class ProgramNotFound(ProgramRefused, FileNotFoundError):
+    """Starting the program here found no such file (`FileNotFoundError` to every caller that catches one)."""
+
+
+class ProgramNotPermitted(ProgramRefused, PermissionError):
+    """Starting the program here was not permitted (`PermissionError` to every caller that catches one)."""
+
+
+def is_refused_start(error: BaseException) -> bool:
+    """Whether ``error`` proves the program never started (`ProgramRefused`). A missing shim reply is not one: the
+    program may be running (R33); nor is an error after the program ran (a removed folder at the close)."""
+    return isinstance(error, ProgramRefused)
+
+
+@contextlib.contextmanager
+def _mark_refused_start():
+    """Re-raise a local start's `FileNotFoundError` / `PermissionError` as the `ProgramRefused` it proves."""
+    try:
+        yield
+    except FileNotFoundError as exc:
+        raise ProgramNotFound(*_get_oserror_args(exc)) from exc
+    except PermissionError as exc:
+        raise ProgramNotPermitted(*_get_oserror_args(exc)) from exc
+
+
+def _get_oserror_args(error: OSError) -> tuple:
+    """``error``'s constructor arguments, its file name included (`args` drops it)."""
+    return (error.errno, error.strerror, error.filename) if error.errno is not None else error.args
+
+
+@dataclass(frozen=True)
+class MissingProgram:
+    """Why a program cannot start here, and the exit code a shell gives for it (127 not found, 126 not runnable)."""
+
+    reason: str
+    exit_code: int
+
+
+def find_missing_program(program: str, *, cwd: str | None = None, env: dict | None = None) -> MissingProgram | None:
+    """None when ``program`` starts as the child would find it, else why not. A name is looked up on ``env``'s PATH
+    (this process's by default) with relative entries taken from ``cwd`` (the child's folder, R36); a path is
+    checked from ``cwd``."""
+    folder = os.path.abspath(cwd) if cwd else os.getcwd()
+    if os.sep in program or (os.altsep and os.altsep in program):
+        candidates = [os.path.join(folder, program)]
+        where = "no such file"
+    else:
+        path = (os.environ if env is None else env).get("PATH", os.defpath)
+        folders = [os.path.join(folder, entry) for entry in path.split(os.pathsep)]
+        if shutil.which(program, path=os.pathsep.join(folders)) is not None:
+            return None
+        candidates = [os.path.join(entry, program) for entry in folders]
+        where = "not on PATH"
+    for candidate in candidates:
+        if os.path.isfile(candidate):
+            if os.access(candidate, os.X_OK):
+                return None
+            return MissingProgram(f"{program!r} is not executable (chmod +x it, or name its interpreter)", 126)
+        if os.path.isdir(candidate) and len(candidates) == 1:
+            return MissingProgram(f"{program!r} is a folder, not a program", 126)
+    return MissingProgram(f"no program {program!r} here ({where})", 127)
 
 
 def get_program_env(env: dict | None) -> dict:
@@ -41,7 +111,8 @@ def start_program(argv: list[str], *, cwd: str | None = None, env: dict | None =
     channel = _get_channel()
     env = get_program_env(env)
     if channel is None:
-        return subprocess.Popen(argv, cwd=cwd, env=env, stdout=stdout, stderr=stderr)  # noqa: S603 -- the run's own program
+        with _mark_refused_start():
+            return subprocess.Popen(argv, cwd=cwd, env=env, stdout=stdout, stderr=stderr)  # noqa: S603 -- the run's own program
     return ShimProcess(channel, argv, cwd=cwd, env=env, stdout=stdout, stderr=stderr)
 
 
@@ -51,7 +122,15 @@ def run_program(argv: list[str], *, cwd: str | None = None, env: dict | None = N
     channel = _get_channel()
     env = get_program_env(env)
     if channel is None:
-        return subprocess.run(argv, cwd=cwd, env=env, check=False)  # noqa: S603 -- the run's own program
+        with _mark_refused_start():  # the start only: an error while waiting or killing proves nothing
+            process = subprocess.Popen(argv, cwd=cwd, env=env)  # noqa: S603 -- the run's own program
+        with process:  # what `subprocess.run` does: Ctrl-C waits a moment in `communicate`, then kills
+            try:
+                process.communicate()
+            except BaseException:
+                process.kill()
+                raise
+        return subprocess.CompletedProcess(argv, process.returncode)
     process = ShimProcess(channel, argv, cwd=cwd, env=env)
     try:
         return subprocess.CompletedProcess(argv, process.wait())
@@ -100,7 +179,9 @@ class ShimProcess:
         answer = self._read(None)
         if answer is None or not isinstance(answer.get("pid"), int):
             channel.close()
-            raise OSError((answer or {}).get("error") or "the probe shim did not start the program")
+            if answer is not None and answer.get("error"):
+                raise ProgramRefused(answer["error"])
+            raise OSError("the probe shim did not start the program")
         self.pid = answer["pid"]
 
     def _read(self, timeout: float | None) -> dict | None:

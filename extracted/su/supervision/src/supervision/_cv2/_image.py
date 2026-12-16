@@ -23,6 +23,7 @@ from supervision._cv2.constants import (
     _INTER_LINEAR,
     _INTER_NEAREST,
 )
+from supervision.utils.internal import warn_deprecated
 
 
 def _flip(src: npt.NDArray[Any], flipCode: int) -> npt.NDArray[Any]:
@@ -76,7 +77,18 @@ def _copy_make_border(
             fill[:fill_count] = _cast_array_like_opencv(
                 values[:fill_count], image.dtype
             )
-        fill_value = fill.reshape((1, 1, -1))
+        # A scalar fill avoids broadcasting a repeated BGR triplet per pixel.
+        if (
+            # A multichannel uint8 image, the BGR frame case the comment above names.
+            image.ndim == 3
+            and image.dtype == np.uint8
+            # All channels equal, so a scalar fits; `fill.size` guards `fill[0]`.
+            and fill.size
+            and np.all(fill == fill[0])
+        ):
+            fill_value = fill[0]
+        else:
+            fill_value = fill.reshape((1, 1, -1))
 
     result = np.full(shape, fill_value, dtype=image.dtype)
     result[top : top + height, left : left + width] = image
@@ -189,8 +201,11 @@ def _can_stream_blend(
     if not dst.flags.c_contiguous:
         return False
     address = dst.__array_interface__["data"][0]
+    # Each source is unrelated to `dst` or is `dst`, so no write alters unread rows.
     return all(
+        # The buffers cannot overlap, so writing `dst` never touches this source.
         not np.may_share_memory(src, dst)
+        # Same buffer as `dst` (start, dtype, layout), so each strip is read first.
         or (
             src.flags.c_contiguous
             and src.dtype == dst.dtype
@@ -218,32 +233,65 @@ def _add_weighted(
     if src1.shape != src2.shape:
         raise ValueError("addWeighted inputs must have equal shapes")
 
+    # Lookup-table path for large uint8 pairs; anything else takes the float branches.
     if (
+        # A large input, since smaller ones skip the 65,536-entry table.
         src1.size >= _UINT8_LUT_SIZE
+        # Both inputs are uint8, the only pairs the table is indexed by.
         and src1.dtype == np.uint8
         and src2.dtype == np.uint8
+        # No destination, or one shaped like the inputs: strips fill `dst` by row.
         and (dst is None or dst.shape == src1.shape)
         # The full table evaluates pairs absent from the inputs, including zeros.
         and np.geterr()["under"] == "ignore"
+        # Finite weights small enough to leave float32 rounding headroom for any pair.
         and all(
             math.isfinite(weight) and abs(weight) <= _UINT8_LUT_MAX_WEIGHT
             for weight in (alpha, beta, gamma)
         )
     ):
-        lut = _uint8_add_weighted_lut(
+        plain = type(src1) is np.ndarray and type(src2) is np.ndarray
+        weights = (
             float(np.float32(alpha)),
             float(np.float32(beta)),
             float(np.float32(gamma)),
         )
+        # Each uint16 intermediate uses twice the storage of a source byte.
+        # Limit the new temporaries to about 128 KiB each for ordinary frames.
+        strip = _ADD_WEIGHTED_STRIP_ROWS
+        if plain and src1.ndim >= 2:
+            strip = max(1, min(strip, (1 << 16) // src1[0].size))
+        # Special case: a 0.5/0.5 ndarray average into a new array, in integer strips.
+        if plain and weights == (0.5, 0.5, 0.0) and dst is None and src1.ndim >= 2:
+            # Half-integer ties round to the even neighbor. Increment the sum
+            # before halving when the low bit of its integer half is set.
+            averaged = np.empty(src1.shape, dtype=np.uint8)
+            for start in range(0, src1.shape[0], strip):
+                rows = slice(start, start + strip)
+                total = np.add(src1[rows], src2[rows], dtype=np.uint16)
+                total += (total >> 1) & 1
+                total >>= 1
+                averaged[rows] = total
+            return averaged
+        lut = _uint8_add_weighted_lut(*weights)
+        # Stream in row strips to keep temporaries small; else look up the whole frame.
         if (
+            # Tall enough to cut into more than one strip of rows.
             src1.ndim >= 2
             and src1.shape[0] > _ADD_WEIGHTED_STRIP_ROWS
+            # A fresh output, or a `dst` no strip write can corrupt for later strips.
             and (dst is None or _can_stream_blend(src1, src2, dst))
         ):
             target = dst if dst is not None else np.empty(src1.shape, dtype=np.uint8)
-            for start in range(0, src1.shape[0], _ADD_WEIGHTED_STRIP_ROWS):
-                stop = min(start + _ADD_WEIGHTED_STRIP_ROWS, src1.shape[0])
-                target[start:stop] = lut[src1[start:stop], src2[start:stop]]
+            for start in range(0, src1.shape[0], strip):
+                stop = min(start + strip, src1.shape[0])
+                # Case: an ndarray subclass uses 2-D indexing, not the packed index.
+                if not plain:
+                    target[start:stop] = lut[src1[start:stop], src2[start:stop]]
+                    continue
+                indices = np.left_shift(src1[start:stop], 8, dtype=np.uint16)
+                indices |= src2[start:stop]
+                target[start:stop] = lut.ravel()[indices]
             return target
         # Materialize the lookup before writing an overlapping destination.
         result = lut[src1, src2]
@@ -364,6 +412,28 @@ def _resize(
         if scale_from_factors and (fx, fy) == (0.5, 0.5):
             # OpenCV resizes an exact 2x reduction with its fast area path.
             return _resize_half_uint8(src, width, height)
+        # At exact integer reductions the pixel centers have the same phase
+        # throughout the image. Keep the general path where float32 no longer
+        # represents every half-integer, or user factors determine the grid.
+        if (
+            # From `dsize`, not from scale factors that would set the sampling grid.
+            not scale_from_factors
+            # Exact ndarray and plain `int` sizes: a real buffer, exact products.
+            and type(src) is np.ndarray
+            and type(width) is int
+            and type(height) is int
+            # float32 still represents every half-integer pixel center.
+            and max(source_height, source_width) <= 2**23
+            # One whole factor >= 2 on both axes that divides both sizes exactly.
+            and scale_x == scale_y
+            and scale_x >= 2
+            and scale_x == int(scale_x)
+            and source_width == width * int(scale_x)
+            and source_height == height * int(scale_x)
+            # Grayscale or a 3-D image of up to four channels (gray, BGR, BGRA).
+            and (src.ndim == 2 or (src.ndim == 3 and src.shape[2] <= 4))
+        ):
+            return _resize_integer_grid(src, int(scale_x))
         return _resize_linear_uint8(src, width, height, scale_x, scale_y)
 
     y = (np.arange(height) + 0.5) * scale_y - 0.5
@@ -476,6 +546,53 @@ def _linear_resize_taps(
 _RESIZE_BLOCK_ELEMENTS = 1 << 20
 
 
+def _resize_integer_grid(
+    src: npt.NDArray[np.uint8], step: int
+) -> npt.NDArray[np.uint8]:
+    """Sample the central pixel or four central pixels on an integer grid.
+
+    Args:
+        src: Image whose spatial dimensions are multiples of the step.
+        step: Integer reduction factor shared by both axes.
+
+    Returns:
+        A new image with the same channels and fixed-point linear rounding.
+
+    Example:
+        ```pycon
+        >>> _resize_integer_grid(np.arange(9, dtype=np.uint8).reshape(3, 3), 3).tolist()
+        [[4]]
+
+        ```
+    """
+    image = src if src.ndim == 3 else src[..., None]
+    h, w, channels = image.shape
+    result = np.empty((h // step, w // step, channels), dtype=np.uint8)
+    center = step // 2
+    if step % 2:
+        for channel in range(channels):
+            result[..., channel] = image[center::step, center::step, channel]
+    else:
+        # Both fixed-point weights are 1024. The two vertical products
+        # reduce exactly to the two unscaled horizontal sums.
+        block = max(1, _RESIZE_BLOCK_ELEMENTS // result.shape[1])
+        for start in range(0, result.shape[0], block):
+            stop = min(start + block, result.shape[0])
+            rows = image[start * step : stop * step]
+            for channel in range(channels):
+                top = rows[center - 1 :: step, :, channel]
+                bottom = rows[center::step, :, channel]
+                total = np.add(
+                    top[:, center - 1 :: step], top[:, center::step], dtype=np.uint16
+                )
+                total += bottom[:, center - 1 :: step]
+                total += bottom[:, center::step]
+                total += 2
+                total >>= 2
+                result[start:stop, :, channel] = total
+    return result if src.ndim == 3 else result[..., 0]
+
+
 def _resize_linear_uint8(
     src: npt.NDArray[np.uint8],
     width: int,
@@ -483,7 +600,11 @@ def _resize_linear_uint8(
     scale_x: float,
     scale_y: float,
 ) -> npt.NDArray[np.uint8]:
-    """Resize uint8 images bit-exactly like OpenCV's fixed-point `INTER_LINEAR`.
+    """Resize uint8 images like OpenCV's generic fixed-point `INTER_LINEAR` kernel.
+
+    `cv2.resize` does not always match this kernel: on macOS arm64 with OpenCV 5.1,
+    images of one to four channels differed by a few levels in measurements, and
+    some exact halvings by much more.
 
     Each row is first interpolated horizontally into `int32` sums scaled by
     `2**11`. The vertical pass then mirrors OpenCV's SIMD `VResizeLinearVec_32s8u`:
@@ -565,6 +686,11 @@ def _resize_half_uint8(
     channels and with `cvRound(sum * 0.25f)` (half to even) otherwise. A block cut
     by an odd last row or column averages its in-bounds pixels with `cvRound`.
 
+    On macOS arm64 with OpenCV 5.1, `cv2.resize` differs widely from this function
+    for some images with an odd width or height (by more than 100 levels on some
+    random-noise images). Even sizes match for one, three and four channels;
+    two-channel images can differ by one level.
+
     Odd edges average only their available pixels, rounding half to even:
 
     ```pycon
@@ -641,6 +767,7 @@ def _opencv_unchanged_mode(image: Any) -> str | None:
     has_transparency = "transparency" in image.info
     if image.mode in {"P", "PA"}:
         return "RGBA" if has_transparency else "RGB"
+    # OpenCV adds alpha for grayscale with alpha and for RGB with a transparent color.
     if image.mode == "LA" or (image.mode == "RGB" and has_transparency):
         return "RGBA"
     if image.mode == "1":
@@ -917,6 +1044,7 @@ def _collect_png_payloads(
             payloads.append(memoryview(data)[offset + 8 : end - 4])
             idat_end = end
         elif tag == b"tRNS":
+            # Reject any tRNS but one 6-byte RGB color key that precedes pixel data.
             if channels != 3 or length != 6 or transparent is not None or payloads:
                 return None
             transparent = cast(
@@ -1021,9 +1149,13 @@ def _decode_png_16bit_color(data: bytes) -> npt.NDArray[np.uint16] | None:
         return None
     # Unfiltering takes one Python iteration per diagonal. That overhead only
     # dominates long, thin images, and unfiltered rows skip the sweep.
+    # Decline, so Pillow decodes at 8 bits, when unfiltering costs too much.
     if (
+        # Some row is filtered; only an all-unfiltered image skips the sweep.
         np.any(filters)
+        # Many diagonals, hence many Python iterations of the sweep.
         and width + height - 1 > _PNG_MAX_UNFILTER_DIAGONALS
+        # A thin image, whose diagonals hold too few pixels to outweigh that overhead.
         and min(width, height) < _PNG_MIN_UNFILTER_SIDE
     ):
         return None
@@ -1045,8 +1177,9 @@ def _opencv_encoder_values(
 
     OpenCV writes JPEG, BMP and WebP as 8-bit, PNG as 8- or 16-bit and TIFF in most
     types. It saturates any other type to `uint8`, rounding half to even with NaN
-    becoming 0, and logs an "Unsupported depth" warning instead of failing. Boolean
-    images are written as 0 and 1 in every format.
+    becoming 0, and logs an "Unsupported depth" warning instead of failing.
+    The fallback converts boolean samples to 0 and 1 in every format. This is
+    deprecated in `0.34.0`. From `0.37.0` it will use 0 and 255 like OpenCV 5.1.
 
     Example:
         ```pycon
@@ -1058,6 +1191,12 @@ def _opencv_encoder_values(
     """
     values = np.asarray(image)
     if values.dtype == np.bool_:
+        warn_deprecated(
+            "Writing boolean images as 0 and 1 without OpenCV is deprecated in "
+            "`0.34.0`. From `0.37.0`, they will be written as 0 and 255. "
+            "Pass `array.astype(np.uint8)` to keep 0 and 1 or "
+            "`array.astype(np.uint8) * 255` to use 0 and 255 now."
+        )
         return values.astype(np.uint8)
     supported = _OPENCV_ENCODER_DTYPES.get(image_format or "")
     if supported is None or values.dtype in supported:
@@ -1112,9 +1251,12 @@ def _save_like_opencv(
     values = _bgr_to_pil_values(
         _opencv_encoder_values(image, image_format), image_format
     )
+    # A 16-bit color PNG is assembled by hand, because Pillow cannot write one.
     if (
+        # 16-bit samples going into a PNG.
         image_format == "PNG"
         and values.dtype == np.uint16
+        # RGB or RGBA samples; 16-bit grayscale keeps going through Pillow.
         and values.ndim == 3
         and values.shape[2] in _PNG_COLOR_TYPES
     ):

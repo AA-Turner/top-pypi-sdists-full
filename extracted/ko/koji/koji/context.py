@@ -22,8 +22,6 @@
 # In the past, we had a custom ThreadLocal implementation, but now this is
 # just a thin wrapper around threading.local
 
-from __future__ import absolute_import
-
 import threading
 
 

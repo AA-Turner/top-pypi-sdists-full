@@ -19,6 +19,11 @@ class Placement(str, enum.Enum):
     JOB = "job"  # a process on a Probe service of its own: that service's folder (Q1)
     NO_HOME = "no_home"  # no home at all: the private fallback
 
+    @property
+    def is_private(self) -> bool:
+        """The root is the private fallback in a temp base (`ensure_private_fallback_root`)."""
+        return self in (Placement.NO_HOME, Placement.LOCAL)
+
 
 class OutboxPlace(NamedTuple):
     root: Path
@@ -59,7 +64,7 @@ def get_outbox_place(environ=None) -> OutboxPlace:
     home = get_home_outbox_root(env)
     if home is None:
         # `Path.home()` raising used to crash `Client()` (plan 1.5).
-        return OutboxPlace(ensure_private_fallback_root(), Placement.NO_HOME)
+        return OutboxPlace(ensure_private_fallback_root(should_have_room=True), Placement.NO_HOME)
     from probe.foundation.os_backend.filesystems import get_multi_host_fstype
 
     if get_multi_host_fstype(home):  # every `log()` would lock over the network (F1)
@@ -131,11 +136,11 @@ def _get_local_root(environ=None) -> Path | None:
     from probe.foundation.os_backend.filesystems import get_multi_host_fstype
 
     if environ is not None:  # another process's: its name, made by that process; never one someone else made first
-        names = [base / f"probe-outbox-{_get_uid()}" for base in get_fallback_bases(environ)
-                 if not get_multi_host_fstype(base)]
+        names = [base / f"probe-outbox-{_get_uid()}" for base in _get_bases_local_first(environ)
+                 if not get_multi_host_fstype(base) and os.access(base, os.W_OK)]  # as that process picks
         return next((name for name in names if not os.path.lexists(name) or is_trusted_dir(name)), None)
     try:
-        root = ensure_private_fallback_root()
+        root = ensure_private_fallback_root(should_have_room=True)
     except OSError:
         return None
     return None if get_multi_host_fstype(root) else root
@@ -177,11 +182,18 @@ _private_fallback: Path | None = None
 #: Where the fallback goes when the temp dir takes nothing: a pod with a read-only root filesystem and
 #: no emptyDir has a read-only /tmp and /var/tmp, but its runtime dir or /dev/shm is a tmpfs (T1).
 SHM_DIR = "/dev/shm"
+#: A temp dir on disk that a reboot keeps (F3): taken before a RAM temp dir (a tmpfs `/tmp`) loses a queue.
+DISK_TEMP_DIR = "/var/tmp"
+#: Filesystems held in memory: a queue there is gone at a reboot.
+RAM_FSTYPES = frozenset({"tmpfs", "ramfs"})
+#: Free bytes a fallback base must have to be taken over a later one: the journal refuses small writes below it
+#: (`sdk.delivery.journal.headroom.DATA_FLOOR_BYTES`).
+MIN_ROOM_BYTES = 16 * 1024 * 1024
 
 
 def get_fallback_bases(environ=None) -> list[Path]:
-    """Where a fallback outbox root may be, in order: the temp dir (`get_fallback_root`'s), then
-    $XDG_RUNTIME_DIR, then /dev/shm. ``environ``: another process's variables (its TMPDIR names its
+    """Where a fallback outbox root may be, in order: the temp dir (`get_fallback_root`'s), then /var/tmp
+    (POSIX), $XDG_RUNTIME_DIR and /dev/shm. ``environ``: another process's variables (its TMPDIR names its
     temp dir; this process's `tempfile` keeps its first answer)."""
     import tempfile
 
@@ -194,27 +206,55 @@ def get_fallback_bases(environ=None) -> list[Path]:
             bases.append(Path(tempfile.gettempdir()))
         except OSError:  # FileNotFoundError: no usable temporary directory at all
             pass
+    if os.name == "posix":
+        bases.append(Path(DISK_TEMP_DIR))
     runtime = env.get("XDG_RUNTIME_DIR")
     if runtime and os.path.isabs(runtime):
         bases.append(Path(runtime))
     return list(dict.fromkeys([*bases, Path(SHM_DIR)]))  # once each: a runtime dir may be the temp dir
 
 
-def ensure_private_fallback_root() -> Path:
+def ensure_private_fallback_root(*, should_have_room: bool = False) -> Path:
     """The fallback outbox root, guaranteed private and writable: ``probe-outbox-<uid>`` in the first
     of `get_fallback_bases` where it is (or can be created as) an `is_trusted_dir` one, else a fresh
     ``probe-outbox-<uid>-XXXX`` from `tempfile.mkdtemp` (0700, atomic) there; bases on this machine's own disk
-    first (T5: a `$TMPDIR` on a share every host mounts is no machine's own). Chosen once per process.
+    first (T5: a `$TMPDIR` on a share every host mounts is no machine's own), RAM after disk (F3). Chosen once
+    per process. ``should_have_room``: for queued writes, a root on a full disk gives way to a later base with
+    room (`_has_room`); a service's folder never does (free space moves: two processes would part ways).
     OSError when no base takes one."""
     global _private_fallback
     # Windows: `is_trusted_dir` never passes there (no permission bits), so this
     # is always this process's own `mkdtemp` -- kept, not re-minted per call.
-    if _private_fallback is not None and (os.name == "nt" or is_trusted_dir(_private_fallback)):
+    if _private_fallback is None or not (os.name == "nt" or is_trusted_dir(_private_fallback)):
+        _private_fallback = next(_iter_private_roots())
+    if not should_have_room:
         return _private_fallback
+    if not (_roomy_fallback and _roomy_fallback[0] == _private_fallback
+            and (os.name == "nt" or is_trusted_dir(_roomy_fallback[1]))):  # gone meanwhile: picked again
+        import itertools
+
+        # Lazy: no base past the first with room is touched.
+        later = itertools.chain([_private_fallback], _iter_private_roots(after=_private_fallback))
+        roomy = next((root for root in later if _has_room(root)), _private_fallback)  # none has room: as before
+        _roomy_fallback[:] = [_private_fallback, roomy]
+    return _roomy_fallback[1]
+
+
+#: [the private fallback root, the one queued writes take (`should_have_room`)], once per process.
+_roomy_fallback: list = []
+
+
+def _iter_private_roots(after: Path | None = None):
+    """Each base's private root in order (`_get_bases_local_first`), from the one after ``after``'s base. Raises
+    OSError, as `next` asks, when no base takes one at all."""
     import tempfile
 
     failed: OSError = OSError("no writable folder for the Probe outbox")
-    for base in _get_bases_local_first():
+    bases = _get_bases_local_first()
+    if after is not None:
+        bases = bases[next((n + 1 for n, base in enumerate(bases) if base == after.parent), len(bases)):]
+    has_found = False
+    for base in bases:
         root = base / f"probe-outbox-{_get_uid()}"
         try:
             os.mkdir(root, 0o700)
@@ -226,14 +266,40 @@ def ensure_private_fallback_root() -> Path:
         except OSError as exc:
             failed = exc
             continue
-        _private_fallback = root
-        return root
-    raise failed
+        has_found = True
+        yield root
+    if not has_found and after is None:
+        raise failed
 
 
-def _get_bases_local_first() -> list[Path]:
-    """`get_fallback_bases`, those on this machine's own disk first, each group in its order."""
-    from probe.foundation.os_backend.filesystems import get_multi_host_fstype
+def _has_room(folder: Path) -> bool:
+    """``folder``'s disk has free inodes and the journal's floor for small writes (`headroom.DATA_FLOOR_BYTES`):
+    `os.access` says yes on a full one. True where the OS will not say (no statvfs: Windows)."""
+    if not hasattr(os, "statvfs"):
+        return True
+    try:
+        info = os.statvfs(folder)
+    except OSError:
+        return False
+    is_out_of_inodes = info.f_files > 0 and info.f_favail == 0  # 0 files in all: no inode limit (btrfs)
+    return not is_out_of_inodes and info.f_bavail * info.f_frsize >= _get_min_room_bytes()
 
-    bases = get_fallback_bases()
-    return sorted(bases, key=lambda base: bool(get_multi_host_fstype(base)))
+
+def _get_min_room_bytes() -> int:
+    """A person's `PROBE_OUTBOX_MIN_FREE_BYTES` (the journal's floor follows it too), else `MIN_ROOM_BYTES`."""
+    try:
+        return max(0, int(os.environ.get("PROBE_OUTBOX_MIN_FREE_BYTES") or MIN_ROOM_BYTES))
+    except ValueError:
+        return MIN_ROOM_BYTES
+
+
+def _get_bases_local_first(environ=None) -> list[Path]:
+    """`get_fallback_bases`: this machine's own disk first, then its RAM (a tmpfs: gone at a reboot, F3), then
+    storage other hosts mount; each group in its order."""
+    from probe.foundation.os_backend.filesystems import get_mount, get_multi_host_fstype
+
+    def get_rank(base: Path) -> tuple[bool, bool]:
+        mount = get_mount(base)
+        return bool(get_multi_host_fstype(base)), mount is not None and mount.fstype in RAM_FSTYPES
+
+    return sorted(get_fallback_bases(environ), key=get_rank)

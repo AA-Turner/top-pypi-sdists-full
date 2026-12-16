@@ -17,6 +17,8 @@ class EmptyAssigneeStrategy(Enum):
     none = "none"
     assignAdmins = "assignAdmins"
     wait = "wait"
+    serviceAndDomainOwners = "serviceAndDomainOwners"
+    domainOwners = "domainOwners"
 
 
 class Assignees(BaseModel):
@@ -39,19 +41,13 @@ class Assignees(BaseModel):
     emptyAssigneeStrategy: Annotated[
         EmptyAssigneeStrategy | None,
         Field(
-            description="Strategy applied when no reviewers, owners, or candidates resolve to assignees. 'none' keeps the default behavior (the gateway auto-approves event-driven approvals and leaves workflow-managed tasks unassigned); 'assignAdmins' falls back to all platform admins, excluding the requester so self-approval can never happen. 'wait' creates an unassigned task when no eligible assignee is available, without auto-approval or an admin fallback."
+            description="Strategy applied when no reviewers, owners, or candidates resolve to assignees. 'none' keeps the default behavior (the gateway auto-approves event-driven approvals and leaves workflow-managed tasks unassigned); 'assignAdmins' falls back to all platform admins, excluding the requester so self-approval can never happen. 'wait' creates an unassigned task when no eligible assignee is available, without auto-approval or an admin fallback. 'serviceAndDomainOwners' assigns the asset's service's owners, then, when those resolve to no one, its domains' owners, then falls back to the admins as 'assignAdmins' does. 'domainOwners' assigns the asset's domains' owners, then falls back to the admins as 'assignAdmins' does."
         ),
     ] = EmptyAssigneeStrategy.none
     addDomainOwners: Annotated[
         bool | None,
         Field(
             description="Resolve owners from the asset’s domains at execution time. For a domain, use its own owners."
-        ),
-    ] = None
-    cascadeOwners: Annotated[
-        bool | None,
-        Field(
-            description="When no reviewer or owner of the asset resolves, assign its service's owners, and when those resolve to no one, its domains' owners. Runs before emptyAssigneeStrategy."
         ),
     ] = None
 

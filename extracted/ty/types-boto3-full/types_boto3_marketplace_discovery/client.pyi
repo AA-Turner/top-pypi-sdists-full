@@ -28,6 +28,7 @@ from botocore.exceptions import ClientError as BotocoreClientError
 
 from .paginator import (
     GetOfferTermsPaginator,
+    GetPrincipalOfferTermsPaginator,
     ListFulfillmentOptionsPaginator,
     ListListingAttributesPaginator,
     ListPurchaseOptionsPaginator,
@@ -35,6 +36,10 @@ from .paginator import (
     SearchListingsPaginator,
 )
 from .type_defs import (
+    BatchGetOfferInputTypeDef,
+    BatchGetOfferOutputTypeDef,
+    BatchGetProductInputTypeDef,
+    BatchGetProductOutputTypeDef,
     GetListingInputTypeDef,
     GetListingOutputTypeDef,
     GetOfferInputTypeDef,
@@ -43,6 +48,10 @@ from .type_defs import (
     GetOfferSetOutputTypeDef,
     GetOfferTermsInputTypeDef,
     GetOfferTermsOutputTypeDef,
+    GetPrincipalOfferInputTypeDef,
+    GetPrincipalOfferOutputTypeDef,
+    GetPrincipalOfferTermsInputTypeDef,
+    GetPrincipalOfferTermsOutputTypeDef,
     GetProductInputTypeDef,
     GetProductOutputTypeDef,
     ListFulfillmentOptionsInputTypeDef,
@@ -107,6 +116,26 @@ class MarketplaceDiscoveryClient(BaseClient):
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_marketplace_discovery/client/#generate_presigned_url)
         """
 
+    def batch_get_offer(
+        self, **kwargs: Unpack[BatchGetOfferInputTypeDef]
+    ) -> BatchGetOfferOutputTypeDef:
+        """
+        Retrieves multiple offers in one call.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/marketplace-discovery/client/batch_get_offer.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_marketplace_discovery/client/#batch_get_offer)
+        """
+
+    def batch_get_product(
+        self, **kwargs: Unpack[BatchGetProductInputTypeDef]
+    ) -> BatchGetProductOutputTypeDef:
+        """
+        Retrieves multiple products in one call.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/marketplace-discovery/client/batch_get_product.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_marketplace_discovery/client/#batch_get_product)
+        """
+
     def get_listing(self, **kwargs: Unpack[GetListingInputTypeDef]) -> GetListingOutputTypeDef:
         """
         Provides details about a listing, such as descriptions, badges, categories,
@@ -146,6 +175,28 @@ class MarketplaceDiscoveryClient(BaseClient):
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_marketplace_discovery/client/#get_offer_terms)
         """
 
+    def get_principal_offer(
+        self, **kwargs: Unpack[GetPrincipalOfferInputTypeDef]
+    ) -> GetPrincipalOfferOutputTypeDef:
+        """
+        Provides details about a principal offer, such as the seller of record,
+        availability dates, and badges.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/marketplace-discovery/client/get_principal_offer.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_marketplace_discovery/client/#get_principal_offer)
+        """
+
+    def get_principal_offer_terms(
+        self, **kwargs: Unpack[GetPrincipalOfferTermsInputTypeDef]
+    ) -> GetPrincipalOfferTermsOutputTypeDef:
+        """
+        Retrieves the terms attached to a principal offer, such as discount pricing
+        terms, validity terms, and legal terms.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/marketplace-discovery/client/get_principal_offer_terms.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_marketplace_discovery/client/#get_principal_offer_terms)
+        """
+
     def get_product(self, **kwargs: Unpack[GetProductInputTypeDef]) -> GetProductOutputTypeDef:
         """
         Provides details about a product, such as descriptions, highlights, categories,
@@ -182,7 +233,8 @@ class MarketplaceDiscoveryClient(BaseClient):
         self, **kwargs: Unpack[ListPurchaseOptionsInputTypeDef]
     ) -> ListPurchaseOptionsOutputTypeDef:
         """
-        Retrieves the purchase options (offers and offer sets) available to you.
+        Retrieves the purchase options (offers, offer sets, and principal offers)
+        available to you.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/marketplace-discovery/client/list_purchase_options.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_marketplace_discovery/client/#list_purchase_options)
@@ -214,6 +266,17 @@ class MarketplaceDiscoveryClient(BaseClient):
     def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["get_offer_terms"]
     ) -> GetOfferTermsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/marketplace-discovery/client/get_paginator.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_marketplace_discovery/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["get_principal_offer_terms"]
+    ) -> GetPrincipalOfferTermsPaginator:
         """
         Create a paginator for an operation.
 

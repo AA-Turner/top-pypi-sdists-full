@@ -19,6 +19,10 @@ import tempfile
 from typing import IO, Any, AnyStr, Generator, List, Optional, Tuple, Union
 
 from ._typing import ValidFilePath
+from .logging_messages import UNSAFE_DOWNLOAD_ASSET_NAME_EXCEPTION
+
+# A Windows drive prefix, as in "C:\x" or "C:x".
+_DRIVE_PREFIX = re.compile(r"^[A-Za-z]:")
 
 
 def io_sha1sum(io_object: IO[bytes]) -> str:
@@ -175,6 +179,57 @@ def check_if_path_relative_to_root(root: str, absolute_path: str) -> bool:
     full_path = os.path.realpath(absolute_path)
 
     return full_path.startswith(root_full_path)
+
+
+def safe_join_download_path(
+    root: Union[str, pathlib.Path], asset_name: Optional[str]
+) -> str:
+    """
+    Joins an asset name received from the server to the local download folder,
+    refusing names that could put the file outside that folder.
+
+    The name is checked as written, the same way on every OS, so a model or
+    artifact that is rejected on Windows is rejected everywhere: both "/" and
+    "\\" count as separators, and the name must not be empty, absolute ("/x",
+    "\\x", "\\\\host\\share\\x"), start with a drive ("C:\\x", "C:x") or have
+    a ".." part. Then the joined path, normalized by os.path.abspath, must
+    still be inside root. Symlinks are not followed, so a folder the user
+    linked inside root keeps working.
+
+    Returns os.path.join(root, asset_name) unchanged, so accepted names land
+    exactly where they did before.
+
+    Raises ValueError if the name is refused.
+    """
+    if not asset_name:
+        reason = "the name is empty"
+    elif asset_name[0] in ("/", "\\"):
+        reason = "the name is an absolute path"
+    elif _DRIVE_PREFIX.match(asset_name):
+        reason = "the name starts with a drive"
+    elif ".." in re.split(r"[/\\]", asset_name):
+        reason = "the name has a '..' part"
+    else:
+        path = os.path.join(root, asset_name)
+        if _is_inside_folder(folder=root, path=path):
+            return path
+        reason = "the name does not point to a file inside the folder"
+
+    raise ValueError(
+        UNSAFE_DOWNLOAD_ASSET_NAME_EXCEPTION % (asset_name, os.fspath(root), reason)
+    )
+
+
+def _is_inside_folder(folder: Union[str, pathlib.Path], path: str) -> bool:
+    abs_folder = os.path.abspath(folder)
+    abs_path = os.path.abspath(path)
+    try:
+        common = os.path.commonpath([abs_folder, abs_path])
+    except ValueError:
+        # Paths on different Windows drives have no common path
+        return False
+
+    return common == abs_folder and abs_path != abs_folder
 
 
 def safe_filename(filename: str) -> str:

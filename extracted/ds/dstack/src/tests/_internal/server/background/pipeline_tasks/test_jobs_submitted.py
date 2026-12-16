@@ -37,7 +37,12 @@ from dstack._internal.core.models.profiles import (
     Profile,
 )
 from dstack._internal.core.models.resources import CPUSpec, Memory, Range, ResourcesSpec
-from dstack._internal.core.models.runs import JobRuntimeData, JobStatus, JobTerminationReason
+from dstack._internal.core.models.runs import (
+    JobProvisioningData,
+    JobRuntimeData,
+    JobStatus,
+    JobTerminationReason,
+)
 from dstack._internal.core.models.users import GlobalRole
 from dstack._internal.core.models.volumes import (
     VolumeAttachmentData,
@@ -1198,6 +1203,47 @@ class TestJobSubmittedWorker:
         assert instance.busy_blocks == 1
         get_targeted_instance_offers_mock.assert_not_awaited()
 
+    async def test_assigns_job_to_share_of_shared_instance(
+        self, test_db, session: AsyncSession, worker: JobSubmittedWorker
+    ):
+        project = await create_project(session=session)
+        user = await create_user(session=session)
+        repo = await create_repo(session=session, project_id=project.id)
+        fleet = await create_fleet(session=session, project=project)
+        instance = await create_instance(
+            session=session,
+            project=project,
+            fleet=fleet,
+            status=InstanceStatus.IDLE,
+            offer=get_instance_offer_with_availability(cpu_count=8, memory_gib=32),
+            job_provisioning_data=get_job_provisioning_data(
+                dockerized=True, hostname="1.2.3.4", cpu_count=8, memory_gib=32
+            ),
+            total_blocks=2,
+            busy_blocks=0,
+        )
+        instance_provisioning_data = instance.job_provisioning_data
+        run = await create_run(session=session, project=project, repo=repo, user=user)
+        job = await create_job(session=session, run=run)
+
+        await _process_job(session=session, worker=worker, job_model=job)
+
+        job = await _get_job(session, job.id)
+        await session.refresh(instance)
+        assert job.instance is not None and job.instance.id == instance.id
+        assert instance.busy_blocks == 1
+        assert instance.job_provisioning_data == instance_provisioning_data
+        job_runtime_data = validate_json_extra_ignore(
+            JobRuntimeData, get_or_error(job.job_runtime_data)
+        )
+        assert (job_runtime_data.blocks, job_runtime_data.total_blocks) == (1, 2)
+        job_provisioning_data = validate_json_extra_ignore(
+            JobProvisioningData, get_or_error(job.job_provisioning_data)
+        )
+        assert job_provisioning_data.hostname == "1.2.3.4"
+        assert job_provisioning_data.instance_type.resources.cpus == 4
+        assert job_provisioning_data.instance_type.resources.memory_mib == 16 * 1024
+
     async def test_assigns_job_to_specific_instance(
         self, test_db, session: AsyncSession, worker: JobSubmittedWorker
     ):
@@ -1561,12 +1607,14 @@ class TestJobSubmittedWorker:
                 cpu_count=2,
                 memory_gib=4,
                 total_blocks=2,
+                price=1,
             ),
             job_provisioning_data=get_job_provisioning_data(
                 backend=BackendType.REMOTE,
                 region="remote",
                 cpu_count=2,
                 memory_gib=4,
+                price=1,
             ),
         )
         selected_worker = await create_instance(
@@ -1587,12 +1635,14 @@ class TestJobSubmittedWorker:
                 cpu_count=2,
                 memory_gib=4,
                 total_blocks=2,
+                price=2,
             ),
             job_provisioning_data=get_job_provisioning_data(
                 backend=BackendType.REMOTE,
                 region="remote",
                 cpu_count=2,
                 memory_gib=4,
+                price=2,
             ),
         )
         run_spec = get_run_spec(
@@ -1682,7 +1732,6 @@ class TestJobSubmittedWorker:
             backend=BackendType.AWS,
             region="eu-west-1",
             price=1,
-            job_provisioning_data=get_job_provisioning_data(region="eu-west-1"),
         )
         selected_worker = await create_instance(
             session=session,
@@ -1693,7 +1742,6 @@ class TestJobSubmittedWorker:
             backend=BackendType.AWS,
             region="eu-west-1",
             price=2,
-            job_provisioning_data=get_job_provisioning_data(region="eu-west-1"),
         )
         run_spec = get_run_spec(
             repo_id=repo.name,

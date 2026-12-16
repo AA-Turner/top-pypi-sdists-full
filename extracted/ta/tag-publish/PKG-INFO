@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: tag-publish
-Version: 1.6.0
+Version: 1.6.1
 Summary: Tools used to publish Python packages, Docker images and Helm charts for GitHub tag and branch
 License: FreeBSD
 License-File: LICENSE
@@ -25,8 +25,8 @@ Provides-Extra: new
 Provides-Extra: pypi
 Provides-Extra: validation
 Requires-Dist: PyYAML (>=6,<7)
-Requires-Dist: applications-download (>=1,<2) ; extra == "docker"
-Requires-Dist: applications-download (>=1,<2) ; extra == "helm"
+Requires-Dist: applications-download (>=1.8.0,<2) ; extra == "docker"
+Requires-Dist: applications-download (>=1.8.0,<2) ; extra == "helm"
 Requires-Dist: debian-inspector (>=31,<32) ; extra == "docker"
 Requires-Dist: githubkit (>=0.17.1,<1)
 Requires-Dist: githubkit-schemas (>=26,<27)

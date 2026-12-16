@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: exuvia
-Version: 0.4.103
+Version: 0.4.108
 Summary: An AI-first, file-backed DAG workbench for analysts: Python/SQL nodes, per-node schedules, a live graph UI, and a Claude agent that builds pipelines with you.
 License-Expression: Apache-2.0
 License-File: LICENSE
@@ -4437,6 +4437,8 @@ empty file, stops exuvia with an error.
 | `EXUVIA_APPS_DOMAIN` | off | on a hub: the domain whose subdomains open views as apps (`apps.example.com` gives `https://<name>.apps.example.com/`); needs `EXUVIA_PUBLIC_URL` (see "Apps at addresses of their own" under [Hub](#hub-many-projects-from-one-process)) |
 | `EXUVIA_MAX_PARALLEL` | 4 | concurrent node runs (control plane and executor) |
 | `EXUVIA_HUB_WARM_RUNNERS` | `EXUVIA_MAX_PARALLEL` | on a hub: runners kept warm for all its projects together (about 55 MB each; see "Architecture: control plane + executors") |
+| `EXUVIA_SOURCE_WARM_READERS` | 2 | on a hub with database connections: pre-warmed, single-use SQL source reader processes kept ready (`0` disables) |
+| `EXUVIA_SOURCE_REUSE_SESSIONS` | off | set `1` to opt into per-project, credential-keyed PostgreSQL session reuse across source runs (resets with `ROLLBACK` and `DISCARD ALL`, discards on any error, timeout, cancel, revocation or rotation; see [Project grants for secrets and databases](#project-grants-for-secrets-and-databases)) |
 | `EXUVIA_RUN_TIMEOUT` | 1800 | seconds before a node run is killed |
 | `EXUVIA_DUCKDB_MEMORY_LIMIT` | DuckDB default | per-connection DuckDB `memory_limit` (e.g. `2GB`) for node runs, `key=`/`partition_by` commits, and hub queries; runs and commits spill to a temporary directory past this |
 | `EXUVIA_MAX_LOG_KB` | 1024 | log kept per run attempt: the first ¾ as it streams, the last ¼ when the attempt ends, the middle dropped (`0` = no cap); exuvia's own lines are kept whole |
@@ -4479,7 +4481,11 @@ empty file, stops exuvia with an error.
 | `EXUVIA_S3_REGION` | `AWS_REGION`, then botocore's region (`AWS_DEFAULT_REGION`, the profile's), then `us-east-1` | signing region (`auto` for R2) |
 | `EXUVIA_S3_ADDRESSING` | `path` | `virtual` puts the bucket in the host name |
 | `EXUVIA_S3_SIGNING` | `hub` | `proxy`: `EXUVIA_S3_ENDPOINT` is a signing proxy that holds the bucket's credentials, and the hub sends its requests unsigned (see [Storage](#storage-every-output-kept-as-parquet)) |
-| `EXUVIA_ARTIFACT_CACHE_MB` | unset (keep all) | with a bucket, how many megabytes of each project's outputs the local cache keeps, the least recently read going first |
+| `EXUVIA_ARTIFACT_CACHE_MB` | unset (keep all) | with a bucket, how many megabytes of each project's outputs the local cache keeps, the least recently read going first (`0`: drop uploaded copies past the grace window) |
+| `EXUVIA_S3_DIRECT_READ` | `off` | `on`: opt-in path for DuckDB to read authorized, immutable S3 Parquet outputs directly via `httpfs` and reuse its in-memory file cache across authorized queries (falls back to local downloads under `EXUVIA_S3_SIGNING=proxy`) |
+| `EXUVIA_DUCKDB_POOL_MAX` | 16 | maximum number of locked DuckDB databases kept open across workbench, view and timeline queries |
+| `EXUVIA_MEMORY_CACHE_MB` | 16 | MiB of small immutable remote objects (JSON outputs and multi-output manifests) kept in memory (`0`: off) |
+| `EXUVIA_STORAGE_SHOW_URIS` | `project` | who sees copyable S3 prefixes and object URIs on a project's Storage page: `project` (signed-in project members, never share links), `admin` (hub admins/operator only), or `off` |
 | `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` / `AWS_SESSION_TOKEN`, `AWS_PROFILE`, web identity, the container endpoint, instance metadata | — | bucket credentials, found by botocore's standard chain and refreshed while the hub runs (see [Storage](#storage-every-output-kept-as-parquet)); requests are SigV4-signed |
 
 ### Outputs in an existing bucket
@@ -4539,8 +4545,11 @@ values, see "Run parameters and replays"), `query_data` (DuckDB over every node'
 `list_packages`, `request_packages` and `add_view_packages` (see "Packages"), `list_env` and
 `request_secret` (the project's environment variables by name, and asking
 you to set one: the agent never sees a secret's value; see "Environment
-variables and secrets"), `docs`, `version` and
-`report_issue` (see "MCP"). It looks at real column names before writing, runs
+variables and secrets"), `list_resources`, `request_resource` and
+`withdraw_resource_request` (hub-managed secrets and database connections:
+discovering names, types and access status and requesting or withdrawing
+access as a project editor; see [Project grants for secrets and databases](#project-grants-for-secrets-and-databases)),
+`docs`, `version` and `report_issue` (see "MCP"). It looks at real column names before writing, runs
 what it writes, reads the traceback when something fails, and fixes it. Every
 tool call shows up in the chat, and nodes it touches flash on the canvas.
 
@@ -5612,8 +5621,10 @@ editors what to request without putting private information in it.
 Project editors can see the names and types. Only admins see the list of
 projects that have requested or received access.
 
-1. In the project's **Settings → Environment**, choose **Request access**.
-   An editor can withdraw a pending request there.
+1. In the project's **Settings → Environment**, choose **Request access**
+   (or over MCP, use `list_resources`, `request_resource` and
+   `withdraw_resource_request` as a project editor). An editor can withdraw
+   a pending request there.
 2. In **Admin → Secrets and databases**, approve or dismiss the request.
    To grant access without a request, choose **Manage**, pick the project
    and choose **Grant access**.
@@ -5629,12 +5640,14 @@ apply. Anyone who can edit the project can write code that reads the
 secret. A remote executor receives it too. Use a database connection
 instead when only the hub should handle the login.
 
-**Databases.** The container image includes both drivers. For a Python
-installation install `exuvia[sources]` on the hub. Enter a PostgreSQL URL
-(`postgresql://user:password@host/database`) or an Oracle data source
-(`host:1521/service`), user and password. Use a dedicated read-only account
-limited to the tables and functions you intend to share. Every editor of
-a granted project can run queries with that account and save the results.
+**Databases.** The container image includes both drivers. If you installed
+exuvia with Python, install `exuvia[sources]` on the hub. The hub reads
+Arrow batches through ADBC for PostgreSQL and directly from the Oracle
+driver. Enter a PostgreSQL URL (`postgresql://user:password@host/database`)
+or an Oracle data source (`host:1521/service`), user and password.
+Use a dedicated read-only account limited to the tables and functions you
+intend to share. Every editor of a granted project can run queries with
+that account and save the results.
 The [execution model](#execution-model) still applies to local executors.
 
 Start a SQL node with the connection name and write the query in the
@@ -5654,12 +5667,28 @@ group by region
 
 This is a source node. It runs one `SELECT` or `WITH` query (only a final
 semicolon is supported) in a read-only transaction. The hub checks the
-grant each attempt and opens a fresh session, even with a remote executor.
-Connection details stay out of node environments. PostgreSQL uses Arrow
-ADBC and Oracle uses the driver's Arrow batches. The hub writes those
-batches straight to the usual Parquet output. Use another node for
-project parameters, joins to other nodes, DuckDB attachments or a runner.
-Set a schedule to refresh data when the source changes.
+grant each attempt and opens a fresh session in a pre-warmed, single-use
+reader process (`EXUVIA_SOURCE_WARM_READERS`, default 2), even with a
+remote executor. Set `EXUVIA_SOURCE_REUSE_SESSIONS=1` to opt into
+per-project, credential-keyed PostgreSQL session reuse across runs: each
+attempt still checks the grant and runs in a read-only transaction, resets
+with `ROLLBACK` and `DISCARD ALL` before returning to the pool, and
+discards the session on any error, timeout, cancellation, revocation or
+credential rotation. Connection details stay out of node environments.
+The hub writes Arrow batches straight to the usual Parquet output. Use
+another node for project parameters, joins to other nodes, DuckDB attachments
+or a runner. Set a schedule to refresh data when the source changes.
+
+A PostgreSQL `numeric(p,s)` column of up to 38 digits is stored as an
+exact decimal with that precision and scale, never as a binary float, so
+`sum` and sorting work downstream. A `numeric` without a declared
+precision, which is what arithmetic and `sum` in PostgreSQL usually
+return, has no bound to choose a decimal from, and DuckDB has no decimal
+wider than 38 digits: such a column is stored as text, and the run log
+names it. Cast it in the query to store a decimal, for example
+`sum(amount)::numeric(18,2)`. A `NaN` in a `numeric(p,s)` column fails
+the run, since a decimal cannot hold it: filter it out or cast that
+column to `float8` or `text`.
 
 The hub keeps the encrypted values and access records alongside its other
 variables, with the same key rotation and hub export rules. The API uses
@@ -5667,7 +5696,67 @@ variables, with the same key rotation and hub export rules. The API uses
 it for replacing a value or deleting it, and `/{id}/grants/{project}`
 for granting (`PUT`) or revoking (`DELETE`). Editors list
 `/api/projects/{project}/resources` and use `PUT` or `DELETE` on
-`/{id}/request` under it to request access or withdraw.
+`/{id}/request` under it to request access or withdraw (and over MCP,
+`list_resources`, `request_resource` and `withdraw_resource_request`).
+
+#### Grant and test an Oracle connection
+
+From an authorized hub admin client, send this JSON to
+`POST /api/admin/resources`. Oracle requires the DSN in `value` and both
+`user` and `password`. Fill in the placeholders only in the admin client.
+Keep credentials out of MCP prompts and node source.
+
+```json
+{
+  "name": "warehouse",
+  "kind": "oracle",
+  "value": "host:1521/service",
+  "user": "<read-only user>",
+  "password": "<from secret manager>"
+}
+```
+
+1. The response lists all resources. Find the entry with
+   `"name": "warehouse"` and `"kind": "oracle"`. Use its `id` for `{id}` below.
+2. For `{project}`, use the ID of one project you can edit.
+   Send `PUT /api/admin/resources/{id}/grants/{project}` with no body.
+3. Call `GET /api/projects/{project}/resources`. Check that the entry with
+   that same `id` has `"status": "granted"`. Project editors can also
+   check this with `list_resources` over MCP.
+
+In that project, create a SQL source node with `write_node`. Use a new name
+such as `warehouse_probe`, set `kind` to `sql` and use these two lines as
+`source`. On the hub's `/mcp` endpoint, pass the project ID as `project` to
+both `write_node` and `run_node`.
+
+```sql
+-- connection: warehouse
+SELECT 1 AS probe FROM dual
+```
+
+Call `run_node` with `name` set to `warehouse_probe`. Expect one row with
+the value `1` (shown as `"1"` in the JSON preview).
+
+For a temporary test, delete the probe node and revoke the grant with
+`DELETE /api/admin/resources/{id}/grants/{project}`. If you created the
+connection just for this test, remove it with
+`DELETE /api/admin/resources/{id}`. This removes all its grants.
+
+#### Exact numbers and timestamps
+
+For an Oracle `NUMBER` expression without a declared precision, the hub
+reads the exact digits and chooses a 38-digit decimal with the scale of
+the first batch (up to 8,192 rows). If a value needs more digits or a
+later batch needs more decimal places, the run fails. Give the column a
+consistent type in the query, for example `CAST(amount AS NUMBER(22,6))`,
+or return text with `TO_CHAR(amount, 'TM9')`.
+
+The hub stores `TIMESTAMP(9)` with all nine fractional digits. It converts
+timestamps with a time zone to UTC instants at microsecond precision.
+If a zoned value needs finer precision or a timestamp falls outside the
+nanosecond range, the run fails. Use `SYS_EXTRACT_UTC(ts)` for a UTC
+timestamp or `TO_CHAR(ts, 'YYYY-MM-DD HH24:MI:SS.FF9 TZH:TZM')` to keep
+both the fraction and the offset as text.
 
 ### Data API: read-only keys for your own apps
 
@@ -5887,6 +5976,17 @@ answer says more rows follow, and `limit` what it was cut to. A client that
 wants the data itself has three other ways to read it: the two below, and
 the downloads (`GET /api/nodes/{name}/export?format=parquet`,
 `POST /api/query/export`; see "Downloads").
+
+JSON previews and exports send `DECIMAL` values as strings, including
+trailing zeros, so a JSON parser cannot round the digits. The preview's
+`columns` still gives the type and scale, for example `DECIMAL(22,6)`.
+MCP's `query_data` and `run_node` use the same strings. The run report
+includes the output schema.
+
+JSON previews and MCP tools return `TIMESTAMP_NS` columns as ISO 8601
+strings with nine fractional digits, for example
+`2024-06-01T07:00:00.123456790`. To keep the full precision, parse these
+strings with a type that supports nanoseconds.
 
 **Arrow stream.** Send `Accept: application/vnd.apache.arrow.stream` to either
 route and the answer is an [Arrow IPC stream](https://arrow.apache.org/docs/format/Columnar.html#ipc-streaming-format):

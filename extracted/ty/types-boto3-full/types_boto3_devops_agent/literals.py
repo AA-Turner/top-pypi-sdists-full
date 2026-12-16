@@ -56,6 +56,9 @@ __all__ = (
     "MCPServerAuthorizationMethodType",
     "MonitorAccountTypeType",
     "NewRelicRegionType",
+    "NotificationDeliveryStatusType",
+    "NotificationFilterPriorityType",
+    "NotificationFilterTriageOutcomeType",
     "OrderTypeType",
     "OrgSourceAccountReasonCodeType",
     "PaginatorName",
@@ -125,6 +128,9 @@ MCPServerAuthorizationMethodType = Literal[
 ]
 MonitorAccountTypeType = Literal["monitor"]
 NewRelicRegionType = Literal["EU", "JP", "US"]
+NotificationDeliveryStatusType = Literal["DISABLED", "ENABLED"]
+NotificationFilterPriorityType = Literal["CRITICAL", "HIGH", "LOW", "MEDIUM", "MINIMAL"]
+NotificationFilterTriageOutcomeType = Literal["LINKED", "SKIPPED"]
 OrderTypeType = Literal["ASC", "DESC"]
 OrgSourceAccountReasonCodeType = Literal[
     "accessDenied",
@@ -306,6 +312,8 @@ ServiceName = Literal[
     "cloudtrail-data",
     "cloudwatch",
     "cloudwatchomni",
+    "coda",
+    "coda-access",
     "codeartifact",
     "codebuild",
     "codecatalyst",

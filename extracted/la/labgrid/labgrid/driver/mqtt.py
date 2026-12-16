@@ -32,6 +32,7 @@ class TasmotaPowerDriver(Driver, PowerProtocol):
     def on_activate(self):
         self._client.on_message = self._on_message
         self._client.on_connect = self._on_connect
+        self._client.username_pw_set(self.power.username, self.power.password)
         self._client.connect(self.power.host)
         self._client.loop_start()
 
@@ -53,7 +54,7 @@ class TasmotaPowerDriver(Driver, PowerProtocol):
     def _publish(self, topic, payload):
         msg = self._client.publish(topic, payload=payload)
         timeout = Timeout(3.0)
-        while not msg.is_published:
+        while not msg.is_published():
             time.sleep(0.1)
             if timeout.expired:
                 raise MQTTError("publish timed out")

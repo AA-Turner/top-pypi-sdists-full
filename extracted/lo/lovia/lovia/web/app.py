@@ -42,6 +42,7 @@ from .auth import (
     host_allowed,
     host_name,
     is_loopback,
+    origin_allowed,
     require_token,
 )
 from .errors import WebError
@@ -644,12 +645,14 @@ def create_app(
         openapi_url="/api/openapi.json",
     )
     _document_streams(app)
-    if cors_origins:
+    # One spelling for both readers: a browser's Origin has no trailing slash.
+    cors = [origin.rstrip("/") for origin in cors_origins or ()]
+    if cors:
         from fastapi.middleware.cors import CORSMiddleware
 
         app.add_middleware(
             CORSMiddleware,
-            allow_origins=list(cors_origins),
+            allow_origins=cors,
             allow_methods=["*"],
             allow_headers=["*"],
         )
@@ -675,14 +678,20 @@ def create_app(
         # loopback-Host check (the DNS-rebinding guard in api/config.py).
         models.require_local_host = guard is None
     deps.desktop = guard is None if desktop is None else desktop
-    serving = _Serving(token=token, guarded=guard is not None)
+    serving = _Serving(
+        token=token,
+        guarded=guard is not None,
+        cors_origins=frozenset(cors),
+    )
 
     async def local_host(request: Request) -> None:
+        hosts = serving.local_hosts
+        if hosts is None:
+            return
         # No token tells this machine's browser from a foreign page whose
         # domain was pointed at 127.0.0.1 (DNS rebinding): the Host does.
-        hosts = serving.local_hosts
         host = request.headers.get("host")
-        if hosts is not None and not host_allowed(host, hosts):
+        if not host_allowed(host, hosts):
             raise WebError(
                 403,
                 "local_origin_required",
@@ -690,6 +699,22 @@ def create_app(
                 hint="behind a proxy that signs people in, name it: lovia web "
                 "--allowed-host NAME (serve(allowed_hosts=[...])); or give the "
                 "server a token",
+            )
+        # A page of another site (or another port here) can still send a
+        # request no preflight stops — a bodiless POST, a form upload — and
+        # the browser names it in Origin. Scripts send none.
+        origin = request.headers.get("origin")
+        if origin is not None and not origin_allowed(
+            origin, host, hosts, serving.cors_origins
+        ):
+            raise WebError(
+                403,
+                "local_origin_required",
+                f"this server does not answer pages of {origin}",
+                hint="open lovia at its own address; behind a proxy, name the "
+                "proxy's host: lovia web --allowed-host NAME "
+                "(serve(allowed_hosts=[...])); a front-end of your own goes in "
+                "create_app(cors_origins=[...])",
             )
 
     serving.guard = guard if guard is not None else local_host
@@ -728,8 +753,11 @@ class _Serving:
 
     token: str | None
     guarded: bool
+    # create_app(cors_origins=...): pages of these origins may call it.
+    cors_origins: frozenset[str] = frozenset()
     # Set by serve() for an unguarded app on loopback: the API then answers a
-    # local Host alone, plus these names (``allowed_hosts``). None: unchecked.
+    # local Host alone, plus these names (``allowed_hosts``), and no page of
+    # another origin (the Origin header). None: unchecked.
     # Only the one binding the socket knows it is loopback — an unguarded app
     # mounted or run elsewhere keeps its own front door.
     local_hosts: frozenset[str] | None = None
@@ -776,8 +804,10 @@ def serve(
 
     On loopback an app with neither answers this machine's own address alone
     (the ``Host`` header; what keeps a page whose domain was pointed at
-    127.0.0.1 out). ``allowed_hosts`` adds the names or addresses a reverse
-    proxy forwards under. It is not authentication: the proxy signs people in.
+    127.0.0.1 out), and no page of another site or port (the ``Origin``
+    header, which scripts don't send). ``allowed_hosts`` adds the names or
+    addresses a reverse proxy forwards under. It is not authentication: the
+    proxy signs people in.
     """
     try:
         import uvicorn
@@ -825,7 +855,8 @@ def _admit(
     root_path: str,
 ) -> str | None:
     """:func:`serve`'s rules for an app about to listen on ``host``: refuse
-    one without auth off loopback, pin an unguarded one to local Host names.
+    one without auth off loopback, pin an unguarded one to local Host names
+    and its own pages' Origin.
     Returns the page's link with its token, if it has one."""
     names = frozenset(filter(None, map(host_name, allowed_hosts)))
     # Only an app create_app built is judged; any other brings its own auth.

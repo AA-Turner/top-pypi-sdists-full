@@ -7,7 +7,7 @@ from typing_extensions import Required, TypedDict
 
 from ..case_value_param import CaseValueParam
 
-__all__ = ["RowAddParams", "Row"]
+__all__ = ["RowAddParams", "Row", "RowProductionTrace"]
 
 
 class RowAddParams(TypedDict, total=False):
@@ -15,17 +15,41 @@ class RowAddParams(TypedDict, total=False):
     """Namespace that assigned the scope reference."""
 
     scope_id: str
-    """Project reference assigned by the namespace.
+    """For wandb, use the internal W&B project ID.
 
-    For wandb, use the internal W&B project ID, not the project name or
-    entity/project path.
-
+    Resolve an entity/project path with GET /v1/namespaces/wandb/projects/resolve.
     Percent-encode reserved characters so the reference occupies one URL path
-    segment. Only printable ASCII is accepted. References are compared exactly,
-    without parsing.
+    segment. Only printable ASCII is accepted.
     """
 
     rows: Required[Iterable[Row]]
+
+
+class RowProductionTrace(TypedDict, total=False):
+    """Optional reference to the production trace that produced this row.
+
+    Stored write-only on the case and resolved through the case production-trace endpoint when the caller can read the target trace.
+    """
+
+    entity: Required[str]
+    """Entity that owns the production trace.
+
+    No leading or trailing whitespace, control characters, the names . and .., or
+    any of / \\  ? # : @ %.
+    """
+
+    project: Required[str]
+    """Project that owns the production trace.
+
+    No leading or trailing whitespace, control characters, the names . and .., or
+    any of / \\  ? # : @ %.
+    """
+
+    trace_id: Required[str]
+    """Production trace identifier within the target project.
+
+    Leading and trailing whitespace and control characters are not allowed.
+    """
 
 
 class Row(TypedDict, total=False):
@@ -40,17 +64,17 @@ class Row(TypedDict, total=False):
 
     example_key: Optional[str]
     """
-    Reference to the row's example in external data, such as a row index, for a row
-    without input.
+    Reference to the row's example in external data, such as a row index or the ID
+    of a dataset example.
 
     - The service stores the reference but does not fetch the example.
     - Example keys need not be unique. Row comparison matches rows by example key.
-    - A row with an input must omit it. The service derives that row's example key
-      from a hash of its input, so row comparison matches rows by input. Each
-      top-level extension field hashes by its identity, which leaves out file
-      locations. Numbers hash as float64, so integers that differ only beyond 2^53
-      derive the same example key, and a number never matches a string. Log numeric
-      identifiers as strings.
+    - A row with an input but no example key gets one derived from a hash of its
+      input, so row comparison matches it by input. An explicit example key
+      overrides that derived key. Each top-level extension field hashes by its
+      identity, which leaves out file locations. Numbers hash as float64, so
+      integers that differ only beyond 2^53 derive the same example key, and a
+      number never matches a string. Log numeric identifiers as strings.
     - A row with neither matches only itself, in versions of the same eval table.
 
     Omit or send null when no example reference applies.
@@ -82,6 +106,13 @@ class Row(TypedDict, total=False):
       JSON remains exact.
 
     Omit to store null.
+    """
+
+    production_trace: RowProductionTrace
+    """Optional reference to the production trace that produced this row.
+
+    Stored write-only on the case and resolved through the case production-trace
+    endpoint when the caller can read the target trace.
     """
 
     variant: Optional[str]

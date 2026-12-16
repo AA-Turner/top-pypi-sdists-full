@@ -22,8 +22,10 @@
 //! normalizes path patterns, Claude gives `/`, `//`, `./` and `~` different roots, and
 //! Claude's `*` does not cross `/`, so no text comparison proves anything there.
 
-use crate::mcp::{McpRef, McpSegment};
-use crate::tool_names::{Capability, ParsedToolName, is_mcp_wire_token};
+use crate::mcp::{McpRef, McpSegment, parse_mcp_ref};
+use crate::tool_names::{
+    Capability, ParsedToolName, canonicalize_head, is_mcp_wire_token, normalize_bash_pattern,
+};
 use crate::tool_policy::{EffectiveToolPolicy, ToolAction, ToolRule};
 
 /// How the scope of key `a` stands to the scope of key `b`.
@@ -160,11 +162,61 @@ fn bash_pattern(pattern: &str) -> BashPattern<'_> {
 }
 
 fn prefix_matches(prefix: &str, command: &str) -> bool {
-    command.starts_with(prefix) || prefix.strip_suffix(' ') == Some(command)
+    command.starts_with(prefix) || bare_prefix(prefix) == Some(command)
+}
+
+fn bare_prefix(prefix: &str) -> Option<&str> {
+    prefix.strip_suffix(' ')
+}
+
+/// Match one concrete tool subject. `None` means Mars cannot interpret the pattern
+/// for this capability or the subject is not a concrete MCP tool key.
+pub fn match_tool_pattern(capability: &str, pattern: &str, subject: &str) -> Option<bool> {
+    let capability = capability.trim();
+    let pattern = pattern.trim();
+    if pattern.is_empty() {
+        return None;
+    }
+    if capability.eq_ignore_ascii_case("mcp") {
+        let pattern = parse_mcp_ref(pattern).ok()?;
+        let subject = parse_mcp_ref(subject).ok()?;
+        if subject.server == McpSegment::Any || subject.tool == McpSegment::Any {
+            return None;
+        }
+        return Some(matches!(
+            mcp_relation(&pattern, &subject),
+            Relation::Equal | Relation::Covers
+        ));
+    }
+    match canonicalize_head(capability) {
+        Capability::Builtin("bash") => Some(bash_matches(pattern, subject)),
+        Capability::Builtin("skill") if is_plain(pattern) => Some(pattern == subject),
+        _ => None,
+    }
+}
+
+fn bash_matches(pattern: &str, command: &str) -> bool {
+    let pattern = normalize_bash_pattern(pattern);
+    match bash_pattern(&pattern) {
+        BashPattern::Literal(literal) => literal == command,
+        BashPattern::Prefix(prefix) => prefix_matches(prefix, command),
+        BashPattern::Other => {
+            use crate::models::glob_match;
+            glob_match(&pattern, command)
+                || pattern
+                    .strip_suffix('*')
+                    .and_then(bare_prefix)
+                    .is_some_and(|bare| glob_match(bare, command))
+        }
+    }
 }
 
 fn bash_relation(p: &str, q: &str) -> Relation {
-    match (bash_pattern(p), bash_pattern(q)) {
+    let (p, q) = (normalize_bash_pattern(p), normalize_bash_pattern(q));
+    if p == q {
+        return Relation::Equal;
+    }
+    match (bash_pattern(&p), bash_pattern(&q)) {
         (BashPattern::Literal(_), BashPattern::Literal(_)) => Relation::Disjoint,
         (BashPattern::Prefix(prefix), BashPattern::Literal(command)) => {
             if prefix_matches(prefix, command) {

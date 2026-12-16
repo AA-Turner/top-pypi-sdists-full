@@ -221,7 +221,7 @@ class NetManager:
                 self._watch_write(conn, is_watch=False)
                 conn.connect_info.set_result(ConnectErr.Ok, msg='')
                 try:
-                    conn.handler.on_connect(conn.connect_info)
+                    conn.handler.on_connect(conn.conn_id, conn.connect_info)
                 except Exception as ex:
                     logger.warning(f'Callback on_connect error: conn={conn_id}', exc_info=True)
             except Exception as e:
@@ -230,7 +230,7 @@ class NetManager:
                     self._do_close(conn.conn_id, CloseReason.ConnectFail, str(e), False)
                     conn.connect_info.set_result(ConnectErr.Fail, str(e))
                     try:
-                        conn.handler.on_connect(conn.connect_info)
+                        conn.handler.on_connect(conn.conn_id, conn.connect_info)
                     except Exception as ex:
                         logger.warning(f'Callback on_connect error: conn={conn_id}', exc_info=True)
 

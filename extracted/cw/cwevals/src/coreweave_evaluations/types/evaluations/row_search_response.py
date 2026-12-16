@@ -16,6 +16,12 @@ class RowScore(BaseModel):
 
     value: object
 
+    attributes: Optional[Dict[str, object]] = None
+    """
+    Canonical JSON object of score attributes, present when include_score_attributes
+    is true.
+    """
+
 
 class Row(BaseModel):
     attributes: Dict[str, object]
@@ -29,6 +35,9 @@ class Row(BaseModel):
     output: object
 
     scores: List[RowScore]
+
+    tags: List[str]
+    """Tag names on this case, sorted."""
 
     variant: Optional[str] = None
 

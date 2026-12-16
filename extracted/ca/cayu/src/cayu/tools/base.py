@@ -645,6 +645,8 @@ class ToolResult(BaseModel):
 
 _TOOL_POLICY_DENIAL_SOURCE = "tool_policy"
 _COMMAND_POLICY_DENIAL_SOURCE = "command_policy"
+# A call refused because a controller's fork used its host-set tool-call limit.
+_FORK_TOOL_CALL_LIMIT_DENIAL_SOURCE = "fork_tool_call_limit"
 _POLICY_DENIAL_TEXT_MAX_BYTES = 4 * 1024
 _POLICY_DENIAL_TRUNCATION_MARKER = "\n[policy denial reason truncated]"
 
@@ -1534,3 +1536,34 @@ class Tool(ABC):
     @abstractmethod
     async def run(self, ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
         """Execute a tool call asynchronously and return a ``ToolResult``."""
+
+    def stand_in(self, arguments: Mapping[str, Any]) -> ToolResult | None:
+        """Answer a call in a fork that simulates this tool, or ``None`` for the fixed answer.
+
+        A fork controller's fork may hold this tool as simulated: the call is
+        recorded and never runs. When the host trusts this tool's stand-in
+        (``ForkController.stand_in_tools``), Cayu calls this with a copy of the
+        call's validated arguments, and the model is given what it returns as
+        the call's result; ``None`` gives Cayu's fixed "recorded and not carried
+        out" result. It must never call ``run`` or the tool's client, must
+        compute only from ``arguments``, quickly, and must not change the
+        tool's state: it runs on its own thread, alongside the same tool
+        object's other calls. Cayu runs it off the event loop under the call's
+        time limit and treats a raise, an overrun, an awaitable or any other
+        return as a failed simulated call. Cayu can't stop it from reaching the
+        network or credentials: the host's trust is the only guard.
+        """
+
+        return None
+
+
+def tool_pauses_session(tool: object) -> bool:
+    """Whether a tool pauses its session and is continued without its caller.
+
+    Such a tool (``ask_user``, ``sleep_until``) declares ``pauses_session``: its
+    session parks, and a person's answer or a timer's wake continues it later.
+    The runtime pauses a round on exactly these; a fork controller's
+    ``host_tool_rule`` never admits one.
+    """
+
+    return bool(getattr(tool, "pauses_session", False))

@@ -6,6 +6,7 @@ from collections.abc import Sequence
 from datetime import datetime, timedelta
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as package_version
+from platform import python_version
 from time import sleep
 from typing import Any, List, Union
 from urllib.parse import urlparse
@@ -126,8 +127,11 @@ class Client:
         else:
             self.proto = proto if proto else "https"
 
-        # Support reads the client version from this header in server logs.
-        self.request_headers = {USER_AGENT_HEADER: f"anomalo-python/{client_version()}"}
+        # Support reads the client and Python versions from this header in
+        # server logs.
+        self.request_headers = {
+            USER_AGENT_HEADER: f"anomalo-python/{client_version()} python/{python_version()}"
+        }
         if any(name.lower() == USER_AGENT_HEADER.lower() for name in headers):
             del self.request_headers[USER_AGENT_HEADER]
         if self.api_token:

@@ -2,6 +2,7 @@ import inspect
 
 from .exceptions import InvalidConfigError, RegistrationError
 from .util.dict import filter_dict
+from .binding import BindingError
 
 
 class TargetFactory:
@@ -65,22 +66,21 @@ class TargetFactory:
         if isinstance(data, list):
             for item in data:
                 if not isinstance(item, dict):
-                    raise InvalidConfigError(
-                        f"invalid list item type {type(item)} (should be dict)")
+                    raise InvalidConfigError(f"invalid list item type {type(item)} (should be dict)")
                 if not item:
                     raise InvalidConfigError("invalid empty dict as list item")
                 if len(item) > 1:
-                    if 'cls' in item:
+                    if "cls" in item:
                         item = item.copy()
                     else:
                         raise InvalidConfigError(f"missing 'cls' key in {item}")
                 else:
                     # only one pair left
-                    (key, value), = item.items()
-                    if key == 'cls':
+                    ((key, value),) = item.items()
+                    if key == "cls":
                         item = item.copy()
                     else:
-                        item = {'cls':  key}
+                        item = {"cls": key}
                         if value is None:
                             raise InvalidConfigError("invalid list item, add empty dict for no arguments")  # pylint: disable=line-too-long
                         item.update(value)
@@ -88,29 +88,29 @@ class TargetFactory:
         elif isinstance(data, dict):
             for cls, args in data.items():
                 args = args.copy()
-                args.setdefault('cls', cls)
+                args.setdefault("cls", cls)
                 result.append(args)
         else:
             raise InvalidConfigError(f"invalid type {type(data)} (should be dict or list)")
         for item in result:
-            item.setdefault('name', None)
-            assert 'cls' in item
+            item.setdefault("name", None)
+            assert "cls" in item
         return result
 
     @staticmethod
     def normalize_config(config):
         resources = {}
         drivers = {}
-        for item in TargetFactory._convert_to_named_list(config.get('resources', {})):
-            resource = item.pop('cls')
-            name = item.pop('name', None)
-            args = item # remaining args
-            resources.setdefault(resource, {})[name] = (args, )
-        for item in TargetFactory._convert_to_named_list(config.get('drivers', {})):
-            driver = item.pop('cls')
-            name = item.pop('name', None)
-            bindings = item.pop('bindings', {})
-            args = item # remaining args
+        for item in TargetFactory._convert_to_named_list(config.get("resources", {})):
+            resource = item.pop("cls")
+            name = item.pop("name", None)
+            args = item  # remaining args
+            resources.setdefault(resource, {})[name] = (args,)
+        for item in TargetFactory._convert_to_named_list(config.get("drivers", {})):
+            driver = item.pop("cls")
+            name = item.pop("name", None)
+            bindings = item.pop("bindings", {})
+            args = item  # remaining args
             drivers.setdefault(driver, {})[name] = (args, bindings)
         return resources, drivers
 
@@ -123,9 +123,7 @@ class TargetFactory:
             args = filter_dict(args, cls, warn=True)
             r = cls(target, name, **args)
         except TypeError as e:
-            raise InvalidConfigError(
-                f"failed to create {resource} for target '{target}' using {args} "
-            ) from e
+            raise InvalidConfigError(f"failed to create {resource} for target '{target}' using {args} ") from e
         return r
 
     def make_driver(self, target, driver, name, args):
@@ -137,27 +135,41 @@ class TargetFactory:
             args = filter_dict(args, cls, warn=True)
             d = cls(target, name, **args)
         except TypeError as e:
-            raise InvalidConfigError(
-                f"failed to create {driver} for target '{target}' using {args} ") from e
+            raise InvalidConfigError(f"failed to create {driver} for target '{target}' using {args} ") from e
         return d
 
     def make_target(self, name, config, *, env=None):
         from .target import Target
 
-        target = Target(name, env=env)
-        for item in TargetFactory._convert_to_named_list(config.get('resources', {})):
-            resource = item.pop('cls')
-            name = item.pop('name', None)
-            args = item # remaining args
-            self.make_resource(target, resource, name, args)
-        for item in TargetFactory._convert_to_named_list(config.get('drivers', {})):
-            driver = item.pop('cls')
-            name = item.pop('name', None)
-            bindings = item.pop('bindings', {})
-            args = item # remaining args
-            target.set_binding_map(bindings)
-            self.make_driver(target, driver, name, args)
+        target = Target(name, env=env, options=dict(config.get("options", {})))
+        self.make_resources_from_config(target, config.get("resources", {}))
+        self.make_drivers_from_config(target, config.get("drivers", {}))
         return target
+
+    def make_resources_from_config(self, target, resource_config, ignore=()):
+        for item in TargetFactory._convert_to_named_list(resource_config):
+            resource = item.pop("cls")
+            name = item.pop("name", None)
+            if resource in ignore or f"{resource}:{name}" in ignore:
+                continue
+            args = item  # remaining args
+            self.make_resource(target, resource, name, args)
+
+    def make_drivers_from_config(self, target, driver_config, ignore=()):
+        for item in TargetFactory._convert_to_named_list(driver_config):
+            driver = item.pop("cls")
+            name = item.pop("name", None)
+            if driver in ignore or f"{driver}:{name}" in ignore:
+                continue
+            bindings = item.pop("bindings", {})
+            args = item  # remaining args
+            if target is not None:
+                target.set_binding_map(bindings)
+            try:
+                self.make_driver(target, driver, name, args)
+            except BindingError:
+                if target is not None:
+                    raise
 
     def class_from_string(self, string: str):
         try:

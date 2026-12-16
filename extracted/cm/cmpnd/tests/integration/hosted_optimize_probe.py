@@ -1,7 +1,6 @@
 """Drive one real optimization through the whole hosted-worker complement.
 
-A standalone script rather than a pytest module, for the reason
-``optimization_run_probe.py`` next door is one: the caller owns the processes and
+A standalone script rather than a pytest module, because the caller owns the processes and
 the assertions, and this half has to run under an interpreter that carries dspy
 and an installed ``cmpnd``. That caller is ``serve/ci/hosted_worker_stack.py``,
 which boots serve, the optimizer, the worker-wasm executor and the LM endpoint,

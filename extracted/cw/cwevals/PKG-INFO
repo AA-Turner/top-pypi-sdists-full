@@ -1,10 +1,10 @@
 Metadata-Version: 2.3
 Name: cwevals
-Version: 0.0.1b3
+Version: 0.0.1b4
 Summary: The official Python library for the CoreWeave Evaluations API
 Project-URL: Homepage, https://github.com/wandb/core
 Project-URL: Repository, https://github.com/wandb/core
-Author-email: Core Weave Evaluations <support@wandb.ai>
+Author-email: "CoreWeave, Inc." <support@wandb.ai>
 License: Apache-2.0
 Classifier: Intended Audience :: Developers
 Classifier: License :: OSI Approved :: Apache Software License
@@ -33,12 +33,12 @@ Requires-Dist: aiohttp; extra == 'aiohttp'
 Requires-Dist: httpx-aiohttp>=0.1.9; extra == 'aiohttp'
 Description-Content-Type: text/markdown
 
-# Core Weave Evaluations Python API library
+# CoreWeave Evaluations Python API library
 
 <!-- prettier-ignore -->
 [![PyPI version](https://img.shields.io/pypi/v/cwevals.svg?label=pypi%20(stable))](https://pypi.org/project/cwevals/)
 
-The Core Weave Evaluations Python library provides convenient access to the Core Weave Evaluations REST API from any Python 3.9+
+The CoreWeave Evaluations Python library provides convenient access to the CoreWeave Evaluations REST API from any Python 3.9+
 application. The library includes type definitions for all request params and response fields,
 and offers both synchronous and asynchronous clients powered by [httpx](https://github.com/encode/httpx).
 
@@ -142,22 +142,21 @@ from coreweave_evaluations import Client
 
 client = Client()
 
-query = client.evaluations.queries.create(
-    evaluation_id="182bd5e5-6e1a-4fe4-a799-aa6d9a6ab26e",
+scorer = client.scorers.create(
     namespace="wandb",
     scope_id="scope_id",
-    definition={
-        "metrics": [
-            {
-                "aggregation": "mean",
-                "name": "x",
-                "scorer_version_id": "182bd5e5-6e1a-4fe4-a799-aa6d9a6ab26e",
-            }
-        ]
+    allowed_target_kinds=["case"],
+    name="correctness",
+    value_type="boolean",
+    implementation={
+        "kind": "llm_judge",
+        "model": {
+            "provider": "anthropic",
+            "name": "claude-opus-5-5",
+        },
     },
-    name="x",
 )
-print(query.definition)
+print(scorer.scorer_id)
 ```
 
 ## Handling errors

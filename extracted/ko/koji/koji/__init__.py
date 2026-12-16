@@ -21,9 +21,6 @@
 #       Mike McLean <mikem@redhat.com>
 #       Mike Bonnet <mikeb@redhat.com>
 
-
-from __future__ import absolute_import, division
-
 import base64
 import datetime
 import errno
@@ -47,26 +44,18 @@ import warnings
 import weakref
 import xml.sax
 import xml.sax.handler
-try:
-    import importlib
-    import importlib.machinery
-except ImportError:  # pragma: no cover
-    # importlib not available for PY2, so we fall back to using imp
-    import imp as imp
-    importlib = None
+import importlib
+import importlib.machinery
 from fnmatch import fnmatch
 
+import configparser
 import dateutil.parser
 import io
 import requests
-import six
-import six.moves.configparser
-import six.moves.http_client
-import six.moves.urllib
+import urllib.parse
 from requests.adapters import HTTPAdapter
 from requests.packages.urllib3.util.retry import Retry
 from requests.packages.urllib3.exceptions import MaxRetryError, HostChangedError
-from six.moves import range, zip
 
 from koji.tasks import parse_task_params
 from koji.xmlrpcplus import DateTime, Fault, dumps, getparser, loads, xmlrpc_client  # noqa: F401
@@ -101,7 +90,7 @@ def _(args):
 ## Constants ##
 
 
-RPM_HEADER_MAGIC = six.b('\x8e\xad\xe8')
+RPM_HEADER_MAGIC = b'\x8e\xad\xe8'
 RPM_TAG_HEADERSIGNATURES = 62
 RPM_TAG_FILEDIGESTALGO = 5011
 RPM_SIGTAG_DSA = 267
@@ -452,7 +441,7 @@ class NameValidationError(GenericError):
     faultCode = 1024
 
 
-class MultiCallInProgress(object):
+class MultiCallInProgress:
     """
     Placeholder class to be returned by method calls when in the process of
     constructing a multicall.
@@ -528,7 +517,7 @@ def decode_args2(args, names, strict=True):
 
 def decode_int(n):
     """If n is not an integer, attempt to convert it"""
-    if isinstance(n, six.integer_types):
+    if isinstance(n, int):
         return n
     # else
     return int(n)
@@ -579,7 +568,7 @@ def ensuredir(directory):
                 raise
             # Work around an nfs glitch. Reading the parent dir gets the os to
             # notice the new dir in a race
-            # See https://pagure.io/koji/issue/4417
+            # See https://forge.fedoraproject.org/koji/koji/issues/4417
             _listdir(parent)
 
             if not os.path.isdir(directory):
@@ -607,7 +596,7 @@ def daemonize():
         os._exit(0)
     os.setsid()
     # fork again, no need to ignore SIGHUP
-    # https://pagure.io/koji/issue/672
+    # https://forge.fedoraproject.org/koji/koji/issues/672
     # https://code.activestate.com/recipes/278731-creating-a-daemon-the-/
     pid = os.fork()
     if pid:
@@ -651,7 +640,7 @@ def rpm_hdr_size(f, ofs=None, pad=False):
     f = filename or file object
     ofs = offset of the header
     """
-    if isinstance(f, six.string_types):
+    if isinstance(f, str):
         fo = open(f, 'rb')
     else:
         fo = f
@@ -682,12 +671,12 @@ def rpm_hdr_size(f, ofs=None, pad=False):
     # add eight bytes for section header
     hdrsize = hdrsize + 8
 
-    if isinstance(f, six.string_types):
+    if isinstance(f, str):
         fo.close()
     return hdrsize
 
 
-class RawHeader(object):
+class RawHeader:
 
     # see Maximum RPM Appendix A: Format of the RPM File
 
@@ -740,7 +729,7 @@ class RawHeader(object):
         # map some rpmtag codes
         tags = {}
         if rpm:
-            for name, code in six.iteritems(rpm.__dict__):
+            for name, code in rpm.__dict__.items():
                 if name.startswith('RPMTAG_') and isinstance(code, int):
                     tags[code] = name[7:].lower()
         else:
@@ -827,7 +816,7 @@ class RawHeader(object):
                 expected_ofs = pos
             elif dtype == 6:
                 # string (null terminated)
-                end = self.header.find(six.b('\0'), pos)
+                end = self.header.find(b'\0', pos)
                 value = self.header[pos:end]
                 try:
                     value = self.decode_bytes(value)
@@ -841,7 +830,7 @@ class RawHeader(object):
             elif dtype == 8:
                 # string array
                 for i in range(count):
-                    end = self.header.find(six.b('\0'), pos)
+                    end = self.header.find(b'\0', pos)
                     value = self.header[pos:end]
                     try:
                         value = self.decode_bytes(value)
@@ -853,7 +842,7 @@ class RawHeader(object):
             elif dtype == 9:
                 # i18n string array
                 for i in range(count):
-                    end = self.header.find(six.b('\0'), pos)
+                    end = self.header.find(b'\0', pos)
                     value = self.header[pos:end]
                     try:
                         value = self.decode_bytes(value)
@@ -879,10 +868,7 @@ class RawHeader(object):
                 print("Offset: 0x%x" % self.datalen)
 
     def decode_bytes(self, value):
-        if six.PY2:
-            return value
-        else:
-            return value.decode(errors='surrogateescape')
+        return value.decode(errors='surrogateescape')
 
     def __contains__(self, key):
         return key in self.index
@@ -917,7 +903,7 @@ class RawHeader(object):
             return [_ord(c) for c in self.header[pos:pos + count]]
         elif dtype == 6:
             # string (null terminated)
-            end = self.header.find(six.b('\0'), pos)
+            end = self.header.find(b'\0', pos)
             value = self.header[pos:end]
             if decode:
                 value = self.decode_bytes(value)
@@ -929,7 +915,7 @@ class RawHeader(object):
             # string array
             result = []
             for _ in range(count):
-                end = self.header.find(six.b('\0'), pos)
+                end = self.header.find(b'\0', pos)
                 value = self.header[pos:end]
                 if decode:
                     value = self.decode_bytes(value)
@@ -941,7 +927,7 @@ class RawHeader(object):
             # note that we do not apply localization
             result = []
             for _ in range(count):
-                end = self.header.find(six.b('\0'), pos)
+                end = self.header.find(b'\0', pos)
                 value = self.header[pos:end]
                 if decode:
                     value = self.decode_bytes(value)
@@ -1186,7 +1172,7 @@ def get_rpm_header(f, ts=None):
     if ts is None:
         ts = rpm.TransactionSet()
         ts.setVSFlags(rpm._RPMVSF_NOSIGNATURES | rpm._RPMVSF_NODIGESTS)
-    if isinstance(f, six.string_types):
+    if isinstance(f, str):
         fo = open(f, "rb")
     else:
         fo = f
@@ -1265,10 +1251,8 @@ def get_rpm_digests(hdr):
 
 
 def _decode_item(item):
-    """Decode rpm header byte strings to str in py3"""
-    if six.PY2:
-        return item
-    elif isinstance(item, bytes):
+    """Decode rpm header byte strings to str"""
+    if isinstance(item, bytes):
         try:
             return item.decode()
         except UnicodeDecodeError:
@@ -1300,7 +1284,7 @@ def get_header_field(hdr, name, src_arch=False):
         # HACK: workaround for https://bugzilla.redhat.com/show_bug.cgi?id=991329
         if result is None:
             result = []
-        elif isinstance(result, six.integer_types):
+        elif isinstance(result, int):
             result = [result]
 
     sizetags = ('SIZE', 'ARCHIVESIZE', 'FILESIZES', 'SIGSIZE')
@@ -1431,7 +1415,7 @@ def check_NVR(nvr, strict=False):
 
 
 def _check_NVR(nvr):
-    if isinstance(nvr, six.string_types):
+    if isinstance(nvr, str):
         nvr = parse_NVR(nvr)
     if '-' in nvr['version']:
         raise GenericError('The "-" character not allowed in version field')
@@ -1460,7 +1444,7 @@ def check_NVRA(nvra, strict=False):
 
 
 def _check_NVRA(nvra):
-    if isinstance(nvra, six.string_types):
+    if isinstance(nvra, str):
         nvra = parse_NVRA(nvra)
     if '-' in nvra['version']:
         raise GenericError('The "-" character not allowed in version field')
@@ -1570,11 +1554,7 @@ class POMHandler(xml.sax.handler.ContentHandler):
 
 # BEGIN kojikamid dup #
 def _open_text_file(path, mode='rt'):
-    # enforce utf-8 encoding for py3
-    if six.PY2:
-        return open(path, mode)
-    else:
-        return open(path, mode, encoding='utf-8')
+    return open(path, mode, encoding='utf-8')
 # END kojikamid dup #
 
 
@@ -1920,6 +1900,8 @@ def genMockConfig(name, arch, managed=False, repoid=None, tag_name=None, **opts)
     }
     if 'forcearch' in opts:
         config_opts['forcearch'] = opts['forcearch']
+    if 'bootstrap_forcearch' in opts:
+        config_opts['bootstrap_forcearch'] = opts['bootstrap_forcearch']
     if opts.get('package_manager'):
         config_opts['package_manager'] = opts['package_manager']
     if opts.get('bootstrap_image'):
@@ -1947,7 +1929,7 @@ def genMockConfig(name, arch, managed=False, repoid=None, tag_name=None, **opts)
     if opts.get('maven_opts'):
         mavenrc = 'export MAVEN_OPTS="%s"\n' % ' '.join(opts['maven_opts'])
     if opts.get('maven_envs'):
-        for name, val in six.iteritems(opts['maven_envs']):
+        for name, val in opts['maven_envs'].items():
             mavenrc += 'export %s="%s"\n' % (name, val)
     if mavenrc:
         files['etc/mavenrc'] = mavenrc
@@ -2045,7 +2027,7 @@ name=build
 
     if bind_opts:
         for key in bind_opts.keys():
-            for mnt_src, mnt_dest in six.iteritems(bind_opts.get(key)):
+            for mnt_src, mnt_dest in bind_opts.get(key).items():
                 parts.append(
                     "config_opts['plugin_conf']['bind_mount_opts'][%r].append((%r, %r))\n" %
                     (key, mnt_src, mnt_dest))
@@ -2102,7 +2084,7 @@ def format_exc_plus():
     return rv
 
 
-def request_with_retry(retries=3, backoff_factor=0.3,
+def request_with_retry(retries=5, backoff_factor=1,
                        status_forcelist=(500, 502, 504, 408, 429), session=None):
     # stolen from https://www.peterbe.com/plog/best-practice-with-retries-with-requests
     session = session or requests.Session()
@@ -2170,9 +2152,9 @@ def check_rpm_file(rpmfile):
     rpmfile can either be a file name or a file object
 
     This check is used to detect issues with RPMs before they break builds
-    See: https://pagure.io/koji/issue/290
+    See: https://forge.fedoraproject.org/koji/koji/issues/290
     """
-    if isinstance(rpmfile, six.string_types):
+    if isinstance(rpmfile, str):
         with open(rpmfile, 'rb') as fo:
             return _check_rpm_file(fo)
     else:
@@ -2344,37 +2326,26 @@ def get_profile_module(profile_name, config=None):
     # Prepare module name
     mod_name = "__%s__%s" % (__name__, profile_name)
 
-    if not importlib:
-        imp.acquire_lock()
+    # Check if profile module exists and if so return it
+    if mod_name in PROFILE_MODULES:
+        return PROFILE_MODULES[mod_name]
 
-    try:
-        # Check if profile module exists and if so return it
-        if mod_name in PROFILE_MODULES:
-            return PROFILE_MODULES[mod_name]
+    # Load current module under a new name
+    koji_spec = importlib.util.find_spec(__name__)
+    mod_spec = importlib.util.spec_from_file_location(mod_name, koji_spec.origin)
+    mod = importlib.util.module_from_spec(mod_spec)
+    sys.modules[mod_name] = mod
+    mod_spec.loader.exec_module(mod)
 
-        # Load current module under a new name
-        if importlib:
-            koji_spec = importlib.util.find_spec(__name__)
-            mod_spec = importlib.util.spec_from_file_location(mod_name, koji_spec.origin)
-            mod = importlib.util.module_from_spec(mod_spec)
-            sys.modules[mod_name] = mod
-            mod_spec.loader.exec_module(mod)
-        else:
-            koji_module_loc = imp.find_module(__name__)
-            mod = imp.load_module(mod_name, None, koji_module_loc[1], koji_module_loc[2])
+    # Tweak config of the new module
+    mod.config = config
+    mod.BASEDIR = config.topdir
+    mod.pathinfo.topdir = config.topdir
 
-        # Tweak config of the new module
-        mod.config = config
-        mod.BASEDIR = config.topdir
-        mod.pathinfo.topdir = config.topdir
+    # Be sure that get_profile_module is only called from main module
+    mod.get_profile_module = get_profile_module
 
-        # Be sure that get_profile_module is only called from main module
-        mod.get_profile_module = get_profile_module
-
-        PROFILE_MODULES[mod_name] = mod
-    finally:
-        if not importlib:
-            imp.release_lock()
+    PROFILE_MODULES[mod_name] = mod
 
     return mod
 
@@ -2401,12 +2372,12 @@ def read_config_files(config_files, raw=False):
              ConfigurationError: See config_files if strict is true
              OSError: Directory in config_files is not accessible
     """
-    if isinstance(config_files, six.string_types):
+    if isinstance(config_files, str):
         config_files = [(config_files, False)]
     elif isinstance(config_files, (list, tuple)):
         fcfgs = []
         for i in config_files:
-            if isinstance(i, six.string_types):
+            if isinstance(i, str):
                 fcfgs.append((i, False))
             elif isinstance(i, (list, tuple)) and 0 < len(i) <= 2:
                 fcfgs.append((i[0], i[1] if len(i) == 2 else False))
@@ -2418,13 +2389,9 @@ def read_config_files(config_files, raw=False):
         raise GenericError('invalid type: %s' % type(config_files))
 
     if raw:
-        parser = six.moves.configparser.RawConfigParser
-    elif six.PY2:
-        parser = six.moves.configparser.SafeConfigParser
+        parser = configparser.RawConfigParser
     else:
-        # In python3, ConfigParser is "safe", and SafeConfigParser is a
-        # deprecated alias
-        parser = six.moves.configparser.ConfigParser
+        parser = configparser.ConfigParser
     config = parser()
     cfgs = []
     # append dir contents
@@ -2441,14 +2408,11 @@ def read_config_files(config_files, raw=False):
         elif strict:
             raise ConfigurationError("Config file %s can't be opened."
                                      % config_file)
-    if six.PY3:
-        config.read(cfgs, encoding="utf8")
-    else:
-        config.read(cfgs)
+    config.read(cfgs, encoding="utf8")
     return config
 
 
-class PathInfo(object):
+class PathInfo:
     # ASCII numbers and upper- and lower-case letter for use in tmpdir()
     ASCII_CHARS = [chr(i)
                    for i in list(range(48, 58)) + list(range(65, 91)) + list(range(97, 123))]
@@ -2628,7 +2592,7 @@ def is_conn_error(e):
     return False
 
 
-class VirtualMethod(object):
+class VirtualMethod:
     # some magic to bind an XML-RPC method to an RPC server.
     # supports "nested" methods (e.g. examples.getStateName)
     # supports named arguments (if server does)
@@ -2693,7 +2657,7 @@ def grab_session_options(options):
     )
     # cert is omitted for now
     if isinstance(options, dict):
-        return dict((k, v) for k, v in six.iteritems(options) if k in s_opts and v is not None)
+        return dict((k, v) for k, v in options.items() if k in s_opts and v is not None)
     ret = {}
     for key in s_opts:
         if not hasattr(options, key):
@@ -2704,7 +2668,7 @@ def grab_session_options(options):
     return ret
 
 
-class ClientSession(object):
+class ClientSession:
 
     def __init__(self, baseurl, opts=None, sinfo=None, auth_method=None):
         """
@@ -2846,7 +2810,7 @@ class ClientSession(object):
         }
         # force https
         old_baseurl = self.baseurl
-        uri = six.moves.urllib.parse.urlsplit(self.baseurl)
+        uri = urllib.parse.urlsplit(self.baseurl)
         if uri[0] != 'https':
             self.baseurl = 'https://%s%s' % (uri[1], uri[2])
 
@@ -2913,7 +2877,7 @@ class ClientSession(object):
                 e_str = ''.join(traceback.format_exception_only(type(e), e)).strip('\n')
                 e_str = '(gssapi auth failed: %s)\n' % e_str
                 e_str += 'Use following documentation to debug kerberos/gssapi auth issues. ' \
-                         'https://docs.pagure.org/koji/kerberos_gssapi_debug/'
+                         'https://koji.readthedocs.io/en/latest/kerberos_gssapi_debug.html'
                 self.logger.error(e_str)
                 # Auth with https didn't work. Restore for the next attempt.
                 self.baseurl = old_baseurl
@@ -2967,7 +2931,7 @@ class ClientSession(object):
         # when API is changed
 
         # force https
-        uri = six.moves.urllib.parse.urlsplit(self.baseurl)
+        uri = urllib.parse.urlsplit(self.baseurl)
         if uri[0] != 'https':
             self.baseurl = 'https://%s%s' % (uri[1], uri[2])
 
@@ -3093,18 +3057,13 @@ class ClientSession(object):
 
         if self.logged_in and not self.sinfo.get('header-auth'):
             # old server
-            handler = "%s?%s" % (self.baseurl, six.moves.urllib.parse.urlencode(sinfo))
+            handler = "%s?%s" % (self.baseurl, urllib.parse.urlencode(sinfo))
         elif name == 'sslLogin':
             handler = self.baseurl + '/ssllogin'
         else:
             handler = self.baseurl
 
-        request = dumps(args, name, allow_none=1)
-        if six.PY3:
-            # For python2, dumps() without encoding specified means return a str
-            # encoded as UTF-8. For python3 it means "return a str with an appropriate
-            # xml declaration for encoding as UTF-8".
-            request = request.encode('utf-8')
+        request = dumps(args, name, allow_none=1).encode('utf-8')
         headers += [
             # connection class handles Host
             ('User-Agent', 'koji/1'),
@@ -3176,7 +3135,7 @@ class ClientSession(object):
             for _key in callopts:
                 _val = callopts[_key]
                 if _key == 'data':
-                    if six.PY3 and isinstance(_val, bytes):
+                    if isinstance(_val, bytes):
                         try:
                             _val = _val.decode()
                         except UnicodeDecodeError:
@@ -3446,17 +3405,16 @@ class ClientSession(object):
             ]
         else:
             args.update(sinfo)
-        handler = "%s?%s" % (self.baseurl, six.moves.urllib.parse.urlencode(args))
+        handler = "%s?%s" % (self.baseurl, urllib.parse.urlencode(args))
         headers += [
             ('User-Agent', 'koji/1'),
             ("Content-Type", "application/octet-stream"),
             ("Content-length", str(size)),
         ]
         request = chunk
-        if six.PY3 and isinstance(chunk, str):
+        if isinstance(chunk, str):
             request = chunk.encode('utf-8')
         else:
-            # py2 or bytes
             request = chunk
         return handler, headers, request
 
@@ -3566,7 +3524,7 @@ class ClientSession(object):
         self.exclusive = True
 
 
-class MultiCallHack(object):
+class MultiCallHack:
     """Workaround of a terribly overloaded namespace
 
     This allows session.multicall to act as a boolean value or a callable
@@ -3596,7 +3554,7 @@ class MultiCallNotReady(Exception):
     pass
 
 
-class VirtualCall(object):
+class VirtualCall:
     """Represents a call within a multicall"""
 
     def __init__(self, method, args, kwargs):
@@ -3623,7 +3581,7 @@ class VirtualCall(object):
         return result[0]
 
 
-class MultiCallSession(object):
+class MultiCallSession:
 
     """Manages a single multicall, acts like a session"""
 
@@ -3738,7 +3696,7 @@ def formatTimeLong(value):
     """
     if not value and not isinstance(value, (int, float)):
         return ''
-    if isinstance(value, six.string_types):
+    if isinstance(value, str):
         t = dateutil.parser.parse(value)
     elif isinstance(value, DateTime):
         t = dateutil.parser.parse(value.value)
@@ -3900,33 +3858,19 @@ def _taskLabel(taskInfo):
 
 CONTROL_CHARS = [chr(i) for i in range(32)]
 NONPRINTABLE_CHARS = ''.join([c for c in CONTROL_CHARS if c not in '\r\n\t'])
-if six.PY3:
-    NONPRINTABLE_CHARS_TABLE = dict.fromkeys(map(ord, NONPRINTABLE_CHARS), None)
+NONPRINTABLE_CHARS_TABLE = dict.fromkeys(map(ord, NONPRINTABLE_CHARS), None)
 
 
 def removeNonprintable(value):
-    # TODO: it's no more used in PY2
-    # expects raw-encoded string, not unicode
-    if six.PY2:
-        return value.translate(None, NONPRINTABLE_CHARS)
-    else:
-        value = value.translate(NONPRINTABLE_CHARS_TABLE)
-        # remove broken unicode chars (some changelogs, etc.)
-        return value.encode('utf-8', errors='replace').decode()
+    value = value.translate(NONPRINTABLE_CHARS_TABLE)
+    return value.encode('utf-8', errors='replace').decode()
 
 
 def _fix_print(value):
-    """Fix a string so it is suitable to print
-
-    In python2, this means we return a utf8 encoded str
-    In python3, this means we return unicode
-    """
-    if six.PY2 and isinstance(value, six.text_type):
-        return value.encode('utf8')
-    elif six.PY3 and isinstance(value, six.binary_type):
+    """Fix a string so it is suitable to print"""
+    if isinstance(value, bytes):
         return value.decode('utf8')
-    else:
-        return value
+    return value
 
 
 def fixEncoding(value, fallback='iso8859-15', remove_nonprintable=False):
@@ -3945,35 +3889,11 @@ def fix_encoding(value, fallback='iso8859-15', remove_nonprintable=False):
     """
     Adjust string to work around encoding issues
 
-    In python2, unicode strings are encoded as utf8. For normal
-    strings, we attempt to fix encoding issues. The fallback option
-    is the encoding to use if the string is not valid utf8.
-
     If remove_nonprintable is True, then nonprintable characters are
     filtered out.
-
-    In python3 this is mostly a no-op, but remove_nonprintable is still honored
     """
 
-    # play encoding tricks for py2 strings
-    if six.PY2:
-        if isinstance(value, unicode):  # noqa: F821
-            # just convert it to a utf8-encoded str
-            value = value.encode('utf8')
-        elif isinstance(value, str):
-            # value is a str, but may be encoded in utf8 or some
-            # other non-ascii charset.  Try to verify it's utf8, and if not,
-            # decode it using the fallback encoding.
-            try:
-                value = value.decode('utf8').encode('utf8')
-            except UnicodeDecodeError:
-                value = value.decode(fallback).encode('utf8')
-
-    # remove nonprintable characters, if requested
     if remove_nonprintable and isinstance(value, str):
-        # NOTE: we test for str instead of six.text_type deliberately
-        #  - on py3, we're leaving bytes alone
-        #  - on py2, we've just decoded any unicode
         value = removeNonprintable(value)
 
     return value

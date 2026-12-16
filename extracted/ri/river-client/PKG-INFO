@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: river-client
-Version: 0.26.0
+Version: 0.27.0
 Classifier: Development Status :: 4 - Beta
 Classifier: Intended Audience :: Developers
 Classifier: Programming Language :: Python :: 3
@@ -87,25 +87,36 @@ with client.session() as session:
 
 ### Endpoint and proxy from the environment
 
-Two optional variables redirect the client without code changes. With neither
-set (or set to an empty string), nothing changes.
+Optional variables redirect the client without code changes. With none set
+(or set to an empty string), nothing changes.
 
 - `RIVER_GRPC_URL` sets the API endpoint when `river.Client(...)` is given
   none of `endpoint`, `port` and `use_ssl`; passing any of them ignores the
   variable. `host:port`, `https://host[:port]` and `grpcs://host[:port]` use
   TLS (default port 443); `http://host[:port]` and `grpc://host[:port]` are
-  plaintext (default 80). REST calls use the same endpoint. A malformed value
-  raises `ValueError` when the client is created.
-- `RIVER_PROXY_URL` (`http://[user:password@]host:port`) sends river-client's
-  own HTTP calls to River (the REST API and River Console metrics) through an
-  HTTP proxy, tunnelling HTTPS with CONNECT. It does not apply to gRPC (which
-  keeps honouring `grpc_proxy` / `https_proxy`), signed storage uploads, or
-  third-party calls such as Hugging Face, and leaves `HTTPS_PROXY` /
-  `NO_PROXY` untouched for everything else. Give the OpenAI client you point
-  at a `deployment.base_url` the proxy yourself, for example
+  plaintext (default 80). REST calls use the same endpoint unless
+  `RIVER_CLIENT_REST_URL` names another.
+- `RIVER_CLIENT_REST_URL` (`https://host[:port][/prefix]`) is the REST base
+  URL, used for deployment calls, so gRPC can go to one endpoint and REST to
+  another. `river.Client(rest_url=...)` takes precedence over it.
+- `RIVER_PROXY_URL` sends river-client's own HTTP calls to River (the REST
+  API and River Console metrics) through a proxy:
+  `http://[user:password@]host:port` is reached in plaintext, and
+  `https://[user:password@]host:port` over TLS, its certificate verified
+  like any HTTPS server's (`SSL_CERT_FILE` replaces the system CA store).
+  HTTPS calls are CONNECT-tunnelled with their own TLS inside, so the proxy
+  sees only the target host and port, never the request or its API key.
+  Plain-HTTP calls are forwarded like any proxied HTTP request, which the
+  proxy can read. Redirects are not followed through the proxy. It does not apply to
+  gRPC (which keeps honouring `grpc_proxy` / `https_proxy`), signed storage
+  uploads, or third-party calls such as Hugging Face, and leaves
+  `HTTPS_PROXY` / `NO_PROXY` untouched for everything else. Give the OpenAI
+  client you point at a `deployment.base_url` the proxy yourself, for example
   `OpenAI(..., http_client=httpx.Client(proxy=os.environ["RIVER_PROXY_URL"]))`.
 
-The client logs active overrides once at INFO, with credentials redacted.
+A malformed value raises `ValueError` when the client is created, with any
+credentials redacted. The client logs active overrides once at INFO, with
+credentials redacted.
 
 ## Reinforcement learning
 

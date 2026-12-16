@@ -9,6 +9,8 @@ import threading
 import time
 from collections.abc import Callable
 
+from .background_read import BackgroundRead
+
 #: Q5's rule, in one place: False sends any key from a sandbox, as an unsandboxed job may (Q5's option A).
 SHOULD_MATCH_MACHINE_TEAM = True
 #: A key's team, as `/v1/me` answered, is kept this long (one check per new key); a key the API refused, less.
@@ -18,6 +20,10 @@ REFUSED_S = 60.0
 MACHINE_S = 300.0
 #: Keys remembered, at most (the oldest goes first).
 MAX_KEYS = 256
+#: The machine login a check answers from was read this recently (a sign-in, sign-out or team switch since is seen
+#: within it, as main's 30 s config re-read did); read again in the background from half of it. Older (a home that
+#: stopped answering): UNCHECKED, never a login that may have changed.
+LOGIN_MAX_AGE_S = 30.0
 #: One `/v1/me`, at most.
 ME_TIMEOUT_S = 10.0
 REFUSAL = ("a job in a sandbox sends to Probe only with a key of the team this computer is signed in to "
@@ -29,16 +35,34 @@ FetchTeam = Callable[[str, str], "tuple[str | None, int | None]"]
 
 class KeyAccounts:
     """`check(headers)`: None when a sandboxed call to the API may go with the key it carries, else why not.
-    Blocking (`/v1/me` once per new key): a relay thread."""
+    Blocking (`/v1/me` once per new key): a relay thread. Once this service read a login, a config read without one
+    (a real sign-out, or a home not mounted, which reads as no file) answers UNCHECKED until the service ends:
+    fail closed, never "any key"."""
 
     def __init__(self, *, fetch_team: FetchTeam | None = None,
                  get_machine_login: Callable[[], "tuple[str | None, str]"] | None = None) -> None:
         self._fetch_team = fetch_team or fetch_team_of_key
+        #: The machine login is in the home's config: read on a thread of its own (`BackgroundRead`).
         self._get_machine_login = get_machine_login or get_machine_login_of_config
+        self._machine_login = BackgroundRead(self._read_machine_login, name="probe-relay-login",
+                                             max_age_s=LOGIN_MAX_AGE_S)
         self._lock = threading.Lock()
         #: sha256 of (base url, key) -> (team or None for refused, until).
         self._teams: dict[str, tuple[str | None, float]] = {}
         self._machine: tuple[str, str, float] | None = None  # (login's digest, team or "" refused, until)
+        #: Set by the read that first found a login (never by a check: a login read at start and gone before the
+        #: first check counts too).
+        self._has_seen_login = threading.Event()
+
+    def start_reads(self) -> None:
+        """Starts reading the machine login (on its own thread) when a read is due, ahead of a check that needs it."""
+        self._machine_login.start()
+
+    def _read_machine_login(self) -> tuple[str | None, str]:
+        login = self._get_machine_login()
+        if login[0]:
+            self._has_seen_login.set()
+        return login
 
     def check(self, headers: list) -> str | None:
         if not SHOULD_MATCH_MACHINE_TEAM:
@@ -50,9 +74,13 @@ class KeyAccounts:
             return REFUSAL
         if not keys:
             return None  # sends as nobody: the API refuses what needs a key
-        machine_token, machine_base = self._get_machine_login()
+        login = self._machine_login.get()
+        if login is None:
+            return UNCHECKED  # no recent read of the config (a home that stopped answering): never any key
+        machine_token, machine_base = login
         if not machine_token:
-            return None  # this machine has no login: any key (Q5 B)
+            # A login gone since (a sign-out, or a home not mounted): never any key. Else no login: any key (Q5 B).
+            return UNCHECKED if self._has_seen_login.is_set() else None
         machine_team = self._get_machine_team(machine_token, machine_base)
         if machine_team is None:
             return UNCHECKED
@@ -103,24 +131,18 @@ def _get_key_digest(base_url: str, key: str) -> str:
     return hashlib.sha256(f"{base_url}\n{key}".encode()).hexdigest()
 
 
-#: A read-only team API key (`PROBE_SERVICE_TOKEN`): `/v1/me` never names its team.
-TEAM_KEY_PREFIX = "probe_svc_"
-
-
 def get_machine_login_of_config() -> tuple[str | None, str]:
     """This service's stored login, from its own config only (never an env key): `(key or None, its API)`.
     The sign-in's own key, never a read-only team key (`probe_svc_`, which `/v1/me` does not answer): a
-    machine holding only that has no login here."""
-    from probe.sdk.settings.settings import resolve
+    machine holding only that has no login here. Only a missing config is no login: one that could not be read
+    (EACCES once a Kerberos ticket expired, a soft mount's EIO, ESTALE) raises `ConfigUnreadable`, never "any key"."""
+    from probe.sdk.settings.settings import TEAM_KEY_PREFIX, resolve
 
-    try:
-        settings = resolve(env={})
-        token = settings.token or None
-        if token and token.startswith(TEAM_KEY_PREFIX):
-            token = None  # a team key stored as the login (`/v1/me` answers it 403): no sign-in here
-        return token, settings.base_url
-    except Exception:  # noqa: BLE001 -- an unreadable config is no login
-        return None, ""
+    settings = resolve(env={}, is_strict=True)
+    token = settings.token or None
+    if token and token.startswith(TEAM_KEY_PREFIX):
+        token = None  # a team key stored as the login (`/v1/me` answers it 403): no sign-in here
+    return token, settings.base_url
 
 
 def fetch_team_of_key(base_url: str, key: str) -> tuple[str | None, int | None]:

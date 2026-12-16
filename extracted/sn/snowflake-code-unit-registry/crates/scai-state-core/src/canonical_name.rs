@@ -10,7 +10,9 @@
 //! - [`compute`] — low-level, accepts individual fields
 //! - [`for_code_unit`] — convenience wrapper that extracts fields from a [`CodeUnit`]
 
-use crate::generated::types::{CodeUnit, ObjectType, ParameterDef};
+use crate::generated::types::{
+    CodeUnit, ObjectType, ParameterDef, PostgresTypeForm, PostgresTypeRef,
+};
 
 /// Sentinel schema name used when a database is present but no schema
 /// is specified. Consumers should be aware this value may appear in
@@ -56,8 +58,8 @@ pub enum Side {
 ///   `Schema`. A schema is itself a child of a database — it has no parent
 ///   schema slot — so `Schema` follows the same rule as `Database`: an
 ///   absent `schema` field is omitted rather than replaced with the
-///   placeholder. A `schema` value, when explicitly provided, is still
-///   honored.
+///   placeholder. PostgreSQL source extensions and foreign servers also
+///   have no schema slot.
 pub fn compute(
     database: Option<&str>,
     schema: Option<&str>,
@@ -79,11 +81,8 @@ pub fn compute(
         parts.push(database);
         match object_type {
             Some(ObjectType::Database) => {}
-            Some(ObjectType::Schema) => {
-                if let Some(schema) = schema {
-                    parts.push(schema);
-                }
-            }
+            Some(ObjectType::Schema) => parts.extend(schema),
+            Some(ObjectType::Extension | ObjectType::ForeignServer) if side == Side::Source => {}
             _ => parts.push(schema.unwrap_or(UNKNOWN_SCHEMA)),
         }
     } else if let Some(schema) = schema {
@@ -224,6 +223,41 @@ fn compute_database_object_canonical_name(unit: &CodeUnit, side: Side) -> Option
     let (database, schema, package, name, object_type) = match side {
         Side::Source => {
             let s = unit.source.as_ref()?;
+            match s.object_type {
+                Some(ObjectType::Operator) => {
+                    let operands = s.postgres_identity()?.operator_operands?;
+                    let mut name = [
+                        s.database.as_deref(),
+                        s.schema.as_deref(),
+                        s.name.as_deref(),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .collect::<Vec<_>>()
+                    .join(".");
+                    name.push('(');
+                    if let Some(left) = &operands.left {
+                        name.push_str(&postgres_type_name(left));
+                        name.push(',');
+                    }
+                    name.push_str(&postgres_type_name(&operands.right));
+                    name.push(')');
+                    return Some(name);
+                }
+                Some(ObjectType::Cast) => {
+                    let types = s.postgres_identity()?.cast_types?;
+                    let name = format!(
+                        "CAST({} AS {})",
+                        postgres_type_name(&types.from),
+                        postgres_type_name(&types.to)
+                    );
+                    return Some(match &s.database {
+                        Some(database) => format!("{database}.{name}"),
+                        None => name,
+                    });
+                }
+                _ => {}
+            }
             (
                 s.database.as_deref(),
                 s.schema.as_deref(),
@@ -251,6 +285,15 @@ fn compute_database_object_canonical_name(unit: &CodeUnit, side: Side) -> Option
         .map(|p| p.arguments.as_slice());
 
     compute(database, schema, package, name, object_type, params, side)
+}
+
+fn postgres_type_name(ty: &PostgresTypeRef) -> String {
+    let suffix = if ty.form == PostgresTypeForm::Array {
+        "[]"
+    } else {
+        ""
+    };
+    format!("{}.{}{suffix}", ty.schema, ty.name)
 }
 
 /// Strip length/precision qualifiers from a SQL type.

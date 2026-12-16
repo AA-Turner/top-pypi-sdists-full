@@ -16,6 +16,7 @@ class UdevManager(ResourceManager):
     def __attrs_post_init__(self):
         super().__attrs_post_init__()
         self.queue = queue.Queue()
+        self._devices = {}
 
         self._pyudev = import_module('pyudev')
         self._context = self._pyudev.Context()
@@ -25,10 +26,11 @@ class UdevManager(ResourceManager):
         self._observer.start()
 
     def on_resource_added(self, resource):
-        devices = self._context.list_devices()
-        devices.match_subsystem(resource.match['SUBSYSTEM'])
-        for device in devices:
-            if resource.try_match(device):
+        subsystem = resource.match['SUBSYSTEM']
+        if subsystem not in self._devices:
+            self._devices[subsystem] = [(device, {}) for device in self._context.list_devices(subsystem=subsystem)]
+        for device, cache in self._devices[subsystem]:
+            if resource.try_match(device, cache):
                 self.logger.debug(" matched successfully against %s", resource.device)
 
     def _insert_into_queue(self, device):
@@ -41,9 +43,11 @@ class UdevManager(ResourceManager):
                 device = self.queue.get(False)
             except queue.Empty:
                 break
+            self._devices.clear()
             self.logger.debug("%s: %s", device.action, device)
+            cache = {}
             for resource in self.resources:
-                if resource.try_match(device):
+                if resource.try_match(device, cache):
                     self.logger.debug(" matched successfully")
 
 @attr.s(eq=False)
@@ -107,31 +111,48 @@ class USBResource(ManagedResource):
                 else:
                     suggestions.append({'@ID_SERIAL_SHORT': serial})
 
+        # Multi-port USB serial adapters (e.g. WCH CH34x, FTDI multi) expose
+        # several ports under one USB interface, so ID_PATH / ID_SERIAL_SHORT /
+        # ID_USB_INTERFACE_NUM are identical for every port and the suggestions
+        # above are ambiguous. The kernel's per-port `port_number` sysfs attr on
+        # an ancestor is stable across re-enumeration; fold it into each
+        # suggestion (as an `@` ancestor match) so every port is unique.
+        for ancestor in self.device.ancestors:
+            if ancestor.attributes.get('port_number') is not None:
+                port_number = ancestor.attributes.asstring('port_number')
+                for suggestion in suggestions:
+                    suggestion['@port_number'] = port_number
+                meta['port_number'] = port_number
+                break
+
         return meta, suggestions
 
-    def try_match(self, device):
+    def try_match(self, device, cache):
         if self.device is None:  # new device
-            def match_single(dev, key, value):
-                if dev.properties.get(key) == value:
-                    return True
-                if dev.attributes.get(key) and dev.attributes.asstring(key) == value:
-                    return True
-                if getattr(dev, key, None) == value:
-                    return True
-                return False
+            def values(dev, key):
+                return (
+                    dev.properties.get(key),
+                    dev.attributes.asstring(key) if dev.attributes.get(key) else None,
+                    getattr(dev, key, None),
+                )
+
+            def match_single(key, value):
+                if key not in cache:
+                    cache[key] = values(device, key)
+                return value in cache[key]
 
             def match_ancestors(key, value):
-                for ancestor in device.ancestors:
-                    if match_single(ancestor, key, value):
-                        return True
-                return False
+                if key not in cache:
+                    cache[key] = tuple(v for ancestor in device.ancestors for v in values(ancestor, key[1:]))
+                return value in cache[key]
 
-            for k, v in self.match.items():
+            # process matches, SUBSYSTEM first
+            for k, v in sorted(self.match.items(), key=lambda item: item[0] != 'SUBSYSTEM'):
                 if k.startswith('@'):
-                    if not match_ancestors(k[1:], v):
+                    if not match_ancestors(k, v):
                         return False
                 else:
-                    if not match_single(device, k, v):
+                    if not match_single(k, v):
                         return False
 
             if not self.filter_match(device):
@@ -273,29 +294,59 @@ class IMXUSBLoader(USBResource):
     def filter_match(self, device):
         match = (device.properties.get('ID_VENDOR_ID'), device.properties.get('ID_MODEL_ID'))
 
-        if match not in [# Extracted from `uuu -udev` command (v. 1.5.239)
-                         ("0483", "0afb"), ("0525", "a4a5"),
-                         ("0525", "b4a4"), ("066f", "9afe"),
-                         ("066f", "9bff"), ("15a2", "003a"),
-                         ("15a2", "0054"), ("15a2", "0061"),
-                         ("15a2", "0063"), ("15a2", "0071"),
-                         ("15a2", "0076"), ("15a2", "007d"),
-                         ("15a2", "0080"), ("18d1", "0d02"),
-                         ("1fc9", "0027"), ("1fc9", "0126"),
-                         ("1fc9", "0128"), ("1fc9", "0129"),
-                         ("1fc9", "012b"), ("1fc9", "012f"),
-                         ("1fc9", "0134"), ("1fc9", "0135"),
-                         ("1fc9", "013e"), ("1fc9", "0146"),
-                         ("1fc9", "0147"), ("1fc9", "014a"),
-                         ("1fc9", "014b"), ("1fc9", "014e"),
-                         ("1fc9", "0151"), ("1fc9", "0152"),
-                         ("1fc9", "0153"), ("1fc9", "0159"),
-                         ("1fc9", "015c"), ("1fc9", "015d"),
-                         ("3016", "0001"), ("3016", "1001"),
-
-                         # Existing in previous code and not found above
-                         ("15a2", "004f"), ("1b67", "4fff"), # SPL
-                         ]:
+        # Extracted from `uuu -udev` command (v. 1.5.243)
+        if match not in [
+            # SDPS: entries
+            ("1fc9", "012f"),  # MX8QXP
+            ("1fc9", "0129"),  # MX8QM
+            ("1fc9", "0147"),  # MX8DXL
+            ("15a2", "004f"),  # MX28
+            ("1fc9", "013e"),  # MX815
+            ("1fc9", "0146"),  # MX865
+            ("1fc9", "014a"),  # MX8ULP
+            ("1fc9", "014b"),  # MX8ULP
+            ("1fc9", "014e"),  # MX93
+            ("1fc9", "0159"),  # MX91
+            ("1fc9", "015d"),  # MX95
+            ("1fc9", "015c"),  # MX95
+            ("1fc9", "0027"),  # MX943
+            ("1fc9", "0028"),  # MX952/MX937
+            # SDP: entries
+            ("066f", "3780"),  # MX23
+            ("15a2", "0030"),  # MX35
+            ("15a2", "0041"),  # MX51
+            ("15a2", "004e"),  # MX53
+            ("15a2", "0052"),  # MX50
+            ("15a2", "0076"),  # MX7D
+            ("15a2", "0054"),  # MX6Q
+            ("15a2", "0061"),  # MX6D
+            ("15a2", "0063"),  # MX6SL
+            ("15a2", "0071"),  # MX6SX
+            ("15a2", "007d"),  # MX6UL
+            ("15a2", "0080"),  # MX6ULL
+            ("1fc9", "0128"),  # MX6SLL
+            ("1fc9", "0126"),  # MX7ULP
+            ("1fc9", "0135"),  # MXRT106X
+            ("1fc9", "0134"),  # MX8MM
+            ("1fc9", "012b"),  # MX8MQ
+            # SDPU:/SDPV: entries
+            ("0525", "b4a4"),  # SPL/SPL1
+            ("1fc9", "0151"),  # SPL1
+            ("3016", "1001"),  # SPL/SPL1
+            # FBK: entries
+            ("066f", "9afe"),  # FBK
+            ("066f", "9bff"),  # FBK
+            ("1fc9", "0153"),  # FBK
+            # FB: entries
+            ("0525", "a4a5"),  # FB
+            ("18d1", "0d02"),  # FB
+            ("3016", "0001"),  # FB
+            ("1fc9", "0152"),  # FB
+            ("0483", "0afb"),  # FB
+            # Existing in previous code and not in UUU list, for legacy compatibility
+            ("15a2", "003a"),
+            ("1b67", "4fff"),
+        ]:
             return False
 
         return super().filter_match(device)
@@ -346,6 +397,40 @@ class MXSUSBLoader(USBResource):
 
 @target_factory.reg_resource
 @attr.s(eq=False)
+class SamsungUSBLoader(USBResource):
+    def filter_match(self, device):
+        match = (device.properties.get('ID_VENDOR_ID'), device.properties.get('ID_MODEL_ID'))
+
+        if match not in [("04e8", "1234")]:
+            return False
+
+        return super().filter_match(device)
+
+@target_factory.reg_resource
+@attr.s(eq=False)
+class SunxiUSBLoader(USBResource):
+    def filter_match(self, device):
+        match = (device.properties.get('ID_VENDOR_ID'), device.properties.get('ID_MODEL_ID'))
+
+        if match not in [("1f3a", "efe8")]:
+            return False
+
+        return super().filter_match(device)
+
+@target_factory.reg_resource
+@attr.s(eq=False)
+class TegraUSBLoader(USBResource):
+    def filter_match(self, device):
+        match = (device.properties.get('ID_VENDOR_ID'), device.properties.get('ID_MODEL_ID'))
+
+        if match not in [("0955", "7340"), ("0955", "7140"),
+                         ("0955", "7740")]:
+            return False
+
+        return super().filter_match(device)
+
+@target_factory.reg_resource
+@attr.s(eq=False)
 class AndroidUSBFastboot(USBResource):
     usb_vendor_id = attr.ib(default='1d6b', validator=attr.validators.instance_of(str))
     usb_product_id = attr.ib(default='0104', validator=attr.validators.instance_of(str))
@@ -357,14 +442,6 @@ class AndroidUSBFastboot(USBResource):
         if device.properties.get('ID_MODEL_ID') != self.usb_product_id:
             return False
         return super().filter_match(device)
-
-@target_factory.reg_resource
-@attr.s(eq=False)
-class AndroidFastboot(AndroidUSBFastboot):
-    def __attrs_post_init__(self):
-        warnings.warn("AndroidFastboot is deprecated, use AndroidUSBFastboot instead",
-                      DeprecationWarning)
-        super().__attrs_post_init__()
 
 @target_factory.reg_resource
 @attr.s(eq=False)
@@ -409,6 +486,30 @@ class AlteraUSBBlaster(USBResource):
         if device.properties.get('ID_VENDOR_ID') != "09fb":
             return False
         if device.properties.get('ID_MODEL_ID') not in ["6010", "6810"]:
+            return False
+        return super().filter_match(device)
+
+@target_factory.reg_resource
+@attr.s(eq=False)
+class SFEmulator(USBResource):
+    """The SFEmulator describes an attached Dediprog EM100-PRO SPI-flash
+    emulator, identified via usb using udev.
+
+    The EM100-PRO has no USB serial number, so it is normally matched by its
+    USB path.
+
+    Args:
+        chip (str): SPI-flash chip to emulate, e.g. W25Q64CV
+    """
+    chip = attr.ib(
+        default=None,
+        validator=attr.validators.instance_of(str)
+    )
+
+    def filter_match(self, device):
+        if device.properties.get('ID_VENDOR_ID') != "04b4":
+            return False
+        if device.properties.get('ID_MODEL_ID') != "1235":
             return False
         return super().filter_match(device)
 
@@ -551,7 +652,7 @@ class USBSDWire3Device(USBResource):
         self.match['ID_VENDOR_ID'] = '0bda'
         self.match['ID_MODEL_ID'] = '0316'
         self.match['@ID_VENDOR_ID'] = '1d6b'
-        self.match['@ID_MODEL_ID'] = '0002'        
+        self.match['@ID_MODEL_ID'] = '0002'
         super().__attrs_post_init__()
 
     # Overwrite the avail attribute with our internal property
@@ -667,7 +768,7 @@ class SiSPMPowerPort(USBResource):
     Args:
         index (int): port index
     """
-    index = attr.ib(default=0, validator=attr.validators.instance_of(int))
+    index = attr.ib(default=None, validator=attr.validators.instance_of(int))
 
     def filter_match(self, device):
         match = (device.properties.get('ID_VENDOR_ID'), device.properties.get('ID_MODEL_ID'))
@@ -778,6 +879,49 @@ class HIDRelay(USBResource):
 
         if match not in [("16c0", "05df"),  # dcttech USBRelay2
                          ("5131", "2007"),  # LC-US8
+                         ]:
+            return False
+
+        return super().filter_match(device)
+
+@target_factory.reg_resource
+@attr.s(eq=False)
+class FTDIGPIO(USBResource):
+    """This resource describes a single GPIO line on an FTDI bit-bang interface."""
+
+    index = attr.ib(
+        default=0,
+        converter=int,
+        validator=attr.validators.and_(
+            attr.validators.instance_of(int),
+            attr.validators.ge(0),
+            attr.validators.le(7),
+        ),
+    )
+    interface = attr.ib(
+        default=1,
+        converter=int,
+        validator=attr.validators.and_(
+            attr.validators.instance_of(int),
+            attr.validators.ge(1),
+        ),
+    )
+    invert = attr.ib(default=False, validator=attr.validators.instance_of(bool))
+    direction = attr.ib(default="out", validator=attr.validators.in_(("in", "out")))
+
+    def __attrs_post_init__(self):
+        self.match["DEVTYPE"] = "usb_device"
+        super().__attrs_post_init__()
+
+    def filter_match(self, device):
+        match = (
+            device.properties.get("ID_VENDOR_ID"),
+            device.properties.get("ID_MODEL_ID"),
+        )
+        if match not in [("0403", "6010"),  # FT2232C/D/H Dual UART/FIFO IC
+                         ("0403", "6011"),  # FT4232H Quad UART/MPSSE IC
+                         ("0403", "6014"),  # FT232HL/Q
+                         ("0403", "6015"),  # FT-X series (FT230X, FT231X, FT234XD, ...)
                          ]:
             return False
 
@@ -917,7 +1061,9 @@ class USBDebugger(USBResource):
                          ("064b", "2504"),  # Analog Devices Onboard Debug Agent
                          ("064b", "2507"),  # Analog Devices Onboard Debug Agent
                          ("064b", "2508"),  # Analog Devices Onboard Debug Agent
-                         ("064b", "250A"),  # Analog Devices Onboard Debug Agent
+                         ("064b", "250a"),  # Analog Devices Onboard Debug Agent
+                         ("064b", "250c"),  # Analog Devices Onboard Debug Agent
+                         ("064b", "250d"),  # Analog Devices Onboard Debug Agent
                          ]:
             return False
 
@@ -929,8 +1075,10 @@ class MatchedSysfsGPIO(USBResource):
     """The MatchedSysfsGPIO described a SysfsGPIO matched by Udev
 
     Args:
-        pin (int): gpio pin number within the matched gpiochip."""
+        pin (int): gpio pin number within the matched gpiochip.
+        invert (bool): optional, whether the logic level is inverted (active-low)"""
     pin = attr.ib(default=None, validator=attr.validators.instance_of(int))
+    invert = attr.ib(default=False, validator=attr.validators.instance_of(bool))
     index = None
 
     def __attrs_post_init__(self):

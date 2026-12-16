@@ -42,6 +42,7 @@ from .literals import (
     OfferVisibilityScopeType,
     PaymentRequestApprovalStrategyType,
     PaymentRequestStatusType,
+    PriceProtectionType,
     SortOrderType,
     TaxEstimationType,
     TimingType,
@@ -109,6 +110,7 @@ __all__ = (
     "CancelAgreementRequestInputTypeDef",
     "ChargeSummaryTypeDef",
     "ChargeTypeDef",
+    "CommitmentTermTypeDef",
     "ConfigurableUpfrontPricingTermConfigurationOutputTypeDef",
     "ConfigurableUpfrontPricingTermConfigurationTypeDef",
     "ConfigurableUpfrontPricingTermConfigurationUnionTypeDef",
@@ -119,7 +121,12 @@ __all__ = (
     "CreateAgreementRequestOutputTypeDef",
     "DescribeAgreementInputTypeDef",
     "DescribeAgreementOutputTypeDef",
+    "DimensionDiscountTypeDef",
     "DimensionTypeDef",
+    "DiscountAppliesToTypeDef",
+    "DiscountPricingTermTypeDef",
+    "DiscountProductTypeDef",
+    "DiscountRuleTypeDef",
     "DocumentItemTypeDef",
     "EmailApproverOutcomeTypeDef",
     "EmailApproverTypeDef",
@@ -264,6 +271,15 @@ ByolPricingTermTypeDef = TypedDict(
     {
         "type": NotRequired[str],
         "id": NotRequired[str],
+    },
+)
+CommitmentTermTypeDef = TypedDict(
+    "CommitmentTermTypeDef",
+    {
+        "type": str,
+        "id": NotRequired[str],
+        "totalAmount": NotRequired[str],
+        "currencyCode": NotRequired[str],
     },
 )
 NetPaymentTermTypeDef = TypedDict(
@@ -506,6 +522,16 @@ class EstimatedChargesTypeDef(TypedDict):
 class FreeTrialSummaryTypeDef(TypedDict):
     trialEndTime: NotRequired[datetime]
 
+class DimensionDiscountTypeDef(TypedDict):
+    dimensionKey: NotRequired[str]
+    discountPercentage: NotRequired[str]
+
+DiscountProductTypeDef = TypedDict(
+    "DiscountProductTypeDef",
+    {
+        "id": NotRequired[str],
+    },
+)
 DocumentItemTypeDef = TypedDict(
     "DocumentItemTypeDef",
     {
@@ -892,6 +918,7 @@ class ProposalSummaryTypeDef(TypedDict):
     resources: NotRequired[list[ResourceTypeDef]]
     offerId: NotRequired[str]
     offerSetId: NotRequired[str]
+    principalOfferId: NotRequired[str]
 
 class AgreementInvoiceLineItemGroupSummaryTypeDef(TypedDict):
     agreementId: NotRequired[str]
@@ -959,6 +986,9 @@ class ConfigurableUpfrontPricingTermConfigurationOutputTypeDef(TypedDict):
 class ConfigurableUpfrontPricingTermConfigurationTypeDef(TypedDict):
     selectorValue: str
     dimensions: Sequence[DimensionTypeDef]
+
+class DiscountAppliesToTypeDef(TypedDict):
+    products: NotRequired[list[DiscountProductTypeDef]]
 
 LegalTermTypeDef = TypedDict(
     "LegalTermTypeDef",
@@ -1203,6 +1233,11 @@ ConfigurableUpfrontPricingTermConfigurationUnionTypeDef = Union[
     ConfigurableUpfrontPricingTermConfigurationOutputTypeDef,
 ]
 
+class DiscountRuleTypeDef(TypedDict):
+    appliesTo: DiscountAppliesToTypeDef
+    dimensionDiscounts: list[DimensionDiscountTypeDef]
+    priceProtection: PriceProtectionType
+
 class DescribeAgreementOutputTypeDef(TypedDict):
     agreementId: str
     acceptor: AcceptorTypeDef
@@ -1267,6 +1302,15 @@ class RequestedTermConfigurationTypeDef(TypedDict):
     ]
     renewalTermConfiguration: NotRequired[RenewalTermConfigurationTypeDef]
     variablePaymentTermConfiguration: NotRequired[VariablePaymentTermConfigurationTypeDef]
+
+DiscountPricingTermTypeDef = TypedDict(
+    "DiscountPricingTermTypeDef",
+    {
+        "type": str,
+        "id": NotRequired[str],
+        "discounts": NotRequired[list[DiscountRuleTypeDef]],
+    },
+)
 
 class ChargeSummaryTypeDef(TypedDict):
     currencyCode: NotRequired[str]
@@ -1364,6 +1408,8 @@ class AcceptedTermTypeDef(TypedDict):
     fixedUpfrontPricingTerm: NotRequired[FixedUpfrontPricingTermTypeDef]
     variablePaymentTerm: NotRequired[VariablePaymentTermTypeDef]
     netPaymentTerm: NotRequired[NetPaymentTermTypeDef]
+    discountPricingTerm: NotRequired[DiscountPricingTermTypeDef]
+    commitmentTerm: NotRequired[CommitmentTermTypeDef]
 
 class AgreementRequestTermTypeDef(TypedDict):
     legalTerm: NotRequired[LegalTermTypeDef]
@@ -1379,6 +1425,8 @@ class AgreementRequestTermTypeDef(TypedDict):
     fixedUpfrontPricingTerm: NotRequired[FixedUpfrontPricingTermTypeDef]
     variablePaymentTerm: NotRequired[VariablePaymentTermTypeDef]
     netPaymentTerm: NotRequired[NetPaymentTermTypeDef]
+    discountPricingTerm: NotRequired[DiscountPricingTermTypeDef]
+    commitmentTerm: NotRequired[CommitmentTermTypeDef]
 
 class AgreementApprovalPlanTypeDef(TypedDict):
     buyerAgreementApprovalPlan: NotRequired[BuyerAgreementApprovalPlanTypeDef]

@@ -42,6 +42,9 @@ from .literals import (
     IpAddressTypeType,
     MCPServerAuthorizationMethodType,
     NewRelicRegionType,
+    NotificationDeliveryStatusType,
+    NotificationFilterPriorityType,
+    NotificationFilterTriageOutcomeType,
     OrderTypeType,
     OrgSourceAccountReasonCodeType,
     PostRegisterServiceSupportedServiceType,
@@ -256,6 +259,11 @@ __all__ = (
     "NewRelicApiKeyConfigTypeDef",
     "NewRelicServiceAuthorizationConfigTypeDef",
     "NewRelicServiceDetailsTypeDef",
+    "NotificationFilterOutputTypeDef",
+    "NotificationFilterTypeDef",
+    "NotificationPolicyOutputTypeDef",
+    "NotificationPolicyTypeDef",
+    "NotificationPolicyUnionTypeDef",
     "OAuthAdditionalStepDetailsTypeDef",
     "OrgSourceDeploymentStateOutputTypeDef",
     "OrgSourceDeploymentStateTypeDef",
@@ -1092,6 +1100,18 @@ class NewRelicApiKeyConfigTypeDef(TypedDict):
     alertPolicyIds: NotRequired[Sequence[str]]
 
 
+class NotificationFilterOutputTypeDef(TypedDict):
+    priorities: NotRequired[list[NotificationFilterPriorityType]]
+    sourceAssociationIds: NotRequired[list[str]]
+    excludedTriageOutcomes: NotRequired[list[NotificationFilterTriageOutcomeType]]
+
+
+class NotificationFilterTypeDef(TypedDict):
+    priorities: NotRequired[Sequence[NotificationFilterPriorityType]]
+    sourceAssociationIds: NotRequired[Sequence[str]]
+    excludedTriageOutcomes: NotRequired[Sequence[NotificationFilterTriageOutcomeType]]
+
+
 class OrgSourceIssueOutputTypeDef(TypedDict):
     reasonCode: OrgSourceAccountReasonCodeType
     accountCount: int
@@ -1866,6 +1886,22 @@ class NewRelicServiceAuthorizationConfigTypeDef(TypedDict):
     apiKey: NotRequired[NewRelicApiKeyConfigTypeDef]
 
 
+NotificationPolicyOutputTypeDef = TypedDict(
+    "NotificationPolicyOutputTypeDef",
+    {
+        "delivery": NotRequired[NotificationDeliveryStatusType],
+        "filter": NotRequired[NotificationFilterOutputTypeDef],
+    },
+)
+NotificationPolicyTypeDef = TypedDict(
+    "NotificationPolicyTypeDef",
+    {
+        "delivery": NotRequired[NotificationDeliveryStatusType],
+        "filter": NotRequired[NotificationFilterTypeDef],
+    },
+)
+
+
 class OrgSourceDeploymentStateOutputTypeDef(TypedDict):
     deployedAccountCount: NotRequired[int]
     issues: NotRequired[list[OrgSourceIssueOutputTypeDef]]
@@ -2117,6 +2153,9 @@ class ReleaseManagementConfigurationTypeDef(TypedDict):
 
 class NewRelicServiceDetailsTypeDef(TypedDict):
     authorizationConfig: NewRelicServiceAuthorizationConfigTypeDef
+
+
+NotificationPolicyUnionTypeDef = Union[NotificationPolicyTypeDef, NotificationPolicyOutputTypeDef]
 
 
 class SourceAwsOrgConfigurationOutputTypeDef(TypedDict):
@@ -2415,6 +2454,7 @@ class AssociationTypeDef(TypedDict):
     configuration: ServiceConfigurationOutputTypeDef
     status: NotRequired[ValidationStatusType]
     capabilities: NotRequired[dict[CapabilityTypeType, CapabilityConfigurationOutputTypeDef]]
+    notificationPolicy: NotRequired[NotificationPolicyOutputTypeDef]
 
 
 ServiceConfigurationUnionTypeDef = Union[
@@ -2479,6 +2519,7 @@ class AssociateServiceInputTypeDef(TypedDict):
     serviceId: str
     configuration: ServiceConfigurationUnionTypeDef
     capabilities: NotRequired[Mapping[CapabilityTypeType, CapabilityConfigurationUnionTypeDef]]
+    notificationPolicy: NotRequired[NotificationPolicyUnionTypeDef]
 
 
 class UpdateAssociationInputTypeDef(TypedDict):
@@ -2486,6 +2527,7 @@ class UpdateAssociationInputTypeDef(TypedDict):
     associationId: str
     configuration: ServiceConfigurationUnionTypeDef
     capabilities: NotRequired[Mapping[CapabilityTypeType, CapabilityConfigurationUnionTypeDef]]
+    notificationPolicy: NotRequired[NotificationPolicyUnionTypeDef]
 
 
 TriggerTypeDef = TypedDict(

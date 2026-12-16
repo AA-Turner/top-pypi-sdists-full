@@ -5,6 +5,7 @@ import json
 import os
 from types import SimpleNamespace
 
+import duckdb
 import pytest
 from fastapi.testclient import TestClient
 
@@ -61,6 +62,81 @@ def test_source_timeout_and_cancel_clean_up(tmp_path):
     req.cancelled = lambda: True
     assert sources.read_source(connection, "sales", req).error == "cancelled"
     assert not list(req.out_dir.iterdir())
+
+
+def typmod(precision, scale=0):
+    return ((precision << 16) | (scale & 0x7FF)) + 4
+
+
+def test_numeric_typmod_becomes_an_exact_decimal():
+    import pyarrow as pa
+
+    assert sources._decimal(typmod(28, 6)) == pa.decimal128(28, 6)
+    assert sources._decimal(typmod(12)) == pa.decimal128(12, 0)
+    assert sources._decimal(typmod(38, 10)) == pa.decimal128(38, 10)
+    assert sources._decimal(typmod(5, -2)) == pa.decimal128(7, 0)  # rounds to hundreds
+    assert sources._decimal(typmod(3, 5)) == pa.decimal128(5, 5)  # 0.00123 at most
+    assert sources._decimal(-1) is None  # unconstrained: any precision
+    assert sources._decimal(typmod(39)) is None  # DuckDB would read it as a double
+
+
+def numeric_reader(mod, values):
+    import pyarrow as pa
+
+    kind = pa.opaque(pa.string(), "numeric", "PostgreSQL")
+    meta = {"POSTGRESQL:type": "numeric", "POSTGRESQL:typmod": str(mod)}
+    schema = pa.schema([pa.field("amount", kind, metadata=meta), pa.field("n", pa.int64())])
+    column = pa.ExtensionArray.from_storage(kind, pa.array(values, pa.string()))
+    batch = pa.RecordBatch.from_arrays([column, pa.array(range(len(values)))], schema=schema)
+    return pa.RecordBatchReader.from_batches(schema, [batch])
+
+
+def test_numeric_columns_keep_their_values(tmp_path):
+    import pyarrow as pa
+
+    from exuvia.runner import save_artifact
+
+    notes = []
+    big = "1234567890123456789012.123456"  # all 28 digits, more than a double holds
+    saved = save_artifact(sources._typed(numeric_reader(typmod(28, 6), ["1.123456", None, big]), notes), tmp_path)
+    assert not notes and saved["schema"][0]["type"] == "decimal128(28, 6)"
+    con = duckdb.connect()
+    path = saved["artifact_path"]
+    assert con.execute(f"select sum(amount)::varchar, max(amount)::varchar from '{path}'").fetchone() == (
+        "1234567890123456789013.246912", big)
+
+    text = sources._typed(numeric_reader(-1, ["1.5", "NaN"]), notes).read_all()
+    assert text.schema.field("amount").type == pa.string() and text["amount"].to_pylist() == ["1.5", "NaN"]
+    assert "amount" in notes[0] and "numeric(18,2)" in notes[0]
+
+    with pytest.raises(sources.SourceError, match="amount.*NaN"):
+        sources._typed(numeric_reader(typmod(10, 2), ["1.50", "NaN"]), []).read_all()
+
+
+@pytest.mark.skipif(not PG, reason="needs EXUVIA_TEST_POSTGRES_URL")
+def test_live_postgres_numeric(tmp_path):
+    # The query from issue #548, with columns PostgreSQL gives no precision
+    # and more digits than a DuckDB decimal: both stay exact, as text.
+    (tmp_path / "numeric_example.sql").write_text(
+        "-- connection: warehouse\n"
+        "SELECT CAST(n * 1.123456 AS numeric(28,6)) AS amount, n * 1.5 AS loose,\n"
+        "  CAST(n * 1e40 AS numeric(60,2)) AS wide\n"
+        "FROM generate_series(1,3) AS s(n)")
+    req = ExecRequest("test", "numeric_example", "sql", "numeric_example.sql", tmp_path, tmp_path / "out")
+    log = []
+    result = sources.read_source(lambda name: ("postgres", PG), "warehouse", req, log.append)
+    assert result.ok, result.error
+    types = {c["name"]: c["type"] for c in result.schema}
+    assert types == {"amount": "decimal128(28, 6)", "loose": "string", "wide": "string"}
+    assert [n.split()[2] for n in log] == ["loose", "wide"]
+    path = result.artifact_path
+    assert duckdb.connect().execute(f"select sum(amount)::varchar, max(wide) from '{path}'").fetchone() == (
+        "6.740736", "30000000000000000000000000000000000000000.00")
+
+    (tmp_path / "numeric_example.sql").write_text(
+        "-- connection: warehouse\nselect 'NaN'::numeric(10,2) as amount")
+    result = sources.read_source(lambda name: ("postgres", PG), "warehouse", req)
+    assert not result.ok and "amount" in result.error and "NaN" in result.error
 
 
 def create(client, body):
@@ -143,3 +219,297 @@ def test_live_arrow_source(tmp_path, kind):
         assert ws.store.last_success("report", "")["rows"] == 0
         assert client.delete(grant).status_code == 200
         assert not run(client, sql)["ok"]
+
+
+def test_source_pool_warms_cancels_and_closes(tmp_path):
+    import time
+
+    pool = sources.SourcePool(size=1)
+    try:
+        pool.start()
+        deadline = time.monotonic() + 10
+        while pool.idle() < 1 and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert pool.idle() == 1
+        (tmp_path / "orders.sql").write_text("-- connection: sales\nselect 1")
+        req = ExecRequest("test", "orders", "sql", "orders.sql", tmp_path, tmp_path / "out", timeout=0.00001)
+        res = sources.read_source(lambda _n: ("postgres", "postgresql://unused.invalid"), "sales", req, pool=pool)
+        assert not res.ok and "timed out" in res.error
+        req.cancelled = lambda: True
+        assert sources.read_source(lambda _n: ("postgres", "postgresql://unused.invalid"), "sales", req, pool=pool).error == "cancelled"
+        assert not list(req.out_dir.iterdir())
+    finally:
+        pool.close()
+    assert pool.idle() == 0 and pool.session_count() == 0
+
+
+@pytest.mark.skipif(not PG, reason="needs EXUVIA_TEST_POSTGRES_URL")
+def test_live_postgres_warm_fresh_sessions_and_zero_copy(tmp_path, monkeypatch):
+    import time
+    import pyarrow.parquet as pq
+
+    monkeypatch.delenv("EXUVIA_SOURCE_REUSE_SESSIONS", raising=False)
+    pool = sources.SourcePool(size=1)
+    try:
+        pool.start()
+        deadline = time.monotonic() + 10
+        while pool.idle() < 1 and time.monotonic() < deadline:
+            time.sleep(0.05)
+
+        (tmp_path / "pid.sql").write_text(
+            "-- connection: warehouse\nselect pg_backend_pid() as pid, current_setting('transaction_read_only') as ro"
+        )
+        req = ExecRequest("test", "pid", "sql", "pid.sql", tmp_path, tmp_path / "out")
+        r1 = sources.read_source(lambda _n: ("postgres", PG), "warehouse", req, pool=pool, project="a")
+        r2 = sources.read_source(lambda _n: ("postgres", PG), "warehouse", req, pool=pool, project="a")
+        assert r1.ok and r2.ok, (r1.error, r2.error)
+        t1 = pq.read_table(r1.artifact_path)
+        t2 = pq.read_table(r2.artifact_path)
+        assert t1["ro"][0].as_py() == "on" and t2["ro"][0].as_py() == "on"
+        # Default mode: every attempt gets a fresh PostgreSQL session.
+        assert t1["pid"][0].as_py() != t2["pid"][0].as_py()
+        assert pool.session_count() == 0
+    finally:
+        pool.close()
+
+    # Zero-copy Arrow streaming: driver batch buffers reach ParquetWriter.write_batch untouched.
+    import adbc_driver_manager
+    import adbc_driver_postgresql
+    import pyarrow as pa
+    from exuvia.runner import save_artifact
+
+    orig_write_batch = pq.ParquetWriter.write_batch
+    writer_bufs, driver_bufs = [], []
+
+    def spy_write_batch(self, batch, *a, **kw):
+        for col in batch.columns:
+            for buf in col.buffers():
+                if buf is not None and buf.size > 0:
+                    writer_bufs.append((buf.address, buf.size))
+        return orig_write_batch(self, batch, *a, **kw)
+
+    monkeypatch.setattr(pq.ParquetWriter, "write_batch", spy_write_batch)
+    db = adbc_driver_postgresql.connect(PG)
+    conn = adbc_driver_manager.AdbcConnection(db)
+    try:
+        sources._pg_exec(conn, "BEGIN TRANSACTION READ ONLY")
+        with adbc_driver_manager.AdbcStatement(conn) as stmt:
+            stmt.set_sql_query("SELECT i, i::text AS s FROM generate_series(1, 65537) AS g(i)")
+            stream, _ = stmt.execute_query()
+            with pa.RecordBatchReader._import_from_c(stream.address) as raw:
+                def tap():
+                    for b in raw:
+                        for col in b.columns:
+                            for buf in col.buffers():
+                                if buf is not None and buf.size > 0:
+                                    driver_bufs.append((buf.address, buf.size))
+                        yield b
+                tapped = pa.RecordBatchReader.from_batches(raw.schema, tap())
+                saved = save_artifact(sources._typed(tapped, []), tmp_path / "zc")
+        assert saved["rows"] == 65537 and driver_bufs and driver_bufs == writer_bufs
+    finally:
+        conn.close()
+        db.close()
+
+
+@pytest.mark.skipif(not PG, reason="needs EXUVIA_TEST_POSTGRES_URL")
+def test_live_postgres_opt_in_session_reuse_isolation_and_invalidation(tmp_path, monkeypatch):
+    import time
+    import pyarrow.parquet as pq
+
+    monkeypatch.setenv("EXUVIA_SOURCE_REUSE_SESSIONS", "1")
+    monkeypatch.setenv("EXUVIA_SOURCE_WARM_READERS", "1")
+
+    def run_in(client, project_id, sql, timeout=None):
+        header = "-- connection: warehouse\n" + (f"-- timeout: {timeout}\n" if timeout else "")
+        saved = client.put(f"/p/{project_id}/api/nodes/report", json={"kind": "sql", "source": header + sql})
+        assert saved.status_code == 200, saved.text
+        res = client.post(f"/p/{project_id}/api/nodes/report/run", json={"force": True, "wait": 60}).json()
+        if not res["ok"]:
+            return res, None
+        ws = client.app.state.hub._ctxs[project_id].ws
+        last = ws.store.last_success("report", "")
+        return res, pq.read_table(ws.project.root / last["artifact_path"]).to_pydict()
+
+    def wait_sessions(hub, count):
+        deadline = time.monotonic() + 5
+        while hub.source_pool.session_count() < count and time.monotonic() < deadline:
+            time.sleep(0.02)
+
+    with TestClient(create_hub_app(tmp_path)) as client:
+        hub = client.app.state.hub
+        client.post("/api/projects", json={"id": "a"})
+        client.post("/api/projects", json={"id": "b"})
+        rid = create(client, dict(kind="postgres", value=PG))
+        assert client.put(f"{ADMIN}/{rid}/grants/a").status_code == 200
+        assert client.put(f"{ADMIN}/{rid}/grants/b").status_code == 200
+
+        # Run 1 in project a mutates session-level GUC; run 2 reuses the same session after ROLLBACK + DISCARD ALL.
+        r1, d1 = run_in(client, "a", (
+            "select pg_backend_pid() as pid, current_setting('transaction_read_only') as ro, "
+            "set_config('application_name', 'leaked', false) as leaked"
+        ))
+        assert r1["ok"] and d1["ro"] == ["on"]
+        wait_sessions(hub, 1)
+        assert hub.source_pool.session_count() == 1
+
+        r2, d2 = run_in(client, "a", (
+            "select pg_backend_pid() as pid, current_setting('transaction_read_only') as ro, "
+            "current_setting('application_name') as app"
+        ))
+        assert r2["ok"] and d2["ro"] == ["on"]
+        assert d2["pid"] == d1["pid"]  # session reused
+        assert d2["app"] == [""]       # DISCARD ALL cleared session state
+
+        # Project b never shares project a's session.
+        wait_sessions(hub, 1)
+        rb, db_rows = run_in(client, "b", "select pg_backend_pid() as pid")
+        assert rb["ok"] and db_rows["pid"] != d1["pid"]
+        wait_sessions(hub, 2)
+
+        # Query error discards project a's session; next run gets a fresh backend pid.
+        r_err, _ = run_in(client, "a", "select 1 / 0 as x")
+        assert not r_err["ok"]
+        r3, d3 = run_in(client, "a", "select pg_backend_pid() as pid")
+        assert r3["ok"] and d3["pid"] != d1["pid"]
+        wait_sessions(hub, 2)
+
+        # Credential rotation invalidates all pooled sessions; next run opens a fresh session.
+        sep = "&" if "?" in PG else "?"
+        rotated = f"{PG}{sep}connect_timeout=15"
+        assert client.put(f"{ADMIN}/{rid}", json={"kind": "postgres", "value": rotated}).status_code == 200
+        assert hub.source_pool.session_count() == 0
+        r4, d4 = run_in(client, "a", "select pg_backend_pid() as pid")
+        assert r4["ok"] and d4["pid"] != d3["pid"]
+        wait_sessions(hub, 1)
+
+        # Timeout discards the session cleanly.
+        r_to, _ = run_in(client, "a", "select pg_sleep(10) as z", timeout=1)
+        assert not r_to["ok"] and "timed out" in r_to["error"]
+        assert hub.source_pool.session_count() == 0
+
+        # Re-establish a pooled session, then revoke project a's grant: session is dropped and next run fails.
+        r5, _ = run_in(client, "a", "select 1 as x")
+        assert r5["ok"]
+        wait_sessions(hub, 1)
+        assert client.delete(f"{ADMIN}/{rid}/grants/a").status_code == 200
+        assert hub.source_pool.session_count() == 0
+        r_revoked, _ = run_in(client, "a", "select 1 as x")
+        assert not r_revoked["ok"]
+
+
+def test_oracle_exact_batches(tmp_path, monkeypatch):
+    """Exercise the reader and its Parquet output without a database."""
+    import sys
+    from contextlib import nullcontext
+    from decimal import Decimal
+
+    import pyarrow as pa
+
+    def col(name, kind, precision=0, scale=0):
+        return SimpleNamespace(name=name, type_code=kind, precision=precision, scale=scale)
+
+    columns = [
+        col("computed_id", "number", scale=-127), col("typed_id", "number", 19),
+        col("amount", "number", 22, 6), col("expected_id", "varchar"),
+        col("local_ts", "tz", scale=9), col("utc_ts", "ltz", scale=6),
+        col("exact_ns", "ts", scale=9), col("plain_ts", "ts", scale=6),
+        col("binary_double", "double"),
+    ]
+    sql = _query("select * from sample")
+    parsed = []
+    cursor = SimpleNamespace(description=columns, execute=parsed.append, parse=parsed.append)
+
+    def frames(statement, size, fetch_decimals):
+        assert parsed == ["SET TRANSACTION READ ONLY", sql]
+        assert size == 8192 and fetch_decimals
+        assert sql in statement and 'TO_CHAR(src."computed_id", \'TM9\'' in statement
+        assert 'SYS_EXTRACT_UTC(src."local_ts")' in statement
+        assert 'SYS_EXTRACT_UTC(CAST(src."utc_ts" AS TIMESTAMP(9) WITH TIME ZONE))' in statement
+        assert 'TO_CHAR(src."exact_ns"' in statement and "FF9" in statement
+        assert statement.count("TO_CHAR(") == 4
+        for start in range(0, 10003, size):
+            ids = [2**53 + i + 1 for i in range(start, min(start + size, 10003))]
+            n = len(ids)
+            yield pa.table({
+                "computed_id": [str(i) for i in ids],
+                "typed_id": pa.array(ids, pa.decimal128(19, 0)),
+                "amount": pa.array([Decimal("1234567890123456.123456")] * n, pa.decimal128(22, 6)),
+                "expected_id": [str(i) for i in ids],
+                "local_ts": ["2024-06-01 07:00:00.123456000"] * n,
+                "utc_ts": ["2024-06-01 07:00:00.123456000"] * n,
+                "exact_ns": ["2024-06-01 07:00:00.123456789"] * n,
+                "plain_ts": pa.nulls(n, pa.timestamp("us")),
+                "binary_double": [1.5] * n,
+            })
+
+    conn = SimpleNamespace(cursor=lambda: nullcontext(cursor), fetch_df_batches=frames)
+    driver = SimpleNamespace(connect=lambda **kw: nullcontext(conn), DB_TYPE_NUMBER="number",
+                             DB_TYPE_TIMESTAMP_TZ="tz", DB_TYPE_TIMESTAMP_LTZ="ltz", DB_TYPE_TIMESTAMP="ts")
+    monkeypatch.setitem(sys.modules, "oracledb", driver)
+    result = sources._oracle("{}", sql, tmp_path)
+    assert result["rows"] == 10003
+    data = duckdb.read_parquet(result["artifact_path"])
+    assert data.aggregate("""
+        count(distinct computed_id), bool_and(computed_id::varchar = expected_id and typed_id = computed_id),
+        bool_and(amount::varchar = '1234567890123456.123456'), bool_and(local_ts = utc_ts),
+        bool_and(epoch_ns(exact_ns) % 1000000000 = 123456789)
+    """).fetchall()[0] == (10003, True, True, True, True)
+    assert [str(t) for t in data.types[4:]] == [
+        "TIMESTAMP WITH TIME ZONE", "TIMESTAMP WITH TIME ZONE", "TIMESTAMP_NS", "TIMESTAMP", "DOUBLE"]
+
+
+def test_oracle_conversion_refuses_lossy_values():
+    import pyarrow as pa
+
+    def convert(values, kind="number", schema=None):
+        return sources._oracle_table(pa.table({"x": values}), {0: kind}, schema)
+
+    first = convert([None, "-1.234", "3"])
+    assert first.schema.field(0).type == pa.decimal128(38, 3)
+    assert first[0].null_count == 1
+    for value in ("0.0001", "1E+99", "1E-100"):
+        with pytest.raises(sources.SourceError, match=r"NUMBER\(p,s\).*TO_CHAR"):
+            convert([value], schema=first.schema)
+    with pytest.raises(sources.SourceError, match="TO_CHAR"):
+        convert(["1E-100"])
+    with pytest.raises(sources.SourceError, match="SYS_EXTRACT_UTC.*FF9"):
+        convert(["2024-06-01 07:00:00.123456789"], "utc")
+
+
+@pytest.mark.skipif(not ORACLE, reason="requires EXUVIA_TEST_ORACLE_JSON")
+def test_live_oracle_precision(tmp_path):
+    config = json.loads(ORACLE)
+    config["dsn"] = config.pop("value")
+
+    def read(sql):
+        out = sources._oracle(json.dumps(config), _query(sql), tmp_path)
+        return duckdb.read_parquet(out["artifact_path"])
+
+    ids = read("""
+        select 9007199254740992 + level as computed_id,
+               cast(9007199254740992 + level as number(19,0)) as typed_id,
+               to_char(9007199254740992 + level, 'TM9') as expected_id
+        from dual connect by level <= 10003""")
+    assert ids.aggregate("""
+        count(distinct computed_id), bool_and(computed_id::varchar = expected_id and typed_id = computed_id)
+    """).fetchall() == [(10003, True)]
+
+    # Without a rewritten projection the fetch must still request decimals.
+    amount = read("select cast(1234567890123456.123456 as number(22,6)) as amount from dual")
+    assert amount.project("amount::varchar").fetchall() == [("1234567890123456.123456",)]
+
+    timestamps = read("""
+        with t as (
+          select timestamp '2024-06-01 12:30:00.123456 +05:30' as local_ts,
+                 timestamp '2024-06-01 07:00:00.123456 +00:00' as utc_ts
+          from dual
+        )
+        select local_ts, utc_ts, cast(local_ts as timestamp(6) with local time zone) as session_ts,
+               cast(timestamp '2024-06-01 07:00:00.123456789' as timestamp(9)) as exact_ns
+        from t""")
+    assert timestamps.project("""
+        local_ts = utc_ts and session_ts = utc_ts,
+        utc_ts = timestamptz '2024-06-01 07:00:00.123456+00',
+        epoch_ns(exact_ns) % 1000000000
+    """).fetchall() == [(True, True, 123456789)]

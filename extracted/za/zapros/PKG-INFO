@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: zapros
-Version: 0.27.0
+Version: 0.29.0
 Summary: Modern and extensible HTTP client for Python.
 Project-URL: Homepage, https://zapros.dev
 Project-URL: Documentation, https://zapros.dev
@@ -39,7 +39,7 @@ Requires-Dist: socksio>=1.0.0; extra == 'socks'
 Provides-Extra: websocket
 Requires-Dist: wsproto>=1.2.0; extra == 'websocket'
 Provides-Extra: zstd
-Requires-Dist: zstandard>=0.18.0; extra == 'zstd'
+Requires-Dist: backports-zstd>=1.0.0; (python_version < '3.14') and extra == 'zstd'
 Description-Content-Type: text/markdown
 
 <div align="center">

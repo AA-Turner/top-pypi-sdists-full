@@ -66,9 +66,8 @@ def _kind_for(method: str, path: str, payload) -> tuple[str, object] | None:
     """Map an exporter HTTP call to a fixture item, or None to drop it.
 
     Keeps the four kinds `seed_review_run.py` replays. The exporter posts one
-    whole trace alone to `/api/v1/traces` and several as a list to
-    `/api/v1/traces/batch`; both become one `traces_batch`, which the seeder
-    replays as a list.
+    whole trace alone or several as a list to `/api/v1/traces`; either becomes
+    one `traces_batch`, which the seeder replays as a list.
 
     Both the start and the completed run header arrive as a PUT to the same
     reserved id (CMP-731), so the method alone no longer separates them — only
@@ -79,8 +78,6 @@ def _kind_for(method: str, path: str, payload) -> tuple[str, object] | None:
     with. The reserve POST carries no record at all and falls through.
     """
     if method == "POST":
-        if path == "/api/v1/traces/batch":
-            return ("traces_batch", payload)
         if path == "/api/v1/traces":
             return ("traces_batch", payload if isinstance(payload, list) else [payload])
         if _SPANS_PATH.match(path):

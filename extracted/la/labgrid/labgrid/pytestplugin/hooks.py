@@ -21,7 +21,6 @@ def pytest_cmdline_main(config):
             current_level = config.getoption("log_cli_level") or config.getini("log_cli_level")
         except ValueError:
             return
-        print(f"current_level: {current_level}")
 
         if isinstance(current_level, str):
             try:
@@ -64,8 +63,9 @@ def configure_pytest_logging(config, plugin):
 
 @pytest.hookimpl(trylast=True)
 def pytest_configure(config):
-    StepLogger.start()
-    config.add_cleanup(StepLogger.stop)
+    if not StepLogger.started:
+        StepLogger.start()
+        config.add_cleanup(StepLogger.stop)
 
     logging_plugin = config.pluginmanager.getplugin('logging-plugin')
     if logging_plugin:

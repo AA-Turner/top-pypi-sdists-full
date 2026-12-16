@@ -123,6 +123,7 @@ class PausedToolRound:
             clock=clock,
             emit_result=invocation.terminals.publish_result,
             emit_terminal=invocation.terminals.emit_staged,
+            answer_simulated_call=invocation.answer_simulated_call,
             defer_terminals=defer_terminals,
             terminal_payload_limits=(
                 await _tool_terminal_payload_limits(
@@ -208,7 +209,9 @@ class PausedToolRound:
         taint_labels: frozenset[str] | None,
         policy_result: ToolPolicyResult | None = None,
         approved_arguments: dict[str, Any] | None = None,
+        emit_started: bool = True,
     ) -> AsyncIterator[tuple[Event, runtime_records.ToolCallOutcome | None]]:
+        """Dispatch one call; ``emit_started`` is False for a call whose start is recorded."""
         return self.round.timed_continuation_dispatch(
             self.invocation.execute(
                 session=self.session,
@@ -246,7 +249,41 @@ class PausedToolRound:
                 if isinstance(self.pause, UserInputRoundPause)
                 else None,
                 approved_arguments=approved_arguments,
+                emit_started=emit_started,
             )
+        )
+
+    def refuse_for_fork(
+        self,
+        *,
+        tool_call: runtime_records.ToolCallRequest,
+        policy_result: ToolPolicyResult,
+    ) -> AsyncIterator[tuple[Event, runtime_records.ToolCallOutcome | None]]:
+        """Close a call its round planned as a fork refusal, as ``execute`` does: no hook."""
+
+        return self.invocation.execute(
+            session=self.session,
+            registered_agent=self.agent,
+            registered_environment=self.environment,
+            tool_call=tool_call,
+            request_metadata={},
+            budget_limits=(),
+            auxiliary_invocation_policy=None,
+            task_id=self.task_id,
+            execution_profile=self.profile,
+            invocation_context=self.invocation_context,
+            check_policy=False,
+            emit_started=False,
+            policy_result=policy_result,
+            approval_id=(
+                self.pause.approval_id if isinstance(self.pause, ApprovalRoundPause) else None
+            ),
+            input_id=(self.pause.input_id if isinstance(self.pause, UserInputRoundPause) else None),
+            tool_round_identity=self.identity,
+            deferred_terminal_stager=(
+                self.round.stage_terminal if self.round.defers_terminals else None
+            ),
+            publication_snapshot_observer=self.round.record_publication_snapshot,
         )
 
     async def reject_policy(

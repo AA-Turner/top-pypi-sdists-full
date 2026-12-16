@@ -90,6 +90,13 @@ class ManifestMetadataEntry(BaseModel):
             title="Auto Partition Detection",
         ),
     ] = False
+    partitionFolderPattern: Annotated[
+        str | None,
+        Field(
+            description="Regular expression matched against each folder name below the top level of a glob dataPath. The first matching folder starts the partition path, so the files under it group into one container named after the folders above it. For example, (19|20)\\d{2} groups sales/2026/01/f.json into the sales container. Hive-style (year=2024) and date (20240115, 2024-01-15) folders always start a partition. Ignored for literal paths.",
+            title="Partition Folder Pattern",
+        ),
+    ] = None
     excludePaths: Annotated[
         list[str] | None,
         Field(

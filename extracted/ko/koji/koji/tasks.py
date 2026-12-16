@@ -19,7 +19,6 @@
 # Authors:
 #       Mike McLean <mikem@redhat.com>
 #       Mike Bonnet <mikeb@redhat.com>
-from __future__ import absolute_import
 
 import logging
 import os
@@ -28,8 +27,7 @@ import random
 import signal
 import time
 
-import six.moves.xmlrpc_client
-from six.moves import range
+import xmlrpc.client  # nosec B411
 
 import koji
 import koji.plugin
@@ -293,7 +291,7 @@ LEGACY_SIGNATURES = {
 }
 
 
-class BaseTaskHandler(object):
+class BaseTaskHandler:
     """The base class for task handlers
 
     Each task handler is a class, a new instance of which is created
@@ -426,7 +424,7 @@ class BaseTaskHandler(object):
                             try:
                                 self.session.getTaskResult(task)
                                 checked.add(task)
-                            except (koji.GenericError, six.moves.xmlrpc_client.Fault):
+                            except (koji.GenericError, xmlrpc.client.Fault):
                                 self.logger.info(
                                     "task %s failed or was canceled, cancelling unfinished tasks" %
                                     task)
@@ -892,9 +890,9 @@ class WaitrepoTask(BaseTaskHandler):
         if newer_than is not None:
             if min_event is not None:
                 raise koji.GenericError('newer_than and min_event args confict')
-            if isinstance(newer_than, six.string_types) and newer_than.lower() == "now":
+            if isinstance(newer_than, str) and newer_than.lower() == "now":
                 min_event = "last"
-            elif isinstance(newer_than, six.integer_types + (float,)):
+            elif isinstance(newer_than, (int, float)):
                 # here, we look for the first event where the tag changed after this time
                 # or, if the tag has not changed since that time, we use its last change event
                 base = self.session.getLastEvent(before=newer_than, strict=False)

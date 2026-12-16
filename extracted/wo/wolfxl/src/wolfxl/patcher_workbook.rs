@@ -975,15 +975,17 @@ pub(crate) fn replace_first_occurrence(
 
 /// Returns a ZIP timestamp honoring `WOLFXL_TEST_EPOCH` when set.
 pub(crate) fn epoch_or_now() -> zip::DateTime {
-    use chrono::{Datelike, Timelike};
-    let secs = std::env::var("WOLFXL_TEST_EPOCH")
-        .ok()
-        .and_then(|s| s.parse::<i64>().ok());
-    let dt = match secs.and_then(|s| chrono::DateTime::<chrono::Utc>::from_timestamp(s, 0)) {
-        Some(d) => d,
-        None => chrono::Utc::now(),
-    };
-    let naive = dt.naive_utc();
+    use jiff::Timestamp;
+    // Modify mode accepted years -262143 through 262142 before the
+    // narrower ZIP clamp. Invalid overrides fall back to the current time.
+    let timestamp = wolfxl_writer::zip::test_epoch_override()
+        .filter(|s| (-8_334_601_228_800..8_210_266_876_800).contains(s))
+        .and_then(|s| {
+            let secs = s.clamp(Timestamp::MIN.as_second(), Timestamp::MAX.as_second());
+            Timestamp::from_second(secs).ok()
+        })
+        .unwrap_or_else(Timestamp::now);
+    let naive = jiff::tz::Offset::UTC.to_datetime(timestamp);
     let year = naive.year();
     if year < 1980 {
         return zip::DateTime::from_date_and_time(1980, 1, 1, 0, 0, 0)
@@ -1659,7 +1661,7 @@ fn rename_chart_pivot_source_sheet_refs(name: &str, renames: &[(String, String)]
     current
 }
 
-fn rename_formula_sheet_refs(formula: &str, renames: &[(String, String)]) -> String {
+pub(super) fn rename_formula_sheet_refs(formula: &str, renames: &[(String, String)]) -> String {
     let had_prefix = formula.starts_with('=');
     let mut current = if had_prefix {
         formula.to_string()
@@ -1861,8 +1863,7 @@ pub(super) fn has_pending_save_work(patcher: &XlsxPatcher) -> bool {
         || !patcher.queued_comments.is_empty()
         || !patcher.queued_sheet_renames.is_empty()
         || !patcher.queued_sheet_moves.is_empty()
-        || !patcher.queued_axis_shifts.is_empty()
-        || !patcher.queued_range_moves.is_empty()
+        || !patcher.queued_structural_ops.is_empty()
         || !patcher.queued_sheet_copies.is_empty()
         || !patcher.queued_sheet_creates.is_empty()
         || !patcher.queued_sheet_deletes.is_empty()
@@ -1896,18 +1897,22 @@ pub(super) fn copy_source_file_phase(patcher: &XlsxPatcher, output_path: &str) -
     })
 }
 
-/// Forget the parts a completed in-place save already wrote into the source.
+/// Forget the work a completed in-place save already wrote into the source.
 ///
 /// An in-place save rewrites the file the patcher reads from, so the added
-/// parts, deletions, rels graphs, and content-type ops of that save now live in
-/// the source. Keeping them would make the next save treat the new source
-/// entries as additions (`file_adds` collision) and re-apply stale part bytes
-/// over the current source.
+/// parts, deletions, rels graphs, content-type ops, cell edits, and structural
+/// ops of that save now live in the source. Keeping them would make the next
+/// save treat the new source entries as additions (`file_adds` collision),
+/// re-apply stale part bytes over the current source, and shift cells twice.
 fn reset_after_in_place_save(patcher: &mut XlsxPatcher) {
     patcher.file_adds.clear();
     patcher.file_deletes.clear();
     patcher.rels_patches.clear();
     patcher.queued_content_type_ops.clear();
+    patcher.value_patches.clear();
+    patcher.format_patches.clear();
+    patcher.sealed_cell_epochs.clear();
+    patcher.queued_structural_ops.clear();
 }
 
 pub(super) fn drain_permissive_seed_file_patches_phase(

@@ -34,12 +34,21 @@ import cwltool.process
 import cwltool.workflow
 from cwltool.checker import can_assign_src_to_sink
 from cwltool.context import RuntimeContext
+from cwltool.docker import docker_is_podman
 from cwltool.errors import WorkflowException
 from cwltool.main import main
 from cwltool.process import CWL_IANA
 from cwltool.utils import dedup
 
-from .util import get_data, get_main_output, needs_docker, working_directory
+from .util import (
+    SKIP_DOCKER,
+    SKIP_PODMAN,
+    SKIP_SINGULARITY,
+    get_data,
+    get_main_output,
+    needs_docker,
+    working_directory,
+)
 
 sys.argv = [""]
 
@@ -1258,7 +1267,9 @@ def test_cid_file_dir(tmp_path: Path, factor: str) -> None:
         assert error_code == 0
         cidfiles = list(tmp_path.glob("**/*.cid"))
         cidfiles_count = len(cidfiles)
-        assert cidfiles_count == 2, f"Should be 2 cidfiles, but got {cidfiles}"
+        # podman removes cidfiles on exit, so they are not there
+        if not docker_is_podman():
+            assert cidfiles_count == 2, f"Should be 2 cidfiles, but got {cidfiles}"
 
 
 @needs_docker
@@ -1319,7 +1330,9 @@ def test_cid_file_w_prefix(tmp_path: Path, factor: str) -> None:
     stderr = re.sub(r"\s\s+", " ", stderr)
     assert "completed success" in stderr
     assert error_code == 0
-    assert cidfiles_count == 2, f"{list(listing)}/n{stderr}"
+    # podman removes cidfiles on exit, so they are not there
+    if not docker_is_podman():
+        assert cidfiles_count == 2, f"{list(listing)}/n{stderr}"
 
 
 @needs_docker
@@ -1786,11 +1799,11 @@ def test_malformed_reqs() -> None:
 def test_arguments_self() -> None:
     """Confirm that $(self) works in the arguments list."""
     factory = cwltool.factory.Factory()
-    if not shutil.which("docker"):
-        if shutil.which("podman"):
+    if SKIP_DOCKER:
+        if not SKIP_PODMAN:
             factory.runtime_context.podman = True
             factory.loading_context.podman = True
-        elif shutil.which("singularity"):
+        elif not SKIP_SINGULARITY:
             factory.runtime_context.singularity = True
             factory.loading_context.singularity = True
         elif not shutil.which("jq"):

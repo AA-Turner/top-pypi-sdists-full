@@ -3219,9 +3219,9 @@ proptest! {
     }
 }
 
-/// A tower of intersections of unions, the shape whose subtyping decision
-/// re-explored shared subtrees before the goal memo. The leaves are sets so
-/// the scalar region fast path does not short-circuit the descent.
+/// A tower of intersections of unions, whose every level reaches the one below
+/// twice. The leaves are sets so the scalar region fast path does not
+/// short-circuit the descent.
 fn intersection_of_unions_tower(depth: usize, leaf: Schema) -> Schema {
     let mut node = Schema::set(leaf);
     for _ in 0..depth {
@@ -3236,6 +3236,24 @@ fn intersection_of_unions_tower(depth: usize, leaf: Schema) -> Schema {
     node
 }
 
+/// Two towers over themselves, `R = tower(R)` and `S = tower(S | float)`, `R` below
+/// `S`. Each goal between their levels rests on the goal between the two, which is
+/// assumed while they are compared, so none is held and the decision asks twice as many
+/// a level.
+fn towers_over_themselves(depth: usize) -> [Schema; 2] {
+    let over = |leaf| intersection_of_unions_tower(depth, leaf);
+    let (one, other) = (Schema::Ref(DefIx::new(0)), Schema::Ref(DefIx::new(1)));
+    [over(one), over(union(other, Schema::Float))]
+}
+
+/// The steps the rules spend on `subject` below `supertype`, references resolved
+/// through `defs`.
+fn steps_under(subject: &Schema, supertype: &Schema, defs: &[Schema]) -> u32 {
+    let budget = crate::decision::Budget::new(DECISION_BUDGET);
+    subject.subtype_relation(supertype, &NoLeafRelations, defs, &budget);
+    DECISION_BUDGET - budget.left()
+}
+
 /// Two fixed lengths that differ are refuted by the lengths, before a position
 /// is compared.
 ///
@@ -3246,14 +3264,9 @@ fn intersection_of_unions_tower(depth: usize, leaf: Schema) -> Schema {
 /// leave the union undecided.
 #[test]
 fn a_length_mismatch_is_refuted_before_a_position_is_compared() {
-    let narrow = union(
-        Schema::set(Schema::Int),
-        intersection_of_unions_tower(18, Schema::Int),
-    );
-    let wide = union(
-        Schema::set(Schema::Int),
-        intersection_of_unions_tower(18, union(Schema::Int, Schema::Float)),
-    );
+    let defs = towers_over_themselves(18);
+    let over = |tower| union(Schema::set(Schema::Int), Schema::Ref(DefIx::new(tower)));
+    let (narrow, wide) = (over(0), over(1));
     // The premise, asserted rather than assumed: the towers alone spend the
     // whole budget, or comparing the positions would cost nothing to see. It
     // runs them until the budget stops them, so it asks first that a spent
@@ -3271,14 +3284,14 @@ fn a_length_mismatch_is_refuted_before_a_position_is_compared() {
         !Verdict::Unknown.is_empty() && !Verdict::Inhabited.is_empty(),
         "a verdict short of a proof proves nothing empty"
     );
-    let premise = narrow.subtype_steps(&wide);
+    let premise = steps_under(&narrow, &wide, &defs);
     assert!(
         premise >= DECISION_BUDGET,
         "the towers decide in {premise} steps"
     );
     let subject = Schema::tuple(SeqShape::fixed([narrow, Schema::Int]));
     let shorter = Schema::tuple(SeqShape::fixed([wide]));
-    let steps = subject.subtype_steps(&shorter);
+    let steps = steps_under(&subject, &shorter, &defs);
     assert!(steps < 100, "the length refutation spent {steps} steps");
     let either = Schema::Union(
         vec![
@@ -3287,7 +3300,7 @@ fn a_length_mismatch_is_refuted_before_a_position_is_compared() {
         ]
         .into(),
     );
-    assert!(subject.is_subtype_of(&either));
+    assert!(subject.is_subtype_of_under(&either, &NoLeafRelations, &defs));
 }
 
 /// A decision says which of the three things it established, and an exhausted
@@ -3324,30 +3337,34 @@ fn an_exhausted_budget_proves_nothing_in_either_direction() {
         Verdict::Unknown
     );
 
-    // Not proven, because the budget stopped the descent. The same tower the
-    // step-count test drives: it spends the whole allowance, so whatever the
-    // fold would have concluded, it did not conclude it here.
-    let tower = intersection_of_unions_tower(18, Schema::Int);
-    assert_eq!(
-        tower.empty_steps(),
-        DECISION_BUDGET,
-        "the tower drives the bound"
-    );
-    assert_eq!(
-        tower.verdict(),
-        Verdict::Unknown,
-        "an exhausted budget must not read as a proof"
-    );
-    // And the public relation still answers the sound `false` for it, which
-    // is what "Unknown reduces to not-proven-empty" means.
-    assert!(!tower.is_empty());
+    // Not proven, because the budget stopped the descent: a nesting whose leaf
+    // decides it, given a step for each level and then one fewer.
+    for (leaf, verdict) in [
+        (Schema::Int, Verdict::Inhabited),
+        (Schema::Nothing, Verdict::Empty),
+    ] {
+        let nested = (0..20).fold(leaf, |inner, _| Schema::tuple(SeqShape::fixed([inner])));
+        let steps = nested.empty_steps();
+        assert_eq!(steps, 21, "a step a level");
+        assert_eq!(nested.verdict_within(steps), verdict);
+        for fewer in 0..steps {
+            assert_eq!(
+                nested.verdict_within(fewer),
+                Verdict::Unknown,
+                "an exhausted budget must not read as a proof"
+            );
+        }
+    }
 }
 
+// THEORY: the-assumption-set-is-popped
 /// The subtyping decision terminates on a deeply nested
-/// intersection-of-unions, where the union and intersection distribution
-/// rules re-explore the schema exponentially in its depth. The work budget
-/// stops the descent and returns the conservative answer instead of running
-/// for minutes; this guards against a regression that removes the bound.
+/// intersection-of-unions over itself, where the union and intersection distribution
+/// rules re-explore the schema exponentially in its depth, each goal resting on the one
+/// assumed around them all. The work budget stops the descent and returns the
+/// conservative answer instead of running for minutes; this guards against a regression
+/// that removes the bound. Over a leaf that assumes nothing the same tower is decided,
+/// each goal held once it is answered.
 ///
 /// The bound is read as a step count rather than as a duration. What the
 /// budget promises is that no query spends more than `DECISION_BUDGET`
@@ -3362,9 +3379,15 @@ fn an_exhausted_budget_proves_nothing_in_either_direction() {
 fn subtyping_terminates_on_a_distributed_tower() {
     let narrow = intersection_of_unions_tower(18, Schema::Int);
     let wide = intersection_of_unions_tower(18, union(Schema::Int, Schema::Float));
+    let steps = narrow.subtype_steps(&wide);
+    assert!(steps < 4096, "a tower that assumes nothing spent {steps}");
+    assert!(narrow.is_subtype_of(&wide) && !wide.is_subtype_of(&narrow));
+
+    let defs = towers_over_themselves(18);
+    let (narrow, wide) = (Schema::Ref(DefIx::new(0)), Schema::Ref(DefIx::new(1)));
     // The verdict on this adversarial shape may be conservative; the property
     // under test is that the decision stops rather than the answer.
-    let steps = narrow.subtype_steps(&wide);
+    let steps = steps_under(&narrow, &wide, &defs);
     assert!(
         steps <= DECISION_BUDGET,
         "is_subtype_of on a depth-18 distributed tower spent {steps} steps, \
@@ -5573,6 +5596,18 @@ fn length_wanted(constraint: &Constraint) -> Option<usize> {
         _ => None,
     }
 }
+/// The lengths a refinement's bounds ask for, through every refinement stacked
+/// on it; none where the schema refines nothing.
+fn lengths_wanted(schema: &Schema) -> Vec<usize> {
+    match schema {
+        Schema::Refine { base, constraints } => constraints
+            .iter()
+            .filter_map(length_wanted)
+            .chain(lengths_wanted(base))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
 
 /// The schema under every refinement stacked on `schema`: what a length bound
 /// over it grows. A bound over `frozenset[float]` under `MinLen(0)` grows a set
@@ -5890,6 +5925,9 @@ fn a_member(schema: &Schema, fuel: usize) -> Option<Obj> {
         // by name: `{"b?": None}` and `{"b": Any}` each hold a record the
         // other refuses, and their meet holds `{"b": None}` alone. A meet of
         // sequences has one too, read last so a meet that held a member keeps it.
+        // Last of all, the meet grown to each length its refined members ask
+        // for: `bytes & MinLen(2)` holds `b"ab"`, and its members offer `b"a"`
+        // and a two-character `str`, each refused by the other.
         Schema::Intersection(members) => members
             .iter()
             .filter_map(|member| a_member(member, fuel - 1))
@@ -5901,6 +5939,12 @@ fn a_member(schema: &Schema, fuel: usize) -> Option<Obj> {
             )
             .chain(kind_edges())
             .chain(positions_met(members).and_then(|sequence| a_member(&sequence, fuel - 1)))
+            .chain(
+                members
+                    .iter()
+                    .flat_map(lengths_wanted)
+                    .flat_map(|length| sized_like(schema, length, fuel - 1)),
+            )
             .find(|value| member_full(schema, value, &pool)),
         // A refinement is asked of candidates rather than constructed: the
         // base's own member, that member grown to each length a constraint
@@ -8489,6 +8533,44 @@ fn a_length_bound_over_a_map_is_probed_one_past_it() {
     assert!(a_value_parts(&subject, &other));
 }
 
+// THEORY: subtyping-is-inclusion
+/// A length bound met with a kind has a member of that kind at the length.
+///
+/// `list[bytes & MinLen(2), D1] <= None`, with `D1` the fixpoint
+/// `int | list[~D1]`, is refuted on `[b"ab", 1]`. The meet's members offer
+/// `b"a"` and a two-character `str`, each refused by the other, and a position
+/// with no member of its own builds no sequence, so the universe held no list
+/// of that shape until the meet was grown to the length its bound asks for.
+#[test]
+fn a_length_bound_met_with_a_kind_is_grown_in_that_kind() {
+    let defs = fixpoint_defs();
+    let a = Schema::Seq {
+        container: SeqKind::List,
+        shape: SeqShape {
+            prefix: vec![
+                Schema::Intersection(
+                    vec![
+                        Schema::refine(Schema::ANYTHING, vec![Constraint::MinLen(2)]),
+                        Schema::Bytes,
+                    ]
+                    .into(),
+                ),
+                Schema::Ref(DefIx::new(1)),
+            ]
+            .into(),
+            tail: None,
+        },
+    };
+    let b = Schema::NoneType;
+    assert_eq!(
+        a.subtype_relation_under(&b, &NoLeafRelations, &defs),
+        Relation::Fails
+    );
+    let subject = unfold_for_oracle(&a, &defs, ORACLE_UNFOLDS);
+    let other = unfold_for_oracle(&b, &defs, ORACLE_UNFOLDS);
+    assert!(a_value_parts(&subject, &other));
+}
+
 proptest! {
     // THEORY: subtyping-is-inclusion
     /// A refutation stands on a value, and the universe names it.
@@ -10405,6 +10487,176 @@ proptest! {
             list_of(one).subtype_relation_under(&items(&meet), &NoLeafRelations, &[]),
             Relation::Fails
         );
+    }
+}
+
+proptest! {
+    // THEORY: a-set-is-a-powerset
+    /// A meet of sets, or of mappings of one clause, under length bounds, one of them
+    /// written over every value, is one set with the one it is read as, the powerset of
+    /// the elements' meet [FCB08, Lem. 6.30] or the mapping of the pointwise meet
+    /// [Cas23, (12)], and each inclusion between the two is proved.
+    #[test]
+    fn a_meet_of_sets_or_of_mappings_is_the_one_it_is_read_as(
+        parts in proptest::collection::vec(
+            prop_oneof![
+                Just(Schema::Int),
+                Just(Schema::Str),
+                Just(Schema::union([Schema::Int, Schema::Str])),
+                Just(Schema::union([Schema::Int, Schema::NoneType])),
+                Just(Schema::tuple(SeqShape::fixed([Schema::Int]))),
+                Just(Schema::Anything(Spelling::Any)),
+            ],
+            2..4,
+        ),
+        bound in proptest::collection::vec(a_length_bound(), 1..3),
+        of_every in a_length_bound(),
+        shape in 0usize..4,
+    ) {
+        let of = |part| match shape {
+            0 => Schema::set(part),
+            1 => Schema::frozen_set(part),
+            2 => Schema::mapping(MapClause { key: Schema::Str, value: part }),
+            _ => Schema::mapping(MapClause { key: part, value: Schema::Int }),
+        };
+        let one = Schema::refine(
+            of(Schema::meet(parts.clone())),
+            [bound.clone(), vec![of_every.clone()]].concat(),
+        );
+        let mut members: Vec<Schema> = parts.into_iter().map(of).collect();
+        members[0] = Schema::refine(members[0].clone(), bound);
+        members.push(Schema::refine(Schema::Anything(Spelling::Any), vec![of_every]));
+        let meet = Schema::meet(members);
+        for (below, above) in [(&one, &meet), (&meet, &one)] {
+            prop_assert_eq!(
+                below.subtype_relation_under(above, &NoLeafRelations, &[]),
+                Relation::Holds,
+                "{:?} below {:?}", below, above
+            );
+        }
+    }
+}
+
+/// A mapping over the names `a`, `b` and `c`: two fields, each left out, optional or
+/// required, and up to two clauses keyed by some of the three names or by `str`, each with
+/// a type of its own.
+fn a_mapping_of_three_names() -> impl Strategy<Value = Schema> {
+    let part = || {
+        prop_oneof![
+            Just(Schema::Int),
+            Just(Schema::Str),
+            Just(Schema::union([Schema::Int, Schema::Str])),
+            Just(Schema::Nothing),
+        ]
+    };
+    let key = prop_oneof![
+        Just(Schema::Str),
+        (1usize..8).prop_map(|mask| {
+            let named = (0..3).filter(move |place| mask >> place & 1 == 1);
+            Schema::union(named.map(|place| Schema::Literal(ConstIx::new(place))))
+        }),
+    ];
+    let field = || proptest::option::of((part(), any::<bool>()));
+    let clause = (key, part()).prop_map(|(key, value)| MapClause { key, value });
+    (field(), field(), proptest::collection::vec(clause, 0..3)).prop_map(|(a, b, clauses)| {
+        let fields = [("a", a), ("b", b)]
+            .into_iter()
+            .filter_map(|(name, field)| {
+                let (schema, required) = field?;
+                Some(crate::ir::Field {
+                    name: name.into(),
+                    schema,
+                    required,
+                })
+            })
+            .collect();
+        Schema::keyed_map(fields, clauses)
+    })
+}
+
+/// Every dict over five names and two values, the three a schema names spelled as the
+/// exact `str` or as a subclass, which a field reads alike and a literal key does not.
+fn the_dicts_of_five_names() -> Vec<Obj> {
+    let mut dicts = vec![Vec::new()];
+    for (name, named) in [
+        ("a", true),
+        ("b", true),
+        ("c", true),
+        ("x", false),
+        ("y", false),
+    ] {
+        let spelled: &[fn(&'static str) -> Key] = if named {
+            &[Key::Exact, Key::Subclass]
+        } else {
+            &[Key::Exact]
+        };
+        let longer: Vec<Vec<(Key, Obj)>> = dicts
+            .iter()
+            .flat_map(|dict| {
+                spelled.iter().flat_map(move |spell| {
+                    [Obj::Int(0), Obj::Str("v")].map(|value| {
+                        let mut dict = dict.clone();
+                        dict.push((spell(name), value));
+                        dict
+                    })
+                })
+            })
+            .collect();
+        dicts.extend(longer);
+    }
+    dicts.into_iter().map(Obj::Map).collect()
+}
+
+proptest! {
+    // THEORY: a-set-is-a-powerset
+    /// A mapping under lengths, alone or met with a mapping of every name, answers below
+    /// another as its dicts do, and is empty where it holds none: a refutation has a dict
+    /// outside and a proof none, read by the walk over every dict of five names.
+    ///
+    /// The counts behind a refutation are of keys apart from the names the fields read,
+    /// from the key that escapes and from the one a supertype requires, so a name in a
+    /// clause's key, a name required and a length of every key are all drawn.
+    #[test]
+    fn a_mapping_under_lengths_answers_as_its_dicts_do(
+        low in a_mapping_of_three_names(),
+        high in a_mapping_of_three_names(),
+        least in 0usize..4,
+        most in proptest::option::of(0usize..5),
+        met_with in proptest::option::of(prop_oneof![
+            Just(Schema::Int),
+            Just(Schema::union([Schema::Int, Schema::NoneType])),
+        ]),
+    ) {
+        let bounds: Vec<Constraint> = core::iter::once(Constraint::MinLen(least))
+            .chain(most.map(Constraint::MaxLen))
+            .collect();
+        let subject = match met_with {
+            None => Schema::refine(low.clone(), bounds),
+            Some(value) => Schema::meet([
+                low.clone(),
+                Schema::refine(
+                    Schema::mapping(MapClause { key: Schema::Str, value }),
+                    bounds,
+                ),
+            ]),
+        };
+        let pool = [Obj::Str("a"), Obj::Str("b"), Obj::Str("c")];
+        let oracle = ConstantWalk { pool: pool.to_vec(), defs: Vec::new() };
+        let held: Vec<Obj> = the_dicts_of_five_names()
+            .into_iter()
+            .filter(|dict| member_full(&subject, dict, &pool))
+            .collect();
+        let outside = held.iter().find(|dict| !member_full(&high, dict, &pool));
+        match subject.subtype_relation_under(&high, &oracle, &[]) {
+            Relation::Holds => prop_assert_eq!(outside, None, "{:?} below {:?}", subject, high),
+            Relation::Fails => prop_assert!(outside.is_some(), "{:?} below {:?}", subject, high),
+            Relation::Unknown => {}
+        }
+        match subject.verdict_under(&oracle) {
+            Verdict::Empty => prop_assert!(held.is_empty(), "{:?}", subject),
+            Verdict::Inhabited => prop_assert!(!held.is_empty(), "{:?}", subject),
+            Verdict::Unknown => {}
+        }
     }
 }
 

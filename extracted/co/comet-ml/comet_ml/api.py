@@ -69,7 +69,7 @@ from .exceptions import (
     ValidationError,
     ViewNameTakenError,
 )
-from .file_utils import expand_user_home_path
+from .file_utils import expand_user_home_path, safe_join_download_path
 from .flatten_dict import exclusions, flattener
 from .flatten_dict.flattener import (
     METRICS_DELIMITER,
@@ -1341,10 +1341,13 @@ class APIExperiment(CommonExperiment):
             )
 
         output_path = expand_user_home_path(output_path)
-        for asset_json in asset_list:
+        # Check every name before downloading, so a refused one leaves nothing written
+        asset_files = [
+            (asset_json, safe_join_download_path(output_path, asset_json["fileName"]))
+            for asset_json in asset_list
+        ]
+        for asset_json, filename in asset_files:
             asset_filename = asset_json["fileName"]
-
-            filename = os.path.join(output_path, asset_filename)
 
             if os.path.exists(filename) and not overwrite:
                 LOGGER.warning(
@@ -5603,7 +5606,7 @@ class API(object):
                 'sizeInBytes': 21113,
                 'versions': [{'artifactVersionId': 'a8286090-c637-4270-99ab-25b18676a035',
                         'version': '1.0.0',
-                        'owner': 'lothiraldan',
+                        'owner': 'user',
                         'metadata': None,
                         'createdFrom': None,
                         'sizeInBytes': 0,
@@ -5613,7 +5616,7 @@ class API(object):
                         'tags': ['production']},
                     {'artifactVersionId': 'bf778c64-a97c-4bff-9752-7fa6bfebbe2e',
                         'version': '2.0.0',
-                        'owner': 'lothiraldan',
+                        'owner': 'user',
                         'metadata': None,
                         'createdFrom': None,
                         'sizeInBytes': 21113,

@@ -1,4 +1,6 @@
-from typing import Any
+from __future__ import annotations
+
+from typing import Any, TypeGuard
 
 import numpy as np
 
@@ -77,31 +79,52 @@ def _validate_mask(mask: Any, n: int) -> None:
         )
 
 
-def _validate_class_id(class_id: Any, n: int) -> None:
-    expected_shape = f"({n},)"
-    actual_shape = str(getattr(class_id, "shape", None))
-    is_valid = class_id is None or (
-        isinstance(class_id, np.ndarray) and class_id.shape == (n,)
+def _validate_detection_vector(name: str, value: Any, n: int) -> None:
+    """Validate an optional per-detection field: 1D array with shape ``(n,)``.
+
+    Args:
+        name: Field name used in the error message, such as ``"class_id"``.
+        value: The field value; ``None`` means the field is omitted.
+        n: Number of detections.
+
+    Raises:
+        ValueError: If ``value`` is not ``None`` and not a ``np.ndarray`` of
+            shape ``(n,)``.
+
+    Example:
+        ```pycon
+        >>> _validate_detection_vector("class_id", np.array([0, 1]), 2)
+        >>> _validate_detection_vector("class_id", None, 2)
+        >>> _validate_detection_vector("class_id", np.array([0]), 2)
+        Traceback (most recent call last):
+        ...
+        ValueError: class_id must be a 1D np.ndarray with shape (2,), but got shape (1,)
+
+        ```
+    """
+    # Optional; when given, a 1D array with one entry per detection.
+    is_valid = (
+        # Omitted, which is allowed.
+        value is None
+        # A real NumPy array, checked before its `.shape` is compared.
+        or (isinstance(value, np.ndarray) and value.shape == (n,))
     )
     if not is_valid:
+        actual_shape = str(getattr(value, "shape", None))
         raise ValueError(
-            f"class_id must be a 1D np.ndarray with shape {expected_shape}, but got "
+            f"{name} must be a 1D np.ndarray with shape ({n},), but got "
             f"shape {actual_shape}"
         )
+
+
+def _validate_class_id(class_id: Any, n: int) -> None:
+    """Validate detection class ids: 1D ``np.ndarray`` with shape ``(n,)``."""
+    _validate_detection_vector("class_id", class_id, n)
 
 
 def _validate_confidence(confidence: Any, n: int) -> None:
     """Validate detection-level confidence: 1D ``np.ndarray`` with shape ``(n,)``."""
-    expected_shape = f"({n},)"
-    actual_shape = str(getattr(confidence, "shape", None))
-    is_valid = confidence is None or (
-        isinstance(confidence, np.ndarray) and confidence.shape == (n,)
-    )
-    if not is_valid:
-        raise ValueError(
-            f"confidence must be a 1D np.ndarray with shape {expected_shape}, but got "
-            f"shape {actual_shape}"
-        )
+    _validate_detection_vector("confidence", confidence, n)
 
 
 def _validate_keypoint_confidence(confidence: Any, n: int, m: int) -> None:
@@ -127,16 +150,8 @@ def _validate_keypoint_confidence(confidence: Any, n: int, m: int) -> None:
 
 
 def _validate_tracker_id(tracker_id: Any, n: int) -> None:
-    expected_shape = f"({n},)"
-    actual_shape = str(getattr(tracker_id, "shape", None))
-    is_valid = tracker_id is None or (
-        isinstance(tracker_id, np.ndarray) and tracker_id.shape == (n,)
-    )
-    if not is_valid:
-        raise ValueError(
-            f"tracker_id must be a 1D np.ndarray with shape {expected_shape}, but got "
-            f"shape {actual_shape}"
-        )
+    """Validate detection tracker ids: 1D ``np.ndarray`` with shape ``(n,)``."""
+    _validate_detection_vector("tracker_id", tracker_id, n)
 
 
 def _validate_data(data: dict[str, Any], n: int) -> None:
@@ -226,21 +241,45 @@ def _validate_keypoints_fields(
         _validate_data(data, n)
 
 
+def _is_integer(value: object) -> TypeGuard[int | np.integer[Any]]:
+    """Return whether ``value`` is a Python or NumPy integer, excluding ``bool``.
+
+    ``bool`` is a subclass of ``int``, so ``True`` would otherwise pass as a size of 1.
+    ``np.timedelta64`` is a subclass of ``np.integer``, but a duration is not a size.
+
+    Example:
+        ```pycon
+        >>> _is_integer(640), _is_integer(np.int64(640))
+        (True, True)
+        >>> _is_integer(True), _is_integer(640.0), _is_integer(np.timedelta64(7, "ns"))
+        (False, False, False)
+
+        ```
+    """
+    return isinstance(value, (int, np.integer)) and not isinstance(
+        value, (bool, np.timedelta64)
+    )
+
+
 def _validate_resolution(
     resolution: Any, *, name: str = "resolution_wh"
 ) -> tuple[int, int]:
     """Require two positive integer dimensions usable in floating-point scaling.
 
     Args:
-        resolution: Candidate `(width, height)` tuple.
-        name: Parameter name used in the finite-float error message.
+        resolution: A `(width, height)` tuple of positive Python or NumPy integers.
+            Python booleans are deprecated in `0.34.0` and raise `ValueError` in
+            `0.37.0`. Until then, `True` becomes 1 and `False` becomes 0.
+        name: Parameter name used in the warning and finite-float error message.
 
     Returns:
-        The validated `(width, height)` tuple.
+        The validated `(width, height)` tuple, with NumPy integers and `True`
+        converted to Python integers.
 
     Raises:
         ValueError: If `resolution` is not a tuple of two positive integers, or a
-            dimension is larger than the largest finite float.
+            dimension overflows when converted to a float. Durations
+            (`np.timedelta64`) and zero dimensions (including `False`) are invalid.
     """
     if not (isinstance(resolution, tuple) and len(resolution) == 2):
         message = f"""
@@ -248,13 +287,24 @@ def _validate_resolution(
             {type(resolution)} with value {resolution}
             """
         raise ValueError(message)
-    w, h = resolution
-    if not (isinstance(w, int) and isinstance(h, int)):
+    width, height = resolution
+    if isinstance(width, bool) or isinstance(height, bool):
+        warn_deprecated(
+            f"Passing boolean dimensions in `{name}` is deprecated in `0.34.0` "
+            "and will raise `ValueError` in `0.37.0`. Use positive integers instead."
+        )
+        width = int(width) if isinstance(width, bool) else width
+        height = int(height) if isinstance(height, bool) else height
+    if not (_is_integer(width) and _is_integer(height)):
         message = f"""
             Both elements in resolution must be integers.
-            Got types ({type(w)}, {type(h)})
+            Got types ({type(width)}, {type(height)})
             """
         raise ValueError(message)
+    # NumPy integers become Python ints; `int` subclasses stay as they are, so the
+    # overflow check below still bypasses their overrides.
+    w = int(width) if isinstance(width, np.integer) else width
+    h = int(height) if isinstance(height, np.integer) else height
     if w <= 0 or h <= 0:
         raise ValueError(
             f"Both dimensions in resolution must be positive. Got ({w}, {h})."

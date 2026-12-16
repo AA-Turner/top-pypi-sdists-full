@@ -1727,8 +1727,7 @@ void
 gi_marshalling_tests_utf8_full_inout (gchar **utf8)
 {
   g_assert_cmpstr (GI_MARSHALLING_TESTS_CONSTANT_UTF8, ==, *utf8);
-  g_free (*utf8);
-  *utf8 = g_strdup ("");
+  g_set_str (utf8, "");
 }
 
 /**
@@ -1749,8 +1748,7 @@ gi_marshalling_tests_init_function (gint *n_args, char ***argv)
   (*n_args)--;
   g_assert (argv != NULL);
   /* we have transfer ownership full, so we need to free the element ourself */
-  g_free ((*argv)[*n_args]);
-  (*argv)[*n_args] = NULL;
+  g_clear_pointer (&(*argv)[*n_args], g_free);
   return TRUE;
 }
 
@@ -8041,7 +8039,7 @@ gi_marshalling_tests_test_interface_test_int8_in (GIMarshallingTestsInterface *t
 
 static void test_interface_init (GIMarshallingTestsInterfaceIface *iface);
 
-G_DEFINE_TYPE_WITH_CODE (GIMarshallingTestsInterfaceImpl, gi_marshalling_tests_interface_impl, G_TYPE_OBJECT, G_IMPLEMENT_INTERFACE (GI_MARSHALLING_TESTS_TYPE_INTERFACE, test_interface_init))
+G_DEFINE_TYPE_WITH_CODE (GIMarshallingTestsInterfaceImpl, gi_marshalling_tests_interface_impl, G_TYPE_OBJECT, G_IMPLEMENT_INTERFACE (GI_MARSHALLING_TESTS_TYPE_INTERFACE, test_interface_init));
 
 static void
 gi_marshalling_tests_interface_impl_test_int8_in (GIMarshallingTestsInterface *self G_GNUC_UNUSED,
@@ -8741,7 +8739,23 @@ gi_marshalling_tests_properties_object_set_property (GObject *object,
       break;
     case SOME_HASH_TABLE_PROPERTY:
       g_clear_pointer (&self->some_hash_table, g_hash_table_unref);
-      self->some_hash_table = g_value_dup_boxed (value);
+
+      GHashTable *table = g_value_get_boxed (value);
+      if (table)
+        {
+          self->some_hash_table = g_hash_table_new_full (NULL, NULL, NULL, g_free);
+
+          GHashTableIter iter;
+          g_hash_table_iter_init (&iter, table);
+
+          void *k, *v;
+          while (g_hash_table_iter_next (&iter, &k, &v))
+            {
+              char *new_value = g_strdup (v);
+              g_hash_table_insert (self->some_hash_table, k, new_value);
+            }
+        }
+
       break;
     case SOME_DEPRECATED_INT_PROPERTY:
       self->some_deprecated_int = g_value_get_int (value);
@@ -8951,7 +8965,7 @@ gi_marshalling_tests_properties_object_new (void)
 
 G_DEFINE_FINAL_TYPE (GIMarshallingTestsPropertiesAccessorsObject,
                      gi_marshalling_tests_properties_accessors_object,
-                     G_TYPE_OBJECT)
+                     G_TYPE_OBJECT);
 
 GIMarshallingTestsPropertiesAccessorsObject *
 gi_marshalling_tests_properties_accessors_object_new (void)
@@ -9143,7 +9157,23 @@ gi_marshalling_tests_properties_accessors_object_set_property (GObject *object,
       break;
     case SOME_HASH_TABLE_PROPERTY:
       g_clear_pointer (&self->some_hash_table, g_hash_table_unref);
-      self->some_hash_table = g_value_dup_boxed (value);
+
+      GHashTable *table = g_value_get_boxed (value);
+      if (table)
+        {
+          self->some_hash_table = g_hash_table_new_full (NULL, NULL, NULL, g_free);
+
+          GHashTableIter iter;
+          g_hash_table_iter_init (&iter, table);
+
+          void *k, *v;
+          while (g_hash_table_iter_next (&iter, &k, &v))
+            {
+              char *new_value = g_strdup (v);
+              g_hash_table_insert (self->some_hash_table, k, new_value);
+            }
+        }
+
       break;
     case SOME_DEPRECATED_INT_PROPERTY:
       self->some_deprecated_int = g_value_get_int (value);
@@ -9770,7 +9800,7 @@ gi_marshalling_tests_properties_accessors_object_set_byte_array (GIMarshallingTe
 /**
  * gi_marshalling_tests_properties_accessors_object_set_hash_table: (set-property some-hash-table)
  * @self:
- * @some_hash_table:
+ * @some_hash_table: (type GLib.HashTable(gint32,utf8)):
  */
 void
 gi_marshalling_tests_properties_accessors_object_set_hash_table (GIMarshallingTestsPropertiesAccessorsObject *self, GHashTable *some_hash_table)
@@ -9779,7 +9809,18 @@ gi_marshalling_tests_properties_accessors_object_set_hash_table (GIMarshallingTe
     return;
 
   g_clear_pointer (&self->some_hash_table, g_hash_table_unref);
-  self->some_hash_table = g_hash_table_ref (some_hash_table);
+  self->some_hash_table = g_hash_table_new_full (NULL, NULL, NULL, g_free);
+
+  GHashTableIter iter;
+  g_hash_table_iter_init (&iter, some_hash_table);
+
+  void *key, *value;
+  while (g_hash_table_iter_next (&iter, &key, &value))
+    {
+      char *new_value = g_strdup (value);
+      g_hash_table_insert (self->some_hash_table, key, new_value);
+    }
+
   g_object_notify (G_OBJECT (self), "some-hash-table");
 }
 
@@ -10026,7 +10067,7 @@ gi_marshalling_tests_properties_accessors_object_get_byte_array (GIMarshallingTe
  * gi_marshalling_tests_properties_accessors_object_get_hash_table: (get-property some-hash-table)
  * @self:
  *
- * Returns: (transfer none):
+ * Returns: (type GLib.HashTable(gint32,utf8)) (transfer none):
  */
 GHashTable *
 gi_marshalling_tests_properties_accessors_object_get_hash_table (GIMarshallingTestsPropertiesAccessorsObject *self)

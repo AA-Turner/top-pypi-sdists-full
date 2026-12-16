@@ -4,7 +4,6 @@ coordinator, acquire a place and interact with the connected resources"""
 import argparse
 import asyncio
 import contextlib
-from contextvars import ContextVar
 import enum
 import os
 import pathlib
@@ -15,11 +14,13 @@ import signal
 import sys
 import shlex
 import shutil
+import tempfile
 import json
 import itertools
 import ipaddress
+import warnings
 from textwrap import indent
-from socket import gethostname
+from socket import gethostname, gethostbyname
 from getpass import getuser
 from collections import defaultdict, OrderedDict
 from datetime import datetime
@@ -29,8 +30,10 @@ from typing import Any, Dict
 import attr
 import grpc
 
-# TODO: drop if Python >= 3.11 guaranteed
-from exceptiongroup import ExceptionGroup  # pylint: disable=redefined-builtin
+from labgrid.remote.grpc.interceptor.client import (
+    IdentityClientStreamStreamInterceptor,
+    IdentityClientUnaryUnaryInterceptor,
+)
 
 from .common import (
     ResourceEntry,
@@ -41,14 +44,16 @@ from .common import (
     TAG_KEY,
     TAG_VAL,
     queue_as_aiter,
+    get_client_credentials,
 )
 from .. import Environment, Target, target_factory
 from ..exceptions import NoDriverFoundError, NoResourceFoundError, InvalidConfigError
 from .generated import labgrid_coordinator_pb2, labgrid_coordinator_pb2_grpc
 from ..resource.remote import RemotePlaceManager, RemotePlace
-from ..util import diff_dict, flat_dict, dump, atomic_replace, labgrid_version, Timeout
+from ..util import diff_dict, flat_dict, dump, atomic_replace, labgrid_version, Timeout, load
 from ..util.proxy import proxymanager
 from ..util.helper import processwrapper
+from ..util.loop import ensure_event_loop
 from ..driver import Mode, ExecutionError
 from ..logging import basicConfig, StepLogger
 
@@ -86,18 +91,42 @@ class ErrorGroup(ExceptionGroup):
         return f"{self.message}:\n{errors_combined}"
 
 
+def _get_reservation_id_from_env():
+    reservation_id = os.environ.get("LG_RESERVATION")
+    legacy_reservation_id = os.environ.get("LG_TOKEN")
+    if reservation_id:
+        if legacy_reservation_id and legacy_reservation_id != reservation_id:
+            print(
+                "warning: LG_RESERVATION and deprecated LG_TOKEN are set to different values; using LG_RESERVATION",
+                file=sys.stderr,
+            )
+        return reservation_id
+
+    if legacy_reservation_id:
+        print("warning: LG_TOKEN is deprecated; use LG_RESERVATION instead", file=sys.stderr)
+    return legacy_reservation_id
+
+
 @attr.s(eq=False)
 class ClientSession:
     """The ClientSession encapsulates all the actions a Client can invoke on
     the coordinator."""
 
     address = attr.ib(validator=attr.validators.instance_of(str))
+    credentials = attr.ib(
+        default=None,
+        kw_only=True,
+        validator=attr.validators.optional(attr.validators.instance_of(grpc.ChannelCredentials)),
+    )
     loop = attr.ib(validator=attr.validators.instance_of(asyncio.BaseEventLoop))
     env = attr.ib(default=None, validator=attr.validators.optional(attr.validators.instance_of(Environment)))
     role = attr.ib(default=None, validator=attr.validators.optional(attr.validators.instance_of(str)))
     prog = attr.ib(default=None, validator=attr.validators.optional(attr.validators.instance_of(str)))
     args = attr.ib(default=None, validator=attr.validators.optional(attr.validators.instance_of(argparse.Namespace)))
     monitor = attr.ib(default=False, validator=attr.validators.instance_of(bool))
+    _subscribe_resources = attr.ib(
+        default=True, kw_only=True, alias="_subscribe_resources", validator=attr.validators.instance_of(bool)
+    )
 
     def gethostname(self):
         return os.environ.get("LG_HOSTNAME", gethostname())
@@ -120,10 +149,30 @@ class ClientSession:
             ("grpc.http2.max_pings_without_data", 0),  # no limit
         ]
 
-        self.channel = grpc.aio.insecure_channel(
-            target=self.address,
-            options=channel_options,
-        )
+        identity = {
+            "username": self.getuser(),
+            "hostname": self.gethostname(),
+            "user_agent": f"labgrid-client {labgrid_version()}",
+        }
+        interceptors = [
+            IdentityClientUnaryUnaryInterceptor(**identity),
+            IdentityClientStreamStreamInterceptor(**identity),
+        ]
+
+        if self.credentials:
+            self.channel = grpc.aio.secure_channel(
+                target=self.address,
+                credentials=self.credentials,
+                options=channel_options,
+                interceptors=interceptors,
+            )
+        else:
+            self.channel = grpc.aio.insecure_channel(
+                target=self.address,
+                options=channel_options,
+                interceptors=interceptors,
+            )
+
         self.stub = labgrid_coordinator_pb2_grpc.CoordinatorStub(self.channel)
 
         self.out_queue = asyncio.Queue()
@@ -131,6 +180,8 @@ class ClientSession:
         self.pump_task = None
         self.sync_id = itertools.count(start=1)
         self.sync_events = {}
+
+        self.logger = logging.getLogger("ClientSession")
 
     async def start(self):
         """Starts receiving resource and place updates from the coordinator."""
@@ -145,9 +196,10 @@ class ClientSession:
         msg = labgrid_coordinator_pb2.ClientInMessage()
         msg.subscribe.all_places = True
         self.out_queue.put_nowait(msg)
-        msg = labgrid_coordinator_pb2.ClientInMessage()
-        msg.subscribe.all_resources = True
-        self.out_queue.put_nowait(msg)
+        if self._subscribe_resources:
+            msg = labgrid_coordinator_pb2.ClientInMessage()
+            msg.subscribe.all_resources = True
+            self.out_queue.put_nowait(msg)
         await self.sync_with_coordinator()
         if self.stopping.is_set():
             raise ServerError("Could not connect to coordinator")
@@ -173,13 +225,13 @@ class ClientSession:
         event = self.sync_events[identifier] = asyncio.Event()
         msg = labgrid_coordinator_pb2.ClientInMessage()
         msg.sync.id = identifier
-        logging.debug("sending sync %s", identifier)
+        self.logger.debug("sending sync %s", identifier)
         self.out_queue.put_nowait(msg)
         await event.wait()
         if self.stopping.is_set():
-            logging.debug("sync %s failed", identifier)
+            self.logger.debug("sync %s failed", identifier)
         else:
-            logging.debug("received sync %s", identifier)
+            self.logger.debug("received sync %s", identifier)
         return not self.stopping.is_set()
 
     def cancel_pending_syncs(self):
@@ -188,7 +240,7 @@ class ClientSession:
         while True:
             try:
                 identifier, event = self.sync_events.popitem()
-                logging.debug("cancelling %s %s", identifier, event)
+                self.logger.debug("cancelling %s %s", identifier, event)
                 event.set()
             except KeyError:
                 break
@@ -197,11 +249,11 @@ class ClientSession:
         """Task for receiving resource and place updates."""
         got_message = False
         try:
-            self.stream_call = call = self.stub.ClientStream(queue_as_aiter(self.out_queue))
+            self.stream_call = call = self.stub.ClientStream(queue_as_aiter(self.out_queue, self.logger))
             async for out_msg in call:
                 out_msg: labgrid_coordinator_pb2.ClientOutMessage
                 got_message = True
-                logging.debug("out_msg from coordinator: %s", out_msg)
+                self.logger.debug("out_msg from coordinator: %s", out_msg)
                 for update in out_msg.updates:
                     update_kind = update.WhichOneof("kind")
                     if update_kind == "resource":
@@ -224,20 +276,20 @@ class ClientSession:
                         place_name = update.del_place
                         await self.on_place_deleted(place_name)
                     else:
-                        logging.warning("unknown update from coordinator! %s", update_kind)
+                        self.logger.warning("unknown update from coordinator! %s", update_kind)
                 if out_msg.HasField("sync"):
                     event = self.sync_events.pop(out_msg.sync.id)
                     event.set()
         except grpc.aio.AioRpcError as e:
             if e.code() == grpc.StatusCode.UNAVAILABLE:
                 if got_message:
-                    logging.error("coordinator became unavailable: %s", e.details())
+                    self.logger.error("coordinator became unavailable: %s", e.details())
                 else:
-                    logging.error("coordinator is unavailable: %s", e.details())
+                    self.logger.error("coordinator is unavailable: %s", e.details())
             else:
-                logging.exception("unexpected grpc error in coordinator message pump task")
+                self.logger.exception("unexpected grpc error in coordinator message pump task")
         except Exception:
-            logging.exception("error in coordinator message pump task")
+            self.logger.exception("error in coordinator message pump task")
         finally:
             self.stopping.set()
             self.out_queue.put_nowait(None)  # let the sender side exit gracefully
@@ -253,6 +305,9 @@ class ClientSession:
         else:
             old = group[resource_name].data
             group[resource_name].data = resource
+            if not resource:
+                # resource was deleted (exporter disconnected), remove it
+                del group[resource_name]
         if self.monitor:
             if "cls" in resource and not old:
                 print(f"Resource {exporter}/{group_name}/{resource['cls']}/{resource_name} created: {resource}")
@@ -438,19 +493,19 @@ class ClientSession:
         """
         result = set()
 
-        # reservation token lookup
-        token = None
+        # reservation id lookup
+        reservation_id = None
         if pattern.startswith("+"):
-            token = pattern[1:]
-            if not token:
-                token = os.environ.get("LG_TOKEN", None)
-            if not token:
+            reservation_id = pattern[1:]
+            if not reservation_id:
+                reservation_id = _get_reservation_id_from_env()
+            if not reservation_id:
                 return []
             for name, place in self.places.items():
-                if place.reservation == token:
+                if place.reservation == reservation_id:
                     result.add(name)
             if not result:
-                raise UserError(f"reservation token {token} matches nothing")
+                raise UserError(f"reservation id {reservation_id} matches nothing")
             return list(result)
 
         # name and alias lookup
@@ -475,11 +530,11 @@ class ClientSession:
             host, user = place.acquired.split("/")
             if user != self.getuser():
                 raise UserError(
-                    f"place {place.name} is not acquired by your user, acquired by {user}. To work simultaneously, {user} can execute labgrid-client -p {place.name} allow {self.gethostname()}/{self.getuser()}"
+                    f"place {place.name} is not acquired by your user, acquired by {user}. To work simultaneously, {user} can execute labgrid-client -p {place.name} share {self.gethostname()}/{self.getuser()}"
                 )
             if host != self.gethostname():
                 raise UserError(
-                    f"place {place.name} is not acquired on this computer, acquired on {host}. To allow this host, use labgrid-client -p {place.name} allow {self.gethostname()}/{self.getuser()} on the other host"
+                    f"place {place.name} is not acquired on this computer, acquired on {host}. To share with this host, use labgrid-client -p {place.name} share {self.gethostname()}/{self.getuser()} on the other host"
                 )
 
     def get_place(self, place=None):
@@ -555,15 +610,29 @@ class ClientSession:
                         print(f"Matching resource '{name}' ({exporter}/{group_name}/{resource.cls}/{resource_name}):")  # pylint: disable=line-too-long
                         print(indent(pformat(resource.asdict()), prefix="  "))
 
-    async def add_place(self):
-        """Add a place to the coordinator"""
+    async def _call_with_fallback(self, rpc, request, fallback_rpc, fallback_request):
+        """Use the legacy RPC only when the coordinator does not implement the new one."""
+        try:
+            return await rpc(request)
+        except grpc.aio.AioRpcError as e:
+            if e.code() != grpc.StatusCode.UNIMPLEMENTED:
+                raise
+        return await fallback_rpc(fallback_request)
+
+    async def create_place(self):
+        """Create a place on the coordinator"""
         name = self.args.place
         if not name:
             raise UserError("missing place name. Set with -p <place> or via env var LG_PLACE")
 
-        request = labgrid_coordinator_pb2.AddPlaceRequest(name=name)
+        request = labgrid_coordinator_pb2.CreatePlaceRequest(name=name)
         try:
-            await self.stub.AddPlace(request)
+            await self._call_with_fallback(
+                self.stub.CreatePlace,
+                request,
+                self.stub.AddPlace,
+                labgrid_coordinator_pb2.AddPlaceRequest(name=name),
+            )
             await self.sync_with_coordinator()
         except grpc.aio.AioRpcError as e:
             raise ServerError(e.details())
@@ -727,17 +796,17 @@ class ClientSession:
         place = self.get_place(place)
         if place.acquired:
             host, user = place.acquired.split("/")
-            allowhelp = f"'labgrid-client -p {place.name} allow {self.gethostname()}/{self.getuser()}' on {host}."
+            sharehelp = f"'labgrid-client -p {place.name} share {self.gethostname()}/{self.getuser()}' on {host}."
             if self.getuser() == user:
                 if self.gethostname() == host:
                     raise UserError(f"You have already acquired place {place.name}.")
                 else:
                     raise UserError(
-                        f"You have already acquired place {place.name} on {host}. To work simultaneously, execute {allowhelp}"
+                        f"You have already acquired place {place.name} on {host}. To work simultaneously, execute {sharehelp}"
                     )
             else:
                 raise UserError(
-                    f"Place {place.name} is already acquired by {place.acquired}. To work simultaneously, {user} can execute {allowhelp}"
+                    f"Place {place.name} is already acquired by {place.acquired}. To work simultaneously, {user} can execute {sharehelp}"
                 )
         if not self.args.allow_unmatched:
             self.check_matches(place)
@@ -749,23 +818,6 @@ class ClientSession:
             await self.sync_with_coordinator()
             print(f"acquired place {place.name}")
         except grpc.aio.AioRpcError as e:
-            # check potential failure causes
-            for exporter, groups in sorted(self.resources.items()):
-                for group_name, group in sorted(groups.items()):
-                    for resource_name, resource in sorted(group.items()):
-                        resource_path = (exporter, group_name, resource.cls, resource_name)
-                        if not resource.acquired:
-                            continue
-                        match = place.getmatch(resource_path)
-                        if match is None:
-                            continue
-                        name = resource_name
-                        if match.rename:
-                            name = match.rename
-                        print(
-                            f"Matching resource '{name}' ({exporter}/{group_name}/{resource.cls}/{resource_name}) already acquired by place '{resource.acquired}'"
-                        )  # pylint: disable=line-too-long
-
             raise ServerError(e.details())
 
     async def release(self):
@@ -821,20 +873,42 @@ class ClientSession:
 
         print(f"{self.args.acquired} has released place {place.name}")
 
-    async def allow(self):
-        """Allow another use access to a previously acquired place"""
+    async def share(self):
+        """Share access to a previously acquired place with another user"""
         place = self.get_acquired_place()
         if "/" not in self.args.user:
             raise UserError(f"user {self.args.user} must be in <host>/<username> format")
-        request = labgrid_coordinator_pb2.AllowPlaceRequest(placename=place.name, user=self.args.user)
+        request = labgrid_coordinator_pb2.SharePlaceRequest(name=place.name, user=self.args.user)
 
         try:
-            await self.stub.AllowPlace(request)
+            await self._call_with_fallback(
+                self.stub.SharePlace,
+                request,
+                self.stub.AllowPlace,
+                labgrid_coordinator_pb2.AllowPlaceRequest(placename=place.name, user=self.args.user),
+            )
             await self.sync_with_coordinator()
         except grpc.aio.AioRpcError as e:
             raise ServerError(e.details())
 
-        print(f"allowed {self.args.user} for place {place.name}")
+        print(f"shared place {place.name} with {self.args.user}")
+
+    async def unshare(self):
+        """Remove another user's access to a previously acquired place"""
+        place = self.get_acquired_place()
+        if "/" not in self.args.user:
+            raise UserError(f"user {self.args.user} must be in <host>/<username> format")
+        request = labgrid_coordinator_pb2.UnsharePlaceRequest(name=place.name, user=self.args.user)
+
+        try:
+            await self.stub.UnsharePlace(request)
+            await self.sync_with_coordinator()
+        except grpc.aio.AioRpcError as e:
+            if e.code() == grpc.StatusCode.UNIMPLEMENTED:
+                raise ServerError("This coordinator does not support unshare; update the coordinator to use it") from e
+            raise ServerError(e.details())
+
+        print(f"unshared place {place.name} with {self.args.user}")
 
     def get_target_resources(self, place):
         self._check_allowed(place)
@@ -987,11 +1061,20 @@ class ClientSession:
             WaveshareModbusTCPCoil,
             Eth008DigitalOutput,
         )
-        from ..resource.remote import NetworkDeditecRelais8, NetworkSysfsGPIO, NetworkLXAIOBusPIO, NetworkHIDRelay
+        from ..resource.remote import (
+            NetworkDeditecRelais8,
+            NetworkFTDIGPIO,
+            NetworkHIDRelay,
+            NetworkLXAIOBusPIO,
+            NetworkSysfsGPIO,
+        )
 
         drv = None
         try:
-            drv = target.get_driver("DigitalOutputProtocol", name=name)
+            if action == "get":
+                drv = target.get_driver("DigitalInputProtocol", name=name)
+            else:
+                drv = target.get_driver("DigitalOutputProtocol", name=name)
         except NoDriverFoundError:
             for resource in target.resources:
                 if name and resource.name != name:
@@ -1010,6 +1093,8 @@ class ClientSession:
                     drv = self._get_driver_or_new(target, "DeditecRelaisDriver", name=name)
                 elif isinstance(resource, NetworkSysfsGPIO):
                     drv = self._get_driver_or_new(target, "GpioDigitalOutputDriver", name=name)
+                elif isinstance(resource, NetworkFTDIGPIO):
+                    drv = self._get_driver_or_new(target, "FTDIGPIODriver", name=name)
                 elif isinstance(resource, NetworkLXAIOBusPIO):
                     drv = self._get_driver_or_new(target, "LXAIOBusPIODriver", name=name)
                 elif isinstance(resource, NetworkHIDRelay):
@@ -1065,13 +1150,13 @@ class ClientSession:
         else:
             call = ["telnet", host, str(port)]
 
-            logging.info("microcom not available, using telnet instead")
+            self.logger.info("microcom not available, using telnet instead")
 
             if listen_only:
-                logging.warning("--listenonly option not supported by telnet, ignoring")
+                self.logger.warning("--listenonly option not supported by telnet, ignoring")
 
             if logfile:
-                logging.warning("--logfile option not supported by telnet, ignoring")
+                self.logger.warning("--logfile option not supported by telnet, ignoring")
 
         print(f"connecting to {resource} calling {' '.join(call)}")
         try:
@@ -1175,6 +1260,7 @@ class ClientSession:
             NetworkMXSUSBLoader,
             NetworkIMXUSBLoader,
             NetworkRKUSBLoader,
+            NetworkSunxiUSBLoader,
             NetworkAlteraUSBBlaster,
         )
         from ..driver import OpenOCDDriver
@@ -1201,6 +1287,9 @@ class ClientSession:
                     drv.interface.timeout = self.args.wait
                 elif isinstance(resource, NetworkRKUSBLoader):
                     drv = self._get_driver_or_new(target, "RKUSBDriver", activate=False, name=name)
+                    drv.loader.timeout = self.args.wait
+                elif isinstance(resource, NetworkSunxiUSBLoader):
+                    drv = self._get_driver_or_new(target, "SunxiUSBDriver", activate=False, name=name)
                     drv.loader.timeout = self.args.wait
                 if drv:
                     break
@@ -1302,10 +1391,25 @@ class ClientSession:
                 ip = self._get_ip(place)
                 if not ip:
                     return
-                resource = NetworkService(target, address=str(ip), username="root")
+                resource = NetworkService(target, name=None, address=str(ip))
 
             drv = self._get_driver_or_new(target, "SSHDriver", name=resource.name)
             return drv
+
+    def _get_port_forward(self):
+        place = self.get_acquired_place()
+        target = self._get_target(place)
+
+        try:
+            return target.get_driver("PortForwardProtocol", name=self.args.name)
+        except NoDriverFoundError as e:
+            if e.found:
+                raise
+            if self.env:
+                self.logger.warning(
+                    "no PortForwardProtocol driver found in configuration file, falling back to implicit SSH port forwarding"
+                )
+            return self._get_ssh()
 
     def ssh(self):
         drv = self._get_ssh()
@@ -1338,16 +1442,16 @@ class ClientSession:
             print("Nothing to forward", file=sys.stderr)
             return
 
-        drv = self._get_ssh()
+        drv = self._get_port_forward()
 
         with contextlib.ExitStack() as stack:
             for local, remote in self.args.local:
-                localport = stack.enter_context(drv.forward_local_port(remote, localport=local))
+                localport = stack.enter_context(drv.local_forward(remote, local_port=local or 0))
                 print(f"Forwarding local port {localport:d} to remote port {remote:d}")
 
             for local, remote in self.args.remote:
-                stack.enter_context(drv.forward_remote_port(remote, local))
-                print(f"Forwarding remote port {remote:d} to local port {local:d}")
+                allocated = stack.enter_context(drv.remote_forward(local, remote_port=remote))
+                print(f"Forwarding remote port {allocated:d} to local port {local:d}")
 
             try:
                 print("Waiting for CTRL+C...")
@@ -1369,6 +1473,7 @@ class ClientSession:
     def video(self):
         place = self.get_acquired_place()
         quality = self.args.quality
+        fps = self.args.fps
         controls = self.args.controls
         target = self._get_target(place)
         name = self.args.name
@@ -1398,7 +1503,7 @@ class ClientSession:
                 mark = "*" if default == name else " "
                 print(f"{mark} {name:<10s} {caps:s}")
         else:
-            res = drv.stream(quality, controls=controls)
+            res = drv.stream(quality, controls=controls, fps=fps)
             if res:
                 raise InteractiveCommandError("gst-launch-1.0 error", res)
 
@@ -1572,31 +1677,38 @@ class ClientSession:
 
         res = Reservation.from_pb2(response.reservation)
         if self.args.shell:
-            print(f"export LG_TOKEN={res.token}")
+            print(f"export LG_RESERVATION={res.id}")
+            # TODO: remove the deprecated LG_TOKEN export after one release.
+            print(f"export LG_TOKEN={res.id}")
         else:
-            print(f"Reservation '{res.token}':")
+            print(f"Reservation '{res.id}':")
             res.show(level=1)
         if self.args.wait:
             if not self.args.shell:
                 print("Waiting for allocation...")
-            await self._wait_reservation(res.token, verbose=False)
+            await self._wait_reservation(res.id, verbose=False)
 
     async def cancel_reservation(self):
-        token: str = self.args.token
+        reservation_id: str = self.args.reservation_id
 
-        request = labgrid_coordinator_pb2.CancelReservationRequest(token=token)
+        request = labgrid_coordinator_pb2.CancelReservationRequest(token=reservation_id)
 
         try:
             await self.stub.CancelReservation(request)
         except grpc.aio.AioRpcError as e:
             raise ServerError(e.details())
 
-    async def _wait_reservation(self, token: str, verbose=True):
+    async def _wait_reservation(self, reservation_id: str, verbose=True):
         while True:
-            request = labgrid_coordinator_pb2.PollReservationRequest(token=token)
+            request = labgrid_coordinator_pb2.RefreshReservationRequest(reservation_id=reservation_id)
 
             try:
-                response: labgrid_coordinator_pb2.PollReservationResponse = await self.stub.PollReservation(request)
+                response = await self._call_with_fallback(
+                    self.stub.RefreshReservation,
+                    request,
+                    self.stub.PollReservation,
+                    labgrid_coordinator_pb2.PollReservationRequest(token=reservation_id),
+                )
             except grpc.aio.AioRpcError as e:
                 raise ServerError(e.details())
 
@@ -1609,20 +1721,25 @@ class ClientSession:
                 break
 
     async def wait_reservation(self):
-        token = self.args.token
-        await self._wait_reservation(token)
+        reservation_id = self.args.reservation_id
+        await self._wait_reservation(reservation_id)
 
     async def print_reservations(self):
-        request = labgrid_coordinator_pb2.GetReservationsRequest()
+        request = labgrid_coordinator_pb2.ListReservationsRequest()
 
         try:
-            response: labgrid_coordinator_pb2.GetReservationsResponse = await self.stub.GetReservations(request)
+            response = await self._call_with_fallback(
+                self.stub.ListReservations,
+                request,
+                self.stub.GetReservations,
+                labgrid_coordinator_pb2.GetReservationsRequest(),
+            )
             reservations = [Reservation.from_pb2(x) for x in response.reservations]
         except grpc.aio.AioRpcError as e:
             raise ServerError(e.details())
 
         for res in sorted(reservations, key=lambda x: (-x.prio, x.created)):
-            print(f"Reservation '{res.token}':")
+            print(f"Reservation '{res.id}':")
             res.show(level=1)
 
     async def export(self, place, target):
@@ -1660,45 +1777,186 @@ class ClientSession:
     def print_version(self):
         print(labgrid_version())
 
+    def adb(self):
+        args = self.args.leftover + self.args.adb_args
 
-_loop: ContextVar["asyncio.AbstractEventLoop | None"] = ContextVar("_loop", default=None)
+        if args[:1] == ["scrcpy"]:
+            self._scrcpy(args[1:])
+            return
 
+        place = self.get_acquired_place()
+        target = self._get_target(place)
+        name = self.args.name
+        adb_cmd = ["adb"]
 
-def ensure_event_loop(external_loop=None):
-    """Get the event loop for this thread, or create a new event loop."""
-    # get stashed loop
-    loop = _loop.get()
+        from ..resource.adb import RemoteUSBADBDevice, NetworkADBDevice
 
-    # ignore closed stashed loop
-    if loop and loop.is_closed():
-        loop = None
+        for resource in target.resources:
+            if name and resource.name != name:
+                continue
+            if isinstance(resource, RemoteUSBADBDevice):
+                host, port = proxymanager.get_host_and_port(resource)
+                adb_cmd = ["adb", "-H", host, "-P", str(port), "-s", resource.serialno]
+                break
+            elif isinstance(resource, NetworkADBDevice):
+                host, port = proxymanager.get_host_and_port(resource)
+                # ADB does not automatically remove a network device from its
+                # devices list when the connection is broken by the remote, so the
+                # adb connection may have gone "stale", resulting in adb blocking
+                # indefinitely when making calls to the device. To avoid this,
+                # always disconnect first.
+                subprocess.run(["adb", "disconnect", f"{host}:{str(port)}"], stderr=subprocess.DEVNULL, timeout=10)
+                subprocess.run(
+                    ["adb", "connect", f"{host}:{str(port)}"], stdout=subprocess.DEVNULL, timeout=10, check=True
+                )  # Connect adb client to TCP adb device
+                adb_cmd = ["adb", "-s", f"{host}:{str(port)}"]
+                break
 
-    if external_loop:
-        # if a loop is stashed, expect it to be the same as the external one
-        if loop:
-            assert loop is external_loop
-        _loop.set(external_loop)
-        return external_loop
+        adb_cmd += args
+        subprocess.run(adb_cmd, check=True)
 
-    # return stashed loop
-    if loop:
-        return loop
+    def _scrcpy(self, args):
+        place = self.get_acquired_place()
+        target = self._get_target(place)
+        name = self.args.name
+        scrcpy_cmd = ["scrcpy"]
+        env_var = os.environ.copy()
 
-    try:
-        # if called from async code, try to get current's thread loop
-        loop = asyncio.get_running_loop()
-    except RuntimeError:
-        # no previous, external or running loop found, create a new one
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
+        from ..resource.adb import RemoteUSBADBDevice, NetworkADBDevice
 
-    # stash it
-    _loop.set(loop)
-    return loop
+        for resource in target.resources:
+            if name and resource.name != name:
+                continue
+            if isinstance(resource, RemoteUSBADBDevice):
+                host, adb_port = proxymanager.get_host_and_port(resource)
+                ip_addr = gethostbyname(host)
+                env_var["ADB_SERVER_SOCKET"] = f"tcp:{ip_addr}:{adb_port}"
+
+                # Find a free port on the exporter machine
+                command = resource.wrap_command(
+                    [
+                        "python3",
+                        "-c",
+                        "import socket;"
+                        "s = socket.socket(socket.AF_INET, socket.SOCK_STREAM); s.bind(("
+                        "'', 0));"
+                        "addr = s.getsockname();"
+                        "print(addr[1]);"
+                        "s.close()",
+                    ]
+                )
+                scrcpy_port = subprocess.check_output(command, text=True).strip()
+
+                scrcpy_cmd = [
+                    "scrcpy",
+                    "--port",
+                    scrcpy_port,
+                    "-s",
+                    resource.serialno,
+                ]
+
+                # scrcpy connects to tunnel host/port to reach its server on the device, so
+                # point it to the exporter port (forwarded via SSH if a proxy is used)
+                tunnel_host, tunnel_port = proxymanager.get_host_and_port(resource, force_port=int(scrcpy_port))
+                scrcpy_cmd.append(f"--tunnel-host={gethostbyname(tunnel_host)}")
+                scrcpy_cmd.append(f"--tunnel-port={tunnel_port}")
+                break
+
+            elif isinstance(resource, NetworkADBDevice):
+                host, port = proxymanager.get_host_and_port(resource)
+                # ADB does not automatically remove a network device from its
+                # devices list when the connection is broken by the remote, so the
+                # adb connection may have gone "stale", resulting in adb blocking
+                # indefinitely when making calls to the device. To avoid this,
+                # always disconnect first.
+                subprocess.run(["adb", "disconnect", f"{host}:{str(port)}"], stderr=subprocess.DEVNULL, timeout=10)
+                scrcpy_cmd = ["scrcpy", f"--tcpip={host}:{str(port)}"]
+                break
+
+        scrcpy_cmd += args
+        subprocess.run(scrcpy_cmd, env=env_var, check=True)
+
+    @staticmethod
+    def check_remote_place_config(remote_place_config_yaml):
+        """Checks a remote place config for errors."""
+        with warnings.catch_warnings():
+            # turn UserWarnings (e.g. emitted for unsupported attributes or duplicate YAML keys) into exceptions
+            warnings.simplefilter("error", UserWarning)
+
+            config = load(remote_place_config_yaml) or {}
+
+            if "RemotePlace" in target_factory.normalize_config(config)[0]:
+                raise ValueError("RemotePlace not allowed in remote place config")
+
+            # instantiate resources and drivers without a target and bindings (the config may be incomplete as
+            # drivers may bind to resources provided by the coordinator)
+            target_factory.make_resources_from_config(None, config.get("resources", {}))
+            target_factory.make_drivers_from_config(None, config.get("drivers", {}))
+
+    async def edit_remote_place_config(self):
+        """Edits the remote place config of an idle place in $EDITOR and stores it in the coordinator."""
+        place = self.get_idle_place()
+        editor = os.environ.get("EDITOR", "vi")
+        # remember last place change to be sent along with the new config for optimistic locking
+        changed = place.changed
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            # write current remote place config to temporary file
+            path = pathlib.Path(tmpdir, "remote-place-config.yaml")
+            path.write_text(place.remote_place_config or "")
+
+            while True:
+                # open editor
+                subprocess.run(shlex.split(editor) + [str(path)], check=True)
+                new_remote_place_config = path.read_text()
+
+                try:
+                    self.check_remote_place_config(new_remote_place_config)
+                except Exception as e:
+                    # let the user decide how to proceed on errors during the check
+                    if self.args.debug:
+                        traceback.print_exc(file=sys.stderr)
+                    else:
+                        print(f"Error: {e}", file=sys.stderr)
+                    while (
+                        key := input("Save anyway? [y]es, [N]o and reopen editor, [q]uit without saving ").lower()
+                    ) not in ("", "y", "n", "q"):
+                        pass
+                    if key == "q":
+                        return
+                    if key != "y":
+                        # start over again
+                        continue
+
+                # the coordinator rejects the request if the place was changed since we fetched it
+                request = labgrid_coordinator_pb2.SetPlaceRemotePlaceConfigRequest(
+                    placename=place.name, changed=changed, remote_place_config=new_remote_place_config
+                )
+                try:
+                    await self.stub.SetPlaceRemotePlaceConfig(request)
+                except grpc.aio.AioRpcError as e:
+                    if self.args.debug:
+                        traceback.print_exc(file=sys.stderr)
+                    else:
+                        print(f"Coordinator Error: {e.debug_error_string()}", file=sys.stderr)
+                    # reopening the editor lets the user keep the config (e.g. copy it elsewhere) before starting over
+                    while (key := input("Reopen editor? [Y]es, [n]o ").lower()) not in ("", "y", "n"):
+                        pass
+                    if key == "n":
+                        return
+                    continue
+
+                await self.sync_with_coordinator()
+                return
 
 
 def start_session(
-    address: str, *, extra: Dict[str, Any] = None, debug: bool = False, loop: "asyncio.AbstractEventLoop | None" = None
+    address: str,
+    *,
+    extra: Dict[str, Any] = None,
+    credentials: grpc.ChannelCredentials = None,
+    debug: bool = False,
+    loop: "asyncio.AbstractEventLoop | None" = None,
 ):
     """
     Starts a ClientSession.
@@ -1706,6 +1964,8 @@ def start_session(
     Args:
         address: coordinator address as HOST[:PORT], PORT defaults to 20408
         extra: additional kwargs for ClientSession
+        credentials: optional gRPC channel credentials; when None, use an
+              insecure channel
         debug: set debug mode of the event loop
         loop: explicit event loop to use (otherwise a previously stashed loop,
               if retrievable the current thread's loop or a new loop is used)
@@ -1720,7 +1980,7 @@ def start_session(
 
     address = proxymanager.get_grpc_address(address, default_port=20408)
 
-    session = ClientSession(address, loop, **extra)
+    session = ClientSession(address, loop, credentials=credentials, **extra)
     loop.run_until_complete(session.start())
     return session
 
@@ -1849,6 +2109,17 @@ def get_parser(auto_doc_mode=False) -> "argparse.ArgumentParser | AutoProgramArg
         help="coordinator HOST[:PORT] (default: value from env variable LG_COORDINATOR, otherwise 127.0.0.1:20408)",
     )
     parser.add_argument(
+        "--tls",
+        action="store_true",
+        default=os.environ.get("LG_COORDINATOR_TLS", "").strip().lower() in {"1", "true"},
+        help="enable TLS gRPC channel (default: enabled if env variable LG_COORDINATOR_TLS is 'true' or '1')",
+    )
+    parser.add_argument(
+        "--cacert",
+        type=pathlib.PurePath,
+        help="path to CA certificate or CA bundle for verifying the coordinator (in PEM format)",
+    )
+    parser.add_argument(
         "-c",
         "--config",
         type=str,
@@ -1859,7 +2130,7 @@ def get_parser(auto_doc_mode=False) -> "argparse.ArgumentParser | AutoProgramArg
         "-s",
         "--state",
         type=str,
-        help="strategy state to switch into before command (default: value from env varibale LG_STATE)",
+        help="strategy state to switch into before command (default: value from env variable LG_STATE)",
     )
     parser.add_argument(
         "-i",
@@ -1868,10 +2139,21 @@ def get_parser(auto_doc_mode=False) -> "argparse.ArgumentParser | AutoProgramArg
         help="strategy state to force into before switching to desired state",
     )
     parser.add_argument(
-        "-d", "--debug", action="store_true", default=False, help="enable debug mode (show python tracebacks)"
+        "-d",
+        "--debug",
+        action="store_true",
+        default=False,
+        help="enable debug mode (show python tracebacks and debug log messages)",
     )
-    parser.add_argument("-v", "--verbose", action="count", default=0)
+    parser.add_argument(
+        "-v",
+        "--verbose",
+        action="count",
+        default=0,
+        help="increase verbosity: -v for info messages, -vv also for console output, -vvv for debug messages",
+    )
     parser.add_argument("-P", "--proxy", type=str, help="proxy connections via given ssh host")
+    parser.set_defaults(needs_resources=True)
     subparsers = parser.add_subparsers(
         dest="command",
         title="available subcommands",
@@ -1904,54 +2186,54 @@ def get_parser(auto_doc_mode=False) -> "argparse.ArgumentParser | AutoProgramArg
     subparser.add_argument("-a", "--acquired", action="store_true")
     subparser.add_argument("-r", "--released", action="store_true")
     subparser.add_argument("--sort-last-changed", action="store_true", help="sort by last changed date (oldest first)")
-    subparser.set_defaults(func=ClientSession.print_places)
+    subparser.set_defaults(func=ClientSession.print_places, needs_resources=False)
 
     subparser = subparsers.add_parser("who", help="list acquired places by user")
     subparser.add_argument(
         "-e", "--show-exporters", action="store_true", help="show exporters currently used by each place"
     )
-    subparser.set_defaults(func=ClientSession.print_who)
+    subparser.set_defaults(func=ClientSession.print_who, needs_resources=False)
 
     subparser = subparsers.add_parser("show", help="show a place and related resources")
     subparser.set_defaults(func=ClientSession.print_place)
 
     subparser = subparsers.add_parser(
         "create",
-        help="add a new place with the name specified via --place or the LG_PLACE environment variable",
+        help="create a new place with the name specified via --place or the LG_PLACE environment variable",
     )
-    subparser.set_defaults(func=ClientSession.add_place)
+    subparser.set_defaults(func=ClientSession.create_place, needs_resources=False)
 
     subparser = subparsers.add_parser("delete", help="delete an existing place")
-    subparser.set_defaults(func=ClientSession.del_place)
+    subparser.set_defaults(func=ClientSession.del_place, needs_resources=False)
 
     subparser = subparsers.add_parser("add-alias", help="add an alias to a place")
     subparser.add_argument("alias")
-    subparser.set_defaults(func=ClientSession.add_alias)
+    subparser.set_defaults(func=ClientSession.add_alias, needs_resources=False)
 
     subparser = subparsers.add_parser("del-alias", help="delete an alias from a place")
     subparser.add_argument("alias")
-    subparser.set_defaults(func=ClientSession.del_alias)
+    subparser.set_defaults(func=ClientSession.del_alias, needs_resources=False)
 
     subparser = subparsers.add_parser("set-comment", help="update the place comment")
     subparser.add_argument("comment", nargs="+")
-    subparser.set_defaults(func=ClientSession.set_comment)
+    subparser.set_defaults(func=ClientSession.set_comment, needs_resources=False)
 
     subparser = subparsers.add_parser("set-tags", help="update the place tags")
     subparser.add_argument("tags", metavar="KEY=VALUE", nargs="+", help="use an empty value for deletion")
-    subparser.set_defaults(func=ClientSession.set_tags)
+    subparser.set_defaults(func=ClientSession.set_tags, needs_resources=False)
 
     subparser = subparsers.add_parser("add-match", help="add one (or multiple) match pattern(s) to a place")
     subparser.add_argument("patterns", metavar="PATTERN", nargs="+")
-    subparser.set_defaults(func=ClientSession.add_match)
+    subparser.set_defaults(func=ClientSession.add_match, needs_resources=False)
 
     subparser = subparsers.add_parser("del-match", help="delete one (or multiple) match pattern(s) from a place")
     subparser.add_argument("patterns", metavar="PATTERN", nargs="+")
-    subparser.set_defaults(func=ClientSession.del_match)
+    subparser.set_defaults(func=ClientSession.del_match, needs_resources=False)
 
     subparser = subparsers.add_parser("add-named-match", help="add one match pattern with a name to a place")
     subparser.add_argument("pattern", metavar="PATTERN")
     subparser.add_argument("name", metavar="NAME")
-    subparser.set_defaults(func=ClientSession.add_named_match)
+    subparser.set_defaults(func=ClientSession.add_named_match, needs_resources=False)
 
     subparser = subparsers.add_parser("acquire", aliases=("lock",), help="acquire a place")
     subparser.add_argument(
@@ -1963,7 +2245,7 @@ def get_parser(auto_doc_mode=False) -> "argparse.ArgumentParser | AutoProgramArg
     subparser.add_argument(
         "-k", "--kick", action="store_true", help="release a place even if it is acquired by a different user"
     )
-    subparser.set_defaults(func=ClientSession.release)
+    subparser.set_defaults(func=ClientSession.release, needs_resources=False)
 
     subparser = subparsers.add_parser(
         "release-from",
@@ -1972,11 +2254,15 @@ def get_parser(auto_doc_mode=False) -> "argparse.ArgumentParser | AutoProgramArg
         "meaning it may be acquired by another user or not at all.",
     )
     subparser.add_argument("acquired", metavar="HOST/USER", help="User and host to match against when releasing")
-    subparser.set_defaults(func=ClientSession.release_from)
+    subparser.set_defaults(func=ClientSession.release_from, needs_resources=False)
 
-    subparser = subparsers.add_parser("allow", help="allow another user to access a place")
+    subparser = subparsers.add_parser("share", aliases=("allow",), help="share a place with another user")
     subparser.add_argument("user", help="<host>/<username>")
-    subparser.set_defaults(func=ClientSession.allow)
+    subparser.set_defaults(func=ClientSession.share, needs_resources=False)
+
+    subparser = subparsers.add_parser("unshare", help="remove another user's access to a place")
+    subparser.add_argument("user", help="<host>/<username>")
+    subparser.set_defaults(func=ClientSession.unshare, needs_resources=False)
 
     subparser = subparsers.add_parser("env", help="generate a labgrid environment file for a place")
     subparser.set_defaults(func=ClientSession.print_env)
@@ -2093,6 +2379,7 @@ def get_parser(auto_doc_mode=False) -> "argparse.ArgumentParser | AutoProgramArg
 
     subparser = subparsers.add_parser("video", help="start a video stream")
     subparser.add_argument("-q", "--quality", type=str, help="select a video quality (use 'list' to show options)")
+    subparser.add_argument("-f", "--fps", action="store_true", help="Overlay FPS statistics")
     subparser.add_argument(
         "-c", "--controls", type=str, help="configure v4l controls (such as 'focus_auto=0,focus_absolute=40')"
     )
@@ -2207,18 +2494,30 @@ def get_parser(auto_doc_mode=False) -> "argparse.ArgumentParser | AutoProgramArg
         "--prio", type=float, default=0.0, help="priority relative to other reservations (default 0)"
     )
     subparser.add_argument("filters", metavar="KEY=VALUE", nargs="+", help="required tags")
-    subparser.set_defaults(func=ClientSession.create_reservation)
+    subparser.set_defaults(func=ClientSession.create_reservation, needs_resources=False)
 
     subparser = subparsers.add_parser("cancel-reservation", help="cancel a reservation")
-    subparser.add_argument("token", type=str, nargs="?")
-    subparser.set_defaults(func=ClientSession.cancel_reservation)
+    subparser.add_argument(
+        "reservation_id",
+        type=str,
+        nargs="?",
+        help="the reservation id (previously called token)",
+        metavar="reservation-id",
+    )
+    subparser.set_defaults(func=ClientSession.cancel_reservation, needs_resources=False)
 
     subparser = subparsers.add_parser("wait", help="wait for a reservation to be allocated")
-    subparser.add_argument("token", type=str, nargs="?")
-    subparser.set_defaults(func=ClientSession.wait_reservation)
+    subparser.add_argument(
+        "reservation_id",
+        type=str,
+        nargs="?",
+        help="the reservation id (previously called token)",
+        metavar="reservation-id",
+    )
+    subparser.set_defaults(func=ClientSession.wait_reservation, needs_resources=False)
 
     subparser = subparsers.add_parser("reservations", help="list current reservations")
-    subparser.set_defaults(func=ClientSession.print_reservations)
+    subparser.set_defaults(func=ClientSession.print_reservations, needs_resources=False)
 
     subparser = subparsers.add_parser(
         "export", help="export driver information to a file (needs environment with drivers)"
@@ -2235,7 +2534,21 @@ def get_parser(auto_doc_mode=False) -> "argparse.ArgumentParser | AutoProgramArg
     subparser.set_defaults(func=ClientSession.export)
 
     subparser = subparsers.add_parser("version", help="show version")
-    subparser.set_defaults(func=ClientSession.print_version)
+    subparser.set_defaults(func=ClientSession.print_version, needs_resources=False)
+
+    subparser = subparsers.add_parser(
+        "adb",
+        help="run Android Debug Bridge",
+        epilog="Use 'adb scrcpy [ARG ...]' to run scrcpy to remote control the android device instead.",
+    )
+    subparser.add_argument("--name", "-n", help="optional resource name")
+    subparser.add_argument(
+        "adb_args", metavar="ARG", nargs=argparse.REMAINDER, help="adb arguments (e.g. 'shell', 'devices')"
+    )
+    subparser.set_defaults(func=ClientSession.adb)
+
+    subparser = subparsers.add_parser("edit", help="edit remote place config")
+    subparser.set_defaults(func=ClientSession.edit_remote_place_config, needs_resources=False)
 
     return parser
 
@@ -2251,19 +2564,15 @@ def main():
     StepLogger.start()
     processwrapper.enable_logging()
 
-    # Support both legacy variables and properly namespaced ones
-    place = os.environ.get("PLACE", None)
-    place = os.environ.get("LG_PLACE", place)
-    state = os.environ.get("STATE", None)
-    state = os.environ.get("LG_STATE", state)
+    place = os.environ.get("LG_PLACE", None)
+    state = os.environ.get("LG_STATE", None)
     initial_state = os.environ.get("LG_INITIAL_STATE", None)
-    token = os.environ.get("LG_TOKEN", None)
 
     parser = get_parser()
 
     # make any leftover arguments available for some commands
     args, leftover = parser.parse_known_args()
-    if args.command not in ["ssh", "rsync", "forward"]:
+    if args.command not in ["ssh", "rsync", "forward", "adb"]:
         args = parser.parse_args()
     else:
         args.leftover = leftover
@@ -2281,11 +2590,15 @@ def main():
     if args.initial_state is None:
         args.initial_state = initial_state
 
-    if args.command in ["cancel-reservation", "wait"] and args.token is None:
-        if token:
-            args.token = token
+    if args.command == "complete":
+        args.needs_resources = args.type == "resources"
+
+    if args.command in ["cancel-reservation", "wait"] and args.reservation_id is None:
+        reservation_id = _get_reservation_id_from_env()
+        if reservation_id:
+            args.reservation_id = reservation_id
         else:
-            print("Please provide a token", file=sys.stderr)
+            print("Please provide a reservation id (previously called token)", file=sys.stderr)
             exit(1)
 
     if args.verbose:
@@ -2330,6 +2643,7 @@ def main():
         "env": env,
         "role": role,
         "prog": parser.prog,
+        "_subscribe_resources": args.needs_resources,
     }
 
     if args.command and args.command != "help":
@@ -2343,10 +2657,30 @@ def main():
                 # in case of no env or not set, use LG_COORDINATOR env variable or default
                 coordinator_address = os.environ.get("LG_COORDINATOR", "127.0.0.1:20408")
 
+            tls = args.tls
+            cacert = args.cacert
+            if env:
+                tls = env.config.get_option("coordinator_tls", tls)
+                if isinstance(tls, str):
+                    tls = tls.strip().lower() == "true"
+                else:
+                    tls = tls is True
+
+                if not cacert:
+                    cacert = env.config.get_option("coordinator_cacert", "")
+                    if cacert:
+                        cacert = env.config.resolve_path(str(cacert))
+
             logging.debug('Starting session with "%s"', coordinator_address)
             loop = asyncio.new_event_loop()
             asyncio.set_event_loop(loop)
-            session = start_session(coordinator_address, extra=extra, debug=args.debug, loop=loop)
+            session = start_session(
+                coordinator_address,
+                extra=extra,
+                credentials=get_client_credentials(tls, cacert),
+                debug=args.debug,
+                loop=loop,
+            )
             logging.debug("Started session")
 
             try:

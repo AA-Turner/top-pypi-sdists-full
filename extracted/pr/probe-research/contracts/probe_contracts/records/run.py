@@ -33,6 +33,10 @@ class RunStatus(StrEnum):
 
 #: The statuses of a run whose process is there: it beats, takes commands, and is ended by the same doors (D23).
 OPEN_RUN_STATUSES = frozenset({RunStatus.LIVE, RunStatus.PAUSED})
+#: The statuses a run may read "waiting again" in (`runs.waiting_again_since`, 0625): its job, put back on the queue
+#: by a release, left it open (SkyPilot) or closed on SIGTERM (`failed`) or by the reaper (`crashed`). Any other end
+#: (a person's close, the queue's) outranks the flag.
+WAITING_AGAIN_STATUSES = frozenset({*OPEN_RUN_STATUSES, RunStatus.FAILED, RunStatus.CRASHED})
 
 
 class RunType(StrEnum):

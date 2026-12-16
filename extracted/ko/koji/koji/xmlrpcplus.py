@@ -2,16 +2,12 @@
 Custom xmlrpc handling for Koji
 """
 
-from __future__ import absolute_import
-
 import types
 
 import defusedxml.xmlrpc as defusedxmlrpc
 import re
-import six
-# importing here for references in koji by defused.xmlrpc.monkey_patch() below
-import six.moves.xmlrpc_client as xmlrpc_client
-import six.moves.xmlrpc_server as xmlrpc_server  # noqa: F401
+import xmlrpc.client as xmlrpc_client  # nosec B411
+import xmlrpc.server as xmlrpc_server  # noqa: F401  # nosec B411
 
 
 # patching xmlrpc to protect against XML related attacks
@@ -67,10 +63,6 @@ class ExtendedMarshaller(xmlrpc_client.Marshaller):
         dispatch[re._pattern_type] = dump_re
 
 
-if six.PY2:
-    ExtendedMarshaller.dispatch[long] = ExtendedMarshaller.dump_int  # noqa: F821
-
-
 def dumps(params, methodname=None, methodresponse=None, encoding=None,
           allow_none=1, marshaller=None):
     """encode an xmlrpc request or response
@@ -106,9 +98,6 @@ def dumps(params, methodname=None, methodresponse=None, encoding=None,
     # standard XML-RPC wrappings
     if methodname:
         # a method call
-        if six.PY2 and isinstance(methodname, six.text_type):
-            # Do we need this?
-            methodname = methodname.encode(encoding, 'xmlcharrefreplace')
         parts = (
             xmlheader,
             "<methodCall>\n"

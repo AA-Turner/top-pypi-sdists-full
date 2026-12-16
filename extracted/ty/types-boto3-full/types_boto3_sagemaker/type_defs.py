@@ -2046,6 +2046,7 @@ __all__ = (
     "PartnerAppConfigOutputTypeDef",
     "PartnerAppConfigTypeDef",
     "PartnerAppConfigUnionTypeDef",
+    "PartnerAppEventBridgeConfigurationTypeDef",
     "PartnerAppMaintenanceConfigTypeDef",
     "PartnerAppSummaryTypeDef",
     "PendingDeploymentSummaryTypeDef",
@@ -6699,6 +6700,10 @@ class OwnershipSettingsSummaryTypeDef(TypedDict):
 class ParentTypeDef(TypedDict):
     TrialName: NotRequired[str]
     ExperimentName: NotRequired[str]
+
+
+class PartnerAppEventBridgeConfigurationTypeDef(TypedDict):
+    EventBusName: str
 
 
 class RoleGroupAssignmentOutputTypeDef(TypedDict):
@@ -12794,6 +12799,7 @@ class PartnerAppConfigOutputTypeDef(TypedDict):
     Arguments: NotRequired[dict[str, str]]
     AssignedGroupPatterns: NotRequired[list[str]]
     RoleGroupAssignments: NotRequired[list[RoleGroupAssignmentOutputTypeDef]]
+    EventBridgeConfiguration: NotRequired[PartnerAppEventBridgeConfigurationTypeDef]
 
 
 class PartnerAppConfigTypeDef(TypedDict):
@@ -12801,6 +12807,7 @@ class PartnerAppConfigTypeDef(TypedDict):
     Arguments: NotRequired[Mapping[str, str]]
     AssignedGroupPatterns: NotRequired[Sequence[str]]
     RoleGroupAssignments: NotRequired[Sequence[RoleGroupAssignmentTypeDef]]
+    EventBridgeConfiguration: NotRequired[PartnerAppEventBridgeConfigurationTypeDef]
 
 
 class ProductionVariantRoutingConfigTypeDef(TypedDict):

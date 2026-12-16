@@ -13,20 +13,17 @@ class ScorerAddParams(TypedDict, total=False):
     """Namespace that assigned the scope reference."""
 
     scope_id: str
-    """Project reference assigned by the namespace.
+    """For wandb, use the internal W&B project ID.
 
-    For wandb, use the internal W&B project ID, not the project name or
-    entity/project path.
-
+    Resolve an entity/project path with GET /v1/namespaces/wandb/projects/resolve.
     Percent-encode reserved characters so the reference occupies one URL path
-    segment. Only printable ASCII is accepted. References are compared exactly,
-    without parsing.
+    segment. Only printable ASCII is accepted.
     """
 
     scorers: Required[Iterable[Scorer]]
     """Scorer versions to add.
 
-    Each Scorer ID must be unique. An already registered Scorer changes to the
+    Each scorer ID must be unique. An already registered scorer changes to the
     supplied version, which must keep its registered name and value type.
     """
 

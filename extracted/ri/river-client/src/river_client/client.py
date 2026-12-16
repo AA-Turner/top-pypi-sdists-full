@@ -6282,6 +6282,7 @@ class Client:
         compression: Literal["gzip"] | None = None,
         transport: TransportOptions | None = None,
         scheduling_priority: int | None = None,
+        rest_url: str | None = None,
     ):
         """Create a River client.
 
@@ -6291,16 +6292,6 @@ class Client:
             port: API port
             timeout: Default timeout for operations
             use_ssl: Whether to use SSL
-
-        When none of ``endpoint``, ``port`` and ``use_ssl`` is passed and
-        ``RIVER_GRPC_URL`` is set, the endpoint comes from it: ``host:port``
-        or ``https://`` / ``grpcs://host[:port]`` for TLS (default port 443),
-        ``http://`` / ``grpc://host[:port]`` for plaintext (default 80).
-        Passing any of the three ignores the variable. The REST API uses the
-        same endpoint. ``RIVER_PROXY_URL`` (``http://[user:pass@]host:port``)
-        sends this client's REST calls and River Console metrics through an
-        HTTP proxy; gRPC does not use it.
-
             image_upload_concurrency: Maximum simultaneous async image RPCs (default 4).
             enable_retries: Whether submit RPCs and gRPC transport may retry
                 transient failures. Disable this for fail-closed evaluation
@@ -6315,6 +6306,32 @@ class Client:
             scheduling_priority: Priority tier every session of this client
                 starts at, unless ``session()`` names another. None keeps the
                 API key's priority.
+            rest_url: Base URL of the REST API (``https://host[:port]``,
+                optionally with a path prefix), used for deployment calls.
+                None uses ``RIVER_CLIENT_REST_URL`` when set, else derives it from
+                ``endpoint``, ``port`` and ``use_ssl``.
+
+        Environment variables, all optional; with none set nothing changes:
+
+        - ``RIVER_GRPC_URL``: the endpoint when none of ``endpoint``,
+          ``port`` and ``use_ssl`` is passed (passing any of them ignores
+          it). ``host:port`` or ``https://`` / ``grpcs://host[:port]`` for
+          TLS (default port 443), ``http://`` / ``grpc://host[:port]`` for
+          plaintext (default 80).
+        - ``RIVER_CLIENT_REST_URL``: the REST base URL unless ``rest_url``
+          is passed, so gRPC and REST can go to different hosts.
+        - ``RIVER_PROXY_URL``: a proxy for this client's REST calls and River
+          Console metrics, ``http://[user:pass@]host:port`` (plaintext to the
+          proxy) or ``https://[user:pass@]host:port`` (TLS to the proxy, its
+          certificate verified like any HTTPS server's). HTTPS calls are
+          CONNECT-tunnelled with their own TLS inside, so the proxy never sees
+          the request or its ``Authorization`` header; plain-HTTP calls are
+          forwarded like any proxied HTTP request, which the proxy can read.
+          Redirects are not followed through it. gRPC does not use it, and other HTTP traffic
+          keeps the standard ``HTTP(S)_PROXY`` / ``NO_PROXY`` handling.
+
+        A malformed value raises ``ValueError`` here, with any credentials
+        redacted.
         """
         if compression not in (None, "gzip"):
             raise ValueError('compression must be None or "gzip"')
@@ -6327,6 +6344,7 @@ class Client:
         self._api_key = api_key
         self._endpoint = endpoint
         self._port = port
+        self._rest_url = _env_overrides.resolve_rest_url(rest_url)
         self._timeout = timeout
         self._use_ssl = use_ssl
         self._enable_retries = bool(enable_retries)
@@ -6577,6 +6595,8 @@ class Client:
         ]
 
     def _http_base_url(self) -> str:
+        if self._rest_url is not None:
+            return self._rest_url
         return _http_base_url(self._endpoint, self._port, self._use_ssl)
 
     def _http_authorization_headers(self) -> dict[str, str]:

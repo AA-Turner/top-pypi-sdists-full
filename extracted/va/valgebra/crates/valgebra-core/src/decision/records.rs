@@ -21,7 +21,6 @@ use crate::descr::lower::key_cover;
 use crate::descr::maps::{KEY_KINDS, Label, PARTS, key_slot};
 use crate::ir::{Attribute, Constraint, Field, MapClause, Schema};
 use crate::kind::Kind;
-use crate::oracle::denotes_a_set_within;
 use crate::verdict::{Relation, Verdict};
 
 use super::literals::finite_set;
@@ -64,7 +63,9 @@ use super::{Cx, LEAF_READING, a_bound_is_met, descending, spend, spend_at_once};
 /// empty exactly where a label it requires is [Cas23, (11)]. The dict holding
 /// exactly the required labels, each at a value of its type, is then in every
 /// map. A clause keyed by constants is a name the partition does not read, and
-/// declines as before.
+/// declines as before. Beside a member of another shape the two rules above stand,
+/// and the one record is read where every reading declined
+/// ([`maps_meeting_in_nothing_beside_a_member`]).
 ///
 /// **The meet of a key's types is read under the caller's `visiting`.** It is a
 /// required position of the node being decided, so a reference already being
@@ -127,6 +128,26 @@ pub(super) fn keyed_map_meet_verdict(members: &[Schema], cx: &mut Cx<'_>) -> Ver
     }
 }
 
+/// Whether the keyed maps of a meet holding another member meet in nothing as one
+/// record R◦: the meet is below its maps [FCB08, Def. 4.1]. A value they share may be
+/// one the member beside them leaves out, so nothing else is read of them.
+///
+/// Closed maps are read for their labels by [`keyed_map_meet_verdict`], so R◦ is built
+/// where a map has a clause. Asked of a question every other reading declined
+/// ([`Schema::a_part_read_empty`]): asked of each meet a query reads, it spent the
+/// steps two proofs that `(a ⊕ b) ⊕ c` is below `a ⊕ (b ⊕ c)` stand on.
+#[inline(never)]
+pub(super) fn maps_meeting_in_nothing_beside_a_member(members: &[Schema], cx: &mut Cx<'_>) -> bool {
+    let (mut maps, mut clauses) = (0, false);
+    for member in members {
+        if let Schema::KeyedMap { defaults, .. } = member {
+            maps += 1;
+            clauses |= !defaults.is_empty();
+        }
+    }
+    maps > 1 && maps < members.len() && clauses && record_of_maps_verdict(members, cx).is_empty()
+}
+
 /// A meet of keyed maps, one of them with clauses, read as R◦, their pointwise
 /// meet [Cas23, (12)], which is empty where a label it requires has no value
 /// and inhabited where each has one [Cas23, (11)]. Out of line, since the
@@ -162,11 +183,11 @@ fn fields_read_by_clauses(
     //
     // A clause whose key the rules cannot read might admit the name, so
     // where `b` carries one the reading is a proof or nothing. Where every
-    // clause's key either holds every string or holds none, the covering
+    // clause's key is known to read the name or not to, the covering
     // clauses are the first kind, and a refutation needs a value of the
     // field that every one of them rejects: fields are independent, so a
     // value of `a` carrying that key with that value is a value `b`
-    // rejects, and a clause holding no string never reads the name. Each
+    // rejects, and a clause that does not hold the name never reads it. Each
     // covering clause's own refutation stands on a value of its own, so
     // they make one only where there is at most one of them -- the closed
     // record has none. Two may cover the field together, `int | str` under
@@ -183,20 +204,22 @@ fn fields_read_by_clauses(
     // so the witness takes a `str` subclass's instance equal to the name
     // as its key: the field reads it, since the walk looks the name up,
     // and a literal, which pins the type, does not. A clause holding every
-    // string reads it as it reads the name, so the count above stands.
-    let (covering_clauses, unread_clause) =
-        db.iter()
-            .fold((0usize, false), |(covering, unread), clause| {
-                if clause.key.holds_every_value_of(Kind::Str, cx.oracle) {
-                    (covering + 1, unread)
-                } else {
-                    let unread = unread
-                        || !(clause.key.holds_no_value_of(Kind::Str, cx.oracle)
-                            || finite_set(&clause.key).is_some());
-                    (covering, unread)
-                }
-            });
-    let one_witness = !unread_clause && covering_clauses <= 1;
+    // string reads it as it reads the name, so the count above stands, and a
+    // clause of words reads it by its text
+    // ([`holds_the_name_as_a_word`]).
+    let reads = |clause: &MapClause, name: &str, cx: &Cx<'_>| {
+        if clause.key.holds_every_value_of(Kind::Str, cx.oracle)
+            || leaves_the_name_out_of_a_table(&clause.key, name, cx.oracle)
+        {
+            Relation::Holds
+        } else if clause.key.holds_no_value_of(Kind::Str, cx.oracle)
+            || finite_set(&clause.key).is_some()
+        {
+            Relation::Fails
+        } else {
+            holds_the_name_as_a_word(&clause.key, name, cx)
+        }
+    };
     // With no witness the fields can only prove: one unproved settles the
     // question, and the fields after it read nothing, where each would be asked
     // of every clause.
@@ -209,7 +232,7 @@ fn fields_read_by_clauses(
                     return Relation::Unknown;
                 }
                 // An optional field holding no value is never present, so no
-                // clause of `b` has its entry to read; read in the last asking,
+                // clause of `b` has its entry to read; read in the asking by leaves,
                 // as a clause holding none is.
                 if cx.reads_leaves
                     && !a_field.required
@@ -217,16 +240,23 @@ fn fields_read_by_clauses(
                 {
                     return Relation::Holds;
                 }
-                let answer = Relation::any(db.iter().map(|clause| {
-                    if clause.key.holds_every_value_of(Kind::Str, cx.oracle)
-                        || leaves_the_name_out_of_a_table(&clause.key, &a_field.name, cx.oracle)
-                        || holds_the_name_as_a_word(&clause.key, &a_field.name, cx)
-                    {
-                        a_field.schema.is_subtype_rec(&clause.value, cx)
-                    } else {
-                        Relation::Fails
-                    }
-                }));
+                let (mut covering, mut unread) = (0_usize, false);
+                let answer =
+                    Relation::any(
+                        db.iter()
+                            .map(|clause| match reads(clause, &a_field.name, cx) {
+                                Relation::Holds => {
+                                    covering += 1;
+                                    a_field.schema.is_subtype_rec(&clause.value, cx)
+                                }
+                                Relation::Fails => Relation::Fails,
+                                Relation::Unknown => {
+                                    unread = true;
+                                    Relation::Fails
+                                }
+                            }),
+                    );
+                let one_witness = !unread && covering <= 1;
                 match answer {
                     Relation::Holds => Relation::Holds,
                     Relation::Fails if one_witness => {
@@ -386,8 +416,8 @@ pub(super) fn keyed_map_subtype(
         }
         let defaults = Relation::all(da.iter().map(|mine| {
             // A clause holding no value carries no entry [Cas23, fn. 11], and nor
-            // does one whose key holds none: it names no key. Read in the last
-            // asking, since a clause rarely holds none.
+            // does one whose key holds none: it names no key. Read in the asking
+            // by leaves, since a clause rarely holds none.
             if cx.reads_leaves
                 && (mine.value.verdict_rec(cx) == Verdict::Empty
                     || mine.key.verdict_rec(cx) == Verdict::Empty)
@@ -800,7 +830,8 @@ pub(super) fn leaves_the_name_out_of_a_table(
         .is_some_and(|(labels, parts)| parts.is_empty() && !labels.contains(&Label::str(name)))
 }
 
-/// Whether the sets read `name` as a word of this key, in the last asking. A field reads
+/// Whether the sets read `name` as a word of this key, in the asking by leaves: `Fails`
+/// where the key holds no such word, and `Unknown` where the sets do not read it. A field reads
 /// a key by its hash and `==`, a language by its text, and a `str` key's are one
 /// (`docs/explanation/soundness.md`), so the field is read against the clause's value, as
 /// a label the other map does not name is read against the default of the part holding
@@ -812,16 +843,16 @@ pub(super) fn leaves_the_name_out_of_a_table(
 /// ([`LEAF_READING`]), asked of each field under each clause whose key holds a word: a
 /// record of 4,096 fields below a recursion over 64 languages stops at the query's
 /// steps.
-pub(super) fn holds_the_name_as_a_word(key: &Schema, name: &str, cx: &Cx<'_>) -> bool {
+pub(super) fn holds_the_name_as_a_word(key: &Schema, name: &str, cx: &Cx<'_>) -> Relation {
     if !cx.reads_leaves
         || key.holds_no_value_of(Kind::Str, cx.oracle)
         || !reads_a_word_by_its_text(key)
     {
-        return false;
+        return Relation::Unknown;
     }
     if !spend_at_once(cx.budget, LEAF_READING) {
         a_bound_is_met();
-        return false;
+        return Relation::Unknown;
     }
     let named = Schema::keyed_map(
         vec![Field {
@@ -838,7 +869,7 @@ pub(super) fn holds_the_name_as_a_word(key: &Schema, name: &str, cx: &Cx<'_>) ->
             value: Schema::ANYTHING,
         }],
     );
-    named.descriptor_contained_in(&keyed, cx.oracle, cx.defs) == Relation::Holds
+    named.descriptor_contained_in(&keyed, cx.oracle, cx.defs)
 }
 
 /// Whether this key holds a `str` exactly where it holds the plain `str` of its text,
@@ -915,7 +946,7 @@ pub(super) fn a_word_no_clause_reads(
 /// `Fails` where a key a clause of `b` names, of a kind `mine` holds whole, carries a
 /// value of `mine`'s that clause forbids: `{}` opened holds `{"a": "s"}`, and `{Literal["a"]:
 /// bool}` opened refuses it. A key is read as [`by_constants`] reads one, and this is the
-/// refutation alone: the other keys of the kind are not read. In the last asking, since
+/// refutation alone: the other keys of the kind are not read. In the asking by leaves, since
 /// a key of kinds is the common one and a table beside it is not.
 #[inline(never)]
 pub(super) fn a_constant_of_theirs_refuted<'b>(
@@ -1058,9 +1089,12 @@ fn entered<'b>(
 ///
 /// A key naming constants spells the name exactly where one of them is it, as
 /// the paper reads the keys of a finite key type as labels [Cas23, §4.4]. A
-/// literal pins the type, and the field reads the key the name is. A key the
-/// rules cannot place -- a class, a narrower tuple -- might admit it, so a proof
-/// carries and a refutation does not. Out of line, since the loop over `b`'s
+/// literal pins the type, and the field reads the key the name is. A key of
+/// words holds the name or leaves it out by its text
+/// ([`holds_the_name_as_a_word`]), read where the values are not below alone,
+/// since a proof stands on them whatever the key holds. A key the rules cannot
+/// place -- a class, a predicate -- might admit it, so a proof carries and a
+/// refutation does not. Out of line, since the loop over `b`'s
 /// fields it is asked from is the hot part of comparing two records and this
 /// case is the rare one.
 #[inline(never)]
@@ -1070,10 +1104,17 @@ fn spelled_by(clause: &MapClause, field: &Field, cx: &mut Cx<'_>) -> Relation {
     let spelled = key_cover(&clause.key, cx.oracle)
         .filter(|(_, parts)| !parts.contains(&Some(Kind::Str)))
         .map(|(labels, _)| labels.contains(&Label::str(&field.name)));
-    match spelled {
-        Some(true) => clause.value.is_subtype_rec(&field.schema, cx),
-        Some(false) => Relation::Holds,
-        None => clause.value.is_subtype_rec(&field.schema, cx).proof_only(),
+    if spelled == Some(false) {
+        return Relation::Holds;
+    }
+    let below = clause.value.is_subtype_rec(&field.schema, cx);
+    if spelled == Some(true) || below.holds() {
+        return below;
+    }
+    match holds_the_name_as_a_word(&clause.key, &field.name, cx) {
+        Relation::Holds => below,
+        Relation::Fails => Relation::Holds,
+        Relation::Unknown => Relation::Unknown,
     }
 }
 
@@ -1170,7 +1211,7 @@ pub(super) fn keyed_map_splits_across_union(
 /// reads.
 ///
 /// **A complement is read here only where its inner denotes a set**, the
-/// guard the complement law takes ([`denotes_a_set_within`]). The rule
+/// guard the complement law takes ([`Cx::denotes_a_set`]). The rule
 /// relates the subject to each removed map through the subtyping rules, which
 /// prove a predicate below itself by identity, so `R ∧ ¬R` would read as
 /// empty for an `R` carrying one -- and a predicate may answer its two
@@ -1190,7 +1231,7 @@ pub(super) fn keyed_map_minus_keyed_maps(members: &[Schema], cx: &mut Cx<'_>) ->
         return Verdict::Unknown;
     }
     let sets = members.iter().all(|member| match member {
-        Schema::Complement(inner) => denotes_a_set_within(inner, cx.oracle, cx.defs),
+        Schema::Complement(inner) => cx.denotes_a_set(inner),
         _ => true,
     });
     if !sets {

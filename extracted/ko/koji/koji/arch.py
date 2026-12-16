@@ -485,7 +485,7 @@ def getBaseArch(myarch=None):
         return basearch
 
 
-class ArchStorage(object):
+class ArchStorage:
     """class for keeping track of what arch we have set and doing various
        permutations based on it"""
 

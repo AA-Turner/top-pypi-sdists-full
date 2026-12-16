@@ -172,3 +172,10 @@ class MssqlConnection(BaseModel):
         connectionBasicType.SupportsDataDiff | None,
         Field(title="Supports Data Diff Extraction.", validate_default=True),
     ] = True
+    queryHistoryTable: Annotated[
+        str | None,
+        Field(
+            description="Table or view to read lineage and usage query history from, instead of Query Store or the plan-cache DMVs. It must expose the columns database_name, query_text, start_time, end_time, duration, schema_name, query_type, user_name and aborted.",
+            title="Query History Table",
+        ),
+    ] = None

@@ -1,7 +1,10 @@
 import copy
 import os
+import time
+
 import attr
 
+from ..exceptions import NoResourceFoundError
 from ..factory import target_factory
 from .common import NetworkResource, ManagedResource, ResourceManager
 
@@ -14,7 +17,30 @@ class RemotePlaceManager(ResourceManager):
         self.loop = None
         self.session = None
         self.ready = None
-        self.unmanaged_resources = []
+        self.expanded_resources = []
+        self.last_sync = 0.0
+
+    def _get_credentials(self):
+        from ..remote.common import get_client_credentials
+
+        tls = os.environ.get("LG_COORDINATOR_TLS", "").strip().lower() in {"1", "true"}
+        cacert = None
+
+        if self.env:
+            config = self.env.config
+            tls = config.get_option("coordinator_tls", tls)
+            if isinstance(tls, str):
+                tls = tls.strip().lower() == "true"
+            else:
+                tls = tls is True
+
+            cacert = config.get_option("coordinator_cacert", "")
+            if cacert:
+                cacert = config.resolve_path(str(cacert))
+            else:
+                cacert = None
+
+        return get_client_credentials(tls, cacert)
 
     def _start(self):
         if self.session:
@@ -22,7 +48,11 @@ class RemotePlaceManager(ResourceManager):
 
         from ..remote.client import start_session
         try:
-            self.session = start_session(self.url, extra={'env': self.env})
+            self.session = start_session(
+                self.url,
+                extra={'env': self.env},
+                credentials=self._get_credentials(),
+            )
         except ConnectionRefusedError as e:
             raise ConnectionRefusedError(f"Could not connect to coordinator {self.url}") \
                 from e
@@ -53,20 +83,54 @@ class RemotePlaceManager(ResourceManager):
             new.avail = resource_entry.avail
             new.extra = resource_entry.extra
             new._remote_entry = resource_entry
-            if not isinstance(new, ManagedResource):
-                self.unmanaged_resources.append(new)
             expanded.append(new)
+        self.expanded_resources.extend(expanded)
         self.logger.debug("expanded remote resources for place %s: %s", remote_place.name, expanded)
+
+        # handle remote place config
+        remote_place_config = place.get_remote_place_config()
+        resources, _ = target_factory.normalize_config(remote_place_config)
+        if "RemotePlace" in resources:
+            # RemotePlace not allowed in remote place config, would recurse infinitely
+            raise ValueError("RemotePlace not allowed in remote place config")
+        target_factory.make_resources_from_config(
+            remote_place.target, remote_place_config.get("resources", {}), ignore=remote_place.ignore_resources
+        )
+        target_factory.make_drivers_from_config(
+            remote_place.target, remote_place_config.get("drivers", {}), ignore=remote_place.ignore_drivers
+        )
+        # local options from the environment configuration take precedence
+        for name, value in remote_place_config.get("options", {}).items():
+            if name in remote_place.target.options:
+                self.logger.warning(
+                    "ignoring remote place config option '%s' of place %s, environment config takes precedence",
+                    name, remote_place.name,
+                )
+                continue
+            remote_place.target.options[name] = value
+
         remote_place.avail = True
         remote_place.tags = copy.deepcopy(place.tags)
 
     def poll(self):
         import asyncio
-        if not self.loop.is_running():
-            self.loop.run_until_complete(asyncio.sleep(0.1))
-        for resource in self.resources + self.unmanaged_resources:
-            if isinstance(resource, RemotePlace):
-                continue
+
+        if (
+            not self.loop.is_running()
+            and time.monotonic() - self.last_sync >= 0.1
+            and not self.session.stopping.is_set()
+        ):
+            try:
+                self.loop.run_until_complete(asyncio.wait_for(self.session.sync_with_coordinator(), timeout=2.0))
+            except asyncio.TimeoutError:
+                self.logger.warning("coordinator did not respond in time, continuing with possibly outdated resources")
+            self.last_sync = time.monotonic()
+        for resource in self.expanded_resources:
+            # coordinator dropped resource
+            if not resource._remote_entry.data:
+                raise NoResourceFoundError(
+                    f"remote resource {resource.display_name} was removed due to an exporter disconnect"
+                )
             attrs = resource._remote_entry.args.copy()
             attrs['avail'] = resource._remote_entry.avail
             # TODO allow the resource to do the update itself?
@@ -92,6 +156,21 @@ class RemotePlaceManager(ResourceManager):
 class RemotePlace(ManagedResource):
     manager_cls = RemotePlaceManager
 
+    ignore_resources = attr.ib(
+        default=attr.Factory(list),
+        validator=attr.validators.deep_iterable(
+            member_validator=attr.validators.instance_of(str),
+            iterable_validator=attr.validators.instance_of(list),
+        ),
+    )
+    ignore_drivers = attr.ib(
+        default=attr.Factory(list),
+        validator=attr.validators.deep_iterable(
+            member_validator=attr.validators.instance_of(str),
+            iterable_validator=attr.validators.instance_of(list),
+        ),
+    )
+
     def __attrs_post_init__(self):
         self.timeout = 10.0
         self.tags = {}
@@ -113,16 +192,6 @@ class RemoteUSBResource(NetworkResource, ManagedResource):
 class RemoteAndroidUSBFastboot(RemoteUSBResource):
     def __attrs_post_init__(self):
         self.timeout = 10.0
-        super().__attrs_post_init__()
-
-
-@target_factory.reg_resource
-@attr.s(eq=False)
-class NetworkAndroidFastboot(RemoteAndroidUSBFastboot):
-    def __attrs_post_init__(self):
-        import warnings
-        warnings.warn("NetworkAndroidFastboot is deprecated, use RemoteAndroidUSBFastboot instead",
-                      DeprecationWarning)
         super().__attrs_post_init__()
 
 
@@ -168,7 +237,46 @@ class NetworkRKUSBLoader(RemoteUSBResource):
 
 @target_factory.reg_resource
 @attr.s(eq=False)
+class NetworkSamsungUSBLoader(RemoteUSBResource):
+    def __attrs_post_init__(self):
+        self.timeout = 10.0
+        super().__attrs_post_init__()
+
+
+@target_factory.reg_resource
+@attr.s(eq=False)
+class NetworkSunxiUSBLoader(RemoteUSBResource):
+    def __attrs_post_init__(self):
+        self.timeout = 10.0
+        super().__attrs_post_init__()
+
+
+@target_factory.reg_resource
+@attr.s(eq=False)
+class NetworkTegraUSBLoader(RemoteUSBResource):
+    def __attrs_post_init__(self):
+        self.timeout = 10.0
+        super().__attrs_post_init__()
+
+
+@target_factory.reg_resource
+@attr.s(eq=False)
 class NetworkAlteraUSBBlaster(RemoteUSBResource):
+    def __attrs_post_init__(self):
+        self.timeout = 10.0
+        super().__attrs_post_init__()
+
+
+@target_factory.reg_resource
+@attr.s(eq=False)
+class NetworkSFEmulator(RemoteUSBResource):
+    """The NetworkSFEmulator describes a remotely accessible Dediprog
+    EM100-PRO SPI-flash emulator"""
+    chip = attr.ib(
+        default=None,
+        validator=attr.validators.instance_of(str)
+    )
+
     def __attrs_post_init__(self):
         self.timeout = 10.0
         super().__attrs_post_init__()
@@ -347,11 +455,40 @@ class NetworkHIDRelay(RemoteUSBResource):
 
 @target_factory.reg_resource
 @attr.s(eq=False)
+class NetworkFTDIGPIO(RemoteUSBResource):
+    """The NetworkFTDIGPIO describes a remotely accessible FTDI GPIO line"""
+    index = attr.ib(
+        default=0,
+        converter=int,
+        validator=attr.validators.and_(
+            attr.validators.instance_of(int),
+            attr.validators.ge(0),
+            attr.validators.le(7),
+        ),
+    )
+    interface = attr.ib(
+        default=1,
+        converter=int,
+        validator=attr.validators.and_(
+            attr.validators.instance_of(int),
+            attr.validators.ge(1),
+        ),
+    )
+    invert = attr.ib(default=False, validator=attr.validators.instance_of(bool))
+    direction = attr.ib(default="out", validator=attr.validators.in_(("in", "out")))
+    def __attrs_post_init__(self):
+        self.timeout = 10.0
+        super().__attrs_post_init__()
+
+
+@target_factory.reg_resource
+@attr.s(eq=False)
 class NetworkSysfsGPIO(NetworkResource, ManagedResource):
     manager_cls = RemotePlaceManager
 
     """The NetworkSysfsGPIO describes a remotely accessible gpio line"""
     index = attr.ib(validator=attr.validators.optional(attr.validators.instance_of(int)))
+    invert = attr.ib(default=False, validator=attr.validators.instance_of(bool))
     def __attrs_post_init__(self):
         self.timeout = 10.0
         super().__attrs_post_init__()
@@ -377,6 +514,14 @@ class NetworkLXAIOBusPIO(NetworkLXAIOBusNode):
 @attr.s(eq=False)
 class NetworkLXAUSBMux(RemoteUSBResource):
     """The NetworkLXAUSBMux describes a remotely accessible USBMux device"""
+    def __attrs_post_init__(self):
+        self.timeout = 10.0
+        super().__attrs_post_init__()
+
+@target_factory.reg_resource
+@attr.s(eq=False)
+class RemoteUSBHub(RemoteUSBResource):
+    """The RemoteUSBHub describes a remotely accessible USB hub"""
     def __attrs_post_init__(self):
         self.timeout = 10.0
         super().__attrs_post_init__()

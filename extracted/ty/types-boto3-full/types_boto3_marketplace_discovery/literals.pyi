@@ -8,9 +8,9 @@ Copyright 2026 Vlad Emelianov
 Usage::
 
     ```python
-    from types_boto3_marketplace_discovery.literals import BillingPeriodTypeType
+    from types_boto3_marketplace_discovery.literals import ApiAuthorizationTypeType
 
-    data: BillingPeriodTypeType = "Monthly"
+    data: ApiAuthorizationTypeType = "API_KEY"
     ```
 """
 
@@ -22,12 +22,21 @@ else:
     from typing_extensions import Literal
 
 __all__ = (
+    "ApiAuthorizationTypeType",
+    "ApiEndpointSchemaTypeType",
+    "ApiEndpointTypeType",
+    "ApiIntegrationProtocolTypeType",
+    "ApiPaymentProtocolType",
+    "ApiQuickLaunchStatusType",
+    "ApiTypeType",
+    "BatchGetErrorCodeType",
     "BillingPeriodTypeType",
     "CaseStudyResourceTypeType",
     "DeployedOnAwsStatusType",
     "DimensionLabelTypeType",
     "FulfillmentOptionTypeType",
     "GetOfferTermsPaginatorName",
+    "GetPrincipalOfferTermsPaginatorName",
     "LegalDocumentTypeType",
     "ListFulfillmentOptionsPaginatorName",
     "ListListingAttributesPaginatorName",
@@ -36,6 +45,8 @@ __all__ = (
     "ListingBadgeTypeType",
     "MarketplaceDiscoveryServiceName",
     "PaginatorName",
+    "PaymentProtocolTypeType",
+    "PriceProtectionType",
     "PricingModelTypeType",
     "PricingUnitTypeType",
     "PurchaseIndicatorTypeType",
@@ -67,6 +78,14 @@ __all__ = (
     "VariablePaymentRequestApprovalStrategyType",
 )
 
+ApiAuthorizationTypeType = Literal["API_KEY", "OAUTH2", "PAYMENT_TOKEN"]
+ApiEndpointSchemaTypeType = Literal["OPEN_API", "SMITHY_AST"]
+ApiEndpointTypeType = Literal["DYNAMIC", "STATIC"]
+ApiIntegrationProtocolTypeType = Literal["A2A", "MCP"]
+ApiPaymentProtocolType = Literal["X402"]
+ApiQuickLaunchStatusType = Literal["DISABLED", "ENABLED"]
+ApiTypeType = Literal["AGENT", "GUARDRAIL", "KNOWLEDGE_BASE", "MCP_SERVER", "OTHER"]
+BatchGetErrorCodeType = Literal["INTERNAL_SERVICE_ERROR", "RESOURCE_NOT_FOUND"]
 BillingPeriodTypeType = Literal["Monthly"]
 CaseStudyResourceTypeType = Literal["CASE_STUDY_WEBSITE"]
 DeployedOnAwsStatusType = Literal["DEPLOYED", "NOT_APPLICABLE", "NOT_DEPLOYED"]
@@ -90,6 +109,7 @@ FulfillmentOptionTypeType = Literal[
     "SAGEMAKER_MODEL",
 ]
 GetOfferTermsPaginatorName = Literal["get_offer_terms"]
+GetPrincipalOfferTermsPaginatorName = Literal["get_principal_offer_terms"]
 LegalDocumentTypeType = Literal[
     "CustomDsa", "CustomEula", "EnterpriseEula", "StandardDsa", "StandardEula"
 ]
@@ -109,6 +129,8 @@ ListingAttributeTypeType = Literal[
 ListingBadgeTypeType = Literal[
     "AWS_FREE_TIER", "DEPLOYED_ON_AWS", "FREE_TRIAL", "MULTI_PRODUCT", "QUICK_LAUNCH"
 ]
+PaymentProtocolTypeType = Literal["X402"]
+PriceProtectionType = Literal["Disabled", "Enabled"]
 PricingModelTypeType = Literal["BYOL", "CONTRACT", "FREE", "USAGE"]
 PricingUnitTypeType = Literal["BANDWIDTH", "DATA", "HOSTS", "REQUESTS", "TIERS", "UNITS", "USERS"]
 PurchaseIndicatorTypeType = Literal[
@@ -124,7 +146,7 @@ PurchaseOptionFilterTypeType = Literal[
     "SELLER_OF_RECORD_PROFILE_ID",
     "VISIBILITY_SCOPE",
 ]
-PurchaseOptionTypeType = Literal["OFFER", "OFFERSET"]
+PurchaseOptionTypeType = Literal["OFFER", "OFFERSET", "PRINCIPAL_OFFER"]
 RateCardConstraintTypeType = Literal["Allowed", "Disallowed"]
 ResourceContentTypeType = Literal["EMAIL", "LINK", "OTHER", "PHONE_NUMBER"]
 ResourceTypeType = Literal["MANUFACTURER_INSTRUCTIONS", "MANUFACTURER_SUPPORT"]
@@ -137,6 +159,7 @@ SearchFacetTypeType = Literal[
     "DEPLOYED_ON_AWS",
     "FULFILLMENT_OPTION_TYPE",
     "NUMBER_OF_PRODUCTS",
+    "PAYMENT_PROTOCOL",
     "PRICING_MODEL",
     "PRICING_UNIT",
     "PUBLISHER",
@@ -154,6 +177,7 @@ SearchFilterTypeType = Literal[
     "MAX_AVERAGE_CUSTOMER_RATING",
     "MIN_AVERAGE_CUSTOMER_RATING",
     "NUMBER_OF_PRODUCTS",
+    "PAYMENT_PROTOCOL",
     "PRICING_MODEL",
     "PRICING_UNIT",
     "PRODUCT_ID",
@@ -181,7 +205,9 @@ SellerEngagementTypeType = Literal[
 SpecializationTypeType = Literal["INDUSTRY", "SERVICES", "USE_CASE"]
 TermTypeType = Literal[
     "ByolPricingTerm",
+    "CommitmentTerm",
     "ConfigurableUpfrontPricingTerm",
+    "DiscountPricingTerm",
     "FixedUpfrontPricingTerm",
     "FreeTrialPricingTerm",
     "LegalTerm",
@@ -292,6 +318,8 @@ ServiceName = Literal[
     "cloudtrail-data",
     "cloudwatch",
     "cloudwatchomni",
+    "coda",
+    "coda-access",
     "codeartifact",
     "codebuild",
     "codecatalyst",
@@ -664,6 +692,7 @@ ResourceServiceName = Literal[
 ]
 PaginatorName = Literal[
     "get_offer_terms",
+    "get_principal_offer_terms",
     "list_fulfillment_options",
     "list_listing_attributes",
     "list_purchase_options",

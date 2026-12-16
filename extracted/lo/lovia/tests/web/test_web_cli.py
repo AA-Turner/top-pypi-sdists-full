@@ -918,6 +918,11 @@ def test_parser_has_no_bind_dependent_workspace_flag() -> None:
         cli.build_parser().parse_args(["--allow-workspace-switch"])
 
 
+def test_parser_opens_no_browser_so_has_no_flag_against_it() -> None:
+    with pytest.raises(SystemExit):
+        cli.build_parser().parse_args(["--no-open"])
+
+
 def test_parser_takes_the_workspace_as_dir() -> None:
     assert cli.build_parser().parse_args(["~/notes"]).dir == "~/notes"
     # The older spelling still parses (hidden from --help).

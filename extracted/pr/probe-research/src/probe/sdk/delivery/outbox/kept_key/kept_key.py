@@ -90,12 +90,19 @@ class KeptKey:
         """`load`'s variables when a drainer may still send with them, else None: never once the key's writes were
         adopted (they go with the login now, D6.1) or the key is proven dead (`_is_proven_dead`: the rescuer's,
         which adopts it for the same account)."""
+        from probe.foundation.durable.home_look import HomeNotAnswering, use_bounded_home_reads
         from probe.sdk.delivery.outbox.drain.adoption import adopted_account
 
         env = self.load()
-        if env is None or adopted_account(self.folder.name) is not None or _is_proven_dead(self.folder):
+        if env is None:
             return None
-        return env
+        try:
+            with use_bounded_home_reads():  # a home that cannot say whether it was adopted keeps the key back
+                if adopted_account(self.folder.name) is not None:
+                    return None
+        except HomeNotAnswering:
+            return None
+        return None if _is_proven_dead(self.folder) else env
 
     def clear(self) -> bool:
         """Delete the kept key, and any temp copy a crash left mid-save, whatever the queue holds (an uninstall, an

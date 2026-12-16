@@ -73,18 +73,16 @@ class ResultsResource(SyncAPIResource):
         The cursor tracks target position. The version fixes score visibility, so later
         pages use the same snapshot. The last page has no `next_cursor`.
 
-        **Trajectory targets:** The response is an empty page until the trajectory
-        resource is implemented.
+        **Trajectory targets:** Pages contain trajectory targets and their selected
+        scores. Membership is frozen at the dataset version cutoff, and scores at the
+        evaluation version cutoff.
 
         Args:
           namespace: Namespace that assigned the scope reference.
 
-          scope_id: Project reference assigned by the namespace. For wandb, use the internal W&B
-              project ID, not the project name or entity/project path.
-
-              Percent-encode reserved characters so the reference occupies one URL path
-              segment. Only printable ASCII is accepted. References are compared exactly,
-              without parsing.
+          scope_id: For wandb, use the internal W&B project ID. Resolve an entity/project path with
+              GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+              the reference occupies one URL path segment. Only printable ASCII is accepted.
 
           cursor: The previous response's next_cursor value. Omit for the first page.
 
@@ -186,18 +184,16 @@ class AsyncResultsResource(AsyncAPIResource):
         The cursor tracks target position. The version fixes score visibility, so later
         pages use the same snapshot. The last page has no `next_cursor`.
 
-        **Trajectory targets:** The response is an empty page until the trajectory
-        resource is implemented.
+        **Trajectory targets:** Pages contain trajectory targets and their selected
+        scores. Membership is frozen at the dataset version cutoff, and scores at the
+        evaluation version cutoff.
 
         Args:
           namespace: Namespace that assigned the scope reference.
 
-          scope_id: Project reference assigned by the namespace. For wandb, use the internal W&B
-              project ID, not the project name or entity/project path.
-
-              Percent-encode reserved characters so the reference occupies one URL path
-              segment. Only printable ASCII is accepted. References are compared exactly,
-              without parsing.
+          scope_id: For wandb, use the internal W&B project ID. Resolve an entity/project path with
+              GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+              the reference occupies one URL path segment. Only printable ASCII is accepted.
 
           cursor: The previous response's next_cursor value. Omit for the first page.
 

@@ -23,6 +23,7 @@ import tempfile
 import time
 
 from collections import OrderedDict
+from enum import Enum
 from json import JSONDecoder
 from shlex import split
 from typing import Any, Callable, cast, Dict, Iterator, List, Mapping, Optional, Tuple, Type, TYPE_CHECKING, Union
@@ -46,6 +47,29 @@ DEC_RE = re.compile(r'^[-+]?(0|[1-9][0-9]*)')
 HEX_RE = re.compile(r'^[-+]?0x[0-9a-fA-F]+')
 DBL_RE = re.compile(r'^[-+]?[0-9]*\.?[0-9]+([eE][-+]?[0-9]+)?')
 WHITESPACE_RE = re.compile(r'[ \t\n\r]*', re.VERBOSE | re.MULTILINE | re.DOTALL)
+
+
+class SyncCrossSiteMode(str, Enum):
+    """Possible values of ``synchronous_cross_site``, which controls the sites of synchronous standbys.
+
+    Sites are compared with the site of the primary, see :ref:`site_awareness_synchronous` for details.
+
+    :cvar ANY: replicas from any site.
+    :cvar BALANCED: replicas picked round-robin across sites.
+    :cvar LOCAL_ONLY: only replicas from the site of the primary.
+    :cvar REMOTE_ONLY: only replicas from other sites.
+    :cvar PREFER_LOCAL: replicas from the site of the primary, padded with replicas from other sites if there are
+        not enough.
+    :cvar PREFER_REMOTE: replicas from other sites, padded with replicas from the site of the primary if there are
+        not enough.
+    """
+
+    ANY = 'any'
+    BALANCED = 'balanced'
+    LOCAL_ONLY = 'local_only'
+    REMOTE_ONLY = 'remote_only'
+    PREFER_LOCAL = 'prefer_local'
+    PREFER_REMOTE = 'prefer_remote'
 
 
 def get_conversion_table(base_unit: str) -> Dict[str, Dict[str, Union[int, float]]]:
@@ -716,7 +740,7 @@ class Retry(object):
     @property
     def stoptime(self) -> float:
         """Get the current stop time."""
-        return self._cur_stoptime or 0
+        return float('-inf') if self._cur_stoptime is None else self._cur_stoptime
 
     def ensure_deadline(self, timeout: float, raise_ex: Optional[Exception] = None) -> bool:
         """Calculates and checks the remaining deadline time.
@@ -730,7 +754,7 @@ class Retry(object):
         :raises:
             :class:`Exception`: *raise_ex* if calculated deadline is smaller than provided *timeout*.
         """
-        if self.stoptime - time.time() < timeout:
+        if self.stoptime - time.monotonic() < timeout:
             if raise_ex:
                 raise raise_ex
             return False
@@ -762,7 +786,7 @@ class Retry(object):
         while True:
             try:
                 if self.deadline is not None and self._cur_stoptime is None:
-                    self._cur_stoptime = time.time() + self.deadline
+                    self._cur_stoptime = time.monotonic() + self.deadline
                 return func(*args, **kwargs)
             except self.retry_exceptions as e:
                 # Note: max_tries == -1 means infinite tries.
@@ -774,7 +798,7 @@ class Retry(object):
                 if not isinstance(sleeptime, (int, float)):
                     sleeptime = self.sleeptime
 
-                if self._cur_stoptime is not None and time.time() + sleeptime >= self._cur_stoptime:
+                if self._cur_stoptime is not None and time.monotonic() + sleeptime >= self._cur_stoptime:
                     logger.warning('Retry got exception: %s', e)
                     raise RetryFailedError("Exceeded retry deadline")
                 logger.debug('Retry got exception: %s', e)
@@ -793,10 +817,10 @@ def polling_loop(timeout: Union[int, float], interval: Union[int, float] = 1) ->
 
     :yields: current iteration counter, starting from ``0``.
     """
-    start_time = time.time()
+    start_time = time.monotonic()
     iteration = 0
     end_time = start_time + timeout
-    while time.time() < end_time:
+    while time.monotonic() < end_time:
         yield iteration
         iteration += 1
         time.sleep(float(interval))
@@ -959,7 +983,8 @@ def cluster_as_json(cluster: 'Cluster') -> Dict[str, Any]:
         * ``members``: list of members in the cluster. Each value is a :class:`dict` that may have the following keys:
 
             * ``name``: the name of the host (unique in the cluster). The ``members`` list is sorted by this key;
-            * ``role``: ``leader``, ``standby_leader``, ``sync_standby``, ``quorum_standby``, or ``replica``;
+            * ``role``: ``leader``, ``promoted`` (holds the leader lock but promotion has not completed yet),
+                ``standby_leader``, ``sync_standby``, ``quorum_standby``, or ``replica``;
             * ``state``: one of :class:`~patroni.postgresql.misc.PostgresqlState`;
             * ``api_url``: REST API URL based on ``restapi->connect_address`` configuration;
             * ``host``: PostgreSQL host based on ``postgresql->connect_address``;
@@ -985,7 +1010,7 @@ def cluster_as_json(cluster: 'Cluster') -> Dict[str, Any]:
             * ``to``: name of the member to be promoted.
     """
     from . import global_config
-    from .postgresql.misc import format_lsn
+    from .postgresql.misc import format_lsn, PostgresqlRole
 
     config = global_config.from_cluster(cluster)
     leader_name = cluster.leader.name if cluster.leader else None
@@ -995,20 +1020,28 @@ def cluster_as_json(cluster: 'Cluster') -> Dict[str, Any]:
     sync_role = 'quorum_standby' if config.is_quorum_commit_mode else 'sync_standby'
     for m in cluster.members:
         if m.name == leader_name:
-            role = 'standby_leader' if config.is_standby_cluster else 'leader'
+            if config.is_standby_cluster:
+                role = 'standby_leader'
+            elif m.data.get('role') == PostgresqlRole.PROMOTED:
+                # the member holds the leader lock, but Postgres promotion has not completed yet (still in recovery)
+                role = 'promoted'
+            else:
+                role = 'leader'
         elif config.is_synchronous_mode and cluster.sync.matches(m.name):
             role = sync_role
         else:
             role = 'replica'
 
-        state = (m.data.get('replication_state', '') if role != 'leader' else '') or m.data.get('state', '')
+        state = (m.data.get('replication_state', '') if role not in ('leader', 'promoted') else '')\
+            or m.data.get('state', '')
         member = {'name': m.name, 'role': role, 'state': state, 'api_url': m.api_url}
         conn_kwargs = m.conn_kwargs()
         if conn_kwargs.get('host'):
             member['host'] = conn_kwargs['host']
             if conn_kwargs.get('port'):
                 member['port'] = int(conn_kwargs['port'])
-        optional_attributes = ('timeline', 'pending_restart', 'pending_restart_reason', 'scheduled_restart', 'tags')
+        optional_attributes = ('timeline', 'pending_restart', 'pending_restart_reason',
+                               'scheduled_restart', 'tags', 'site')
         member.update({n: m.data[n] for n in optional_attributes if n in m.data})
 
         if m.name != leader_name:
@@ -1038,6 +1071,8 @@ def cluster_as_json(cluster: 'Cluster') -> Dict[str, Any]:
             ret['scheduled_switchover']['from'] = cluster.failover.leader
         if cluster.failover.candidate:
             ret['scheduled_switchover']['to'] = cluster.failover.candidate
+        elif cluster.failover.site:
+            ret['scheduled_switchover']['to'] = 'site ' + cluster.failover.site
     return ret
 
 
@@ -1200,6 +1235,27 @@ def keepalive_socket_options(timeout: int, idle: int, cnt: int = 3) -> Iterator[
         yield (socket.IPPROTO_TCP, TCP_KEEPCNT, cnt)
 
 
+def keepalive_libpq_params(timeout: int, idle: int, cnt: int = 3) -> Dict[str, int]:
+    """Get libpq connection parameters that configure TCP keepalive the same way as :func:`keepalive_socket_options`.
+
+    .. note::
+        libpq ignores parameters that are not supported by the platform, but fails to connect if a value is out of the
+        range allowed by the platform, therefore values are limited with :func:`apply_keepalive_limit`.
+
+    :param timeout: value for ``tcp_user_timeout``, in seconds.
+    :param idle: value for ``keepalives_idle``.
+    :param cnt: value for ``keepalives_count``.
+
+    :returns: a :class:`dict` with ``keepalives_idle``, ``keepalives_interval``, ``keepalives_count``, and
+        ``tcp_user_timeout`` (in milliseconds) connection parameters.
+    """
+    idle = apply_keepalive_limit('TCP_KEEPIDLE', idle)
+    return {'keepalives_idle': idle,
+            'keepalives_interval': keepalive_intvl(timeout, idle, cnt),
+            'keepalives_count': apply_keepalive_limit('TCP_KEEPCNT', cnt),
+            'tcp_user_timeout': apply_keepalive_limit('TCP_USER_TIMEOUT', int(timeout * 1000))}
+
+
 def enable_keepalive(sock: socket.socket, timeout: int, idle: int, cnt: int = 3) -> None:
     """Enable keepalive for *sock*.
 
@@ -1317,3 +1373,86 @@ def get_major_version(bin_dir: Optional[str] = None, bin_name: str = 'postgres')
     """
     full_version = get_postgres_version(bin_dir, bin_name)
     return re.sub(r'\.\d+$', '', full_version)
+
+
+def process_user_options(tool: str, options: Any,
+                         not_allowed_options: Tuple[str, ...],
+                         error_handler: Callable[[str], None]) -> List[str]:
+    """Format *options* in a list or dictionary format into command line long form arguments.
+
+    :Example:
+
+        The *options* can be defined as a dictionary of key, values to be converted into arguments:
+        >>> process_user_options('foo', {'foo': 'bar'}, (), print)
+        ['--foo=bar']
+
+        Or as a list of single string arguments
+        >>> process_user_options('foo', ['yes'], (), print)
+        ['--yes']
+
+        Or as a list of key, value options
+        >>> process_user_options('foo', [{'foo': 'bar'}], (), print)
+        ['--foo=bar']
+
+        Or a combination of single and key, values
+        >>> process_user_options('foo', ['yes', {'foo': 'bar'}], (), print)
+        ['--yes', '--foo=bar']
+
+        Options that contain spaces are passed as is to ``subprocess.call``
+        >>> process_user_options('foo', [{'foo': 'bar baz'}], (), print)
+        ['--foo=bar baz']
+
+        Options that are quoted will be unquoted, so the quotes aren't interpreted
+        literally by the postgres command
+        >>> process_user_options('foo', [{'foo': '"bar baz"'}], (), print)
+        ['--foo=bar baz']
+
+    .. note::
+        The *error_handler* is called when any of these conditions are met:
+
+        * Key, value dictionaries in the list form contains multiple keys.
+        * If a key is listed in *not_allowed_options*.
+        * If the options list is not in the required structure.
+
+    :param tool: The name of the tool used in error reports to *error_handler*
+    :param options: Options to parse as a list of key, values or single values, or a dictionary
+    :param not_allowed_options: List of keys that cannot be used in the list of key, value formatted options
+    :param error_handler: A function which will be called when an error condition is encountered
+    :returns: List of long form arguments to pass to the named tool
+    """
+    user_options: List[str] = []
+
+    def option_is_allowed(name: str) -> bool:
+        ret = name not in not_allowed_options
+        if not ret:
+            error_handler('{0} option for {1} is not allowed'.format(name, tool))
+        return ret
+
+    if isinstance(options, dict):
+        for key, val in cast(Dict[str, str], options).items():
+            if key and val and option_is_allowed(key):
+                user_options.append('--{0}={1}'.format(key, unquote(val)))
+    elif isinstance(options, list):
+        for opt in cast(List[Any], options):
+            if isinstance(opt, str):
+                # This if needs to be nested, otherwise we confuse the user by logging two errors -- one issued by
+                # option_is_allowed and another by the else clause below.
+                if option_is_allowed(opt):
+                    user_options.append('--{0}'.format(opt))
+            elif isinstance(opt, dict):
+                args = cast(Dict[str, Any], opt)
+                keys = list(args.keys())
+                if len(keys) == 1 and isinstance(args[keys[0]], str):
+                    # This if needs to be nested, otherwise we confuse the user by logging two errors -- one issued by
+                    # option_is_allowed and another by the else clause below.
+                    if option_is_allowed(keys[0]):
+                        user_options.append('--{0}={1}'.format(keys[0], unquote(args[keys[0]])))
+                else:
+                    error_handler('Error when parsing {0} key-value option {1}: only one key-value is allowed'
+                                  ' and value should be a string'.format(tool, args[keys[0]]))
+            else:
+                error_handler('Error when parsing {0} option {1}: value should be string value'
+                              ' or a single key-value pair'.format(tool, opt))
+    else:
+        error_handler('{0} options must be list or dict'.format(tool))
+    return user_options

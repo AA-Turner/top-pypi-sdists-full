@@ -45,6 +45,7 @@ class TestColumns:
                 {
                     "name": "x",
                     "value_type": "boolean",
+                    "higher_is_better": True,
                 }
             ],
         )
@@ -135,6 +136,7 @@ class TestAsyncColumns:
                 {
                     "name": "x",
                     "value_type": "boolean",
+                    "higher_is_better": True,
                 }
             ],
         )

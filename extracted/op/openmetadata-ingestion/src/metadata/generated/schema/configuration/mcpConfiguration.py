@@ -33,10 +33,15 @@ class MCPConfiguration(BaseModel):
     )
     originValidationEnabled: Annotated[
         bool | None,
-        Field(description="Enable or disable origin validation for requests"),
+        Field(
+            description="Deprecated and ignored. Every MCP request that carries an Origin header is checked against allowedOrigins and the server's own origin."
+        ),
     ] = False
     originHeaderUri: Annotated[
-        str | None, Field(description="Expected origin header URI for validation")
+        str | None,
+        Field(
+            description="Deprecated and ignored. Add the origin to allowedOrigins instead."
+        ),
     ] = "http://localhost"
     baseUrl: Annotated[
         str | None,
@@ -47,7 +52,7 @@ class MCPConfiguration(BaseModel):
     allowedOrigins: Annotated[
         list[str] | None,
         Field(
-            description="List of allowed origins for CORS on OAuth endpoints. Use specific origins for production security. Wildcard (*) is NOT recommended."
+            description="Browser origins allowed to call the MCP server, matched exactly (for example https://app.example.com). They get CORS headers, and a request to /mcp from any other origin is refused with 403. The server's own origin is always allowed, and an entry of * lets any origin through that check. Requests without an Origin header, from desktop and server-side clients, are not affected."
         ),
     ] = ["http://localhost:3000", "http://localhost:8585", "http://localhost:9090"]
     connectTimeout: Annotated[
@@ -62,6 +67,13 @@ class MCPConfiguration(BaseModel):
             description="HTTP read timeout in milliseconds for SSO provider metadata fetching. Default: 30000ms (30 seconds)"
         ),
     ] = 30000
+    toolCallsPerMinute: Annotated[
+        int | None,
+        Field(
+            description="Most MCP tool calls one user can make in a minute on one server. A call over the limit gets a tool error that says when to retry. Set 0 for no limit. Each server counts its own calls. A change applies right away, on each server as it reloads the setting.",
+            ge=0,
+        ),
+    ] = 120
     maxResponseChars: Annotated[
         int | None,
         Field(

@@ -230,6 +230,8 @@ fn expand_scope(
 ///    or [`propagate_from_predecessors`](Self::propagate_from_predecessors) (needs topo order)
 /// 3. Add a `set_*` helper below
 /// 4. Add one `set_*` call in [`apply`](Self::apply)
+/// 5. Compare it in `graph_fields_equal` (`registry.rs`): else a write that
+///    changes only that field skips the refresh
 struct RefreshState {
     /// Topological rank per unit: 0 for leaves (no predecessors), max(predecessor ranks) + 1
     /// otherwise, or -1 for units involved in a cycle.

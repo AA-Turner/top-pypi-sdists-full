@@ -599,6 +599,11 @@ ASSET_DOWNLOAD_FAILED_WITH_ERROR = (
 
 ASSET_WRITE_ERROR = "Cannot write Asset %r on disk path %r, check logs for details"
 
+UNSAFE_DOWNLOAD_ASSET_NAME_EXCEPTION = (
+    "Refusing to download the asset named %r into %r: %s. Asset names must be "
+    "relative paths that stay inside the download folder, nothing was downloaded"
+)
+
 REMOTE_MODEL_DOWNLOAD_START_MESSAGE = (
     "Remote Model '%s/%s:%s' download has been started asynchronously."
 )

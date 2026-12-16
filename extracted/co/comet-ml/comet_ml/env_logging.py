@@ -12,8 +12,6 @@
 # *******************************************************
 
 """
-Author: Boris Feld
-
 This module contains the functions dedicated to logging the environment
 information
 

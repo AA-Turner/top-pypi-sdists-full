@@ -52,8 +52,9 @@ def _single_address_platforms() -> Iterator[None]:
     session-scoped fixture's exporter gets the same answer. Tests of the lookup
     itself take the ``platform_discovery`` fixture, which restores it.
 
-    The tests under ``tests/e2e/`` run against a live platform, which answers the
-    route, so while one of them runs the SDK asks it as it would anywhere. Pytest
+    A live platform answers the route, so the SDK asks it as it would anywhere:
+    while a test under ``tests/e2e/`` runs, and whenever the address is the one
+    ``PLATFORM_ENDPOINT`` names, which the real-model suite runs against. Pytest
     names the running test in ``PYTEST_CURRENT_TEST``, and a session fixture
     cannot see the test that uses it, so the patched functions read that name.
     """
@@ -63,16 +64,19 @@ def _single_address_platforms() -> Iterator[None]:
         yield
 
 
-def _against_a_live_platform() -> bool:
-    return os.environ.get("PYTEST_CURRENT_TEST", "").startswith("tests/e2e/")
+def _against_a_live_platform(app: str) -> bool:
+    if os.environ.get("PYTEST_CURRENT_TEST", "").startswith("tests/e2e/"):
+        return True
+    live = os.environ.get("PLATFORM_ENDPOINT")
+    return bool(live) and app.rstrip("/") == live.rstrip("/")
 
 
 def _discover_unless_live(app: str, api_key: str | None) -> platform_endpoints.Addresses:
-    return REAL_DISCOVER(app, api_key) if _against_a_live_platform() else _one_address(app, api_key)
+    return REAL_DISCOVER(app, api_key) if _against_a_live_platform(app) else _one_address(app, api_key)
 
 
 def _refresh_later_only_live(app: str, api_key: str | None) -> None:
-    if _against_a_live_platform():
+    if _against_a_live_platform(app):
         REAL_REFRESH_LATER(app, api_key)
 
 

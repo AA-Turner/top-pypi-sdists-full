@@ -10,6 +10,8 @@ from unittest.mock import Mock, mock_open, patch
 
 from patroni.dcs import dcs_modules
 from patroni.exceptions import ConfigParseError
+from patroni.postgresql.mpp.citus import Citus
+from patroni.postgresql.sync import SYNC_STRICT_PLACEHOLDER
 from patroni.validator import Directory, Or, populate_validate_params, schema, Schema, validate_host_port, WithSection
 
 available_dcs = [m.split(".")[-1] for m in dcs_modules()]
@@ -208,6 +210,30 @@ class TestValidator(unittest.TestCase):
         output = "\n".join(errors)
         self.assertEqual(['postgresql.bin_dir', 'raft.bind_addr', 'raft.self_addr'], parse_output(output))
 
+    def test_nested_or_results(self, mock_out, mock_err):
+        results = list(Schema(Or(str, dict)).validate('progress'))
+        self.assertEqual([result.status for result in results], [True])
+
+        validator = Schema(Or([Or(str, dict)], dict))
+        self.assertEqual(validator(['progress', {'checkpoint': 'fast'}]), [])
+        self.assertTrue(validator(['progress', 42]))
+        self.assertTrue(Schema(Or([int], dict))([1, 'invalid']))
+        self.assertTrue(Schema(Or(Directory(), str))(42))
+
+    def test_basebackup_options(self, mock_out, mock_err):
+        for section in ('postgresql', 'bootstrap.dcs.postgresql'):
+            for options, valid in (({'checkpoint': 'fast'}, True), ({}, True),
+                                   (['progress', {'checkpoint': 'fast'}], True),
+                                   ([], False), (42, False), ([42], False), (['progress', 42], False)):
+                with self.subTest(section=section, options=options):
+                    config_copy = copy.deepcopy(config)
+                    postgresql = (config_copy['postgresql'] if section == 'postgresql'
+                                  else config_copy['bootstrap']['dcs'].setdefault('postgresql', {}))
+                    postgresql['basebackup'] = options
+                    errors = schema(config_copy)
+                    self.assertEqual(valid, not any(error.startswith(section + '.basebackup') for error in errors),
+                                     errors)
+
     def test_bin_dir_is_file(self, mock_out, mock_err):
         files.append(config["postgresql"]["data_dir"])
         files.append(config["postgresql"]["bin_dir"])
@@ -346,6 +372,22 @@ class TestValidator(unittest.TestCase):
         self.assertEqual(['postgresql.bin_dir', 'postgresql.bin_name.postgres', 'raft.bind_addr', 'raft.self_addr'],
                          parse_output(output))
 
+    def test_validate_standby_cluster_port(self, mock_out, mock_err):
+        c = copy.deepcopy(config)
+
+        for port in [5432, '5432', '5432,5433']:
+            c['bootstrap']['dcs']['standby_cluster'] = {'host': '127.0.0.1', 'port': port}
+            errors = schema(c)
+            output = "\n".join(errors)
+            self.assertEqual(['postgresql.bin_dir', 'raft.bind_addr', 'raft.self_addr'], parse_output(output))
+
+        for port in ['5432,abc', ['5432'], 65536, '5432,65536']:
+            c['bootstrap']['dcs']['standby_cluster'] = {'host': '127.0.0.1', 'port': port}
+            errors = schema(c)
+            output = "\n".join(errors)
+            self.assertEqual(['bootstrap.dcs.standby_cluster.port', 'postgresql.bin_dir',
+                              'raft.bind_addr', 'raft.self_addr'], parse_output(output))
+
     def test_one_of(self, _, __):
         c = copy.deepcopy(config)
         # Providing neither is fine
@@ -365,6 +407,35 @@ class TestValidator(unittest.TestCase):
         c["tags"]["nofailover"] = False
         errors = schema(c)
         self.assertIn("tags  Multiple of ('nofailover', 'failover_priority') provided", errors)
+
+    def test_citus_database(self, *args):
+        c = copy.deepcopy(config)
+        c["citus"] = {"group": 0}
+        errors = schema(c)
+        self.assertIn("citus.database  is not defined.", errors)
+        self.assertIn("citus.databases  is not defined.", errors)
+        c["citus"]["databases"] = ["citus", 1]
+        errors = schema(c)
+        self.assertIn("citus.databases.1 1 is not a string", errors)
+        c["citus"]["databases"] = ["citus", "foo"]
+        self.assertEqual([e for e in schema(c) if e.startswith("citus")], [])
+        c["citus"]["database"] = "citus"
+        errors = schema(c)
+        self.assertIn("citus  Multiple of ('database', 'databases') provided", errors)
+        del c["citus"]["databases"]
+        self.assertEqual([e for e in schema(c) if e.startswith("citus")], [])
+
+    def test_citus_validate_config(self, *args):
+        # --validate-config and the runtime check of the citus section must agree
+        valid = ({"group": 0, "database": "citus"}, {"group": 1, "databases": ["a", "b"]})
+        invalid = ("citus", {"database": "citus"}, {"group": "1", "database": "citus"},
+                   {"group": -1, "database": "citus"}, {"group": 0}, {"group": 0, "databases": []},
+                   {"group": 0, "databases": ["a", 1]}, {"group": 0, "database": "citus", "databases": ["a"]})
+        for citus in valid + invalid:
+            c = copy.deepcopy(config)
+            c["citus"] = copy.deepcopy(citus)
+            self.assertEqual(not [e for e in schema(c) if e.startswith("citus")], citus in valid, citus)
+            self.assertEqual(Citus.validate_config(citus), citus in valid, citus)
 
     def test_failover_priority_int(self, *args):
         c = copy.deepcopy(config)
@@ -569,6 +640,63 @@ class TestValidator(unittest.TestCase):
         self.assertEqual(['postgresql.bin_dir'],
                          parse_output(output))
 
+    def test_invalid_name(self, mock_out, mock_err):
+        c = copy.deepcopy(config)
+        c["name"] = SYNC_STRICT_PLACEHOLDER
+        errors = schema(c)
+        output = "\n".join(errors)
+        self.assertEqual(['name', 'postgresql.bin_dir', 'raft.bind_addr', 'raft.self_addr'], parse_output(output))
+
+    def test_validate_raft_timeout_params(self, *args):
+        c = copy.deepcopy(config)
+        c['raft']['min_timeout'] = 5.0
+        c['raft']['max_timeout'] = 10.0
+        c['raft']['connection_retry_time'] = 0  # zero is valid for connection_retry_time
+        errors = schema(c)
+        for e in errors:
+            self.assertNotIn('min_timeout', e)
+            self.assertNotIn('max_timeout', e)
+            self.assertNotIn('connection_retry_time', e)
+        # negative value should fail
+        c['raft']['min_timeout'] = -1.0
+        errors = schema(c)
+        self.assertTrue(any('min_timeout' in e for e in errors))
+        # zero should fail for min_timeout
+        c['raft']['min_timeout'] = 0
+        errors = schema(c)
+        self.assertTrue(any('min_timeout' in e for e in errors))
+        # string should fail
+        c['raft']['min_timeout'] = 'abc'
+        errors = schema(c)
+        self.assertTrue(any('min_timeout' in e for e in errors))
+        # bool should fail (bool is a subclass of int in Python)
+        c['raft']['min_timeout'] = True
+        errors = schema(c)
+        self.assertTrue(any('min_timeout' in e for e in errors))
+        # negative should fail for connection_retry_time
+        c['raft']['min_timeout'] = 5.0
+        c['raft']['connection_retry_time'] = -1
+        errors = schema(c)
+        self.assertTrue(any('connection_retry_time' in e for e in errors))
+
+    def test_validate_sync_cross_site(self, mock_out, mock_err):
+        c = copy.deepcopy(config)
+        c['bootstrap']['dcs']['synchronous_cross_site'] = 'local_only'
+        errors = schema(c)
+        output = "\n".join(errors)
+        self.assertEqual(['postgresql.bin_dir', 'raft.bind_addr', 'raft.self_addr'], parse_output(output))
+
+        c['bootstrap']['dcs']['synchronous_cross_site'] = 'Local_only'
+        errors = schema(c)
+        output = "\n".join(errors)
+        self.assertEqual(['postgresql.bin_dir', 'raft.bind_addr', 'raft.self_addr'], parse_output(output))
+
+        c['bootstrap']['dcs']['synchronous_cross_site'] = 'local-only'
+        errors = schema(c)
+        output = "\n".join(errors)
+        self.assertEqual(['bootstrap.dcs.synchronous_cross_site', 'postgresql.bin_dir',
+                          'raft.bind_addr', 'raft.self_addr'], parse_output(output))
+
     def test_synchronous_mode_validation(self, *args):
         c = copy.deepcopy(config)
         # Test with True
@@ -600,3 +728,15 @@ class TestValidator(unittest.TestCase):
         c['bootstrap'] = {'dcs': {'synchronous_mode': 123}}
         errors = schema(c)
         self.assertTrue(any('bootstrap.dcs.synchronous_mode' in error for error in errors))
+
+    def test_validate_site_empty_string(self, mock_out, mock_err):
+        c = copy.deepcopy(config)
+        c['site'] = ''
+        errors = schema(c)
+        output = "\n".join(errors)
+        self.assertEqual(['postgresql.bin_dir', 'raft.bind_addr', 'raft.self_addr', 'site'], parse_output(output))
+
+        c['site'] = 'dc1'
+        errors = schema(c)
+        output = "\n".join(errors)
+        self.assertEqual(['postgresql.bin_dir', 'raft.bind_addr', 'raft.self_addr'], parse_output(output))

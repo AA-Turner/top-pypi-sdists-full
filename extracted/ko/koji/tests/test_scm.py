@@ -1,4 +1,3 @@
-from __future__ import absolute_import
 from unittest import mock
 import shutil
 import six
@@ -37,7 +36,7 @@ policy = {
 }
 
 
-class FakePolicy(object):
+class FakePolicy:
 
     def __init__(self, rule):
         base_tests = koji.policy.findSimpleTests(vars(koji.policy))

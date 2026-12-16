@@ -22,6 +22,7 @@ from ..collections import CaseInsensitiveDict, CaseInsensitiveSet, EMPTY_DICT
 from ..daemon import notify_systemd
 from ..dcs import Cluster, Leader, Member, RemoteMember, slot_name_from_member_name
 from ..exceptions import PostgresConnectionException
+from ..site import ClusterSite
 from ..tags import Tags
 from ..utils import data_directory_is_empty, parse_int, polling_loop, Retry, RetryFailedError
 from .bootstrap import Bootstrap
@@ -64,7 +65,7 @@ def null_context():
     yield
 
 
-class Postgresql(object):
+class Postgresql(ClusterSite):
 
     POSTMASTER_START_TIME = "pg_catalog.pg_postmaster_start_time()"
     TL_LSN = ("CASE WHEN pg_catalog.pg_is_in_recovery() THEN 0 "
@@ -82,6 +83,8 @@ class Postgresql(object):
         :param config: PostgreSQL configuration for this Patroni member, including its name and data directory.
         :param mpp: MPP implementation used to create the handler for this instance.
         """
+        super(Postgresql, self).__init__(config.get('site'))
+
         self.name: str = config['name']
         self.scope: str = config['scope']
         self._data_dir: str = config['data_dir']
@@ -135,7 +138,7 @@ class Postgresql(object):
                                       retry_exceptions=PostgresConnectionException)
 
         self.set_role(self.get_postgres_role_from_data_directory())
-        self._state_entry_timestamp = 0
+        self._state_entry_timestamp = float('-inf')
 
         self._cluster_info_state = {}
         self._should_query_slots = True
@@ -223,6 +226,11 @@ class Postgresql(object):
     def can_advance_slots(self) -> bool:
         """``True`` if :attr:``major_version`` is greater than 110000."""
         return self.major_version >= 110000
+
+    @property
+    def supports_synchronized_standby_slots(self) -> bool:
+        """``True`` if the ``synchronized_standby_slots`` GUC is supported by Postgres."""
+        return self.major_version >= 170000
 
     @property
     def cluster_info_query(self) -> str:
@@ -702,7 +710,7 @@ class Postgresql(object):
         # we noticed that postgres was restarted, force syncing of replication slots and check of logical slots
         self.slots_handler.schedule()
 
-        found = PostmasterProcess.from_pidfile(self._data_dir)
+        found = PostmasterProcess.from_pidfile(self.pgcommand('postgres'), self._data_dir)
         with self._postmaster_lock:
             if self._postmaster_proc is cached:
                 self._postmaster_proc = found
@@ -749,10 +757,10 @@ class Postgresql(object):
     def set_state(self, value: PostgresqlState) -> None:
         with self._state_lock:
             self._state = value
-            self._state_entry_timestamp = time.time()
+            self._state_entry_timestamp = time.monotonic()
 
     def time_in_state(self) -> float:
-        return time.time() - self._state_entry_timestamp
+        return time.monotonic() - self._state_entry_timestamp
 
     def is_starting(self) -> bool:
         return self.state in (PostgresqlState.STARTING, PostgresqlState.BOOTSTRAP_STARTING)
@@ -782,7 +790,7 @@ class Postgresql(object):
         launcher, cached = self._launch_process, self._postmaster_proc
         if cached is not None and PostmasterProcess.alive(cached):
             return cached, False
-        found = PostmasterProcess.from_pidfile(self._data_dir)
+        found = PostmasterProcess.from_pidfile(self.pgcommand('postgres'), self._data_dir)
         if found is not None and PostmasterProcess.alive(found):
             return found, False
         stopped = (launcher is None or not PostmasterProcess.alive(launcher)) \
@@ -1247,7 +1255,7 @@ class Postgresql(object):
         # We use RemoteMember here because it has the logic to map and sanitize connection parameters
         member = RemoteMember('', {'conn_kwargs': {'host': host, 'port': port}})
         conn_kwargs = member.conn_kwargs(self.config.replication)
-        conn_kwargs.update(replication=1)
+        conn_kwargs.update(replication=1, **self.config.keepalive_params)
         with get_connection_cursor(**conn_kwargs) as cur:
             yield cur
 
@@ -1382,13 +1390,16 @@ class Postgresql(object):
             logger.error('Exception when calling `%s`: %r', cmd, e)
 
     def promote(self, wait_seconds: int, task: CriticalTask,
-                before_promote: Optional[Callable[..., Any]] = None) -> Optional[bool]:
+                before_promote: Optional[Callable[..., Any]] = None,
+                after_promote: Optional[Callable[[], None]] = None) -> Optional[bool]:
         """Request promotion and wait for PostgreSQL to leave recovery.
 
         :param wait_seconds: seconds to wait for confirmation after ``pg_ctl promote`` succeeds.
         :param task: critical task used to check cancellation and record the result of the ``pre_promote`` hook.
         :param before_promote: optional callback invoked without arguments after the hook succeeds and before issuing
                        the promotion command.
+        :param after_promote: optional callback invoked after ``pg_ctl promote -W`` succeeds and before waiting for
+                       PostgreSQL to leave recovery.
         :returns: ``True`` if already promoted or promotion is confirmed, ``False`` if refused, cancelled, or failed,
               or ``None`` if promotion was requested but not confirmed in time.
         """
@@ -1423,6 +1434,8 @@ class Postgresql(object):
         ret = not self.stopping() and self.pg_ctl('promote', '-W')
         if ret:
             self.set_role(PostgresqlRole.PROMOTED)
+            if after_promote is not None:
+                after_promote()
             self.call_nowait(CallbackAction.ON_ROLE_CHANGE)
             ret = self._wait_promote(wait_seconds)
         return ret

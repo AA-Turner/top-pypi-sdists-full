@@ -7,7 +7,7 @@ use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use chrono::{Datelike, Duration, NaiveDate, Timelike};
+use jiff::{civil, SignedDuration, Span};
 use pyo3::exceptions::{PyOverflowError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyDateTime, PyDict, PyString, PyTime};
@@ -16,10 +16,16 @@ use pyo3::IntoPyObjectExt;
 use wolfxl_reader::{Cell, CellDataType, CellValue};
 
 use crate::iso8601::{is_iso8601, iso8601_to_py};
-use crate::streaming::SharedStringTable;
+use crate::streaming::{integer_text_to_py, SharedStringTable};
 use crate::util::{cell_blank, cell_with_value};
 
 type PyObject = Py<PyAny>;
+
+/// Unlinked shared strings by `Arc<str>` address; each entry keeps its `Arc` alive.
+type UnlinkedStrings = HashMap<usize, (Arc<str>, Py<PyString>)>;
+
+/// Rich-text run strings by run-slice address; each entry keeps its runs alive.
+type RichRunStrings = HashMap<usize, (Arc<[wolfxl_reader::RichTextRun]>, Vec<Py<PyString>>)>;
 
 /// Workbook-scoped Python `str` objects for shared-string cell values, so
 /// every native read of one shared-string table entry returns the same `str`.
@@ -34,8 +40,8 @@ type PyObject = Py<PyAny>;
 #[derive(Default)]
 pub(crate) struct SharedStringCache {
     linked: OnceCell<LinkedTable>,
-    unlinked: RefCell<HashMap<usize, (Arc<str>, Py<PyString>)>>,
-    rich_runs: RefCell<HashMap<usize, (Arc<[wolfxl_reader::RichTextRun]>, Vec<Py<PyString>>)>>,
+    unlinked: RefCell<UnlinkedStrings>,
+    rich_runs: RefCell<RichRunStrings>,
 }
 
 struct LinkedTable {
@@ -127,6 +133,9 @@ pub(crate) fn cell_to_dict(
                 None => cell_with_value(py, "string", s),
             }
         }
+        CellValue::String(s) if cell.data_type == CellDataType::Number => {
+            cell_with_value(py, "number", integer_text_to_py(py, s.trim())?)
+        }
         CellValue::String(s) => cell_with_value(py, "string", s),
         CellValue::SharedString(s) => cell_with_value(py, "string", strings.get_or_insert(py, s)?),
         CellValue::Number(n) if is_date_format(number_format) => {
@@ -159,7 +168,7 @@ pub(crate) fn cell_to_plain(
 ) -> PyResult<PyObject> {
     if !data_only {
         if let Some(formula) = &cell.formula {
-            return Ok(ensure_formula_prefix(formula).into_py_any(py)?);
+            return ensure_formula_prefix(formula).into_py_any(py);
         }
     }
     match &cell.value {
@@ -215,7 +224,7 @@ pub(crate) fn native_data_type(
         CellDataType::Number | CellDataType::FloatNumber => {
             if matches!(cell.value, CellValue::Empty) {
                 "blank"
-            } else if is_date_format(number_format) {
+            } else if matches!(cell.value, CellValue::Number(_)) && is_date_format(number_format) {
                 "datetime"
             } else {
                 "number"
@@ -224,14 +233,17 @@ pub(crate) fn native_data_type(
     }
 }
 
-/// A string cell value, or the date or time a `t="d"` cell's text reads as.
+/// Text may carry an ISO date or a numeric literal too large for exact f64 conversion.
 fn string_to_py(py: Python<'_>, cell: &Cell, text: &str) -> PyResult<PyObject> {
+    if cell.data_type == CellDataType::Number {
+        return integer_text_to_py(py, text.trim());
+    }
     if cell.data_type == CellDataType::DateIso {
         if let Some(value) = iso8601_to_py(py, text)? {
             return Ok(value);
         }
     }
-    Ok(text.into_py_any(py)?)
+    text.into_py_any(py)
 }
 
 pub(crate) fn ensure_formula_prefix(formula: &str) -> String {
@@ -253,10 +265,10 @@ pub(crate) fn number_to_py(py: Python<'_>, value: f64, float_text: bool) -> PyRe
     if !float_text && value.is_finite() && value.fract() == 0.0 {
         let int_value = value as i64;
         if int_value as f64 == value {
-            return Ok(int_value.into_py_any(py)?);
+            return int_value.into_py_any(py);
         }
     }
-    Ok(value.into_py_any(py)?)
+    value.into_py_any(py)
 }
 
 pub(crate) fn formula_to_py(py: Python<'_>, formula: &str) -> PyResult<PyObject> {
@@ -377,13 +389,13 @@ fn date_serial_to_py(
     };
     let py_dt = PyDateTime::new(
         py,
-        dt.year(),
+        i32::from(dt.year()),
         dt.month() as u8,
         dt.day() as u8,
         dt.hour() as u8,
         dt.minute() as u8,
         dt.second() as u8,
-        dt.nanosecond() / 1000,
+        dt.subsec_nanosecond() as u32 / 1000,
         None,
     )?;
     Ok(py_dt.into_any().unbind())
@@ -407,14 +419,11 @@ fn serial_to_timedelta(py: Python<'_>, cell: &Cell, serial: f64) -> PyResult<PyO
     }
 }
 
-pub(crate) fn excel_serial_to_datetime(
-    serial: f64,
-    date1904: bool,
-) -> Option<chrono::NaiveDateTime> {
+pub(crate) fn excel_serial_to_datetime(serial: f64, date1904: bool) -> Option<civil::DateTime> {
     let epoch = if date1904 {
-        NaiveDate::from_ymd_opt(1904, 1, 1).unwrap()
+        civil::date(1904, 1, 1)
     } else {
-        NaiveDate::from_ymd_opt(1899, 12, 30).unwrap()
+        civil::date(1899, 12, 30)
     };
     if !serial.is_finite() {
         return None;
@@ -426,10 +435,11 @@ pub(crate) fn excel_serial_to_datetime(
     let fraction = serial - serial.trunc();
     let millis = (fraction * 86_400_000.0).round() as i64;
     epoch
-        .and_hms_opt(0, 0, 0)
-        .unwrap()
-        .checked_add_signed(Duration::try_days(days)?)?
-        .checked_add_signed(Duration::milliseconds(millis))
+        .at(0, 0, 0, 0)
+        .checked_add(Span::new().try_days(days).ok()?)
+        .ok()?
+        .checked_add(SignedDuration::from_millis(millis))
+        .ok()
 }
 
 #[cfg(test)]

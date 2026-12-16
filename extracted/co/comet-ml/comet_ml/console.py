@@ -12,8 +12,6 @@
 # *******************************************************
 #
 """
-Author: Gideon Mendels
-
 This module contains the components for console interaction like the std
 wrapping
 

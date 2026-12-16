@@ -884,6 +884,22 @@ OPERATIONS: dict[str, OperationSpec] = {
     "getAdAccountIosFourteenCampaignLimits": OperationSpec(
         method="GET", path="/ad-accounts/{adAccountId}/ios-fourteen-campaign-limits"
     ),
+    "createAdAccountRfPrediction": OperationSpec(
+        method="POST",
+        path="/ad-accounts/{adAccountId}/rf-predictions",
+        idempotency_required=True,
+    ),
+    "getAdAccountRfPrediction": OperationSpec(
+        method="GET", path="/ad-accounts/{adAccountId}/rf-predictions/{predictionId}"
+    ),
+    "deleteAdAccountRfPrediction": OperationSpec(
+        method="DELETE", path="/ad-accounts/{adAccountId}/rf-predictions/{predictionId}"
+    ),
+    "createAdAccountRfReservation": OperationSpec(
+        method="POST",
+        path="/ad-accounts/{adAccountId}/rf-predictions/{predictionId}/reservations",
+        idempotency_required=True,
+    ),
     "createAdAccountPreview": OperationSpec(
         method="POST", path="/ad-accounts/{adAccountId}/previews"
     ),
@@ -892,6 +908,9 @@ OPERATIONS: dict[str, OperationSpec] = {
     ),
     "getAdAccountPartnershipContent": OperationSpec(
         method="GET", path="/ad-accounts/{adAccountId}/partnership-ads/content"
+    ),
+    "listPartnershipContent": OperationSpec(
+        method="GET", path="/accounts/{accountId}/partnership-content"
     ),
     "createPartnershipAdCode": OperationSpec(
         method="POST",
@@ -961,6 +980,11 @@ OPERATIONS: dict[str, OperationSpec] = {
     ),
     "listCatalogProductSets": OperationSpec(
         method="GET", path="/catalogs/{catalogId}/product-sets"
+    ),
+    "createCatalogProductSet": OperationSpec(
+        method="POST",
+        path="/catalogs/{catalogId}/product-sets",
+        idempotency_required=True,
     ),
     "listCatalogFeeds": OperationSpec(method="GET", path="/catalogs/{catalogId}/feeds"),
     "createCatalogFeed": OperationSpec(
@@ -1113,8 +1137,21 @@ OPERATIONS: dict[str, OperationSpec] = {
     "listAdAccountValueRuleSets": OperationSpec(
         method="GET", path="/ad-accounts/{adAccountId}/value-rule-sets", cursor="query"
     ),
+    "createAdAccountValueRuleSet": OperationSpec(
+        method="POST",
+        path="/ad-accounts/{adAccountId}/value-rule-sets",
+        idempotency_required=True,
+    ),
     "getAdAccountValueRuleSet": OperationSpec(
         method="GET", path="/ad-accounts/{adAccountId}/value-rule-sets/{valueRuleSetId}"
+    ),
+    "updateAdAccountValueRuleSet": OperationSpec(
+        method="PATCH",
+        path="/ad-accounts/{adAccountId}/value-rule-sets/{valueRuleSetId}",
+    ),
+    "deleteAdAccountValueRuleSet": OperationSpec(
+        method="DELETE",
+        path="/ad-accounts/{adAccountId}/value-rule-sets/{valueRuleSetId}",
     ),
     "listAdAccountStudies": OperationSpec(
         method="GET", path="/ad-accounts/{adAccountId}/studies", cursor="query"
@@ -1202,6 +1239,21 @@ OPERATIONS: dict[str, OperationSpec] = {
     ),
     "listAdAccountSearchTerms": OperationSpec(
         method="GET", path="/ad-accounts/{adAccountId}/search-terms", cursor="query"
+    ),
+    "listAdAccountAppleImpressionShare": OperationSpec(
+        method="GET",
+        path="/ad-accounts/{adAccountId}/apple-impression-share",
+        cursor="query",
+    ),
+    "listAdAccountAppleSearchTermPopularity": OperationSpec(
+        method="GET",
+        path="/ad-accounts/{adAccountId}/apple-search-term-popularity",
+        cursor="query",
+    ),
+    "listAdAccountAppleLowVolumeSearchTerms": OperationSpec(
+        method="GET",
+        path="/ad-accounts/{adAccountId}/apple-low-volume-search-terms",
+        cursor="query",
     ),
     "listAdAccountLocalServicesLeads": OperationSpec(
         method="GET",

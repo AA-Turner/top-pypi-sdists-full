@@ -60,9 +60,11 @@ class RequestCapture:
         return [decode_body(r) for r in self.requests_to(path)]
 
     def traces_posted(self) -> list[dict]:
-        """Every whole trace posted: alone to ``/api/v1/traces``, or in a list to ``/api/v1/traces/batch``."""
-        return self.payloads_to("/api/v1/traces") + [
-            trace for body in self.payloads_to("/api/v1/traces/batch") for trace in body
+        """Every whole trace posted to ``/api/v1/traces``, alone or in a list."""
+        return [
+            trace
+            for body in self.payloads_to("/api/v1/traces")
+            for trace in (body if isinstance(body, list) else [body])
         ]
 
 
@@ -582,7 +584,7 @@ def test_exporter_preserves_lm_usage_inside_trace_batch_route():
 
     exporter._flush_batch([_item("trace", trace) for trace in traces])
 
-    (payload,) = capture.payloads_to("/api/v1/traces/batch")
+    (payload,) = capture.payloads_to("/api/v1/traces")
     assert [trace["spans"][0]["lm_usage"]["source_observation_id"] for trace in payload] == [
         "sdk-batch-0",
         "sdk-batch-1",
@@ -760,7 +762,7 @@ def test_parallel_dispatch_partial_failure():
     """A 500 on one endpoint shouldn't prevent others from succeeding."""
 
     def selective_handler(request):
-        if request.url.path in ("/api/v1/traces", "/api/v1/traces/batch"):
+        if request.url.path == "/api/v1/traces":
             return httpx.Response(500, json={"error": "boom"})
         return httpx.Response(200, json={"status": "ok"})
 
@@ -816,7 +818,7 @@ def test_flush_batch_still_works_with_single_item_type():
     ]
     exporter._flush_batch(batch)
 
-    assert len(capture.requests_to("/api/v1/traces/batch")) == 1
+    assert len(capture.requests_to("/api/v1/traces")) == 1
     assert len(capture.traces_posted()) == 2
     assert exporter._exported_count >= 2
 
@@ -855,7 +857,7 @@ def test_parallel_dispatch_with_path_specific_errors():
     """A slow 500 on /traces shouldn't delay other endpoints."""
 
     async def selective_slow_handler(request):
-        if request.url.path in ("/api/v1/traces", "/api/v1/traces/batch"):
+        if request.url.path == "/api/v1/traces":
             await asyncio.sleep(0.1)
             return httpx.Response(500, json={"error": "boom"})
         await asyncio.sleep(0.1)
@@ -1544,9 +1546,9 @@ def test_a_recovered_multi_trace_upload_names_the_traces_route(caplog):
     with caplog.at_level(logging.WARNING, logger="cmpnd.exporter"):
         exporter._flush_batch(batch)
 
-    assert requests == ["/api/v1/traces/batch", "/api/v1/traces/batch"]
+    assert requests == ["/api/v1/traces", "/api/v1/traces"]
     (line,) = _rode_through_lines(caplog)
-    assert line.endswith("to POST /api/v1/traces/batch")
+    assert line.endswith("to POST /api/v1/traces")
 
 
 def test_a_recovery_line_spans_the_outage_not_the_wait_to_report_it():

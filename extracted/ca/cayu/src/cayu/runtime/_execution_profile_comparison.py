@@ -41,10 +41,11 @@ from cayu.runtime._execution_profile_continuation import (
     ExecutionProfileContinuation,
     _runtime_version,
 )
+from cayu.runtime._fork_simulation import session_simulated_tools, session_stand_in_tools
 from cayu.runtime._manual_recovery.effective_settings import recorded_pending_invocation_semantics
 from cayu.runtime._resume_configuration import (
+    admitted_resume_configuration,
     inherit_resume_configuration,
-    recorded_admitted_configuration,
     recorded_invocation_semantics,
 )
 from cayu.runtime.execution_identity import ExecutionProfileBehaviorIdentity
@@ -249,7 +250,7 @@ async def compare_session_execution_profile(
     elif boundary is ExecutionProfileAdmissionBoundary.RESUME and stored.expected is not None:
         stored_profile = execution_profile_from_session_metadata(session.metadata)
         context = await recorded_invocation_semantics(store, session, checkpoint)
-        configuration = recorded_admitted_configuration(checkpoint, session)
+        configuration = await admitted_resume_configuration(store, session, checkpoint)
         request, _ = await inherit_resume_configuration(
             store,
             session,
@@ -440,6 +441,8 @@ def _resume_candidate(
 
     def build(provider: runtime_records.RegisteredProvider, model: str) -> ExecutionProfileIdentity:
         candidate = _session_execution_profile._execution_profile_identity(
+            simulated_tools=session_simulated_tools(session),
+            stand_in_tools=session_stand_in_tools(session),
             registered_agent=registered_agent,
             provider_name=provider.name,
             registered_provider=provider,

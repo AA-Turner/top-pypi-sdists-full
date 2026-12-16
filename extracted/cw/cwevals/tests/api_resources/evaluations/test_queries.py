@@ -55,8 +55,11 @@ class TestQueries:
                         "k": 1,
                         "missing": "skip",
                         "per": {"kind": "variant"},
+                        "reference_scorer_version_id": "182bd5e5-6e1a-4fe4-a799-aa6d9a6ab26e",
+                        "weight": "case",
                     }
                 ],
+                "filter": "filter",
                 "group_by": [{"kind": "variant"}],
                 "target_kind": "case",
                 "v": 2,
@@ -351,8 +354,11 @@ class TestAsyncQueries:
                         "k": 1,
                         "missing": "skip",
                         "per": {"kind": "variant"},
+                        "reference_scorer_version_id": "182bd5e5-6e1a-4fe4-a799-aa6d9a6ab26e",
+                        "weight": "case",
                     }
                 ],
+                "filter": "filter",
                 "group_by": [{"kind": "variant"}],
                 "target_kind": "case",
                 "v": 2,

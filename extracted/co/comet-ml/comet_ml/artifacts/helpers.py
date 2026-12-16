@@ -12,6 +12,8 @@
 # *******************************************************
 from typing import Union
 
+from ..exceptions import ArtifactDownloadException
+from ..file_utils import safe_join_download_path
 from ..logging_messages import ARTIFACT_OVERWRITE_INVALID_STRATEGY_EXCEPTION
 
 
@@ -66,3 +68,15 @@ def validate_overwrite_strategy(user_overwrite_strategy: Union[str, bool]) -> st
         raise ValueError(
             ARTIFACT_OVERWRITE_INVALID_STRATEGY_EXCEPTION % user_overwrite_strategy
         )
+
+
+def get_local_asset_path(root_path: str, asset_logical_path: str) -> str:
+    """Returns where an artifact asset is written inside root_path.
+
+    Raises:
+        ArtifactDownloadException if the asset name could put the file outside root_path.
+    """
+    try:
+        return safe_join_download_path(root_path, asset_logical_path)
+    except ValueError as ex:
+        raise ArtifactDownloadException(str(ex)) from ex

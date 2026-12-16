@@ -13,12 +13,11 @@
 
 import atexit
 
-import sentry_sdk
+from . import sentry_client
 
 
 def register_flush():
-    # this should probably be updated after we merge
-    # CM-9290 which introduces new atexit mechanism
-    client = sentry_sdk.Hub.current.client
+    # revisit if the SDK gets a central atexit mechanism
+    client = sentry_client.get_active_client()
     if client is not None:
         atexit.register(client.flush, timeout=2.0)

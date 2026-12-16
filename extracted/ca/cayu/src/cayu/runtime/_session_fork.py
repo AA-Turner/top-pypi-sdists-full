@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import traceback as traceback_module
 from collections.abc import AsyncGenerator, Awaitable, Callable
@@ -51,6 +52,8 @@ from cayu.execution_profiles import (
     ExecutionProfileDecision,
     ExecutionProfileDecisionKind,
     ExecutionProfileIdentity,
+    _execution_profile_with_effect_authority,
+    _execution_profile_with_simulated_tools,
     changed_execution_profile_components,
     execution_profile_with_component,
     execution_profile_with_tool_capability_ceiling,
@@ -61,6 +64,8 @@ from cayu.fork_controllers import (
     ForkControllerDenied,
     VerifiedForkController,
     fork_controller_host_tool_ceiling,
+    fork_controller_simulated_tools,
+    fork_controller_stand_in_tools,
     fork_overlay_agent_name,
     fork_overlay_tool_capability_ceiling,
     require_fork_controller_host_tools,
@@ -145,6 +150,13 @@ from cayu.sessions._execution_profile_checkpoint import (
 from cayu.sessions._execution_profile_rules import (
     _session_metadata_with_model_projection,
     session_model_projection_cursor,
+)
+from cayu.sessions._fork_simulation import (
+    FORK_SIMULATED_TOOLS_METADATA_KEY,
+    fork_simulated_tools,
+    fork_simulation_effect_authority,
+    fork_simulation_record,
+    fork_stand_in_tools,
 )
 from cayu.sessions._model_failover import ModelFailoverPolicy, ModelTarget
 from cayu.sessions._run_identity import (
@@ -744,6 +756,19 @@ class _ForkPromptWorkflow:
         return self.succession.raw_fork_event(created)
 
 
+def _fork_request_ceilings(
+    request: ForkSessionRequest,
+) -> tuple[ToolCapabilityCeiling | None, ToolCapabilityCeiling | None]:
+    """The tool ceilings a fork request names: its own and its first invocation's."""
+
+    return (
+        request.tool_capability_ceiling,
+        None
+        if request.initial_invocation is None
+        else request.initial_invocation.tool_capability_ceiling,
+    )
+
+
 def _fork_event_with_runtime_authority(event: Event) -> Event:
     payload_fields = [
         "source_session_id",
@@ -1033,12 +1058,16 @@ class SessionFork:
                 raise ForkControllerDenied("The overlay names a different controller.")
             if request.initial_invocation is not None:
                 require_fork_controller_model_runs(verified_controller.controller)
+            # The fork's agent is not known yet, so a name any enrolled agent's
+            # allowance admits passes here; the agent's own is checked once known.
+            enrolled_agents = []
+            for enrolled_name in verified_controller.controller.agents:
+                with contextlib.suppress(KeyError):
+                    enrolled_agents.append(self._get_registered_agent(enrolled_name))
             require_requested_fork_controller_host_tools(
                 verified_controller.controller,
-                request.tool_capability_ceiling,
-                None
-                if request.initial_invocation is None
-                else request.initial_invocation.tool_capability_ceiling,
+                *_fork_request_ceilings(request),
+                registered_agents=enrolled_agents,
             )
         elif fork_controller is not None:
             raise ValueError("Controller forks require an overlay.")
@@ -1099,10 +1128,17 @@ class SessionFork:
                     not in verified_controller.controller.agents
                 ):
                     raise ForkControllerDenied("The fork is not an agent this controller may fork.")
+                require_requested_fork_controller_host_tools(
+                    verified_controller.controller,
+                    *_fork_request_ceilings(request),
+                    registered_agents=(child_registered_agent,),
+                )
                 require_fork_controller_host_tools(
                     verified_controller.controller,
                     tool_capability_ceiling_from_session_metadata(existing_descendant.metadata),
                     child_registered_agent,
+                    simulated=fork_simulated_tools(existing_descendant.metadata),
+                    stand_ins=fork_stand_in_tools(existing_descendant.metadata),
                 )
             if existing_descendant is not None:
                 relationship: SessionForkProfileRelationship | None = None
@@ -1440,6 +1476,13 @@ class SessionFork:
                     "execution_profile_selection='current_child' with profile_adoption."
                 )
         registered_agent = self._get_registered_agent(agent_name)
+        if verified_controller is not None:
+            # The allowance is the fork's own agent's, read from its registration now.
+            require_requested_fork_controller_host_tools(
+                verified_controller.controller,
+                *_fork_request_ceilings(request),
+                registered_agents=(registered_agent,),
+            )
         if (
             registered_agent.tool_discovery_mode is not None
             and not self.session_store.supports_atomic_session_operation_initialization
@@ -1465,7 +1508,30 @@ class SessionFork:
             effective_tool_capability_ceiling = fork_controller_host_tool_ceiling(
                 verified_controller.controller,
                 effective_tool_capability_ceiling,
+                registered_agent,
             )
+        # A controller's fork may hold tools outside its allowance only as
+        # simulated ones; which they are is fixed here, with the fork.
+        source_simulated_tools = fork_simulated_tools(source_session.metadata)
+        simulated_tools: tuple[str, ...] = (
+            ()
+            if verified_controller is None
+            else fork_controller_simulated_tools(
+                verified_controller.controller,
+                effective_tool_capability_ceiling,
+                registered_agent,
+                source_simulated=source_simulated_tools,
+            )
+        )
+        # The host's trusted stand-ins among them, fixed with the fork too.
+        stand_in_tools: tuple[str, ...] = (
+            ()
+            if verified_controller is None
+            else fork_controller_stand_in_tools(
+                verified_controller.controller, registered_agent, simulated_tools
+            )
+        )
+        source_effect_authority = fork_simulation_effect_authority(source_session.metadata)
         model = request.model or (
             registered_agent.spec.model if request.agent_name is not None else source_session.model
         )
@@ -1536,6 +1602,26 @@ class SessionFork:
                 registered_agent.tool_capabilities,
                 maximum=effective_tool_capability_ceiling,
             )
+            # One ceiling for the fork, its simulation record and its selected
+            # profile: a tool kept only to be simulated that the initial
+            # invocation narrows away is neither held nor simulated, since the
+            # request asked for less. Without simulation nothing changes.
+            narrowed_away = frozenset(simulated_tools) - frozenset(
+                initial_tool_capability_ceiling.tool_names
+            )
+            if narrowed_away:
+                simulated_tools = tuple(
+                    name for name in simulated_tools if name not in narrowed_away
+                )
+                # A tool narrowed away has no stand-in either: none is ever asked.
+                stand_in_tools = tuple(name for name in stand_in_tools if name not in narrowed_away)
+                effective_tool_capability_ceiling = ToolCapabilityCeiling(
+                    tool_names=tuple(
+                        name
+                        for name in effective_tool_capability_ceiling.tool_names
+                        if name not in narrowed_away
+                    )
+                )
         defaults = self._application_run_defaults
         default_controls = ceiled_run_controls(
             defaults.max_steps, defaults.copy_limits(), defaults.ceiling
@@ -1659,11 +1745,15 @@ class SessionFork:
                 source_provider = self._get_registered_provider(source_session.provider_name)
             except KeyError:
                 return False
-            rebuilt_source = ordinary_child_execution_profile(
-                source_provider,
-                source_session.model,
-                profile_agent=source_registered_agent,
-                profile_ceiling=source_tool_capability_ceiling,
+            rebuilt_source = _execution_profile_with_simulated_tools(
+                ordinary_child_execution_profile(
+                    source_provider,
+                    source_session.model,
+                    profile_agent=source_registered_agent,
+                    profile_ceiling=source_tool_capability_ceiling,
+                ),
+                sorted(source_simulated_tools),
+                stand_ins=sorted(fork_stand_in_tools(source_session.metadata)),
             )
             drift = set(
                 changed_execution_profile_components(source_execution_profile, rebuilt_source)
@@ -1678,8 +1768,18 @@ class SessionFork:
             runtime_build_provenance=source_session.runtime_build_provenance,
         )
         execution_profile_decision: ExecutionProfileDecision | None = None
+        # The effect authority a simulating fork's profile wraps: its source's
+        # (unwrapped) when it keeps the source's profile, else its own.
+        simulated_effect_authority: str | None = None
         if request.execution_profile_selection is ForkExecutionProfileSelection.CURRENT_CHILD:
             candidate_execution_profile = current_child_execution_profile()
+            if simulated_tools:
+                simulated_effect_authority = candidate_execution_profile.component(
+                    ExecutionProfileComponentClass.EFFECT_AUTHORITY
+                ).fingerprint
+                candidate_execution_profile = _execution_profile_with_simulated_tools(
+                    candidate_execution_profile, simulated_tools, stand_ins=stand_in_tools
+                )
             unavailable_child_components = unavailable_execution_profile_components(
                 candidate_execution_profile
             )
@@ -1721,8 +1821,14 @@ class SessionFork:
                 source_provider_name=source_session.provider_name,
                 source_model=source_session.model,
                 force_authority_review=True,
+                # Served tools change the child's body; simulated tools narrow
+                # what its tools may do. Either is the enrolled controller's.
                 fork_controller_overlay=(
-                    registered_agent.fork_controller_name is not None
+                    (
+                        registered_agent.fork_controller_name is not None
+                        or bool(simulated_tools)
+                        or bool(source_simulated_tools)
+                    )
                     and overlay_changes_are_attributable()
                 ),
             )
@@ -1754,13 +1860,51 @@ class SessionFork:
                 source_execution_profile,
                 initial_tool_capability_ceiling.tool_names,
             )
+            if source_effect_authority is not None and not simulated_tools:
+                # It keeps none of its source's simulated tools (narrowed to real
+                # ones): its profile carries the effect authority its source
+                # wrapped, as its source's record names it, and its own record
+                # says so. Simulation on never refuses what it would accept off.
+                simulated_effect_authority = source_effect_authority
+                selected_execution_profile = _execution_profile_with_effect_authority(
+                    selected_execution_profile, source_effect_authority
+                )
+            if simulated_tools:
+                # Simulating narrows what the kept tools may do, as a narrower
+                # ceiling narrows which run, so it needs no adoption either.
+                simulated_effect_authority = (
+                    source_effect_authority
+                    if source_effect_authority is not None
+                    else source_execution_profile.component(
+                        ExecutionProfileComponentClass.EFFECT_AUTHORITY
+                    ).fingerprint
+                )
+                selected_execution_profile = _execution_profile_with_simulated_tools(
+                    selected_execution_profile,
+                    simulated_tools,
+                    effect_authority_fingerprint=simulated_effect_authority,
+                    stand_ins=stand_in_tools,
+                )
         if (
             request.execution_profile_selection is ForkExecutionProfileSelection.INHERIT_PARENT
             and initial_invocation is not None
         ):
-            candidate_execution_profile = current_child_execution_profile()
+            candidate_execution_profile = _execution_profile_with_simulated_tools(
+                current_child_execution_profile(), simulated_tools, stand_ins=stand_in_tools
+            )
             changed_profile_components = inherited_execution_profile_component_changes(
-                source_execution_profile,
+                _execution_profile_with_simulated_tools(
+                    (
+                        _execution_profile_with_effect_authority(
+                            source_execution_profile, source_effect_authority
+                        )
+                        if source_effect_authority is not None and not simulated_tools
+                        else source_execution_profile
+                    ),
+                    simulated_tools,
+                    effect_authority_fingerprint=source_effect_authority,
+                    stand_ins=stand_in_tools,
+                ),
                 candidate_execution_profile,
             )
             allowed_initial_changes = {
@@ -2106,6 +2250,19 @@ class SessionFork:
             fork_metadata,
             effective_tool_capability_ceiling,
         )
+        if simulated_tools or (
+            source_effect_authority is not None
+            and request.execution_profile_selection is ForkExecutionProfileSelection.INHERIT_PARENT
+        ):
+            # A simulating fork, or one that kept a simulating source's profile
+            # unwrapped (no tools): the record names the component it carries.
+            if simulated_effect_authority is None:
+                raise RuntimeError("A simulating fork lost the effect authority its profile wraps.")
+            fork_metadata[FORK_SIMULATED_TOOLS_METADATA_KEY] = fork_simulation_record(
+                simulated_tools,
+                effect_authority_fingerprint=simulated_effect_authority,
+                stand_ins=stand_in_tools,
+            )
         fork_owner: str | None = None
         if overlay is not None and verified_controller is not None:
             fork_owner = overlay.controller

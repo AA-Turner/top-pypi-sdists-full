@@ -1,16 +1,23 @@
 import asyncio
+import platform
+import subprocess
 import time
 import enum
 import random
 import re
 import string
 import logging
+import textwrap
 from datetime import datetime
 from fnmatch import fnmatchcase
+from typing import Optional
+import warnings
 
 import attr
+import grpc
 
 from .generated import labgrid_coordinator_pb2
+from ..util.yaml import load
 
 __all__ = [
     "TAG_KEY",
@@ -56,6 +63,59 @@ def build_dict_from_map(m):
         else:
             d[k] = getattr(v, kind)
     return d
+
+
+def _fetch_root_certificates_darwin():
+    try:
+        p = subprocess.run(
+            ["security", "find-certificate", "-a", "-p"],
+            capture_output=True,
+            timeout=10,
+        )
+        if p.returncode != 0 or not p.stdout:
+            return None
+        return p.stdout
+    except Exception:
+        logging.exception("unexpected error when fetching certificates from macOS Keychain")
+
+    return None
+
+
+def _fetch_root_certificates_linux():
+    ca_bundle_path = "/etc/ssl/certs/ca-certificates.crt"
+    try:
+        # TODO: Current supports Debian/Ubuntu. Extend to support other distributions.
+        with open(ca_bundle_path, "rb") as f:
+            certs = f.read()
+        if certs:
+            return certs
+    except OSError as e:
+        logging.warning("failed to read CA bundle at %s: %s", ca_bundle_path, e)
+    except Exception:
+        logging.exception("unexpected error while reading ca certificates")
+
+    return None
+
+
+def _fetch_root_certificates():
+    if platform.system() == "Darwin":
+        return _fetch_root_certificates_darwin()
+
+    if platform.system() == "Linux":
+        return _fetch_root_certificates_linux()
+
+    return None
+
+
+def get_client_credentials(tls: bool, cacert=None) -> Optional[grpc.ChannelCredentials]:
+    if not tls:
+        return None
+
+    if not cacert:
+        return grpc.ssl_channel_credentials(root_certificates=_fetch_root_certificates())
+
+    with open(cacert, "rb") as fc:
+        return grpc.ssl_channel_credentials(root_certificates=fc.read())
 
 
 @attr.s(eq=False)
@@ -230,6 +290,10 @@ class Place:
     created = attr.ib(default=attr.Factory(time.time))
     changed = attr.ib(default=attr.Factory(time.time))
     reservation = attr.ib(default=None)
+    remote_place_config = attr.ib(default=None)
+
+    def __attrs_post_init__(self):
+        self.logger = logging.getLogger(f"{self}")
 
     def asdict(self):
         # in the coordinator, we have resource objects, otherwise just a path
@@ -251,6 +315,7 @@ class Place:
             "created": self.created,
             "changed": self.changed,
             "reservation": self.reservation,
+            "remote_place_config": self.remote_place_config,
         }
 
     def update_from_pb2(self, place_pb2):
@@ -298,6 +363,15 @@ class Place:
         print(indent + f"changed: {datetime.fromtimestamp(self.changed)}")
         if self.reservation:
             print(indent + f"reservation: {self.reservation}")
+        if self.remote_place_config:
+            print(indent + "remote place config:")
+            print(textwrap.indent(self.remote_place_config, indent + "  "))
+
+    def get_remote_place_config(self):
+        if self.remote_place_config:
+            return load(self.remote_place_config)
+
+        return {}
 
     def getmatch(self, resource_path):
         """Return the ResourceMatch object for the given resource path or None if not found.
@@ -350,11 +424,13 @@ class Place:
             place.created = self.created
             if self.reservation:
                 place.reservation = self.reservation
+            if self.remote_place_config:
+                place.remote_place_config = self.remote_place_config
             for key, value in self.tags.items():
                 place.tags[key] = value
             return place
         except TypeError:
-            logging.exception("failed to convert place %s to protobuf", self)
+            self.logger.exception("failed to convert place %s to protobuf", self)
             raise
 
     @classmethod
@@ -377,7 +453,11 @@ class Place:
             created=pb2.created,
             changed=pb2.changed,
             reservation=pb2.reservation if pb2.HasField("reservation") else None,
+            remote_place_config=pb2.remote_place_config if pb2.HasField("remote_place_config") else None,
         )
+
+    def __str__(self):
+        return f"Place({self.name})"
 
 
 class ReservationState(enum.Enum):
@@ -391,7 +471,7 @@ class ReservationState(enum.Enum):
 @attr.s(eq=False)
 class Reservation:
     owner = attr.ib(validator=attr.validators.instance_of(str))
-    token = attr.ib(
+    id = attr.ib(
         default=attr.Factory(lambda: "".join(random.choice(string.ascii_uppercase + string.digits) for i in range(10)))
     )
     state = attr.ib(
@@ -428,7 +508,7 @@ class Reservation:
     def show(self, level=0):
         indent = "  " * level
         print(indent + f"owner: {self.owner}")
-        print(indent + f"token: {self.token}")
+        print(indent + f"id:    {self.id}")
         print(indent + f"state: {self.state.name}")
         if self.prio:
             print(indent + f"prio: {self.prio}")
@@ -445,7 +525,7 @@ class Reservation:
     def as_pb2(self):
         res = labgrid_coordinator_pb2.Reservation()
         res.owner = self.owner
-        res.token = self.token
+        res.token = self.id
         res.state = self.state.value
         res.prio = self.prio
         for name, fltr in self.filters.items():
@@ -471,7 +551,7 @@ class Reservation:
             allocations[fltr_name] = [place_name]
         return cls(
             owner=pb2.owner,
-            token=pb2.token,
+            id=pb2.token,
             state=ReservationState(pb2.state),
             prio=pb2.prio,
             filters=filters,
@@ -481,7 +561,22 @@ class Reservation:
         )
 
 
-async def queue_as_aiter(q):
+def get_metadata_single_value_by_key(metadata, key: str) -> Optional[str]:
+    """Look up a single value by key in a metadata sequence of (key, value) pairs."""
+    values = [v for k, v in metadata or () if k == key]
+
+    if not values:
+        return None
+
+    if len(values) > 1:
+        warnings.warn(
+            "Multiple metadata KV pairs with the same key. The value of the first matching KV pair will be returned."
+        )
+
+    return values[0]
+
+
+async def queue_as_aiter(q, logger=logging.getLogger()):
     try:
         while True:
             try:
@@ -493,7 +588,7 @@ async def queue_as_aiter(q):
                 return
             yield item
             q.task_done()
-            logging.debug("sent message %s", item)
+            logger.debug("sent message %s", item)
     except Exception:
-        logging.exception("error in queue_as_aiter")
+        logger.exception("error in queue_as_aiter")
         raise

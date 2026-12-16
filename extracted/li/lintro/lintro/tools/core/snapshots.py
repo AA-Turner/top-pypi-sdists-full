@@ -39,6 +39,11 @@ from lintro.tools.core.node_fallback import (
     registry_fallback_spec,
     split_npm_spec,
 )
+from lintro.tools.core.npm_package_version import (
+    package_json_source,
+    package_json_stamp,
+)
+from lintro.utils.planning import ProbeRefusedError, planning_session
 from lintro.utils.tool_snapshots import (
     SnapshotProvider,
     register_snapshot_provider,
@@ -101,6 +106,49 @@ def _manifest_tool(name: str) -> ManifestTool | None:
         if alias in registry:
             return registry.get(alias)
     return None
+
+
+def _version_source_stamp(name: str, binary_path: str) -> str:
+    """Fingerprint the metadata a tool's version is read from, if any.
+
+    Args:
+        name: Tool name.
+        binary_path: Resolved executable.
+
+    Returns:
+        :func:`package_json_stamp` for a tool whose version comes from its
+        ``package.json`` (#3758); an empty string for every other tool.
+    """
+    manifest = _manifest_tool(name) if binary_path else None
+    package = package_json_source(manifest) if manifest is not None else None
+    if package is None:
+        return ""
+    return package_json_stamp(binary_path, package)
+
+
+def _version_source_still_matches(snap: ToolSnapshot) -> bool:
+    """Return whether a cached version still describes the installed package.
+
+    For a tool whose version comes from its ``package.json`` (#3758), a
+    cached version is served only with a non-empty stamp equal to the
+    current one. An entry without a stamp was written by a build that read
+    ``--version`` (TypeScript's version for vue-tsc), so it is never trusted.
+
+    Args:
+        snap: Cached snapshot with a resolved binary path.
+
+    Returns:
+        True for every other tool, or when the stamp still matches.
+    """
+    manifest = _manifest_tool(snap.name)
+    if manifest is None or package_json_source(manifest) is None:
+        return True
+    if snap.version is not None and not snap.version_source_stamp:
+        return False
+    return snap.version_source_stamp == _version_source_stamp(
+        snap.name,
+        snap.binary_path,
+    )
 
 
 def get_executable_command(
@@ -223,7 +271,7 @@ def _is_cached_snapshot_fresh(snap: ToolSnapshot, *, search_root: Path) -> bool:
         return snap.cache_key_matches(
             binary_path=snap.binary_path,
             binary_mtime=_binary_mtime(snap.binary_path),
-        )
+        ) and _version_source_still_matches(snap)
     from lintro.tools import tool_manager
 
     if tool_manager.is_tool_registered(snap.name):
@@ -553,6 +601,7 @@ def probe_tool(
         binary_path=binary_path,
         binary_mtime=binary_mtime,
         command=tuple(command),
+        version_source_stamp=_version_source_stamp(name, binary_path),
     )
     return _snapshot_from_version(snapshot, version_info, remediation)
 
@@ -863,8 +912,10 @@ def _load_disk_cache(
         return {}
     except ValueError as exc:
         logger.debug("Corrupt tool snapshot cache {}; re-probing: {}", cache_file, exc)
-        with contextlib.suppress(OSError):
-            cache_file.unlink(missing_ok=True)
+        # Read-only planning treats it as a miss and leaves the file (#3677).
+        if planning_session() is None:
+            with contextlib.suppress(OSError):
+                cache_file.unlink(missing_ok=True)
         return {}
 
     if not isinstance(raw, dict) or raw.get("lintro_version") != __version__:
@@ -1077,6 +1128,10 @@ def probe_all_tools(
 
     Returns:
         Mapping of tool name → ToolSnapshot.
+
+    Raises:
+        ProbeRefusedError: During read-only planning, when a snapshot is not
+            cached; no probe is spawned.
     """
     global _force_fresh
 
@@ -1116,6 +1171,10 @@ def probe_all_tools(
             if (snap := lookup_snapshot(retained, name)) is not None
         }
 
+    if planning_session() is not None:
+        # Read-only planning spawns no probe: a version probe runs the tool,
+        # which can write files (#3677). The caller reports it unconfirmed.
+        raise ProbeRefusedError(missing)
     fresh, diagnostics = _probe_all_fresh(
         missing,
         search_root=search_root,
@@ -1134,6 +1193,13 @@ def probe_all_tools(
         merged = _merge_cache_entries(merged, fresh)
         _memory_caches[cache_file] = merged
 
+    if planning_session() is not None:
+        # Read-only planning keeps what it probed in memory only (#3677).
+        return {
+            name: snap
+            for name in names
+            if (snap := lookup_snapshot(merged, name)) is not None
+        } | diagnostics
     # Filesystem work stays outside the memory lock. Each entry retains its age.
     with _disk_write_lock:
         with _cache_lock:

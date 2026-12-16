@@ -12,8 +12,6 @@
 # *******************************************************
 
 """
-Author: Boris Feld
-
 This module contains the main components of comet client side
 
 """

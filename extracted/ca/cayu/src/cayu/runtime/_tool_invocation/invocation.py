@@ -76,6 +76,28 @@ from cayu.runtime._environment_exposure import (
     require_environment_exposed,
 )
 from cayu.runtime._event_writer import RuntimeEventWriter, prepare_runtime_event
+from cayu.runtime._fork_refusals import (
+    FORK_ALLOWANCE_BLOCKED_BY,
+    FORK_ALLOWANCE_REFUSAL,
+    is_fork_refusal,
+)
+from cayu.runtime._fork_simulation import (
+    SIMULATED_FIELD,
+    SimulatedCall,
+    SimulationSource,
+    simulated_answer,
+    simulated_call,
+    simulated_refusal,
+    stand_in_inline_policy,
+    stand_in_result_limit,
+    stand_in_terminal_limit,
+    stand_in_trusted,
+)
+from cayu.runtime._fork_tool_call_limit import (
+    is_fork_tool_call_limit_result,
+    limit_marks_apply,
+    planned_denial_publication,
+)
 from cayu.runtime._invocation_lifecycle import InvocationContext
 from cayu.runtime._phase_timing import timed_phase
 from cayu.runtime._run_limits import (
@@ -154,6 +176,7 @@ from cayu.runtime._workspace_observation_keyring import (
     WORKSPACE_OBSERVATION_KEYRING_UNAVAILABLE,
     workspace_observation_keyring_message,
 )
+from cayu.sessions._pending_approval_reader import tool_policy_plan_refused
 from cayu.sessions.records import Session
 from cayu.sessions.store import SessionStore
 from cayu.tools import _argument_publication as tool_argument_publication
@@ -221,6 +244,22 @@ from cayu.workspaces.revisions import (
     WorkspaceWriterIsolationEvidence,
 )
 
+# Not a tool name: asking the per-call gate about it asks about the lineage alone.
+_NO_REGISTERED_TOOL = "\x00"
+
+
+def _simulated_time_limit(
+    tool_timeout_seconds: float | None, run_time_left: Callable[[], float | None] | None
+) -> float | None:
+    """A stand-in gets the time the real call would have: the tool limit, within the run's."""
+
+    limits = [
+        limit
+        for limit in (tool_timeout_seconds, None if run_time_left is None else run_time_left())
+        if limit is not None
+    ]
+    return min(limits) if limits else None
+
 
 class ToolInvocation:
     """Execute one call while retaining its authority, evidence and terminal result."""
@@ -239,9 +278,18 @@ class ToolInvocation:
         secret_redactor: SecretRedactor,
         tool_timeout_seconds: float | None,
         strict_common_budget_admission: bool = False,
+        fork_lineage_tool_allowed: (
+            Callable[[Session, runtime_records.RegisteredAgentState, str], Awaitable[bool]] | None
+        ) = None,
         knowledge_flags: NoticeStore | None = None,
         knowledge_checks: KnowledgeCheckBinding | None = None,
+        trusted_stand_ins: Callable[[str], frozenset[str]] = lambda _controller: frozenset(),
+        fork_tool_call_limit: Callable[[Session], Awaitable[int | None]] | None = None,
     ) -> None:
+        # The stand-in tools each enrolled controller trusts now, read at call time.
+        self.trusted_stand_ins = trusted_stand_ins
+        # The host's limit on a fork's real tool calls; its marks count only where it applies.
+        self.fork_tool_call_limit = fork_tool_call_limit
         # Where knowledge tools read flags unless given their own (``cayu.knowledge.at_use``).
         self._knowledge_flags = knowledge_flags
         # The application's checks, run on what knowledge tools show (``cayu.knowledge.checks``).
@@ -257,9 +305,82 @@ class ToolInvocation:
         self._secret_redactor = secret_redactor
         self._tool_timeout_seconds = tool_timeout_seconds
         self._strict_common_budget_admission = strict_common_budget_admission
+        # Whether a fork controller's lineage may run a host tool now; None allows every call.
+        self._fork_lineage_tool_allowed = fork_lineage_tool_allowed
         self._workspace_capture_operations = BoundedInvocationOperationRegistry(
             max_operations=_MAX_RETAINED_WORKSPACE_CAPTURE_OPERATIONS
         )
+
+    async def answer_simulated_call(
+        self,
+        session: Session,
+        simulated: SimulatedCall,
+        tool_call: runtime_records.ToolCallRequest,
+        registered_tool: runtime_records.RegisteredTool,
+        *,
+        planned: ToolPolicyResult | None,
+        planned_evidence: ToolPolicyEvidence | None,
+        run_time_left: Callable[[], float | None] | None = None,
+    ) -> tuple[ToolResult, SimulationSource]:
+        """The answer of a simulated call production would run, the same on every path.
+
+        Live dispatch, both continuations, pending-round recovery and a staged
+        sibling's recovery all answer through here, so a crash never changes
+        what the model is told: the stand-in the host still trusts, under the
+        call's own time limit and bounded as its live answer is, else the fixed
+        result.
+
+        It answers only a call its round's plan let run (``planned`` and
+        ``planned_evidence``). A call the plan refused (not exposed,
+        unregistered, ambiguous, denied for any reason) belongs to its own
+        rejection path on every path, so a caller that reaches here with one
+        is a bug: it is refused loudly rather than running author code.
+        """
+
+        if tool_policy_plan_refused(planned, planned_evidence):
+            raise RuntimeError(
+                "A simulated call its round's plan refused is never answered as simulated."
+            )
+
+        return await simulated_answer(
+            simulated,
+            registered_tool.tool,
+            tool_call.arguments,
+            stand_in_trusted=stand_in_trusted(session, tool_call.name, self.trusted_stand_ins),
+            time_limit=_simulated_time_limit(self._tool_timeout_seconds, run_time_left),
+            result_limit_bytes=stand_in_result_limit(
+                registered_tool, self.terminals.projection_policy
+            ),
+            terminal_limit_bytes=stand_in_terminal_limit(registered_tool),
+            inline_policy=stand_in_inline_policy(self.terminals.projection_policy),
+            session_key=session.id,
+        )
+
+    async def fork_call_refused(
+        self,
+        session: Session,
+        registered_agent: runtime_records.RegisteredAgentState,
+        tool_name: str,
+    ) -> bool:
+        """Whether a controller's fork may not run ``tool_name`` for real under its allowance now."""
+
+        return self._fork_lineage_tool_allowed is not None and not (
+            await self._fork_lineage_tool_allowed(session, registered_agent, tool_name)
+        )
+
+    async def fork_lineage_refused(
+        self,
+        session: Session,
+        registered_agent: runtime_records.RegisteredAgentState,
+    ) -> bool:
+        """Whether a controller's lineage may run nothing now, whatever the tool.
+
+        Asked as the per-call gate is, for a name the agent doesn't register:
+        that is refused only when the controller is gone, may no longer run
+        models, or no longer enrolls the fork's agent, never by the allowance.
+        """
+
+        return await self.fork_call_refused(session, registered_agent, _NO_REGISTERED_TOOL)
 
     @timed_phase("unattributed")
     async def execute(
@@ -642,10 +763,46 @@ class ToolInvocation:
             approval_id=approval_id,
             pause_id=input_id,
         )
+        # Decided once, before the start: a host tool a controller's fork may no
+        # longer run gets one blocked terminal and nothing else, with no start,
+        # policy, hook or tool, live and in recovery alike.
+        # A refusal the round planned is final, even if the allowance came back
+        # since: one decision, one publication.
+        planned_refusal = is_fork_refusal(session, policy_result)
+        # So is a refusal at the fork's tool-call limit, against a narrower
+        # allowance: planning checks the allowance first, and a call the plan
+        # refused at the limit keeps that refusal here and after recovery. A
+        # lineage that may run nothing now (its controller gone, model runs off,
+        # or the fork's agent dropped) refuses it before the limit does.
+        planned_limit_refusal = (
+            check_policy
+            and is_fork_tool_call_limit_result(policy_result)
+            and limit_marks_apply(policy_result, session)
+        )
+        fork_refused = registered_tool is not None and (
+            planned_refusal
+            or (
+                await self.fork_lineage_refused(session, registered_agent)
+                if planned_limit_refusal
+                else await self.fork_call_refused(session, registered_agent, tool_call.name)
+            )
+        )
+        if fork_refused:
+            emit_started = False
         argument_error = _registered_tool_argument_error(
             registered_tool, execution_tool_call.arguments
         )
-        if emit_started and argument_error is None:
+        # A controller's fork may simulate this tool: answered here, before its
+        # policy, hooks and body, by the runtime-owned record fixed with the fork.
+        simulated = simulated_call(session, registered_agent, tool_call)
+        # In a fork with a tool-call limit, a real call its plan refused (at the
+        # limit, or denied) never starts, since a start is what the limit counts.
+        # The plan's marks count only in a session the limit applies to now.
+        limit_applies = (
+            simulated is None and check_policy and limit_marks_apply(policy_result, session)
+        )
+        limit_refused = limit_applies and is_fork_tool_call_limit_result(policy_result)
+        if emit_started and argument_error is None and not limit_applies:
             payload: dict[str, Any] = {
                 "tool_call_id": tool_call.id,
                 "idempotency_key": idempotency_key,
@@ -665,6 +822,8 @@ class ToolInvocation:
             }
             if registered_tool is not None:
                 payload["effect"] = registered_tool.effect.value
+            if simulated is not None:
+                payload[SIMULATED_FIELD] = True
             if approval_id is not None:
                 payload["approval_id"] = approval_id
             if input_id is not None:
@@ -737,6 +896,61 @@ class ToolInvocation:
                 yield event
             return
 
+        if fork_refused:
+            # The call never runs, so neither does any hook: published as an
+            # admission refusal is, through the hook-free path.
+            refusal = (
+                policy_result.reason
+                if planned_refusal and policy_result is not None and policy_result.reason
+                else FORK_ALLOWANCE_REFUSAL
+            )
+            result = ToolResult(content=refusal, is_error=True)
+            payload = {
+                "tool_call_id": tool_call.id,
+                "idempotency_key": idempotency_key,
+                "blocked_by": FORK_ALLOWANCE_BLOCKED_BY,
+                "reason": refusal,
+                "result": result.model_dump(mode="json"),
+                **tool_argument_publication.unavailable_argument_projection().payload_fields(),
+                **identity_payload,
+            }
+            if approval_id is not None:
+                payload["approval_id"] = approval_id
+            if input_id is not None:
+                payload["input_id"] = input_id
+            event = _event_with_tool_round_authority(
+                event_with_execution_profile_authority(
+                    Event(
+                        type=EventType.TOOL_CALL_BLOCKED,
+                        session_id=session.id,
+                        agent_name=registered_agent.spec.name,
+                        environment_name=environment_name,
+                        tool_name=tool_call.name,
+                        payload=payload,
+                    ),
+                    execution_profile,
+                ),
+                tool_round_identity,
+                *(field for field in ("approval_id", "input_id") if field in payload),
+            )
+            terminal = await self.terminals.publish_unexecuted(
+                tool_call_id=tool_call.id,
+                event=event,
+                outcome=runtime_records.ToolCallOutcome(
+                    call=replace(tool_call, arguments={}, arguments_state="unavailable"),
+                    result=result,
+                ),
+                snapshot=invocation_secrets.InvocationPublicationSnapshot(
+                    redactor=self._secret_redactor,
+                    unsafe_output=False,
+                ),
+                observer=publication_snapshot_observer,
+                stager=deferred_terminal_stager,
+            )
+            if terminal is not None:
+                yield terminal
+            return
+
         if (
             registered_tool.workspace_mutation
             and registered_environment is not None
@@ -793,7 +1007,101 @@ class ToolInvocation:
                 yield event
             return
 
-        if argument_error is not None:
+        if simulated is not None:
+            # Answered here, before policy, hooks and the tool. A call production
+            # refuses before running (planned DENY, invalid arguments, a denied
+            # tool) gets production's blocked terminal; any other, the simulated
+            # result. Either way no hook runs: a hook may act.
+            publication_snapshot = await publication.static_scope()
+            refusal = (
+                policy_result
+                if policy_result is not None and policy_result.decision == ToolPolicyDecision.DENY
+                else simulated.refusal
+            )
+            argument_projection = None
+            if refusal is not None:
+                simulated_result, terminal_fields = simulated_refusal(
+                    simulated,
+                    refusal,
+                    tool_name=tool_call.name,
+                    registered_tool=registered_tool,
+                    secret_resolution_scope=policy_output_secret_resolution_scope,
+                )
+                event_type = EventType.TOOL_CALL_BLOCKED
+                if (
+                    refusal.metadata.get("reason") == "invalid_arguments"
+                    and policy_output_secret_resolution_scope == "static"
+                    and registered_tool.publish_arguments
+                ):
+                    argument_projection = tool_argument_publication.finalized_argument_projection(
+                        tool_call.arguments,
+                        redactor=invocation_redactor,
+                        scope_finalized=True,
+                    )
+            else:
+                simulated_result, source = await self.answer_simulated_call(
+                    session,
+                    simulated,
+                    tool_call,
+                    registered_tool,
+                    planned=policy_result,
+                    planned_evidence=policy_evidence,
+                    run_time_left=run_time_left,
+                )
+                terminal_fields = simulated.fields(source)
+                event_type = (
+                    EventType.TOOL_CALL_FAILED
+                    if simulated_result.is_error
+                    else EventType.TOOL_CALL_COMPLETED
+                )
+                if (
+                    policy_output_secret_resolution_scope == "static"
+                    and registered_tool.publish_arguments
+                    and not publish_arguments_as_unavailable
+                ):
+                    argument_projection = tool_argument_publication.finalized_argument_projection(
+                        tool_call.arguments,
+                        redactor=invocation_redactor,
+                        scope_finalized=True,
+                    )
+            payload = {
+                "tool_call_id": tool_call.id,
+                "idempotency_key": idempotency_key,
+                **terminal_fields,
+                "result": simulated_result.model_dump(),
+                **identity_payload,
+            }
+            if approval_id is not None:
+                payload["approval_id"] = approval_id
+            if input_id is not None:
+                payload["input_id"] = input_id
+            async for event in self.terminals.publish_result(
+                event=Event(
+                    type=event_type,
+                    session_id=session.id,
+                    agent_name=registered_agent.spec.name,
+                    environment_name=environment_name,
+                    tool_name=tool_call.name,
+                    payload=payload,
+                ),
+                session=session,
+                registered_agent=registered_agent,
+                registered_environment=registered_environment,
+                tool_call=tool_call,
+                result=simulated_result,
+                task_id=task_id,
+                execution_profile=execution_profile,
+                invocation_context=invocation_context,
+                redactor=invocation_redactor,
+                output_redactor=provisional_output_redactor,
+                deferred_terminal_stager=deferred_terminal_stager,
+                argument_projection=argument_projection,
+                hooks_already_completed=True,
+                publication_snapshot=publication_snapshot,
+            ):
+                yield event
+            return
+        if argument_error is not None and not limit_refused:
             # Approval of an older malformed call cannot bypass current input validation.
             check_policy = True
             policy_result = ToolPolicyResult(
@@ -816,16 +1124,19 @@ class ToolInvocation:
                 resolved_policy_result = tool_execution.validate_tool_policy_result(policy_result)
             if resolved_policy_result.decision == ToolPolicyDecision.DENY:
                 publication_snapshot = await publication.static_scope()
-                public_policy_result = (
-                    resolved_policy_result
-                    if argument_error is not None
-                    else approval_support.public_policy_denial_result(
-                        secret_resolution_scope=policy_output_secret_resolution_scope,
-                        policy_result=resolved_policy_result,
-                        publish_arguments=registered_tool.publish_arguments,
-                        tool_schema=registered_tool.schema,
+                if argument_error is not None and not limit_refused:
+                    # The runtime's own text, never the call's content.
+                    public_policy_result, denied_by = (
+                        resolved_policy_result,
+                        _TOOL_POLICY_DENIAL_SOURCE,
                     )
-                )
+                else:
+                    public_policy_result, denied_by = planned_denial_publication(
+                        resolved_policy_result,
+                        limit_applies=limit_applies,
+                        secret_resolution_scope=policy_output_secret_resolution_scope,
+                        registered_tool=registered_tool,
+                    )
                 reason = tool_execution.policy_denial_reason(public_policy_result)
                 result = tool_execution.blocked_tool_result(public_policy_result, reason=reason)
                 payload = {
@@ -833,7 +1144,7 @@ class ToolInvocation:
                     "idempotency_key": idempotency_key,
                     **policy_denial_payload_fields(
                         tool_name=tool_call.name,
-                        denied_by=_TOOL_POLICY_DENIAL_SOURCE,
+                        denied_by=denied_by,
                         decision=public_policy_result.decision.value,
                         reason=reason,
                         metadata=public_policy_result.metadata,
@@ -2345,14 +2656,6 @@ class ToolInvocation:
                     post_tool_cancellation or projection_cancellation,
                     restore_cancellation_requests=post_tool_cancellation_requests_consumed,
                 )
-            current_task = asyncio.current_task()
-            tool_swallowed_cancellation = current_task is not None and current_task.cancelling() > 0
-            if tool_swallowed_cancellation and await _await_post_tool_operation(
-                self._session_control.is_interrupting(session.id),
-                cancellation=post_tool_cancellation,
-                restore_cancellation_requests=post_tool_cancellation_requests_consumed,
-            ):
-                raise SessionInterruptedByRequest(session.id)
             if policy_denial is not None:
                 public_policy_denial_reason = output_redactor.redact_text(policy_denial.reason)
                 terminal_events: list[tuple[Event, runtime_records.ToolCallOutcome | None]] = []
@@ -2516,7 +2819,7 @@ class ToolInvocation:
                     for terminal_event in terminal_events:
                         yield terminal_event
                     terminal_events.clear()
-            except ToolEffectReconciliationRequired:
+            except ToolEffectReconciliationRequired as unresolved:
                 # These diagnostic events were already persisted after sealing
                 # the invocation's secret scope. Uncertainty replaces the tool
                 # terminal, not delivery of its preceding runner/proxy evidence.
@@ -2529,6 +2832,12 @@ class ToolInvocation:
                     ):
                         for diagnostic_event in diagnostics:
                             yield diagnostic_event, None
+                # Staging has recorded the unknown effect. Let interruption
+                # publish completed siblings, but never mask a cleanup failure.
+                if type(unresolved) is ToolEffectReconciliationRequired and (
+                    await self._session_control.is_interrupting(session.id)
+                ):
+                    raise SessionInterruptedByRequest(session.id) from unresolved
                 raise
             if not terminal_recorded:
                 for diagnostic_event in (*dispatch.events, *runner_events):

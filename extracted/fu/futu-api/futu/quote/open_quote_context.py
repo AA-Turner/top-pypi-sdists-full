@@ -1560,7 +1560,7 @@ class OpenQuoteContext(OpenContextBase):
         """
         获取单支或多支股票的所属板块信息列表
 
-        :param code_list: 股票代码列表，仅支持正股、指数。list或str。例如：['HK.00700', 'HK.00001']或者'HK.00700,HK.00001'。
+        :param code_list: 股票代码列表，支持正股、指数；OpenD 也接受加密货币标的，返回结果取决于标的实际板块归属。list或str。例如：['HK.00700', 'HK.00001']或者'HK.00700,HK.00001'。
         :return: (ret, data)
 
                 ret == RET_OK 返回pd dataframe数据，data.DataFrame数据, 数据列格式如下
@@ -1615,7 +1615,7 @@ class OpenQuoteContext(OpenContextBase):
 
     def get_holding_change_list(self, code, holder_type, start=None, end=None):
         """
-        获取大股东持股变动列表,只提供美股数据
+        获取大股东持股变动列表（该接口已于 2020-12-21 停止服务，调用会返回错误）
 
         :param code: 股票代码. 例如：'US.AAPL'
         :param holder_type: 持有者类别，StockHolder_
@@ -1630,6 +1630,8 @@ class OpenQuoteContext(OpenContextBase):
              str            None          end为start往后365天
              None           None          end为当前日期，start为end往前365天
             ==========    ==========    ========================================
+
+        该接口当前只会返回错误，以下为原有协议约定的返回结构，仅作字段参考
 
         :return: (ret, data)
 
@@ -2807,6 +2809,7 @@ class OpenQuoteContext(OpenContextBase):
     def get_stock_filter(self, market, filter_list=None, plate_code=None, begin=0, num=200):
         """
         Qot_StockFilter
+        :param market: Market，市场类型（必填，支持HK/US/SH/SZ/SG/MY/JP）
         :param plate_code: 板块代码, string, 例如，”SH.BK0001”，”SH.BK0002”，先利用获取子版块列表函数获取子版块代码
         """
         if not Market.if_has_key(market):
@@ -2945,7 +2948,7 @@ class OpenQuoteContext(OpenContextBase):
     def get_ipo_list(self, market):
         """
         获取某个市场的ipo列表
-        :param market: str, see Market. 支持 HK/US/SH/SZ/SG/MY/JP 市场
+        :param market: str, see Market. 支持 HK/US/SH/SZ/SG/MY/JP 市场，SH/SZ 均查询沪深合并列表
         :return: (ret, data)
 
                 ret == RET_OK, data为pd.DataFrame，列定义如下：
@@ -4339,7 +4342,7 @@ class OpenQuoteContext(OpenContextBase):
         """
         获取财报日历 Qot_GetEarningsCalendar
 
-        :param market: Market，市场类型（必填，支持HK/US/SH/SZ/SG/JP/AU/CA）
+        :param market: Market，市场类型（必填，支持HK/US/SH/SZ/SG/JP）
         :param sort_type: EarningsCalendarSortType，排序类型（默认Hot）
         :param begin_date: str，开始日期，格式"yyyy-MM-dd"，不传默认今天（仅拉取当天）
         :param end_date: str，结束日期，格式"yyyy-MM-dd"，不传则仅拉取beginDate当天；与beginDate间隔不超过7天
@@ -4503,7 +4506,7 @@ class OpenQuoteContext(OpenContextBase):
 
         :param begin_date: str，开始日期，格式"yyyy-MM-dd"（必填）
         :param end_date: str，结束日期，格式"yyyy-MM-dd"，不传则仅查begin_date当天
-        :param market_list: list[Market]，市场筛选(多选，支持HK/US/SH/SG/JP/AU/MY/CA)
+        :param market_list: list[Market]，市场筛选(多选，支持HK/US/SH/SZ/SG/JP/AU/MY/CA；HK/SH/SZ 均按国家维度筛选，不传默认CN/US/SG/JP/MY)
         :param importance: EconomicImportance，事件重要性筛选，默认All
         :param count: int，每页数量，默认50，最大100
         :param next_page: str，翻页标记，首次不传，后续带上返回的next_page
@@ -5039,7 +5042,7 @@ class OpenQuoteContext(OpenContextBase):
         """
         获取机构列表 Qot_GetInstitutionList
 
-        :param market: Market，市场类型（必填，HK/US）
+        :param market: Market，市场类型（必填，可传HK/US/SG/JP/MY；是否有数据取决于市场与机构覆盖）
         :param sort_field: InstitutionListSortField，排序字段，默认持仓市值
         :param sort_dir: RankSortDir，排序方向，默认降序
         :param count: int，返回数量 [1,200]，默认20
@@ -5076,7 +5079,7 @@ class OpenQuoteContext(OpenContextBase):
         """
         获取机构概况 Qot_GetInstitutionProfile
 
-        :param market: Market，市场类型（必填，HK/US）
+        :param market: Market，市场类型（必填，可传HK/US/SG/JP/MY；是否有数据取决于市场与机构覆盖）
         :param institution_id: int，机构ID（必填）
         :return: (ret, data)
 
@@ -5104,7 +5107,7 @@ class OpenQuoteContext(OpenContextBase):
         """
         获取机构持仓行业分布 Qot_GetInstitutionDistribution
 
-        :param market: Market，市场类型（必填，HK/US）
+        :param market: Market，市场类型（必填，可传HK/US/SG/JP/MY；是否有数据取决于市场与机构覆盖）
         :param institution_id: int，机构ID（必填）
         :return: (ret, data)
 
@@ -5134,7 +5137,7 @@ class OpenQuoteContext(OpenContextBase):
         """
         获取机构持仓变动 Qot_GetInstitutionHoldingChange
 
-        :param market: Market，市场类型（必填，HK/US）
+        :param market: Market，市场类型（必填，可传HK/US/SG/JP/MY；是否有数据取决于市场与机构覆盖）
         :param institution_id: int，机构ID（必填）
         :param change_type: InstitutionHoldingChangeType，变动类型，默认建仓
         :param sort_field: InstitutionHoldingChangeSortField，排序字段，默认变动比例
@@ -5174,7 +5177,7 @@ class OpenQuoteContext(OpenContextBase):
         """
         获取机构持股列表 Qot_GetInstitutionHoldingList
 
-        :param market: Market，市场类型（必填，HK/US）
+        :param market: Market，市场类型（必填，可传HK/US/SG/JP/MY；是否有数据取决于市场与机构覆盖）
         :param institution_id: int，机构ID（必填）
         :param change_type: InstitutionHoldingChangeType，按变动类型筛选(不传=全部)
         :param sort_field: InstitutionHoldingListSortField，排序字段，默认持仓市值
@@ -5459,7 +5462,7 @@ class OpenQuoteContext(OpenContextBase):
 
         :param chain_id: int，产业链ID（与plate_id二选一，plate_id优先）
         :param plate_id: int，产业板块ID（优先使用）
-        :param market_list: list[Market]，市场筛选(支持HK/US/CN/JP/SG/MY，不传默认全部)
+        :param market_list: list[Market]，市场筛选(支持HK/US/SH/SZ/JP/SG/MY，任选SH或SZ均查询沪深合并市场，不传默认全部)
         :param sort_field: PlateStockSortField，排序字段，默认市值
         :param ascend: bool，升序True/降序False，默认False(降序)
         :param count: int，每页数量 [1,200]，默认50
@@ -6902,12 +6905,13 @@ class OpenQuoteContext(OpenContextBase):
         ret_frame = pd.DataFrame(combo_list, columns=col_list)
         return RET_OK, ret_frame, mvc, page
 
-    def request_combo_quotes(self, combo_leg_list, mvc):
+    def request_combo_quotes(self, combo_leg_list, mvc, qty=1):
         """
         Combo询价
 
         :param combo_leg_list: 腿列表，ComboLeg 对象列表
         :param mvc: MVC标的，从 get_valid_combo_list 返回值透传，必填
+        :param qty: 基础数量，默认1；实际数量 = qty * 各腿 qty_ratio（EC 各腿 qty_ratio 须一致）
         :return: (ret, data)
 
                 ret == RET_OK, data 为 dict，包含 combo_leg_list(回显腿列表, ComboLeg 对象列表),
@@ -6931,6 +6935,7 @@ class OpenQuoteContext(OpenContextBase):
         kargs = {
             "combo_leg_list": combo_leg_list,
             "mvc": mvc,
+            "qty": float(qty),
             "conn_id": self.get_sync_conn_id(),
             "security_firm": self.__security_firm,
         }

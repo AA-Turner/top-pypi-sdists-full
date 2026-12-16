@@ -12,17 +12,29 @@ __all__ = [
     "Metric",
     "MetricPer",
     "MetricPerVariantEvaluationColumn",
+    "MetricPerExampleKeyEvaluationColumn",
     "MetricPerDatasetFieldEvaluationColumn",
     "MetricPerScoreEvaluationColumn",
     "MetricPerDepthEvaluationColumn",
     "MetricPerParentTrajectoryIDEvaluationColumn",
+    "MetricPerTagsEvaluationColumn",
+    "MetricPerTrajectoryVariantEvaluationColumn",
     "Row",
     "RowMetric",
 ]
 
 
 class GroupBy(BaseModel):
-    kind: Literal["variant", "dataset_field", "score", "depth", "parent_trajectory_id"]
+    kind: Literal[
+        "variant",
+        "example_key",
+        "dataset_field",
+        "score",
+        "depth",
+        "parent_trajectory_id",
+        "tags",
+        "trajectory_variant",
+    ]
 
     value_type: Literal["boolean", "integer", "number", "string"]
 
@@ -33,6 +45,12 @@ class GroupBy(BaseModel):
 
 class MetricPerVariantEvaluationColumn(BaseModel):
     kind: Literal["variant"]
+
+
+class MetricPerExampleKeyEvaluationColumn(BaseModel):
+    """Case queries only. Uses the case's example key."""
+
+    kind: Literal["example_key"]
 
 
 class MetricPerDatasetFieldEvaluationColumn(BaseModel):
@@ -70,20 +88,49 @@ class MetricPerParentTrajectoryIDEvaluationColumn(BaseModel):
     kind: Literal["parent_trajectory_id"]
 
 
+class MetricPerTagsEvaluationColumn(BaseModel):
+    """Case queries only. Groups by tag name."""
+
+    kind: Literal["tags"]
+
+
+class MetricPerTrajectoryVariantEvaluationColumn(BaseModel):
+    """Trajectory queries only.
+
+    Groups by the trajectory attempt variant, independently of its root case.
+    """
+
+    kind: Literal["trajectory_variant"]
+
+
 MetricPer: TypeAlias = Annotated[
     Union[
         MetricPerVariantEvaluationColumn,
+        MetricPerExampleKeyEvaluationColumn,
         MetricPerDatasetFieldEvaluationColumn,
         MetricPerScoreEvaluationColumn,
         MetricPerDepthEvaluationColumn,
         MetricPerParentTrajectoryIDEvaluationColumn,
+        MetricPerTagsEvaluationColumn,
+        MetricPerTrajectoryVariantEvaluationColumn,
     ],
     PropertyInfo(discriminator="kind"),
 ]
 
 
 class Metric(BaseModel):
-    aggregation: Literal["mean", "sum", "min", "max", "count", "pass_at_k"]
+    aggregation: Literal[
+        "mean",
+        "sum",
+        "min",
+        "max",
+        "count",
+        "stddev",
+        "pass_at_k",
+        "equality_rate",
+        "mean_absolute_error",
+        "cohen_kappa",
+    ]
 
     name: str
 
@@ -93,8 +140,9 @@ class Metric(BaseModel):
 
     value_type: Literal["boolean", "integer", "number", "string"]
     """
-    Aggregation output type: number for mean and pass_at_k, integer for count and
-    boolean sum, and the scorer's type otherwise.
+    Aggregation output type: number for mean, stddev, pass_at_k, and the paired
+    aggregations, integer for count and boolean sum, and the scorer's type
+    otherwise.
     """
 
     k: Optional[int] = None
@@ -102,10 +150,15 @@ class Metric(BaseModel):
     missing: Optional[Literal["skip", "zero"]] = None
 
     per: Optional[MetricPer] = None
-    """Trajectory queries only.
+    """Case queries only. Uses the case's example key."""
 
-    Groups by depth, an integer that is 0 for a top-level trajectory.
-    """
+    reference_scorer_id: Optional[str] = None
+    """Reference scorer of a paired aggregation."""
+
+    reference_scorer_version_id: Optional[str] = None
+    """Reference scorer version of a paired aggregation, as the data selects it."""
+
+    weight: Optional[Literal["case", "example_key"]] = None
 
 
 class RowMetric(BaseModel):
@@ -115,7 +168,15 @@ class RowMetric(BaseModel):
     """Calculated metric value.
 
     If no target has a non-null latest visible score, count returns 0 and other
-    aggregations return null.
+    aggregations return null. A paired aggregation returns null when paired_count
+    is 0.
+    """
+
+    paired_count: Optional[int] = None
+    """
+    Targets in the group whose candidate and reference both have a non-null latest
+    visible score. Present only for equality_rate, mean_absolute_error, and
+    cohen_kappa.
     """
 
 

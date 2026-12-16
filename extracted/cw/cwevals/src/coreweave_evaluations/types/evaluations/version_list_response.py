@@ -9,7 +9,17 @@ __all__ = ["VersionListResponse", "Result", "ResultScorer"]
 
 
 class ResultScorer(BaseModel):
+    higher_is_better: Optional[bool] = None
+    """Whether higher scores are better, from the selected scorer version.
+
+    Null when that version does not set it, so its scores have no direction.
+    """
+
+    name: str
+
     scorer_id: str
+
+    value_type: Literal["null", "boolean", "integer", "number", "string", "json"]
 
     version_id: str
 

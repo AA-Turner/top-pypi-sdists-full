@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
-from typing_extensions import TypedDict
+from typing import Union, Optional
+from typing_extensions import TypeAlias, TypedDict
 
-__all__ = ["RowSearchParams"]
+from ..._types import SequenceNotStr
+
+__all__ = ["RowSearchParams", "Columns", "ColumnsRowColumnSelectionObject"]
 
 
 class RowSearchParams(TypedDict, total=False):
@@ -12,14 +15,18 @@ class RowSearchParams(TypedDict, total=False):
     """Namespace that assigned the scope reference."""
 
     scope_id: str
-    """Project reference assigned by the namespace.
+    """For wandb, use the internal W&B project ID.
 
-    For wandb, use the internal W&B project ID, not the project name or
-    entity/project path.
-
+    Resolve an entity/project path with GET /v1/namespaces/wandb/projects/resolve.
     Percent-encode reserved characters so the reference occupies one URL path
-    segment. Only printable ASCII is accepted. References are compared exactly,
-    without parsing.
+    segment. Only printable ASCII is accepted.
+    """
+
+    columns: Optional[Columns]
+    """Input, output, and score field selections.
+
+    Omit for all dynamic columns. An empty object selects none. Omitted categories
+    select none. Fixed row fields and attributes remain present.
     """
 
     cursor: str
@@ -30,7 +37,8 @@ class RowSearchParams(TypedDict, total=False):
 
     Parentheses group expressions. NOT and - bind tighter than AND and OR, and
     mixing AND and OR at one level needs parentheses. Parentheses nest at most 32
-    deep.
+    deep. A number compares numerically with an integer input, output, or score
+    column.
 
     For string comparisons with = or !=, use these patterns:
 
@@ -38,12 +46,22 @@ class RowSearchParams(TypedDict, total=False):
 
     - matches a literal asterisk \\ matches a literal backslash
 
+    When rows are cases, the predicate tags:"<name>" matches a case that has that
+    tag.
+
     A filter can contain at most 100 predicates and 65,536 bytes of normalized JSON
     literals in total.
 
-    Example for an evaluation with an accuracy score column:
+    Example:
 
-        variant = "model-a" AND s.accuracy >= 0.8
+        variant = "model-a" AND i.split = "test"
+    """
+
+    include_score_attributes: bool
+    """Include each score's attributes object in the response, such as judge
+    rationales.
+
+    Omit or set to false to leave score attributes out.
     """
 
     limit: int
@@ -52,5 +70,20 @@ class RowSearchParams(TypedDict, total=False):
     order_by: str
     """Column to sort by, optionally followed by desc for descending order.
 
-    Without desc, sorting is ascending. Omit to use the operation's standard order.
+    Without desc, sorting is ascending. Rows cannot be sorted by tags. Omit to use
+    the operation's standard order.
     """
+
+
+class ColumnsRowColumnSelectionObject(TypedDict, total=False):
+    input: Optional[SequenceNotStr[str]]
+    """Literal input field names to return."""
+
+    output: Optional[SequenceNotStr[str]]
+    """Literal output field names to return."""
+
+    score: Optional[SequenceNotStr[str]]
+    """Score column names to return."""
+
+
+Columns: TypeAlias = Union[ColumnsRowColumnSelectionObject, str]

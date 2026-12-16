@@ -334,6 +334,22 @@ impl CodeUnitRegistry {
         batch_result_to_py(py, &result)
     }
 
+    /// Batch upsert with per-row checksums and exact edits.
+    fn upsert_batch_edits(&self, py: Python<'_>, batch: Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
+        let inputs: Vec<scai_state_core::registry::UnitEditInput> = depythonize(&batch)
+            .map_err(|e| PyErr::new::<pyo3::exceptions::PyValueError, _>(e.to_string()))?;
+        let mut batch = inputs
+            .into_iter()
+            .map(TryInto::try_into)
+            .collect::<scai_state_core::error::Result<Vec<_>>>()
+            .map_err(|e| to_py_error(py, e))?;
+        let result = self
+            .inner
+            .upsert_batch_edits(&mut batch)
+            .map_err(|e| to_py_error(py, e))?;
+        batch_result_to_py(py, &result)
+    }
+
     /// Recompute checksums for selected file entries on an existing code unit.
     /// `checksum_mode`: "none" | "source" | "converted" | "snapshot" | "all"
     fn update_checksum(&self, py: Python<'_>, id: &str, checksum_mode: &str) -> PyResult<()> {

@@ -439,3 +439,45 @@ def load_eval_snapshot(
             raise ValueError("Eval snapshot evaluator has mismatched identity")
         evaluators.append(evaluator)
     return {"dataset": dataset, "evaluators": evaluators, "snapshotPath": snapshot_path}
+
+
+async def evaluate_portable_grader(
+    grader: PortableEvaluator,
+    *,
+    traces: list[dict[str, Any]],
+    seed: str,
+    contexts: list[LocalEvaluatorContext] | None = None,
+) -> dict[str, Any]:
+    return await evaluate_portable_evaluator(
+        grader, traces=traces, seed=seed, contexts=contexts
+    )
+
+
+async def pull_eval_set(
+    client: EvalClient,
+    *,
+    dataset: str,
+    graders: list[str],
+    snapshot_path: str,
+    judges: dict[str, Callable[..., Any]] | None = None,
+    query_url: str | None = None,
+) -> dict[str, Any]:
+    """Save a portable eval set using the existing snapshot format."""
+    snapshot = await pull_eval(
+        client,
+        dataset=dataset,
+        evaluators=graders,
+        snapshot_path=snapshot_path,
+        judges=judges,
+        query_url=query_url,
+    )
+    snapshot["graders"] = snapshot.pop("evaluators")
+    return snapshot
+
+
+def load_eval_set_snapshot(
+    snapshot_path: str, *, judges: dict[str, Callable[..., Any]] | None = None
+) -> dict[str, Any]:
+    snapshot = load_eval_snapshot(snapshot_path, judges=judges)
+    snapshot["graders"] = snapshot.pop("evaluators")
+    return snapshot

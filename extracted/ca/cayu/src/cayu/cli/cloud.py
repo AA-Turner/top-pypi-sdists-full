@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import dataclasses
 import hashlib
 import json
 import math
@@ -20,9 +21,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Never
 from urllib.parse import quote, urlsplit
 
-from cayu.cli._cloud_access_requests import add_access_requests_parser, submit_access_request
 from cayu.cli._cloud_activity import activity_command, add_activity_parser
-from cayu.cli._cloud_admin_operations import CHANGING_COMMANDS as ADMIN_AGENT_CHANGES
+from cayu.cli._cloud_activity_reader import READER_CHANGES
 from cayu.cli._cloud_agent_call import add_agent_parser, agent_address, agent_command
 from cayu.cli._cloud_agent_homes import (
     ORGANIZATION_ID,
@@ -59,6 +59,11 @@ from cayu.cli._cloud_auth import (
     fresh_cloud_credentials,
     switch_cloud_organization,
 )
+from cayu.cli._cloud_case_state import SignedIn
+from cayu.cli._cloud_case_writes import forget_command as cases_forget
+from cayu.cli._cloud_cases import CHANGES as CASES_CHANGES
+from cayu.cli._cloud_cases import KEEPING as CASES_KEEPING
+from cayu.cli._cloud_cases import add_cases_parser, cases_command
 from cayu.cli._cloud_cli_sign_in import (
     CLI_SESSION_FILE,
     CliSession,
@@ -195,25 +200,13 @@ from cayu.cli._cloud_service_logs import add_service_logs_arguments, service_log
 from cayu.cli._cloud_service_switch import ServiceStillSwitchingError, send_when_not_switching
 from cayu.cli._cloud_session_chains import add_sessions_parser, sessions_command
 from cayu.cli._cloud_settings import CloudSettingsError, add_settings_parser, settings_command
-from cayu.cli._cloud_system_agents import (
-    add_admin_parser,
-    admin_command,
-    system_change_warning,
-)
 from cayu.cli._cloud_task_health import fenced_tasks_warning
-from cayu.cli._cloud_team import (
-    ORGANIZATION_CHANGES,
-    TEAM_CHANGES,
-    add_organization_changes_parsers,
-    add_team_parser,
-    organization_changes_command,
-    team_command,
-)
+from cayu.cli._cloud_team import TEAM_CHANGES, add_team_parser, team_command
 from cayu.cli._cloud_tool_guards import AGENT_WRITES as TOOL_GUARD_AGENT_WRITES
 from cayu.cli._cloud_tool_guards import WRITES as TOOL_GUARD_WRITES
 from cayu.cli._cloud_tool_guards import add_tool_guards_parser, tool_guards_command
 from cayu.cli._cloud_writes import CloudWriteError
-from cayu.cli._output import terminal_safe
+from cayu.cli._output import note_output_kind, terminal_safe
 
 if TYPE_CHECKING:
     import httpx
@@ -241,6 +234,8 @@ _SERVICE_STATUSES = _SERVICE_FAILURES | _SERVICE_IN_PROGRESS | _SERVICE_READY | 
 _SWITCH_REFUSED_SERVICE_ACTIONS = frozenset(
     {"destroy", "pause", "restart", "resume", "sleep", "wake"}
 )
+# The `runtimes` commands that change a retained runtime artifact.
+_RUNTIME_CHANGES = ("hold", "release-hold", "retire")
 # The commands that change something, and how each names what it changes: "agent" names an
 # Agent by any reference `_application_id` resolves, "agent_slug" by its exact slug (its id), and
 # "organization" changes the Organization itself. Each says which Organization it acts in, and
@@ -249,6 +244,7 @@ _SWITCH_REFUSED_SERVICE_ACTIONS = frozenset(
 _CHANGING_COMMANDS: dict[tuple[str, ...], str] = {
     ("deploy",): "agent_slug",
     ("applications", "archive"): "agent_slug",
+    ("applications", "import"): "agent_slug",
     ("deployment", "promote"): "agent",
     ("deployment", "discard"): "agent",
     ("deployment", "retry"): "agent",
@@ -319,6 +315,9 @@ _CHANGING_COMMANDS: dict[tuple[str, ...], str] = {
         )
         for action in TOOL_GUARD_WRITES
     },
+    # Turning an Agent's case review on or off, writing its cases and deciding one change that
+    # Agent's.
+    **{("cases", action): "agent" for action in CASES_CHANGES},
     # Making, ending or rotating a grant changes one Agent's fork controller.
     **{("reach", action): "agent" for action in REACH_WRITES},
     # An optional --application names the Agent a Gateway change acts on.
@@ -346,8 +345,10 @@ _CHANGING_COMMANDS: dict[tuple[str, ...], str] = {
     ("connections", "bind"): "agent",
     ("connections", "unbind"): "agent",
     ("connections", "run-tool"): "agent",
-    # `admin runtimes|cleanup|activity-reader` change one Agent of the acting Organization.
-    **{("admin", *path): "agent" for path in ADMIN_AGENT_CHANGES},
+    # Holding, releasing or retiring a runtime artifact, and setting up or restarting the
+    # activity reader, change one Agent.
+    **{("runtimes", action): "agent" for action in _RUNTIME_CHANGES},
+    **{("activity", "reader", action): "agent" for action in READER_CHANGES},
 }
 _ORGANIZATION_HELP = (
     "Act in this Organization (its id, one of `cayu cloud organizations`) for this command "
@@ -406,12 +407,6 @@ _PASSED_SESSION_CHECKS = frozenset(
 )
 # A waiting preflight's `waiting_for` (Cloud names sessions, session_read or agent_wake).
 _SESSION_WAITING_FOR = re.compile(r"[a-z][a-z0-9_]{0,63}")
-# Cloud's bounds on a candidate release's statement (`deploy --no-promote`).
-_MIN_CANDIDATE_LIFETIME_SECONDS = 60 * 60
-_DEFAULT_CANDIDATE_LIFETIME_SECONDS = 7 * 24 * 60 * 60
-_MAX_CANDIDATE_LIFETIME_SECONDS = 30 * 24 * 60 * 60
-_MAX_CANDIDATE_REQUIREMENTS = 100
-_MAX_CANDIDATE_RECEIPTS = 100
 # `--evaluated-against none`: the change was evaluated while the Agent had no selected release.
 _NO_BASELINE = "none"
 # Conflicts that no release of the submitted source can explain, so none is looked up. A
@@ -1091,10 +1086,12 @@ def _run_cloud(arguments: argparse.Namespace) -> int:
     # A renderer answers None for a result it has no text for, which prints the JSON envelope.
     text = None if render is None else render(result)
     if text is not None:
+        note_output_kind("text")
         # A command that printed its output as it went (`service logs --follow`) renders "".
         if text:
             print(text)
         return exit_status
+    note_output_kind("json")
     print(json.dumps({"ok": True, **result}, sort_keys=True))
     return exit_status
 
@@ -1177,8 +1174,10 @@ def _cloud_failure(
     # A renderer answers None for a failure it has no text for, which prints the JSON envelope.
     text = None if render is None else render(error)
     if text is not None:
+        note_output_kind("text")
         print(text, file=sys.stderr)
         return 2
+    note_output_kind("json")
     print(
         json.dumps(
             {"error": error, "ok": False},
@@ -1259,8 +1258,7 @@ def _configure_parser(parser: argparse.ArgumentParser) -> None:
             "List the Cayu Cloud Organizations you belong to, with your role in each and which "
             "one this login acts in (`current`). `organizations use ORG_ID` makes the login act "
             "in another of them, without a new browser sign-in. Needs `cayu cloud login`; an "
-            "Organization API key belongs to one Organization. A Cayu platform administrator "
-            "also creates and renames Organizations and adds people to them."
+            "Organization API key belongs to one Organization."
         ),
     )
     organization_commands = organizations.add_subparsers(dest="organization_command")
@@ -1270,7 +1268,6 @@ def _configure_parser(parser: argparse.ArgumentParser) -> None:
         description="Make the saved login act in ORG_ID, one of your Organizations.",
     )
     use.add_argument("organization_id", metavar="ORG_ID")
-    add_organization_changes_parsers(organization_commands)
     add_organization_limits_parser(organization_commands)
     add_organization_telemetry_parser(organization_commands)
     add_tool_guards_parser(organization_commands)
@@ -1283,16 +1280,6 @@ def _configure_parser(parser: argparse.ArgumentParser) -> None:
         "whoami",
         help="Show the current user and Organization.",
         description="Show the current Cayu Cloud user and Organization.",
-    )
-    commands.add_parser(
-        "platform",
-        help="Show which Cayu Cloud revision runs and when it rolled out.",
-        description=(
-            "Show Cayu Cloud's own components (API, scheduler, workers, sandbox broker, "
-            "Gateway): the source revision each serves, when it rolled out, and its recent "
-            "rollouts and restarts with their times. Use it to tell whether Cloud changed "
-            "or restarted around a failure."
-        ),
     )
 
     applications = commands.add_parser(
@@ -1695,8 +1682,12 @@ def _configure_parser(parser: argparse.ArgumentParser) -> None:
 
     runtimes = commands.add_parser(
         "runtimes",
-        help="Inspect retained runtime artifacts.",
-        description="Inspect retained immutable runtime artifacts for an Agent.",
+        help="Inspect, hold, release or retire retained runtime artifacts.",
+        description=(
+            "Inspect the immutable runtime artifacts Cloud retains for an Agent, and change "
+            "one's lifecycle: hold it so it is never retired, release that hold, or retire it "
+            "now. Cloud lets the Organization's developers and admins change them."
+        ),
     )
     runtime_commands = runtimes.add_subparsers(dest="runtime_command", required=True)
     runtime_list = runtime_commands.add_parser(
@@ -1710,6 +1701,16 @@ def _configure_parser(parser: argparse.ArgumentParser) -> None:
     )
     runtime_status.add_argument("artifact_id")
     runtime_status.add_argument("--application", required=True, help=APPLICATION_HELP)
+    for action, summary in (
+        ("hold", "Keep the artifact from being retired, with a reason Cloud records."),
+        ("release-hold", "Release the artifact's hold, so it can be retired again."),
+        ("retire", "Retire the artifact now."),
+    ):
+        change = runtime_commands.add_parser(action, help=summary, description=summary)
+        change.add_argument("artifact_id", help="The runtime artifact's id.")
+        change.add_argument("--application", required=True, help=APPLICATION_HELP)
+        if action == "hold":
+            change.add_argument("--reason", required=True, help="Why it must be kept.")
 
     service = commands.add_parser(
         "service",
@@ -1904,7 +1905,7 @@ def _configure_parser(parser: argparse.ArgumentParser) -> None:
 
     add_settings_parser(commands)
     add_sandboxes_parser(commands)
-    add_activity_parser(commands)
+    add_activity_parser(commands, organization_help=_ORGANIZATION_HELP)
     add_sessions_parser(commands)
 
     add_data_parser(commands)
@@ -1916,22 +1917,15 @@ def _configure_parser(parser: argparse.ArgumentParser) -> None:
     add_gateway_parser(commands)
     add_ai_connections_parser(commands)
     add_features_parser(commands)
+    add_cases_parser(commands, seconds=_positive_finite_seconds)
     add_reach_parser(commands)
 
     add_connections_parsers(commands, seconds=_positive_finite_seconds)
     add_models_parser(commands)
     add_agent_parser(commands)
 
-    add_admin_parser(
-        commands,
-        application=_application_slug,
-        seconds=_positive_finite_seconds,
-        organization_help=_ORGANIZATION_HELP,
-    )
-
     add_compass_parser(commands, application=_application_slug, seconds=_positive_finite_seconds)
     add_compound_parser(commands, seconds=_positive_finite_seconds)
-    add_access_requests_parser(commands)
     add_console_parser(commands, application=_application_slug, seconds=_positive_finite_seconds)
     add_inbox_parser(commands)
 
@@ -2075,9 +2069,8 @@ def _add_candidate_arguments(parser: argparse.ArgumentParser) -> None:
         type=_candidate_lifetime_seconds,
         metavar="SECONDS",
         help=(
-            "With --no-promote: how long the candidate can be promoted "
-            f"({_MIN_CANDIDATE_LIFETIME_SECONDS} to {_MAX_CANDIDATE_LIFETIME_SECONDS}; "
-            f"Cloud's default is {_DEFAULT_CANDIDATE_LIFETIME_SECONDS})."
+            "With --no-promote: how long the candidate can be promoted, in seconds; left "
+            "out, Cloud decides."
         ),
     )
     parser.add_argument(
@@ -2120,14 +2113,10 @@ def _evaluated_against(value: str) -> str:
 
 
 def _candidate_lifetime_seconds(value: str) -> int:
-    if (
-        re.fullmatch(r"[1-9][0-9]{0,7}", value) is None
-        or not _MIN_CANDIDATE_LIFETIME_SECONDS <= int(value) <= _MAX_CANDIDATE_LIFETIME_SECONDS
-    ):
-        raise argparse.ArgumentTypeError(
-            f"must be a whole number of seconds between {_MIN_CANDIDATE_LIFETIME_SECONDS} and "
-            f"{_MAX_CANDIDATE_LIFETIME_SECONDS}"
-        )
+    """A whole number of seconds above 0; Cloud judges the rest."""
+
+    if re.fullmatch(r"[1-9][0-9]*", value) is None:
+        raise argparse.ArgumentTypeError("must be a whole number of seconds above 0")
     return int(value)
 
 
@@ -2195,16 +2184,6 @@ def _requested_candidate(arguments: argparse.Namespace) -> dict[str, Any] | None
             raise CloudCommandError(
                 "invalid_input", f"--receipt {receipt_id} is given with two fingerprints."
             )
-    if len(requirements) > _MAX_CANDIDATE_REQUIREMENTS:
-        raise CloudCommandError(
-            "invalid_input",
-            f"At most {_MAX_CANDIDATE_REQUIREMENTS} distinct --requirement values can be given.",
-        )
-    if len(fingerprints) > _MAX_CANDIDATE_RECEIPTS:
-        raise CloudCommandError(
-            "invalid_input",
-            f"At most {_MAX_CANDIDATE_RECEIPTS} distinct --receipt values can be given.",
-        )
     return {
         "evaluated_against_deployment_id": None if baseline == _NO_BASELINE else baseline,
         **{name: value for name, value in fields.items() if value is not None},
@@ -2222,15 +2201,14 @@ def _requested_candidate(arguments: argparse.Namespace) -> dict[str, Any] | None
     }
 
 
-def _candidate_statement(candidate: dict[str, Any]) -> dict[str, Any]:
-    """A candidate statement with Cloud's defaults filled in, as two are compared."""
+def _candidate_statement(candidate: dict[str, Any], *, expiry: bool = True) -> dict[str, Any]:
+    """A candidate statement as two are compared; without ``expiry`` when the request left
+    it to Cloud, so any expiry Cloud gave the stored one matches."""
 
     return {
         "brief_id": candidate.get("brief_id"),
         "evaluated_against_deployment_id": candidate.get("evaluated_against_deployment_id"),
-        "expires_in_seconds": candidate.get(
-            "expires_in_seconds", _DEFAULT_CANDIDATE_LIFETIME_SECONDS
-        ),
+        "expires_in_seconds": candidate.get("expires_in_seconds") if expiry else None,
         "receipts": candidate.get("receipts", []),
         "requirement_ids": candidate.get("requirement_ids", []),
         "snapshot_root": candidate.get("snapshot_root"),
@@ -2274,7 +2252,8 @@ def _require_candidate_statement(
             f"Cayu Cloud already has a release of this source{named} and it is not a "
             "candidate. Change the source to stage it as a candidate.",
         )
-    if _candidate_statement(stored) != _candidate_statement(requested):
+    expiry = "expires_in_seconds" in requested
+    if _candidate_statement(stored, expiry=expiry) != _candidate_statement(requested):
         raise CloudCommandError(
             "candidate_conflict",
             f"Cayu Cloud already has a candidate release of this source{named} staged with "
@@ -2460,11 +2439,13 @@ def _raise_rejected_candidate(exc: CloudApiError) -> None:
         location == "body.candidate" or location.startswith("body.candidate.")
         for location, _ in exc.rejected_fields
     ):
+        said = "; ".join(exc.validation_messages)
         raise CloudCommandError(
             "candidate_invalid",
             "Cayu Cloud rejected the candidate statement, whose rules may be newer than this "
             "CLI's; nothing was deployed. Check --evaluated-against, --expires-in-seconds, "
-            "--snapshot-root, --brief, --requirement and --receipt.",
+            "--snapshot-root, --brief, --requirement and --receipt."
+            + (f" Cayu Cloud said: {said}" if said else ""),
         ) from exc
 
 
@@ -2771,7 +2752,7 @@ def _requested_storage_acknowledgement(publication_error: dict[str, Any]) -> tup
 # `organizations tool-guards` are the exceptions among `organizations`: they read and set the
 # acting Organization's own.
 _COMMANDS_OUTSIDE_AN_ORGANIZATION = frozenset(
-    {"access-requests", "context", "evidence", "init", "login", "logout", "organizations"}
+    {"context", "evidence", "init", "login", "logout", "organizations"}
 )
 
 
@@ -2817,15 +2798,8 @@ def _execute(arguments: argparse.Namespace) -> dict[str, Any]:
         raise CloudCommandError(
             "invalid_input",
             f"`--organization` names where a command acts in Cayu Cloud; `cayu cloud "
-            f"{arguments.command}` doesn't. "
-            + (
-                "A platform administrator's `organizations create|rename` acts the "
-                "same from any Organization; `rename` names the one it "
-                "changes as ORG_ID."
-                if getattr(arguments, "organization_command", None) in ORGANIZATION_CHANGES
-                else "Sign in to an Organization with `cayu cloud login --organization ORG_ID` "
-                "or switch with `cayu cloud organizations use ORG_ID`."
-            ),
+            f"{arguments.command}` doesn't. Sign in to an Organization with `cayu cloud login "
+            "--organization ORG_ID` or switch with `cayu cloud organizations use ORG_ID`.",
         )
     arguments._cloud_organization = (
         None if _acts_outside_an_organization(arguments) else _chosen_organization(arguments)
@@ -2954,10 +2928,6 @@ def _execute(arguments: argparse.Namespace) -> dict[str, Any]:
         applications = client.request("GET", "/v1/applications").get("items")
         if not isinstance(applications, list):
             raise CloudApiError("api_response_invalid", "Application list is invalid.")
-        try:
-            platform = _platform_summary(_platform(client))
-        except CloudApiError:
-            platform = None
         return {
             **({} if acting is None else {"organization": acting.public()}),
             "operation": "doctor",
@@ -2965,9 +2935,6 @@ def _execute(arguments: argparse.Namespace) -> dict[str, Any]:
                 "api_reachable": True,
                 "api_url": client.api_url,
                 "application_count": len(applications),
-                # Each Cloud component's revision and when it rolled out; null when this Cloud
-                # doesn't say (`cayu cloud platform` has its history).
-                "platform": platform,
                 "context": None if context_path is None else str(context_path),
                 "deployment_id": context.get("deployment_id"),
                 "region": context.get("region"),
@@ -2976,21 +2943,26 @@ def _execute(arguments: argparse.Namespace) -> dict[str, Any]:
         }
     selected_context = _selected_context_path(arguments.context)
     context = _read_context(selected_context) if selected_context is not None else {}
-    if arguments.command == "access-requests":
-        # Asking for access needs no sign-in, so it sends no credential.
-        api_url = _configured_cloud_api_url(
-            arguments, context=context, context_path=selected_context
+    sign_in = None
+    if arguments.command == "cases" and arguments.cases_command in CASES_KEEPING:
+        # What `cases` keeps on this computer is the signed-in person's, in the Organization the
+        # command acts in, read before any client renews a login or checks a membership.
+        sign_in = _cloud_sign_in(arguments, context=context, context_path=selected_context)
+        arguments._cloud_signed_in = _signed_in_as(
+            sign_in, organization=arguments._cloud_organization
         )
-        return submit_access_request(
-            arguments,
-            api_url=api_url or _PRODUCTION_API_URL,
-            timeout_seconds=arguments.timeout_seconds,
-        )
+        if getattr(arguments, "forget", False):
+            # Forgetting kept requests only deletes this computer's own record of them, so it
+            # neither asks Cloud where it acts nor resolves the Agent there.
+            return cases_forget(
+                _agent_homes_directory(), arguments._cloud_signed_in, arguments.application
+            )
     client = _cloud_client(
         arguments,
         context=context,
         context_path=selected_context,
         organization=arguments._cloud_organization,
+        sign_in=sign_in,
     )
     if isinstance(project, RepositoryDeploySource):
         # Before any Agent is created or resolved: the Agent is the one the manifest names.
@@ -3006,6 +2978,7 @@ def _execute(arguments: argparse.Namespace) -> dict[str, Any]:
     if agent is not None and arguments._cloud_change == "agent":
         # The command acts on the Agent just checked, even if another one has since taken
         # the name or slug it was given.
+        arguments._application_reference = arguments.application
         arguments.application = agent
     response = _client_command(
         arguments, client=client, recorder=recorder, project=project, deploy_check=deploy_check
@@ -3122,16 +3095,12 @@ def _client_command(
                 client=client,
                 application_id=lambda reference: _application_id(client, reference),
             )
-        if arguments.organization_command in ORGANIZATION_CHANGES:
-            return organization_changes_command(arguments, client=client)
         return {"operation": "organizations", "result": _organizations(client)}
     if arguments.command == "whoami":
         return {
             "operation": "whoami",
             "result": client.request("GET", "/v1/me"),
         }
-    if arguments.command == "platform":
-        return {"operation": "platform", "result": _platform(client)}
     if arguments.command == "applications":
         return _applications(arguments, client=client)
     if arguments.command == "deploy":
@@ -3195,6 +3164,15 @@ def _client_command(
         return ai_connections_command(arguments, client=client)
     if arguments.command == "features":
         return features_command(arguments, client=client)
+    if arguments.command == "cases":
+        return cases_command(
+            arguments,
+            client=client,
+            application_id=_application_id(client, arguments.application),
+            recovery_arguments=_cloud_recovery_arguments(arguments),
+            state_directory=_agent_homes_directory(),
+            signed_in=getattr(arguments, "_cloud_signed_in", None),
+        )
     if arguments.command == "reach":
         application_id = caller_id = None
         if getattr(arguments, "caller", None) is not None:
@@ -3249,16 +3227,6 @@ def _client_command(
             arguments,
             client=client,
             application_id=_application_id(client, arguments.application),
-        )
-    if arguments.command == "admin":
-        return admin_command(
-            arguments,
-            client=client,
-            recovery_arguments=_cloud_recovery_arguments(arguments),
-            application_id=_application_id,
-            validate_wait=_validate_wait,
-            is_transient=_transient_api_error,
-            transient_limit=_SERVICE_POLL_TRANSIENT_LIMIT,
         )
     if arguments.command == "settings":
         return settings_command(
@@ -6523,13 +6491,26 @@ def _runtimes(
     client: CloudApiClient,
 ) -> dict[str, Any]:
     application_id = _application_id(client, arguments.application)
-    collection = f"/v1/applications/{application_id}/runtime-artifacts"
-    if arguments.runtime_command == "list":
+    action = arguments.runtime_command
+    collection = f"/v1/applications/{quote(application_id, safe='')}/runtime-artifacts"
+    if action == "list":
         result = client.request("GET", collection)
     else:
-        result = client.request("GET", f"{collection}/{arguments.artifact_id}")
+        artifact = arguments.artifact_id
+        if not artifact.strip():
+            # An empty variable in a script must never send an empty id.
+            raise CloudCommandError("invalid_input", "The runtime artifact id must not be empty.")
+        path = f"{collection}/{quote(artifact, safe='')}"
+        if action == "status":
+            result = client.request("GET", path)
+        elif action == "hold":
+            if not arguments.reason.strip():
+                raise CloudCommandError("invalid_input", "--reason must not be empty.")
+            result = client.request("POST", f"{path}/hold", payload={"reason": arguments.reason})
+        else:
+            result = client.request("POST", f"{path}/{action}")
     return {
-        "operation": f"runtimes.{arguments.runtime_command}",
+        "operation": f"runtimes.{action}",
         "result": result,
     }
 
@@ -6584,11 +6565,6 @@ def _service(
                 for warning in (
                     _quarantine_warning(result, arguments, application_id),
                     fenced_tasks_warning(result, application_id),
-                    system_change_warning(
-                        result,
-                        application=application_id,
-                        recovery_arguments=_cloud_recovery_arguments(arguments),
-                    ),
                 )
                 if warning is not None
             ),
@@ -6701,11 +6677,7 @@ def _database(
     """`cayu cloud database`, with `service destroy` and a publication of the selected Release
     to stop and start the Agent around `restore --stop`."""
 
-    application_id = (
-        _application_id(client, arguments.application)
-        if arguments.organization is None
-        else _application_slug(arguments.application)
-    )
+    application_id = _application_id(client, arguments.application)
     recovery_arguments = _cloud_recovery_arguments(arguments)
     service = f"/v1/applications/{application_id}/service"
 
@@ -8430,47 +8402,70 @@ def _cloud_login_authority_fingerprint(credentials: CloudAuthCredentials) -> str
     return hashlib.sha256(b"cayu.cloud-login-authority.v1\0" + payload).hexdigest()
 
 
-def _platform(client: CloudApiClient) -> dict[str, Any]:
-    """Cloud's `GET /v1/platform`: its components, revisions, rollouts and restarts."""
-
-    try:
-        result = client.request("GET", "/v1/platform")
-    except CloudApiError as exc:
-        if exc.status_code == 404:
-            raise CloudApiError(
-                "platform_unavailable",
-                "This Cayu Cloud doesn't report its own rollouts yet.",
-                status_code=404,
-            ) from None
-        raise
-    if not isinstance(result.get("components"), list):
-        raise CloudApiError("api_response_invalid", "Cayu Cloud's platform report is invalid.")
-    return result
-
-
-def _platform_summary(platform: dict[str, Any]) -> dict[str, Any] | None:
-    if platform.get("recorded") is False:
-        return None
-    return {
-        str(component.get("name")): {
-            "revision": component.get("revision"),
-            "serving_since": component.get("serving_since"),
-            "last_started_at": component.get("last_started_at"),
-        }
-        for component in platform["components"]
-        if isinstance(component, dict)
-    }
-
-
 def _cloud_client(
     arguments: argparse.Namespace,
     *,
     context: dict[str, Any] | None = None,
     context_path: Path | None = None,
     organization: str | None = None,
+    sign_in: _SignIn | None = None,
 ) -> CloudApiClient:
     """The client a command acts with. ``organization`` makes a login act in that one of the
-    person's Organizations for this command; an API key can't, and acts in its own."""
+    person's Organizations for this command; an API key can't, and acts in its own.
+    ``sign_in`` is the command's own `_cloud_sign_in`, when it has read it already."""
+
+    if sign_in is None:
+        sign_in = _cloud_sign_in(arguments, context=context, context_path=context_path)
+    if sign_in.cli_session is not None:
+        assert sign_in.cli_sessions is not None
+        return _cli_session_client(
+            arguments,
+            sign_in.cli_sessions,
+            sign_in.cli_session,
+            api_url=sign_in.api_url,
+            organization=organization,
+        )
+    if sign_in.login is not None:
+        return _login_client(
+            arguments, sign_in.login, api_url=sign_in.api_url, organization=organization
+        )
+    if sign_in.api_key_file is not None:
+        return CloudApiClient.from_key_file(
+            api_url=sign_in.api_url,
+            api_key_file=sign_in.api_key_file,
+            timeout_seconds=arguments.timeout_seconds,
+            wake_read_timeout_seconds=_wake_read_timeout(arguments),
+        )
+    assert sign_in.api_key is not None
+    return CloudApiClient(
+        api_url=sign_in.api_url,
+        api_key=sign_in.api_key,
+        timeout_seconds=arguments.timeout_seconds,
+        wake_read_timeout_seconds=_wake_read_timeout(arguments),
+    )
+
+
+@dataclasses.dataclass(frozen=True)
+class _SignIn:
+    """What a command signs in with, read from this computer alone: `CAYU_CLOUD_API_KEY`, an
+    API-key file, a CLI sign-in through the portal, or a saved login, for the Cloud at
+    ``api_url``."""
+
+    api_url: str
+    api_key: str | None = dataclasses.field(default=None, repr=False)
+    api_key_file: Path | None = None
+    cli_sessions: CliSessionStore | None = None
+    cli_session: CliSession | None = None
+    login: CloudAuthStore | None = None
+
+
+def _cloud_sign_in(
+    arguments: argparse.Namespace,
+    *,
+    context: dict[str, Any] | None = None,
+    context_path: Path | None = None,
+) -> _SignIn:
+    """What `_cloud_client` signs in with. Nothing is renewed and Cloud is not asked."""
 
     context = context or {}
     context_is_selected = context_path is not None
@@ -8484,12 +8479,7 @@ def _cloud_client(
     environment_key = os.environ.get("CAYU_CLOUD_API_KEY")
     if environment_key:
         api_url = configured_api_url or _PRODUCTION_API_URL
-        return CloudApiClient(
-            api_url=str(api_url).rstrip("/"),
-            api_key=environment_key,
-            timeout_seconds=arguments.timeout_seconds,
-            wake_read_timeout_seconds=_wake_read_timeout(arguments),
-        )
+        return _SignIn(api_url=str(api_url).rstrip("/"), api_key=environment_key)
     if context_is_selected and key_file_value is None:
         context_api_url = _context_api_url(context)
         if configured_api_url != context_api_url:
@@ -8501,14 +8491,10 @@ def _cloud_client(
         assert context_path is not None
         sessions = _context_cli_session(context_path, context)
         if sessions is not None and (session := sessions.load()) is not None:
-            return _cli_session_client(
-                arguments, sessions, session, api_url=context_api_url, organization=organization
-            )
+            return _SignIn(api_url=context_api_url, cli_sessions=sessions, cli_session=session)
         install_login = _context_login(context_path, context)
         if install_login is not None:
-            return _login_client(
-                arguments, install_login, api_url=context_api_url, organization=organization
-            )
+            return _SignIn(api_url=context_api_url, login=install_login)
     if key_file_value is not None or context_is_selected:
         api_url = configured_api_url or _PRODUCTION_API_URL
         selected_key_file = key_file_value or context.get("api_key_file")
@@ -8524,12 +8510,7 @@ def _cloud_client(
             and context_path is not None
         ):
             key_file_path = _context_file_path(context_path, str(selected_key_file))
-        return CloudApiClient.from_key_file(
-            api_url=str(api_url),
-            api_key_file=key_file_path,
-            timeout_seconds=arguments.timeout_seconds,
-            wake_read_timeout_seconds=_wake_read_timeout(arguments),
-        )
+        return _SignIn(api_url=str(api_url), api_key_file=key_file_path)
 
     auth_store = CloudAuthStore()
     saved = auth_store.load()
@@ -8538,14 +8519,27 @@ def _cloud_client(
         # Cloud is refused first, so the address refusal below names the Cloud it is really for.
         _require_login_for(saved, api_url=_PRODUCTION_API_URL)
         _require_default_cloud_address(configured_api_url)
-        return _login_client(
-            arguments, auth_store, api_url=_PRODUCTION_API_URL, organization=organization
-        )
+        return _SignIn(api_url=_PRODUCTION_API_URL, login=auth_store)
 
     raise CloudAuthError(
         "login_required",
         "Sign in with `cayu cloud login`, select a private context, or provide an API key.",
     )
+
+
+def _signed_in_as(sign_in: _SignIn, *, organization: str | None) -> SignedIn:
+    """Who a client made from ``sign_in`` acts as, from this computer alone: the person and the
+    Organization of its CLI sign-in or saved login (``organization`` when it names another of
+    the login's), and neither for an API key. A saved login is not renewed, so this answers
+    while the authentication service or Cloud can't."""
+
+    if sign_in.cli_session is not None:
+        session = _require_cli_session_organization(sign_in.cli_session, organization)
+        return SignedIn(sign_in.api_url, session.organization_id, session.user_id)
+    if sign_in.login is not None:
+        saved = _require_login_for(sign_in.login.load(), api_url=sign_in.api_url)
+        return SignedIn(sign_in.api_url, organization or saved.organization_id, saved.user_id)
+    return SignedIn(sign_in.api_url, None, None)
 
 
 def member_client(*, timeout_seconds: float) -> CloudApiClient | None:
@@ -8575,12 +8569,7 @@ def _cli_session_client(
     """A client signed in with the CLI sign-in ``session``, which acts in its one Organization."""
 
     _require_cli_session_for(session, api_url=api_url)
-    if organization not in {None, session.organization_id}:
-        raise CloudAuthError(
-            "organization_unavailable",
-            f"This sign-in acts in Organization {terminal_safe(session.organization_id)} only, "
-            f"not {terminal_safe(str(organization))}.",
-        )
+    _require_cli_session_organization(session, organization)
 
     def ended(error: CloudApiError) -> Exception:
         # Cloud ended the sign-in (revoked, idle, or refused by the identity provider). It can't
@@ -8604,6 +8593,19 @@ def _cli_session_client(
         wake_read_timeout_seconds=_wake_read_timeout(arguments),
         ended_credential=ended,
     )
+
+
+def _require_cli_session_organization(session: CliSession, organization: str | None) -> CliSession:
+    """The CLI sign-in ``session``, which acts in its one Organization: ``organization`` is
+    refused when it names another."""
+
+    if organization not in {None, session.organization_id}:
+        raise CloudAuthError(
+            "organization_unavailable",
+            f"This sign-in acts in Organization {terminal_safe(session.organization_id)} only, "
+            f"not {terminal_safe(str(organization))}.",
+        )
+    return session
 
 
 def _login_client(

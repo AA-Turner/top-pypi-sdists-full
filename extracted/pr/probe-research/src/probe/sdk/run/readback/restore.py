@@ -100,6 +100,18 @@ def _write(dest_root: str, entry: dict, data: bytes | None, link: str | None) ->
         os.chmod(target, 0o755)
 
 
+def _is_valid_manifest_entry(entry: Any) -> bool:
+    """Every entry needs string path+mode; withheld entries below 1 MiB omit sha256."""
+    if not isinstance(entry, dict):
+        return False
+    if not isinstance(entry.get("path"), str) or not isinstance(entry.get("mode"), str):
+        return False
+    sha = entry.get("sha256")
+    if entry.get("source") == "withheld":
+        return sha is None or isinstance(sha, str)
+    return isinstance(sha, str)
+
+
 def restore_snapshot(
     manifest: dict[str, Any],
     dest: str,
@@ -136,9 +148,7 @@ def restore_snapshot(
     if not entries:
         raise RestoreError("manifest carries no entries; nothing to restore")
     for entry in entries:
-        if not isinstance(entry, dict) or not all(
-            isinstance(entry.get(k), str) for k in ("path", "mode", "sha256")
-        ):
+        if not _is_valid_manifest_entry(entry):
             # Checked BEFORE any file is written: a KeyError halfway through a
             # restore would leave a half-built tree with no report.
             raise RestoreError(f"manifest entry is malformed: {entry!r}"[:300])

@@ -7,6 +7,7 @@ import os
 from typing import TYPE_CHECKING, Any
 
 from lintro.enums.env_bool import EnvBool
+from lintro.models.core.check_plan import PlannedCommand
 from lintro.tools.core.line_length_resolution import unenforced_option_args
 
 if TYPE_CHECKING:
@@ -114,12 +115,23 @@ def build_ruff_check_command(
     # Fix options
     if fix:
         cmd.append("--fix")
-        if tool.options.get("unsafe_fixes"):
-            cmd.append("--unsafe-fixes")
+        # Unset (the default) passes neither flag, so Ruff's own
+        # ``unsafe-fixes`` setting decides and Ruff's default is safe fixes
+        # only. An explicit lintro option overrides that setting (#3745).
+        unsafe_fixes = tool.options.get("unsafe_fixes")
+        if unsafe_fixes is not None:
+            cmd.append("--unsafe-fixes" if unsafe_fixes else "--no-unsafe-fixes")
         if tool.options.get("show_fixes"):
             cmd.append("--show-fixes")
-        if tool.options.get("fix_only"):
-            cmd.append("--fix-only")
+        # Ruff's own ``fix-only = true`` would suppress the diagnostics the
+        # fix pass counts as remaining, so only lintro's option enables it.
+        cmd.append("--fix-only" if tool.options.get("fix_only") else "--no-fix-only")
+    else:
+        # A read-only check must not write. Ruff's own ``fix = true`` or
+        # ``fix-only = true`` would apply fixes, unsafe ones included when its
+        # config enables them, before the fix pass's flags take effect.
+        # ``--no-fix`` alone still writes under ``fix-only`` (#3745).
+        cmd.extend(["--no-fix", "--no-fix-only"])
 
     # Output format
     cmd.extend(["--output-format", RUFF_OUTPUT_FORMAT])
@@ -159,3 +171,37 @@ def build_ruff_format_command(
     cmd.extend(files)
 
     return cmd
+
+
+def ruff_check_commands(
+    tool: "RuffPlugin",
+    rel_files: list[str],
+    cwd: str | None,
+) -> tuple[PlannedCommand, ...]:
+    """Build every command ``ruff`` check mode runs for one set of files.
+
+    The check runs these and ``lintro config explain`` reports them, so the
+    two cannot disagree (#3677).
+
+    Args:
+        tool: Configured Ruff plugin.
+        rel_files: Files relative to ``cwd``.
+        cwd: Directory Ruff runs from.
+
+    Returns:
+        The lint command, then the ``format --check`` command when the
+        ``format_check`` option is on.
+    """
+    files = tuple(rel_files)
+    lint = build_ruff_check_command(tool=tool, files=list(files), fix=False)
+    commands = [PlannedCommand(argv=tuple(lint), files=files, cwd=cwd)]
+    if tool.options.get("format_check", False):
+        format_cmd = build_ruff_format_command(
+            tool=tool,
+            files=list(files),
+            check_only=True,
+        )
+        if tool.options.get("_baseline_coverage", False):
+            format_cmd.append("--verbose")
+        commands.append(PlannedCommand(argv=tuple(format_cmd), files=files, cwd=cwd))
+    return tuple(commands)

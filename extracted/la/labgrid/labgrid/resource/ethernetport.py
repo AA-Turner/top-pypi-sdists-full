@@ -6,35 +6,45 @@ import attr
 
 from ..factory import target_factory
 from .common import ManagedResource, ResourceManager
+from ..util.loop import ensure_event_loop
+
 
 @attr.s
 class SNMPSwitch:
     """SNMPSwitch describes a switch accessible over SNMP. This class
     implements functions to query ports and the forwarding database."""
+
     hostname = attr.ib(validator=attr.validators.instance_of(str))
+    loop = attr.ib()
 
     def __attrs_post_init__(self):
+        import pysnmp.hlapi.v3arch.asyncio as hlapi
+
         self.logger = logging.getLogger(f"{self}")
         self.ports = {}
         self.fdb = {}
         self.macs_by_port = {}
+        self.engine = hlapi.SnmpEngine()
+        self.transport = self.loop.run_until_complete(hlapi.UdpTransportTarget.create((self.hostname, 161)))
         self._autodetect()
 
     def _autodetect(self):
-        from pysnmp import hlapi
+        import pysnmp.hlapi.v3arch.asyncio as hlapi
 
-        for (errorIndication, errorStatus, _, varBindTable) in hlapi.getCmd(
-                hlapi.SnmpEngine(),
-                hlapi.CommunityData('public'),
-                hlapi.UdpTransportTarget((self.hostname, 161)),
+        errorIndication, errorStatus, _, varBinds = self.loop.run_until_complete(
+            hlapi.get_cmd(
+                self.engine,
+                hlapi.CommunityData("public"),
+                self.transport,
                 hlapi.ContextData(),
-                hlapi.ObjectType(hlapi.ObjectIdentity('SNMPv2-MIB', 'sysDescr', 0))):
-            if errorIndication:
-                raise Exception(f"snmp error {errorIndication}")
-            elif errorStatus:
-                raise Exception(f"snmp error {errorStatus}")
-            else:
-                sysDescr = str(varBindTable[0][1])
+                hlapi.ObjectType(hlapi.ObjectIdentity("SNMPv2-MIB", "sysDescr", 0)),
+            )
+        )
+        if errorIndication:
+            raise Exception(f"snmp error {errorIndication}")
+        elif errorStatus:
+            raise Exception(f"snmp error {errorStatus}")
+        sysDescr = str(varBinds[0][1])
 
         if sysDescr.startswith("HPE OfficeConnect Switch 1820 24G J9980A,"):
             self._get_fdb = self._get_fdb_dot1q
@@ -45,45 +55,61 @@ class SNMPSwitch:
 
         self.logger.debug("autodetected switch%s: %s %s", sysDescr, self._get_ports, self._get_fdb)
 
+    def _bulk_walk(self, max_repetitions, var_bind):
+        """Walk the SNMP subtree below var_bind using GETBULK requests
+
+        Returns:
+            List[Tuple[ObjectIdentity, value]]: the variable bindings found below var_bind
+        """
+        import pysnmp.hlapi.v3arch.asyncio as hlapi
+
+        async def walk():
+            var_binds = []
+            async for errorIndication, errorStatus, _, varBindTable in hlapi.bulk_walk_cmd(
+                self.engine,
+                hlapi.CommunityData("public"),
+                self.transport,
+                hlapi.ContextData(),
+                0,
+                max_repetitions,
+                var_bind,
+                lexicographicMode=False,
+            ):
+                if errorIndication:
+                    raise Exception(f"snmp error {errorIndication}")
+                elif errorStatus:
+                    raise Exception(f"snmp error {errorStatus}")
+                var_binds.extend(varBindTable)
+            return var_binds
+
+        return self.loop.run_until_complete(walk())
+
     def _get_ports(self):
         """Fetch ports and their values via SNMP
 
         Returns:
             Dict[Dict[]]: ports and their values
         """
-        from pysnmp import hlapi
+        import pysnmp.hlapi.v3arch.asyncio as hlapi
 
         variables = [
-            (hlapi.ObjectType(hlapi.ObjectIdentity('IF-MIB', 'ifIndex')), 'index'),
-            (hlapi.ObjectType(hlapi.ObjectIdentity('IF-MIB', 'ifDescr')), 'descr'),
-            (hlapi.ObjectType(hlapi.ObjectIdentity('IF-MIB', 'ifSpeed')), 'speed'),
-            (hlapi.ObjectType(hlapi.ObjectIdentity('IF-MIB', 'ifOperStatus')), 'status'),
-            (hlapi.ObjectType(hlapi.ObjectIdentity('IF-MIB', 'ifInErrors')), 'inErrors'),
-            (hlapi.ObjectType(hlapi.ObjectIdentity('IF-MIB', 'ifHCInOctets')), 'inOctets'),
-            (hlapi.ObjectType(hlapi.ObjectIdentity('IF-MIB', 'ifHCOutOctets')), 'outOctets'),
+            (hlapi.ObjectType(hlapi.ObjectIdentity("IF-MIB", "ifDescr")), "descr"),
+            (hlapi.ObjectType(hlapi.ObjectIdentity("IF-MIB", "ifSpeed")), "speed"),
+            (hlapi.ObjectType(hlapi.ObjectIdentity("IF-MIB", "ifOperStatus")), "status"),
+            (hlapi.ObjectType(hlapi.ObjectIdentity("IF-MIB", "ifInErrors")), "inErrors"),
+            (hlapi.ObjectType(hlapi.ObjectIdentity("IF-MIB", "ifHCInOctets")), "inOctets"),
+            (hlapi.ObjectType(hlapi.ObjectIdentity("IF-MIB", "ifHCOutOctets")), "outOctets"),
         ]
         ports = {}
 
-        for (errorIndication, errorStatus, _, varBindTable) in hlapi.bulkCmd(
-                hlapi.SnmpEngine(),
-                hlapi.CommunityData('public'),
-                hlapi.UdpTransportTarget((self.hostname, 161)),
-                hlapi.ContextData(),
-                0, 20,
-                *[x[0] for x in variables],
-                lexicographicMode=False):
-            if errorIndication:
-                raise Exception(f"snmp error {errorIndication}")
-            elif errorStatus:
-                raise Exception(f"snmp error {errorStatus}")
-            else:
-                port = {}
-                for (_, val), (_, label) in zip(varBindTable, variables):
-                    val = val.prettyPrint()
-                    if label == 'status':
-                        val = val.strip("'")
-                    port[label] = val
-                ports[port.pop('index')] = port
+        for var_bind, label in variables:
+            for key, val in self._bulk_walk(20, var_bind):
+                # rows of ifTable/ifXTable are indexed by ifIndex
+                index = key.get_mib_symbol()[-1][0].prettyPrint()
+                val = val.prettyPrint()
+                if label == "status":
+                    val = val.strip("'")
+                ports.setdefault(index, {})[label] = val
 
         return ports
 
@@ -93,30 +119,16 @@ class SNMPSwitch:
         Returns:
             Dict[List[str]]: ports and their values
         """
-        from pysnmp import hlapi
+        import pysnmp.hlapi.v3arch.asyncio as hlapi
 
         ports = {}
 
-        for (errorIndication, errorStatus, _, varBindTable) in hlapi.bulkCmd(
-                hlapi.SnmpEngine(),
-                hlapi.CommunityData('public'),
-                hlapi.UdpTransportTarget((self.hostname, 161)),
-                hlapi.ContextData(),
-                0, 50,
-                hlapi.ObjectType(hlapi.ObjectIdentity('BRIDGE-MIB', 'dot1dTpFdbPort')),
-                lexicographicMode=False):
-            if errorIndication:
-                raise Exception(f"snmp error {errorIndication}")
-            elif errorStatus:
-                raise Exception(f"snmp error {errorStatus}")
-            else:
-                for varBinds in varBindTable:
-                    key, val = varBinds
-                    if not val:
-                        continue
-                    mac = key.getMibSymbol()[-1][0].prettyPrint()
-                    interface = str(int(val))
-                    ports.setdefault(interface, []).append(mac)
+        for key, val in self._bulk_walk(50, hlapi.ObjectType(hlapi.ObjectIdentity("BRIDGE-MIB", "dot1dTpFdbPort"))):
+            if not val:
+                continue
+            mac = key.get_mib_symbol()[-1][0].prettyPrint()
+            interface = str(int(val))
+            ports.setdefault(interface, []).append(mac)
 
         return ports
 
@@ -126,30 +138,16 @@ class SNMPSwitch:
         Returns:
             Dict[List[str]]: ports and their values
         """
-        from pysnmp import hlapi
+        import pysnmp.hlapi.v3arch.asyncio as hlapi
 
         ports = {}
 
-        for (errorIndication, errorStatus, _, varBindTable) in hlapi.bulkCmd(
-                hlapi.SnmpEngine(),
-                hlapi.CommunityData('public'),
-                hlapi.UdpTransportTarget((self.hostname, 161)),
-                hlapi.ContextData(),
-                0, 50,
-                hlapi.ObjectType(hlapi.ObjectIdentity('Q-BRIDGE-MIB', 'dot1qTpFdbPort')),
-                lexicographicMode=False):
-            if errorIndication:
-                raise Exception(f"snmp error {errorIndication}")
-            elif errorStatus:
-                raise Exception(f"snmp error {errorStatus}")
-            else:
-                for varBinds in varBindTable:
-                    key, val = varBinds
-                    if not val:
-                        continue
-                    mac = key.getMibSymbol()[-1][1].prettyPrint()
-                    interface = str(int(val))
-                    ports.setdefault(interface, []).append(mac)
+        for key, val in self._bulk_walk(50, hlapi.ObjectType(hlapi.ObjectIdentity("Q-BRIDGE-MIB", "dot1qTpFdbPort"))):
+            if not val:
+                continue
+            mac = key.get_mib_symbol()[-1][1].prettyPrint()
+            interface = str(int(val))
+            ports.setdefault(interface, []).append(mac)
 
         return ports
 
@@ -181,6 +179,7 @@ class SNMPSwitch:
 @attr.s
 class EthernetPortManager(ResourceManager):
     """The EthernetPortManager periodically polls the switch for new updates."""
+
     def __attrs_post_init__(self):
         super().__attrs_post_init__()
         self.loop = None
@@ -223,6 +222,8 @@ class EthernetPortManager(ResourceManager):
 
             await asyncio.sleep(1.0)
 
+        self.loop = ensure_event_loop()
+
         async def poll_switches(self):
             current = set(resource.switch for resource in self.resources)
             removed = set(self.switches) - current
@@ -230,7 +231,7 @@ class EthernetPortManager(ResourceManager):
             for switch in removed:
                 del self.switches[switch]
             for switch in new:
-                self.switches[switch] = SNMPSwitch(switch)
+                self.switches[switch] = SNMPSwitch(switch, self.loop)
             for switch in current:
                 self.switches[switch].update()
                 await asyncio.sleep(1.0)
@@ -246,9 +247,9 @@ class EthernetPortManager(ResourceManager):
                     break
                 except Exception:  # pylint: disable=broad-except
                     import traceback
+
                     traceback.print_exc(file=sys.stderr)
 
-        self.loop = asyncio.get_event_loop()
         self.poll_tasks.append(self.loop.create_task(poll(self, poll_neighbour)))
         self.poll_tasks.append(self.loop.create_task(poll(self, poll_switches)))
 
@@ -262,20 +263,20 @@ class EthernetPortManager(ResourceManager):
         """
         neighbors = {}
 
-        for line in subprocess.check_output(['ip', 'neigh', 'show']).splitlines():
-            line = line.decode('ascii').strip().split()
+        for line in subprocess.check_output(["ip", "neigh", "show"]).splitlines():
+            line = line.decode("ascii").strip().split()
             addr = line.pop(0)
-            if line[0] == 'dev':
-                line.pop(0) # "dev"
-                line.pop(0) # actual dev
-            if line[0] == 'lladdr':
+            if line[0] == "dev":
+                line.pop(0)  # "dev"
+                line.pop(0)  # actual dev
+            if line[0] == "lladdr":
                 line.pop(0)
                 lladdr = line.pop(0)
             else:
                 lladdr = None
-            if line[0] == 'router':
+            if line[0] == "router":
                 line.pop()
-            line.pop(0) # state
+            line.pop(0)  # state
             assert not line
             # TODO: check if we could use the device and state information
             neighbors.setdefault(lladdr, []).append(addr)
@@ -291,6 +292,7 @@ class EthernetPortManager(ResourceManager):
             None
         """
         import asyncio
+
         if not self.loop.is_running():
             self.loop.run_until_complete(asyncio.sleep(0.0))
         for resource in self.resources:
@@ -300,9 +302,9 @@ class EthernetPortManager(ResourceManager):
                 continue
             extra = {}
             for mac, timestamp in switch.macs_by_port.get(resource.interface, {}).items():
-                extra.setdefault('macs', {})[mac] = {
-                    'timestamp': timestamp,
-                    'ips': self.neighbors.get(mac, []),
+                extra.setdefault("macs", {})[mac] = {
+                    "timestamp": timestamp,
+                    "ips": self.neighbors.get(mac, []),
                 }
             extra.update(switch.ports.get(resource.interface, {}))
             if resource.extra != extra:
@@ -320,6 +322,7 @@ class SNMPEthernetPort(ManagedResource):
         switch (str): hostname of the switch to query
         interface (str): name of the interface to query
     """
+
     manager_cls = EthernetPortManager
 
     switch = attr.ib(validator=attr.validators.instance_of(str))

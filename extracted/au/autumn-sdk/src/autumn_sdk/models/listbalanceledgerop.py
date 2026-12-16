@@ -283,6 +283,15 @@ class Why9(BaseModel):
     ] = "delete"
 
 
+InheritedRate = Union[
+    Literal[
+        "credit_system",
+        "plan",
+    ],
+    UnrecognizedStr,
+]
+
+
 class Why8TypedDict(TypedDict):
     rerate_id: str
     r"""The rerate that made this correction (rerates.get)."""
@@ -294,10 +303,12 @@ class Why8TypedDict(TypedDict):
     r"""Credits one unit cost before the change, for a flat rate; null when the rate is tiered, inherited or unknown."""
     credit_cost_after: Nullable[float]
     r"""Credits one unit costs after the change, for a flat rate; null when the rate is tiered, inherited or unknown."""
+    inherited_rate: Nullable[InheritedRate]
+    r"""Set when the change took its level's own rate away, so the rate below it applies: credit_system (a plan's rate removed) or plan (a customer's own rate removed)."""
     starts_at: float
     r"""Usage from here on (epoch milliseconds) was re-priced: the rate's start date, or the plan's new start."""
     events: float
-    r"""How many usage events this correction re-priced."""
+    r"""How many usage events this correction re-priced: those whose rate the change moved."""
     add_to_balance: Nullable[float]
     r"""What the correction did to the balance: negative when it took credits, positive when it gave them back."""
     type: Literal["rerate"]
@@ -319,11 +330,14 @@ class Why8(BaseModel):
     credit_cost_after: Nullable[float]
     r"""Credits one unit costs after the change, for a flat rate; null when the rate is tiered, inherited or unknown."""
 
+    inherited_rate: Nullable[InheritedRate]
+    r"""Set when the change took its level's own rate away, so the rate below it applies: credit_system (a plan's rate removed) or plan (a customer's own rate removed)."""
+
     starts_at: float
     r"""Usage from here on (epoch milliseconds) was re-priced: the rate's start date, or the plan's new start."""
 
     events: float
-    r"""How many usage events this correction re-priced."""
+    r"""How many usage events this correction re-priced: those whose rate the change moved."""
 
     add_to_balance: Nullable[float]
     r"""What the correction did to the balance: negative when it took credits, positive when it gave them back."""

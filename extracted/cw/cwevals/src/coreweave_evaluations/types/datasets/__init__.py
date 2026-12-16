@@ -4,10 +4,14 @@ from __future__ import annotations
 
 from .case_add_params import CaseAddParams as CaseAddParams
 from .case_add_response import CaseAddResponse as CaseAddResponse
+from .case_revise_params import CaseReviseParams as CaseReviseParams
 from .field_create_params import FieldCreateParams as FieldCreateParams
+from .version_list_params import VersionListParams as VersionListParams
+from .case_revise_response import CaseReviseResponse as CaseReviseResponse
 from .version_get_response import VersionGetResponse as VersionGetResponse
 from .field_create_response import FieldCreateResponse as FieldCreateResponse
 from .version_create_params import VersionCreateParams as VersionCreateParams
+from .version_list_response import VersionListResponse as VersionListResponse
 from .trajectory_list_params import TrajectoryListParams as TrajectoryListParams
 from .trajectory_get_response import TrajectoryGetResponse as TrajectoryGetResponse
 from .version_create_response import VersionCreateResponse as VersionCreateResponse

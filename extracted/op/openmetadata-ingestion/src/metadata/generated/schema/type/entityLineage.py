@@ -54,6 +54,7 @@ class Source(Enum):
     ExternalTableLineage = "ExternalTableLineage"
     CrossDatabaseLineage = "CrossDatabaseLineage"
     ChildAssets = "ChildAssets"
+    DashboardChartLineage = "DashboardChartLineage"
 
 
 class LineageDetails(BaseModel):

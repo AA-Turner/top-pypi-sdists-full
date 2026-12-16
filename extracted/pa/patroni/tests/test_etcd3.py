@@ -12,7 +12,7 @@ from patroni.dcs import get_dcs
 from patroni.dcs.etcd import DnsCachingResolver
 from patroni.dcs.etcd3 import AuthFailed, AuthOldRevision, base64_encode, Cluster, Etcd3, \
     Etcd3Client, Etcd3ClientError, Etcd3Error, InvalidAuthToken, PatroniEtcd3Client, \
-    RetryFailedError, Unavailable, Unknown, UnsupportedEtcdVersion, UserEmpty
+    PermissionDenied, RetryFailedError, Unavailable, Unknown, UnsupportedEtcdVersion, UserEmpty
 from patroni.interrupt import WatchInterrupted
 from patroni.postgresql.mpp import get_mpp
 
@@ -261,6 +261,22 @@ class TestPatroniEtcd3Client(BaseTestEtcd3):
         mock_urlopen.return_value.content = '{"code":9,"error":"etcdserver: authentication is not enabled"}'
         self.client.authenticate()
 
+    def test_authenticate_keeps_token(self):
+        self.client._token = 'old'
+        self.client._update_machines_cache = True  # the member list is refreshed before the authentication request
+        tokens = {}
+
+        def urlopen(pool, method, url, **kwargs):
+            if method == 'POST':
+                tokens[url.rsplit('/', 1)[1]] = kwargs['headers'].get('authorization')
+            if url.endswith('/auth/authenticate'):
+                tokens['concurrent'] = self.client._get_headers().get('authorization')
+            return mock_urlopen(pool, method, url, **kwargs)
+
+        with patch.object(urllib3.PoolManager, 'urlopen', urlopen):
+            self.assertTrue(self.client.authenticate())
+        self.assertEqual(tokens, {'list': 'old', 'authenticate': None, 'concurrent': 'old'})
+
     def test_start_watcher_registers_before_start(self):
         started = []
         with patch.object(Thread, 'start', lambda cache: started.append(self.client._kv_cache is cache)):
@@ -289,9 +305,9 @@ class TestPatroniEtcd3Client(BaseTestEtcd3):
         self.assertRaises(InvalidAuthToken, self.client.deleteprefix, 'foo')
         with patch.object(PatroniEtcd3Client, 'authenticate', Mock(return_value=True)):
             retry = self.etcd3._retry.copy()
-            with patch('time.time', Mock(side_effect=[0, 10, 20, 30, 40])):
+            with patch('time.monotonic', Mock(side_effect=[0, 10, 20, 30, 40])):
                 self.assertRaises(InvalidAuthToken, retry, self.client.deleteprefix, 'foo', retry=retry)
-            with patch('time.time', Mock(side_effect=[0, 10])):
+            with patch('time.monotonic', Mock(side_effect=[0, 10])):
                 self.assertRaises(InvalidAuthToken, self.client.deleteprefix, 'foo')
             self.client.username = None
             self.client._reauthenticate = False
@@ -387,25 +403,29 @@ class TestEtcd3(BaseTestEtcd3):
         self.etcd3._lease = None
         with patch.object(Etcd3Client, 'txn', Mock(return_value={'succeeded': True})):
             self.etcd3.update_leader(cluster, '123', failsafe={'foo': 'bar'})
-        self.etcd3._last_lease_refresh = 0
+        self.etcd3._last_lease_refresh = float('-inf')
         self.etcd3.update_leader(cluster, '124')
         with patch.object(PatroniEtcd3Client, 'lease_keepalive', Mock(return_value=True)), \
-                patch('time.time', Mock(side_effect=[0, 100, 200, 300])):
+                patch('time.monotonic', Mock(side_effect=[0, 100, 200, 300])):
             self.assertRaises(Etcd3Error, self.etcd3.update_leader, cluster, '126')
         self.etcd3._lease = cluster.leader.session
         self.etcd3.update_leader(cluster, '124')
-        self.etcd3._last_lease_refresh = 0
+        self.etcd3._last_lease_refresh = float('-inf')
         with patch.object(PatroniEtcd3Client, 'lease_keepalive', Mock(side_effect=Unknown)):
             self.assertFalse(self.etcd3.update_leader(cluster, '125'))
+        # Etcd refused to execute the request, the same as when Etcd isn't accessible
+        for exc in (InvalidAuthToken, AuthOldRevision, UserEmpty, PermissionDenied, AuthFailed):
+            with patch.object(PatroniEtcd3Client, 'lease_keepalive', Mock(side_effect=exc)):
+                self.assertRaises(Etcd3Error, self.etcd3.update_leader, cluster, '125')
 
     def test_take_leader(self):
         self.assertFalse(self.etcd3.take_leader())
 
     def test_attempt_to_acquire_leader(self):
         self.assertFalse(self.etcd3.attempt_to_acquire_leader())
-        with patch('time.time', Mock(side_effect=[0, 0, 0, 0, 0, 100, 200, 300])):
+        with patch('time.monotonic', Mock(side_effect=[0, 0, 0, 0, 0, 100, 200, 300])):
             self.assertFalse(self.etcd3.attempt_to_acquire_leader())
-        with patch('time.time', Mock(side_effect=[0, 100, 200, 300, 400])):
+        with patch('time.monotonic', Mock(side_effect=[0, 100, 200, 300, 400])):
             self.assertRaises(Etcd3Error, self.etcd3.attempt_to_acquire_leader)
         with patch.object(PatroniEtcd3Client, 'put', Mock(return_value=False)):
             self.assertFalse(self.etcd3.attempt_to_acquire_leader())
@@ -415,7 +435,7 @@ class TestEtcd3(BaseTestEtcd3):
 
     @patch.object(PatroniEtcd3Client, 'lease_keepalive', Mock(return_value=False))
     def test_refresh_lease(self):
-        self.etcd3._last_lease_refresh = 0
+        self.etcd3._last_lease_refresh = float('-inf')
         self.etcd3.refresh_lease()
 
     @patch('time.sleep', Mock(side_effect=SleepException))
@@ -423,7 +443,7 @@ class TestEtcd3(BaseTestEtcd3):
     @patch.object(PatroniEtcd3Client, 'lease_grant', Mock(side_effect=Etcd3ClientError))
     def test_create_lease(self):
         self.etcd3._lease = None
-        self.etcd3._last_lease_refresh = 0
+        self.etcd3._last_lease_refresh = float('-inf')
         self.assertRaises(SleepException, self.etcd3.create_lease)
 
     def test_set_failover_value(self):

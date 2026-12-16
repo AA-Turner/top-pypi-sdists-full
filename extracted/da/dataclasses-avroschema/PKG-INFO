@@ -1,16 +1,15 @@
 Metadata-Version: 2.4
 Name: dataclasses-avroschema
-Version: 0.71.4
+Version: 0.71.8
 Summary: Generate Avro Schemas from Python classes. Serialize/Deserialize python instances with avro schemas
 License: MIT
 License-File: LICENSE
 Author: Marcos Schroh
 Author-email: schrohm@gmail.com
-Requires-Python: >=3.10,<4.0
+Requires-Python: >=3.11,<4.0
 Classifier: Intended Audience :: Developers
 Classifier: License :: OSI Approved :: MIT License
 Classifier: Programming Language :: Python :: 3
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
@@ -41,11 +40,11 @@ Generate [avro schemas](https://avro.apache.org/docs/1.8.2/spec.html) from pytho
 [![Tests](https://github.com/marcosschroh/dataclasses-avroschema/actions/workflows/tests.yaml/badge.svg)](https://github.com/marcosschroh/dataclasses-avroschema/actions/workflows/tests.yaml)
 [![GitHub license](https://img.shields.io/github/license/marcosschroh/dataclasses-avroschema.svg)](https://github.com/marcosschroh/dataclasses-avroschema/blob/master/LICENSE)
 [![codecov](https://codecov.io/gh/marcosschroh/dataclasses-avroschema/branch/master/graph/badge.svg)](https://codecov.io/gh/marcosschroh/dataclasses-avroschema)
-![python version](https://img.shields.io/badge/python-3.10%2B-yellowgreen)
+![python version](https://img.shields.io/badge/python-3.11%2B-yellowgreen)
 
 ## Requirements
 
-`python 3.10+`
+`python 3.11+`
 
 ## Installation
 

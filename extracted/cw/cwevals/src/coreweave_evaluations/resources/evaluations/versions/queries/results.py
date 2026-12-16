@@ -74,15 +74,16 @@ class ResultsResource(SyncAPIResource):
           for an empty dataset.
         - With grouping, an empty dataset returns no rows.
 
+        Queries containing cohen_kappa return 400 if their intermediate ClickHouse
+        result exceeds 16 MiB, including the pagination lookahead row. Request a smaller
+        page or fewer metrics.
+
         Args:
           namespace: Namespace that assigned the scope reference.
 
-          scope_id: Project reference assigned by the namespace. For wandb, use the internal W&B
-              project ID, not the project name or entity/project path.
-
-              Percent-encode reserved characters so the reference occupies one URL path
-              segment. Only printable ASCII is accepted. References are compared exactly,
-              without parsing.
+          scope_id: For wandb, use the internal W&B project ID. Resolve an entity/project path with
+              GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+              the reference occupies one URL path segment. Only printable ASCII is accepted.
 
           cursor: The previous response's next_cursor value. Omit for the first page.
 
@@ -190,15 +191,16 @@ class AsyncResultsResource(AsyncAPIResource):
           for an empty dataset.
         - With grouping, an empty dataset returns no rows.
 
+        Queries containing cohen_kappa return 400 if their intermediate ClickHouse
+        result exceeds 16 MiB, including the pagination lookahead row. Request a smaller
+        page or fewer metrics.
+
         Args:
           namespace: Namespace that assigned the scope reference.
 
-          scope_id: Project reference assigned by the namespace. For wandb, use the internal W&B
-              project ID, not the project name or entity/project path.
-
-              Percent-encode reserved characters so the reference occupies one URL path
-              segment. Only printable ASCII is accepted. References are compared exactly,
-              without parsing.
+          scope_id: For wandb, use the internal W&B project ID. Resolve an entity/project path with
+              GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+              the reference occupies one URL path segment. Only printable ASCII is accepted.
 
           cursor: The previous response's next_cursor value. Omit for the first page.
 

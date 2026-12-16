@@ -1,4 +1,6 @@
 import datetime
+import logging
+import ntpath
 import os
 import re
 import stat
@@ -19,7 +21,7 @@ import patroni.psycopg as psycopg
 from patroni import global_config
 from patroni.async_executor import CriticalTask
 from patroni.collections import CaseInsensitiveDict, CaseInsensitiveSet
-from patroni.dcs import RemoteMember
+from patroni.dcs import Member, RemoteMember
 from patroni.exceptions import PatroniException, PostgresConnectionException
 from patroni.file_perm import pg_perm
 from patroni.postgresql import PgIsReadyStatus, Postgresql
@@ -42,7 +44,7 @@ mtime_ret = {}
 
 def mock_mtime(filename):
     if filename not in mtime_ret:
-        mtime_ret[filename] = time.time()
+        mtime_ret[filename] = time.monotonic()
     else:
         mtime_ret[filename] += 1
     return mtime_ret[filename]
@@ -131,7 +133,7 @@ class TestPostgresql(BaseTestPostgresql):
         postmaster.is_running.side_effect = [True, False]
         postmaster.signal_stop.return_value = None
         self.p.shutdown_fence(0)
-        lookup.assert_called_with(self.p.data_dir)
+        lookup.assert_called_with(self.p.pgcommand('postgres'), self.p.data_dir)
         postmaster.signal_stop.assert_called_once_with('fast', self.p.pgcommand('pg_ctl'))
         postmaster.wait.assert_called_once_with(timeout=None)
         self.assertEqual(launcher.is_running.call_count, 3)
@@ -409,14 +411,29 @@ class TestPostgresql(BaseTestPostgresql):
         mock_get_pg_settings.return_value['primary_conninfo'][1] = ''
         mock_get_pg_settings.return_value['recovery_min_apply_delay'][1] = '1'
         self.assertEqual(self.p.config.check_recovery_conf(None), (False, False))
+        # Nothing changed, but postgresql.conf must be written when joining the running postgres
+        with patch.object(Postgresql, 'cb_called', PropertyMock(return_value=False)), \
+                patch('patroni.postgresql.config.logger.info') as mock_info:
+            self.assertEqual(self.p.config.check_recovery_conf(None), (True, False))
+            mock_info.assert_not_called()
         mock_get_pg_settings.return_value['recovery_min_apply_delay'][5] = self.p.config._auto_conf
-        self.assertEqual(self.p.config.check_recovery_conf(None), (True, False))
+        mock_get_pg_settings.return_value['restore_command'] = [
+            'restore_command', 'foo', None, 'string', 'sighup', self.p.config._auto_conf]
+        with self.assertLogs('patroni.postgresql.config', logging.INFO) as logs:
+            self.assertEqual(self.p.config.check_recovery_conf(None), (True, False))
+        self.assertEqual(logs.output, ['INFO:patroni.postgresql.config:Recovery parameters changed, '
+                                       'reload required: recovery_min_apply_delay, restore_command'])
+        del mock_get_pg_settings.return_value['restore_command']
         mock_get_pg_settings.return_value['recovery_min_apply_delay'][1] = '0'
         self.assertEqual(self.p.config.check_recovery_conf(None), (False, False))
         conninfo = {'host': '1', 'password': 'bar'}
         with patch('patroni.postgresql.config.ConfigHandler.primary_conninfo_params', Mock(return_value=conninfo)):
             mock_get_pg_settings.return_value['recovery_min_apply_delay'][1] = '1'
-            self.assertEqual(self.p.config.check_recovery_conf(None), (True, True))
+            with self.assertLogs('patroni.postgresql.config', logging.INFO) as logs:
+                self.assertEqual(self.p.config.check_recovery_conf(None), (True, True))
+            # Only names are logged. The password from primary_conninfo must not appear.
+            self.assertEqual(logs.output, ['INFO:patroni.postgresql.config:Recovery parameters changed, '
+                                           'restart required: primary_conninfo, recovery_min_apply_delay'])
             mock_get_pg_settings.return_value['primary_conninfo'][1] = 'host=1 target_session_attrs=read-write'\
                 + ' dbname=postgres passfile=' + re.sub(r'([\'\\ ])', r'\\\1', self.p.config._pgpass)
             mock_get_pg_settings.return_value['recovery_min_apply_delay'][1] = '0'
@@ -429,6 +446,26 @@ class TestPostgresql(BaseTestPostgresql):
                 mock_get_pg_settings.return_value['primary_slot_name'] = [
                     'primary_slot_name', '', '', 'string', 'postmaster', self.p.config._postgresql_conf]
                 self.assertEqual(self.p.config.check_recovery_conf(None), (True, True))
+
+    @patch('patroni.postgresql.config.mtime', mock_mtime)
+    @patch.object(Postgresql, 'is_running', MockPostmaster)
+    @patch.object(MockPostmaster, 'create_time', Mock(return_value=1234567), create=True)
+    @patch('patroni.postgresql.config.ConfigHandler._get_pg_settings')
+    def test_recovery_params_match(self, mock_get_pg_settings):
+        mock_get_pg_settings.return_value = {
+            'primary_conninfo': ['primary_conninfo', '', None, 'string', 'postmaster', self.p.config._auto_conf]}
+        # not a standby
+        self.assertFalse(self.p.config.recovery_params_match(None))
+        self.p.config.write_recovery_conf({'standby_mode': 'on'})
+        # current values of recovery parameters are unknown
+        with patch.object(Postgresql, 'is_starting', Mock(return_value=True)):
+            self.assertFalse(self.p.config.recovery_params_match(None))
+        # unlike check_recovery_conf() it doesn't enforce reload when joining running postgres
+        with patch.object(Postgresql, 'cb_called', PropertyMock(return_value=False)):
+            self.assertTrue(self.p.config.recovery_params_match(None))
+        mock_get_pg_settings.return_value['restore_command'] = [
+            'restore_command', 'foo', None, 'string', 'sighup', self.p.config._auto_conf]
+        self.assertFalse(self.p.config.recovery_params_match(None))
 
     @patch.object(Postgresql, 'major_version', PropertyMock(return_value=120000))
     @patch.object(Postgresql, 'is_running', MockPostmaster)
@@ -460,7 +497,7 @@ class TestPostgresql(BaseTestPostgresql):
                 self.assertEqual(self.p.config.check_recovery_conf(None), (False, False))
                 mock_get_pg_settings.assert_not_called()
                 # Config files changed, therefore current values are unknown
-                self.assertEqual(self.p.config._read_recovery_params(), (None, True))
+                self.assertFalse(self.p.config.recovery_params_match(None))
             mock_get_pg_settings.side_effect = PostgresConnectionException('')
 
         # Config files didn't change, but postgres crashed or in crash recovery
@@ -740,6 +777,21 @@ class TestPostgresql(BaseTestPostgresql):
         task.reset()
         task.cancel()
         self.assertFalse(self.p.promote(0, task))
+
+    def test_notify_peers_after_requesting_promotion(self):
+        notify = Mock()
+        self.p.set_role(PostgresqlRole.REPLICA)
+
+        def confirm_promotion(_):
+            notify.assert_called_once_with()
+            self.assertEqual(self.p.role, PostgresqlRole.PROMOTED)
+            return True
+
+        with patch.object(self.p, 'pg_ctl', side_effect=(False, True)), \
+                patch.object(self.p, '_wait_promote', side_effect=confirm_promotion):
+            self.assertFalse(self.p.promote(0, CriticalTask(), after_promote=notify))
+            notify.assert_not_called()
+            self.assertTrue(self.p.promote(0, CriticalTask(), after_promote=notify))
 
     def test_timeline_wal_position(self):
         self.assertEqual(self.p.timeline_wal_position(), (1, 2, 1, 1, 1))
@@ -1048,12 +1100,58 @@ class TestPostgresql(BaseTestPostgresql):
         self.p.config._config['use_unix_socket'] = self.p.config._config['use_unix_socket_repl'] = True
         self.p.config.resolve_connection_addresses()
         self.assertEqual(self.p.config.local_replication_address, {'host': '/tmp', 'port': '5432'})
+        # a Windows socket directory with a drive letter, as libpq accepts it there
+        with patch('os.path.isabs', ntpath.isabs):
+            self.p.config._server_parameters['unix_socket_directories'] = 'C:/pgsock'
+            self.p.config.resolve_connection_addresses()
+            self.assertEqual(self.p.config.local_replication_address, {'host': 'C:/pgsock', 'port': '5432'})
+            # but not with PostgreSQL 12 and older on Windows, which have no unix sockets there: fall back to TCP
+            with patch('os.name', 'nt'), patch.object(Postgresql, 'major_version', PropertyMock(return_value=120000)):
+                self.p.config.resolve_connection_addresses()
+                tcp_local_address = self.p.config._get_tcp_local_address()
+            self.assertEqual(self.p.config.local_replication_address, {'host': tcp_local_address, 'port': '5432'})
+        # the same for a directory without a drive letter
+        self.p.config._server_parameters['unix_socket_directories'] = '/pgsock'
+        with patch('os.name', 'nt'), patch.object(Postgresql, 'major_version', PropertyMock(return_value=120000)):
+            self.p.config.resolve_connection_addresses()
+        self.assertEqual(self.p.config.local_replication_address, {'host': tcp_local_address, 'port': '5432'})
         self.p.config._server_parameters.pop('unix_socket_directories')
         self.p.config.resolve_connection_addresses()
         self.assertEqual(self.p.connection_pool.conn_kwargs,
                          {'connect_timeout': 3, 'dbname': 'postgres', 'fallback_application_name': 'Patroni',
                           'options': '-c statement_timeout=2000 -c pg_stat_statements.track=none',
                           'password': 'test', 'port': '5432', 'user': 'foo'})
+
+    def test__get_unix_local_address(self):
+        get = self.p.config._get_unix_local_address
+        self.assertEqual(get('/tmp'), '/tmp')
+        self.assertEqual(get('relative, /var/run/postgresql'), '/var/run/postgresql')
+        self.assertEqual(get('relative'), '')  # only an absolute path can be used, so fall back to TCP
+        with patch('os.path.isabs', ntpath.isabs):  # what Windows accepts as an absolute path
+            self.assertEqual(get('C:/pgsock'), 'C:/pgsock')
+            self.assertEqual(get('relative, C:\\pgsock'), 'C:\\pgsock')
+            self.assertEqual(get('/tmp'), '/tmp')
+            self.assertEqual(get('C:pgsock'), '')  # relative to the current directory of drive C:
+
+    @patch.object(Bootstrap, 'running_custom_bootstrap', PropertyMock(return_value=True))
+    def test_replace_pg_hba_custom_bootstrap_on_windows(self):
+        with patch('os.name', 'nt'), patch('os.path.isabs', ntpath.isabs), \
+                patch.object(ConfigWriter, 'writeline') as mock_writeline, \
+                patch('patroni.postgresql.config.getaddrinfo',
+                      Mock(return_value=[(0, 0, 0, '', ('127.0.0.1', 5432))])) as mock_getaddrinfo:
+            # PostgreSQL 13+ on Windows: a socket directory gets local rules, and isn't resolved as a host name
+            self.p.config.local_replication_address = {'host': 'C:/pgsock', 'port': '5432'}
+            with patch.object(Postgresql, 'major_version', PropertyMock(return_value=130000)):
+                self.p.config.replace_pg_hba()
+            mock_getaddrinfo.assert_not_called()
+            self.assertTrue(mock_writeline.call_args[0][0].startswith('local\t'))
+            # PostgreSQL 12 and older on Windows: no unix sockets, so only the TCP address gets rules
+            mock_writeline.reset_mock()
+            self.p.config.local_replication_address = {'host': '127.0.0.1', 'port': '5432'}
+            with patch.object(Postgresql, 'major_version', PropertyMock(return_value=120000)):
+                self.p.config.replace_pg_hba()
+            self.assertEqual([c[0][0].split('\t')[0] for c in mock_writeline.call_args_list
+                              if not c[0][0].startswith('#')], ['host'])  # the header aside
 
     @patch.object(Postgresql, '_version_file_exists', Mock(return_value=True))
     def test_get_major_version(self):
@@ -1157,6 +1255,24 @@ class TestPostgresql(BaseTestPostgresql):
                 self.p.config.get_server_parameters(config)
                 self.p.config.set_synchronous_standby_names('foo')
                 self.assertTrue(repr(self.p.config.get_server_parameters(config)).startswith('<CaseInsensitiveDict'))
+
+        # PG17+ with manage_synchronized_standby_slots: cached _server_parameters value must
+        # be preserved (i.e. written back) so subsequent reload_config() doesn't reset it.
+        self.p._major_version = 170000
+        with patch.object(global_config.__class__, 'manage_synchronized_standby_slots_enabled',
+                          PropertyMock(return_value=True)):
+            # Value cached -> preserved as-is.
+            self.p.config._server_parameters['synchronized_standby_slots'] = 'dyn_slot_a,dyn_slot_b'
+            params = self.p.config.get_server_parameters(config)
+            self.assertEqual(params.get('synchronized_standby_slots'), 'dyn_slot_a,dyn_slot_b')
+
+            # Value cleared -> parameter removed even if present in user config.
+            self.p.config._server_parameters.pop('synchronized_standby_slots', None)
+            config_with_user_value = {'parameters': {**config['parameters'],
+                                                     'synchronized_standby_slots': 'user_slot'},
+                                      'listen': '0'}
+            params = self.p.config.get_server_parameters(config_with_user_value)
+            self.assertNotIn('synchronized_standby_slots', params)
 
     @patch('time.sleep', Mock())
     def test__wait_for_connection_close(self):
@@ -1528,6 +1644,20 @@ class TestPostgresql2(BaseTestPostgresql):
         self.assertIsInstance(gucs, CaseInsensitiveSet)
         self.assertEqual(gucs, mock_available_gucs.return_value)
 
+    def test_primary_conninfo_application_name(self):
+        local_member = Member(0, 'primary', 1, {'conn_url': 'postgres://replicator@127.0.0.1/postgres'})
+        params = self.p.config.primary_conninfo_params(local_member)
+        self.assertEqual(params['application_name'], self.p.name)
+
+        remote_member = RemoteMember('remote', {'conn_kwargs': {'host': 'remote.example'}})
+        params = self.p.config.primary_conninfo_params(remote_member)
+        self.assertEqual(params['application_name'], self.p.name)
+
+        remote_member = RemoteMember('remote', {'application_name': 'standby_cluster',
+                                                'conn_kwargs': {'host': 'remote.example'}})
+        params = self.p.config.primary_conninfo_params(remote_member)
+        self.assertEqual(params['application_name'], 'standby_cluster')
+
     def test_cluster_info_query(self):
         self.assertIn('diff(pg_catalog.pg_current_wal_flush_lsn(', self.p.cluster_info_query)
         self.assertIn('WHERE NOT temporary', self.p.cluster_info_query)
@@ -1539,7 +1669,7 @@ class TestPostgresql2(BaseTestPostgresql):
         self.assertIn('diff(pg_catalog.pg_current_xlog_location(', self.p.cluster_info_query)
         self.assertNotIn('WHERE NOT temporary', self.p.cluster_info_query)
         self.p._major_version = 180000
-        self.assertIn('WHERE NOT temporary AND NOT failover', self.p.cluster_info_query)
+        self.assertIn('WHERE NOT temporary AND (NOT failover OR NOT synced)', self.p.cluster_info_query)
         self.p.set_role(PostgresqlRole.STANDBY_LEADER)
         self.assertIn('_replay_paused(), timeline_id, CASE', self.p.cluster_info_query)
         self.p._major_version = 190000
@@ -1559,26 +1689,36 @@ class TestPostgresql2(BaseTestPostgresql):
 
     def test_format_dsn(self):
         params = {'host': '1', 'port': 2, 'target_session_attrs': 'read-write', 'gssencmode': 'prefer',
-                  'channel_binding': 'prefer', 'sslpassword': 'pwd', 'sslcrldir': '/', 'sslnegotiation': 'postgres'}
+                  'channel_binding': 'prefer', 'sslpassword': 'pwd', 'sslcrldir': '/', 'sslnegotiation': 'postgres',
+                  'tcp_user_timeout': 30000}
         self.p._major_version = 90600
         self.assertEqual(self.p.config.format_dsn(params), 'host=1 port=2')
         self.p._major_version = 100000
         self.assertEqual(self.p.config.format_dsn(params), 'host=1 port=2 target_session_attrs=read-write')
         self.p._major_version = 120000
         self.assertEqual(self.p.config.format_dsn(params),
-                         'host=1 port=2 gssencmode=prefer target_session_attrs=read-write')
+                         'host=1 port=2 gssencmode=prefer target_session_attrs=read-write tcp_user_timeout=30000')
         self.p._major_version = 130000
         self.assertEqual(self.p.config.format_dsn(params),
                          'host=1 port=2 sslpassword=pwd gssencmode=prefer '
-                         'channel_binding=prefer target_session_attrs=read-write')
+                         'channel_binding=prefer target_session_attrs=read-write tcp_user_timeout=30000')
         self.p._major_version = 140000
         self.assertEqual(self.p.config.format_dsn(params),
                          'host=1 port=2 sslpassword=pwd sslcrldir=/ gssencmode=prefer '
-                         'channel_binding=prefer target_session_attrs=read-write')
+                         'channel_binding=prefer target_session_attrs=read-write tcp_user_timeout=30000')
         self.p._major_version = 170000
         self.assertEqual(self.p.config.format_dsn(params),
                          'host=1 port=2 sslpassword=pwd sslcrldir=/ gssencmode=prefer channel_binding=prefer '
-                         'target_session_attrs=read-write sslnegotiation=postgres')
+                         'target_session_attrs=read-write sslnegotiation=postgres tcp_user_timeout=30000')
+
+    def test_keepalive_params(self):
+        self.p.config._config.update(ttl=60, loop_wait=5, retry_timeout=10)
+        keepalives = 'keepalives_idle=15 keepalives_interval=15 keepalives_count=3'
+        self.p._major_version = 110000
+        self.assertEqual(self.p.config.format_dsn(self.p.config.keepalive_params), keepalives)
+        self.p._major_version = 120000
+        self.assertEqual(self.p.config.format_dsn(self.p.config.keepalive_params),
+                         keepalives + ' tcp_user_timeout=60000')
 
 
 class TestPostgresqlStateMetrics(unittest.TestCase):

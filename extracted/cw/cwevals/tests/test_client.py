@@ -485,7 +485,7 @@ class TestClient:
     def test_namespace_client_params(self, client: Client) -> None:
         # Test with base client (no custom params)
         with pytest.raises(ValueError, match="Missing namespace argument;"):
-            client.datasets.create(scope_id="scope_id", name="x")
+            client.projects.resolve(project="E3$F'.*&Em3L/pro")
 
         client = Client(
             base_url=base_url,
@@ -495,7 +495,7 @@ class TestClient:
             namespace="My Namespace",
         )
         with client as c2:
-            c2.datasets.create(scope_id="scope_id", name="x")
+            c2.projects.resolve(project="E3$F'.*&Em3L/pro")
 
     def test_scope_id_client_params(self, client: Client) -> None:
         # Test with base client (no custom params)
@@ -1521,7 +1521,7 @@ class TestAsyncClient:
     async def test_namespace_client_params(self, async_client: AsyncClient) -> None:
         # Test with base client (no custom params)
         with pytest.raises(ValueError, match="Missing namespace argument;"):
-            await async_client.datasets.create(scope_id="scope_id", name="x")
+            await async_client.projects.resolve(project="E3$F'.*&Em3L/pro")
 
         client = AsyncClient(
             base_url=base_url,
@@ -1531,7 +1531,7 @@ class TestAsyncClient:
             namespace="My Namespace",
         )
         async with client as c2:
-            await c2.datasets.create(scope_id="scope_id", name="x")
+            await c2.projects.resolve(project="E3$F'.*&Em3L/pro")
 
     async def test_scope_id_client_params(self, async_client: AsyncClient) -> None:
         # Test with base client (no custom params)

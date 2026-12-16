@@ -18,6 +18,7 @@ from supervision.detection.shapes.compact_mask import (
     _polygon_to_compact_mask,
 )
 from supervision.detection.shapes.converters import (
+    _INT32_LIMITS,
     _mask_to_rle_counts,
     polygon_to_mask,
     rle_to_mask,
@@ -230,7 +231,7 @@ def _resolve_rle_mask(
 
 
 def _polygon_vertices(prediction: dict[str, Any]) -> npt.NDArray[np.float64] | None:
-    """Read finite vertices, returning None when rounded pixels exceed int32.
+    """Read finite vertices, returning None when a value exceeds float64 range.
 
     Example:
         ```pycon
@@ -250,10 +251,6 @@ def _polygon_vertices(prediction: dict[str, Any]) -> npt.NDArray[np.float64] | N
             return None
     else:
         if np.isfinite(vertices).all():
-            rounded = np.round(vertices)
-            int32 = np.iinfo(np.int32)
-            if np.any((rounded < int32.min) | (rounded > int32.max)):
-                return None
             return vertices
     raise ValueError(
         f"Polygon prediction of class {prediction['class']!r} has a "
@@ -515,7 +512,7 @@ def process_roboflow_result(
         when no predictions include mask data, or when only a subset do
         (mixed-modality batch) — in that case all masks are dropped to preserve
         alignment with ``xyxy``. Note: a single malformed polygon prediction
-        (fewer than 3 points, or a vertex outside the ``int32`` range) in an
+        (fewer than 3 points, or a vertex outside the ``float64`` range) in an
         otherwise fully-segmented batch causes all masks to be dropped from the
         result; the detection itself is kept as a box-only entry with a
         ``logger.warning``. When ``compact_masks=True``
@@ -579,6 +576,7 @@ def process_roboflow_result(
                 compact_mask = _resolved_mask
             elif _resolved_mask is not None:
                 mask = _resolved_mask
+                # Dense mask past the run-space ceiling; compact it full-frame.
                 if compact_masks:
                     compact_mask = CompactMask.from_dense(
                         masks=mask[np.newaxis, ...],
@@ -596,8 +594,7 @@ def process_roboflow_result(
                     _polygon_compact_map[xyxy_idx] = compact_mask
                 elif _pending is not None:
                     # Main COCO-RLE path: (h, w) == image size; defer to batch.
-                    # Pass the detector bbox so _rle_split_cols only walks
-                    # crop columns, not the full image width.
+                    # Pass the detector bbox so each mask is cropped to it.
                     _coco_rle_pending.append(
                         (
                             xyxy_idx,
@@ -625,19 +622,28 @@ def process_roboflow_result(
                     "Invalid polygon prediction with a vertex outside the int32 "
                     "range; falling back to box-only detection."
                 )
-            elif compact_masks:
-                # Encodes the object's rounded vertex extent, not the frame.
+            else:
+                # Round sub-pixel vertices before choosing the compact or clipped path.
+                polygon = np.round(vertices)
+                fits_int32 = np.all(
+                    (polygon >= _INT32_LIMITS.min) & (polygon <= _INT32_LIMITS.max)
+                )
+            if vertices is not None and compact_masks and fits_int32:
+                # Encodes the object's rounded vertex extent, not the frame. The
+                # dense branch below crops to the rasterized pixels instead.
                 compact_mask = _polygon_to_compact_mask(
                     vertices=vertices, resolution_wh=(image_width, image_height)
                 )
-            else:
-                # Vertices are sub-pixel floats; round them like the dataset loaders
-                # do, since truncating shifts the mask up and to the left by up to a
-                # pixel.
-                polygon = np.round(vertices).astype(np.int32)
+            elif vertices is not None:
                 mask = polygon_to_mask(
                     polygon, resolution_wh=(image_width, image_height)
                 ).astype(bool)
+                # Vertices beyond int32 skipped the compact path; compact the mask.
+                if compact_masks:
+                    # Derive the crop from the rasterized pixels.
+                    compact_mask = CompactMask._from_dense_tight(
+                        mask[np.newaxis, ...], image_shape=(image_height, image_width)
+                    )
             xyxy_idx = len(xyxy)
             xyxy.append([x_min, y_min, x_max, y_max])
             class_id.append(prediction["class_id"])
@@ -823,9 +829,12 @@ def decode_semantic_label_map(
                     # sample values, which are the class IDs; indexed-color PNGs
                     # already return their palette indices.
                     bit_depth, color_type = png_bytes[24:26]
+                    # Grayscale only; indexed PNGs already return palette indices.
                     if color_type == 0:
+                        # One-bit grayscale arrives as bool; keep the 0/1 values.
                         if bit_depth == 1:
                             array = array.astype(np.uint8)
+                        # 2- and 4-bit grayscale arrives scaled to 8 bits; shift back.
                         elif bit_depth in (2, 4):
                             array = array >> (8 - bit_depth)
         except (OSError, SyntaxError) as error:
@@ -990,8 +999,12 @@ def process_semantic_segmentation(
         ```
     """
     label_map = decode_semantic_label_map(segmentation_mask, "segmentation_mask")
-    if np.issubdtype(label_map.dtype, np.unsignedinteger) and np.any(
-        label_map > np.iinfo(np.int64).max
+    # Reject class IDs the int64 cast below would wrap into negative numbers.
+    if (
+        # Only unsigned maps can hold IDs above int64; signed ones always fit.
+        np.issubdtype(label_map.dtype, np.unsignedinteger)
+        # A full-map scan, so the dtype check above gates it.
+        and np.any(label_map > np.iinfo(np.int64).max)
     ):
         raise ValueError("segmentation_mask class IDs must fit in int64.")
     # Normalize before comparing IDs: mixed uint64/int64 comparisons can lose precision.

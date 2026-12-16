@@ -8,6 +8,8 @@ from unittest.mock import MagicMock, Mock, patch
 
 from patroni import global_config
 from patroni.config import ClusterConfig, Config, ConfigParseError
+from patroni.postgresql.misc import PostgresqlRole
+from patroni.utils import SyncCrossSiteMode
 
 from .test_ha import get_cluster_initialized_with_only_leader
 
@@ -28,6 +30,10 @@ class TestConfig(unittest.TestCase):
         self.assertTrue(self.config.set_dynamic_configuration({'standby_cluster': {}, 'postgresql': {
             'parameters': {'cluster_name': 1, 'hot_standby': 1, 'wal_keep_size': 1,
                            'track_commit_timestamp': 1, 'wal_level': 1, 'max_connections': '100'}}}))
+        # used to calculate TCP keepalive settings for connections to other members
+        self.assertTrue(self.config.set_dynamic_configuration({'ttl': 40, 'loop_wait': 5, 'retry_timeout': 7}))
+        self.assertEqual({k: self.config['postgresql'][k] for k in ('ttl', 'loop_wait', 'retry_timeout')},
+                         {'ttl': 40, 'loop_wait': 5, 'retry_timeout': 7})
 
     def test_reload_local_configuration(self):
         os.environ.update({
@@ -43,6 +49,7 @@ class TestConfig(unittest.TestCase):
             'PATRONI_LOG_FILE_NUM': '5',
             'PATRONI_LOG_MODE': '0123',
             'PATRONI_CITUS_DATABASE': 'citus',
+            'PATRONI_CITUS_DATABASES': '[citus]',
             'PATRONI_CITUS_GROUP': '0',
             'PATRONI_CITUS_HOST': '0',
             'PATRONI_RESTAPI_THREAD_POOL_SIZE': '5',
@@ -76,6 +83,9 @@ class TestConfig(unittest.TestCase):
             'PATRONI_EXHIBITOR_HOSTS': 'host1,host2',
             'PATRONI_EXHIBITOR_PORT': '8181',
             'PATRONI_RAFT_PARTNER_ADDRS': "'host1:1234','host2:1234'",
+            'PATRONI_RAFT_MIN_TIMEOUT': '5.0',
+            'PATRONI_RAFT_MAX_TIMEOUT': '10.0',
+            'PATRONI_RAFT_CONNECTION_TIMEOUT': 'invalid',
             'PATRONI_foo_HOSTS': '[host1,host2',  # Exception in parse_list
             'PATRONI_SUPERUSER_USERNAME': 'postgres',
             'PATRONI_SUPERUSER_PASSWORD': 'patroni',
@@ -87,6 +97,10 @@ class TestConfig(unittest.TestCase):
         })
         config = Config('postgres0.yml')
         self.assertEqual(config.local_configuration['log']['mode'], 0o123)
+        raft = config.local_configuration.get('raft', {})
+        self.assertEqual(raft.get('min_timeout'), 5.0)
+        self.assertEqual(raft.get('max_timeout'), 10.0)
+        self.assertNotIn('connection_timeout', raft)  # 'invalid' was discarded
         with patch.object(Config, '_load_config_file', Mock(return_value={'restapi': {}})):
             with patch.object(Config, '_build_effective_configuration', Mock(side_effect=Exception)):
                 config.reload_local_configuration()
@@ -172,7 +186,8 @@ class TestConfig(unittest.TestCase):
             'standby_cluster': {
                 'create_replica_methods': ['wal_e', 'basebackup'],
                 'host': 'localhost',
-                'port': 5432
+                'port': 5432,
+                'application_name': 'standby_cluster'
             }
         }
         self.config.set_dynamic_configuration(dynamic_configuration)
@@ -356,3 +371,120 @@ class TestConfig(unittest.TestCase):
         cluster = get_cluster_initialized_with_only_leader(cluster_config=ClusterConfig(1, config, 1))
         test_config = global_config.from_cluster(cluster)
         self.assertFalse(test_config.is_synchronous_mode)
+
+    def test_build_effective_postgresql_configuration(self):
+        """Test role-based configuration assembly."""
+        # Set up config with role-based overrides
+        self.config.set_dynamic_configuration({
+            'postgresql': {
+                'parameters': {'shared_buffers': '256MB', 'work_mem': '4MB'},
+                'parameters_primary': {'shared_buffers': '512MB'},
+                'parameters_replica': {'shared_buffers': '128MB'},
+                'parameters_standby_leader': {'shared_buffers': '384MB'},
+                'pg_hba': ['host all all 0.0.0.0/0 md5'],
+                'pg_hba_primary': ['host all all 0.0.0.0/0 scram-sha-256'],
+                'pg_hba_standby_leader': ['host all all 0.0.0.0/0 trust'],
+                'pg_ident': ['mymap postgres postgres'],
+                'pg_ident_replica': ['mymap replicator replicator'],
+                'pg_hosts': ['192.0.2.1 example.com'],
+                'pg_hosts_primary': ['192.0.2.2 primary.example.com'],
+            }
+        })
+
+        # Test PRIMARY role - should apply _primary overrides
+        result = self.config.build_effective_postgresql_configuration(PostgresqlRole.PRIMARY)
+        self.assertEqual(result['parameters']['shared_buffers'], '512MB')
+        self.assertEqual(result['parameters']['work_mem'], '4MB')  # unchanged
+        self.assertIn('scram-sha-256', result['pg_hba'][0])
+        self.assertEqual(result['pg_ident'], ['mymap postgres postgres'])  # no _primary override
+        self.assertEqual(result['pg_hosts'], ['192.0.2.2 primary.example.com'])
+
+        # Test REPLICA role - should apply _replica overrides
+        result = self.config.build_effective_postgresql_configuration(PostgresqlRole.REPLICA)
+        self.assertEqual(result['parameters']['shared_buffers'], '128MB')
+        self.assertIn('md5', result['pg_hba'][0])  # no _replica override
+        self.assertEqual(result['pg_ident'], ['mymap replicator replicator'])
+        self.assertEqual(result['pg_hosts'], ['192.0.2.1 example.com'])
+
+        # Test STANDBY_LEADER role - should apply _standby_leader overrides
+        result = self.config.build_effective_postgresql_configuration(PostgresqlRole.STANDBY_LEADER)
+        self.assertEqual(result['parameters']['shared_buffers'], '384MB')
+        self.assertIn('trust', result['pg_hba'][0])
+        self.assertEqual(result['pg_ident'], ['mymap postgres postgres'])  # no _standby_leader override
+
+        # Test PROMOTED role - should be treated as PRIMARY
+        result = self.config.build_effective_postgresql_configuration(PostgresqlRole.PROMOTED)
+        self.assertEqual(result['parameters']['shared_buffers'], '512MB')
+
+        # Test DEMOTED role - should be treated as REPLICA
+        result = self.config.build_effective_postgresql_configuration(PostgresqlRole.DEMOTED)
+        self.assertEqual(result['parameters']['shared_buffers'], '128MB')
+
+        # Test UNINITIALIZED role - no overrides applied
+        result = self.config.build_effective_postgresql_configuration(PostgresqlRole.UNINITIALIZED)
+        self.assertEqual(result['parameters']['shared_buffers'], '256MB')  # base value
+
+    def test_build_effective_postgresql_configuration_protected_params(self):
+        """Test that protected parameters are not overridden."""
+        self.config.set_dynamic_configuration({
+            'postgresql': {
+                'parameters': {'max_connections': '100', 'shared_buffers': '256MB'},
+                'parameters_primary': {'max_connections': '200', 'shared_buffers': '512MB'},
+            }
+        })
+
+        with patch('patroni.config.logger.warning') as mock_warning:
+            result = self.config.build_effective_postgresql_configuration(PostgresqlRole.PRIMARY)
+            # max_connections should NOT be overridden (protected parameter)
+            self.assertEqual(result['parameters']['max_connections'], 100)
+            # shared_buffers should be overridden (not protected)
+            self.assertEqual(result['parameters']['shared_buffers'], '512MB')
+            # Warning should have been logged
+            mock_warning.assert_called()
+
+    def test_build_effective_postgresql_configuration_invalid_role_params_type(self):
+        """Test that non-dict parameters_<role> does not break config assembly."""
+        self.config.set_dynamic_configuration({
+            'postgresql': {
+                'parameters': {'shared_buffers': '256MB', 'work_mem': '4MB'},
+                'parameters_primary': ['not', 'a', 'dict'],
+            }
+        })
+
+        result = self.config.build_effective_postgresql_configuration(PostgresqlRole.PRIMARY)
+        self.assertEqual(result['parameters']['shared_buffers'], '256MB')
+        self.assertEqual(result['parameters']['work_mem'], '4MB')
+
+    def test_build_effective_postgresql_configuration_returns_deep_copy(self):
+        """Test that build_effective_postgresql_configuration returns a deep copy."""
+        self.config.set_dynamic_configuration({
+            'postgresql': {'parameters': {'shared_buffers': '256MB'}}
+        })
+
+        result = self.config.build_effective_postgresql_configuration(PostgresqlRole.PRIMARY)
+        # Modifying the result should not affect the config
+        result['parameters']['shared_buffers'] = '1GB'
+        self.assertEqual(self.config['postgresql']['parameters']['shared_buffers'], '256MB')
+
+    def test_global_config_sync_cross_site_mode(self):
+        config = {'synchronous_mode': True, 'synchronous_cross_site': 'invalid'}
+        cluster = get_cluster_initialized_with_only_leader(cluster_config=ClusterConfig(1, config, 1))
+        test_config = global_config.from_cluster(cluster)
+        with self.assertLogs('patroni.global_config', level='WARNING') as logs:
+            self.assertEqual(test_config.sync_cross_site_mode, SyncCrossSiteMode.ANY)
+            self.assertEqual(test_config.sync_cross_site_mode, SyncCrossSiteMode.ANY)
+            # the invalid value is logged again after it was changed
+            config = {'synchronous_mode': True, 'synchronous_cross_site': 'Remote_Only'}
+            test_config.update(get_cluster_initialized_with_only_leader(cluster_config=ClusterConfig(2, config, 2)))
+            self.assertEqual(test_config.sync_cross_site_mode, SyncCrossSiteMode.REMOTE_ONLY)
+            test_config.update(cluster)
+            self.assertEqual(test_config.sync_cross_site_mode, SyncCrossSiteMode.ANY)
+        self.assertEqual(logs.output, 2 * ["WARNING:patroni.global_config:"
+                                           "Invalid value of synchronous_cross_site: 'invalid', defaulting to 'any'"])
+
+    def test_build_effective_configuration_invalid_citus(self):
+        for citus in ({'group': 0, 'databases': ['citus', 1]}, {'group': 0, 'databases': 'citus'}, {'group': 0},
+                      {'group': 0, 'databases': []}, {'group': 0, 'database': 'citus', 'databases': ['citus']}):
+            self.assertNotIn('citus', self.config._build_effective_configuration({}, {'citus': citus}))
+        for citus in ({'group': 0, 'databases': ['citus', 'foo']}, {'group': 0, 'database': 'citus'}):
+            self.assertEqual(self.config._build_effective_configuration({}, {'citus': citus})['citus'], citus)

@@ -9,7 +9,7 @@ interruption closure remain with their existing owners.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Mapping
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from contextlib import aclosing
 from dataclasses import dataclass, field, replace
 from datetime import datetime
@@ -60,10 +60,26 @@ from cayu.runtime import _tool_round_recovery as tool_round_recovery
 from cayu.runtime._event_writer import (
     RuntimeEventWriter,
 )
+from cayu.runtime._fork_refusals import (
+    FORK_ALLOWANCE_BLOCKED_BY,
+    fork_refusal_never_ran,
+    is_fork_refusal,
+)
+from cayu.runtime._fork_simulation import (
+    BLOCKED,
+    NOT_CARRIED_OUT,
+    SIMULATED_BY_FIELD,
+    SimulatedCallAnswerer,
+    is_simulated_terminal,
+    session_simulated_tools,
+    simulated_call,
+)
+from cayu.runtime._fork_tool_call_limit import recovered_limit_refusal
 from cayu.runtime._invocation_lifecycle import (
     InvocationContext,
 )
 from cayu.runtime._message_redaction import redact_runtime_message_for_boundary
+from cayu.runtime._never_ran_terminals import terminal_never_ran
 from cayu.runtime._phase_timing import (
     current_builder,
     finish_owned_timing,
@@ -121,6 +137,7 @@ from cayu.tools.exposure import (
     ResolvedToolExposureAuthority,
     unexposed_tool_result,
 )
+from cayu.tools.policy import ToolPolicyDecision
 from cayu.tools.terminal_publication import ToolTerminalPublicationGovernor
 from cayu.vaults.redaction import SecretRedactor
 
@@ -332,6 +349,7 @@ class DurableToolRound:
         terminal_payload_limits: Mapping[str, int | None] | None,
         pause_authority: dict[str, str],
         idempotency_options: dict[str, str],
+        answer_simulated_call: SimulatedCallAnswerer,
     ) -> DurableToolRound:
         """Attach the paused-round phase without changing ordinary staging semantics."""
         owner = cls(
@@ -362,6 +380,7 @@ class DurableToolRound:
             terminal_payload_limits=terminal_payload_limits,
             pause_authority=pause_authority,
             idempotency_options=idempotency_options,
+            answer_simulated_call=answer_simulated_call,
         )
         return owner
 
@@ -391,10 +410,12 @@ class DurableToolRound:
         self,
         *,
         recorded_ids: set[str],
+        planned_calls: Sequence[PendingToolCallApproval],
         resume_undispatched_siblings: bool = False,
     ) -> set[str]:
         return await self._require_continuation().fence_restarted(
             recorded_ids=recorded_ids,
+            planned_calls=planned_calls,
             resume_undispatched_siblings=resume_undispatched_siblings,
         )
 
@@ -1200,6 +1221,7 @@ class DurableToolRound:
         effective_started_ids: set[str],
         reconcile_call: ToolCallRecoveryResolver,
         redactor: SecretRedactor,
+        limit_applies: bool = False,
     ) -> tuple[list[runtime_records.ToolCallOutcome], dict[str, ToolEffectRecord]]:
         """Select missing round results after specialized reconciliation proves them safe.
 
@@ -1249,6 +1271,16 @@ class DurableToolRound:
                         ),
                         result=unexposed_tool_result(),
                     )
+                )
+                continue
+            limit_refusal = (
+                recovered_limit_refusal(pending_tool_call)
+                if limit_applies and pending_tool_call.tool_call_id not in effective_started_ids
+                else None
+            )
+            if limit_refusal is not None:
+                synthesized_outcomes.append(
+                    runtime_records.ToolCallOutcome(call=tool_call, result=limit_refusal[0])
                 )
                 continue
             with phase_scope("effect_state", call_id=pending_tool_call.tool_call_id):
@@ -1304,8 +1336,14 @@ class DurableToolRound:
         materialize_expected_deferred_input: DeferredInputMaterializer,
         interrupted: bool = False,
         confirmed_native_effect_records: Mapping[str, ToolEffectRecord] | None = None,
+        simulated_terminals: Mapping[str, Mapping[str, Any]] | None = None,
+        limit_applies: bool = False,
     ) -> AsyncGenerator[Event, None]:
-        """Publish safe staged outcomes and synthesized results without replaying tools."""
+        """Publish safe staged outcomes and synthesized results without replaying tools.
+
+        ``limit_applies`` says the session's fork has a tool-call limit now, so
+        the plan's refusals at it are answered as the live path answers them.
+        """
 
         session = self._session
         environment_name = _environment_name(registered_environment)
@@ -1401,25 +1439,77 @@ class DurableToolRound:
             if outcome is None:
                 raise RuntimeError("Recovery lost terminal evidence for a pending tool call.")
             if interrupted:
-                planned_terminal_events.append(
-                    _interrupted_tool_call_event(
-                        session=session,
-                        registered_agent=registered_agent,
-                        registered_environment=registered_environment,
-                        tool_call_outcome=outcome,
-                        tool_round_identity=pending_rounds.pending_tool_round_identity(
-                            pending_round
-                        ),
+                # A simulated call cancelled before its answer stays marked, and
+                # runs no hook, like every terminal of a simulated call.
+                simulated = (
+                    simulated_call(
+                        session,
+                        registered_agent,
+                        approval_support.tool_call_request_from_pending(pending_call),
                     )
+                    if pending_call.tool_name in session_simulated_tools(session)
+                    else None
                 )
+                interrupted_event = _interrupted_tool_call_event(
+                    session=session,
+                    registered_agent=registered_agent,
+                    registered_environment=registered_environment,
+                    tool_call_outcome=outcome,
+                    tool_round_identity=pending_rounds.pending_tool_round_identity(pending_round),
+                )
+                if simulated is not None:
+                    interrupted_event = interrupted_event.model_copy(
+                        update={
+                            "payload": {
+                                **interrupted_event.payload,
+                                **simulated.fields(
+                                    BLOCKED
+                                    if simulated.refusal is not None
+                                    or pending_call.policy_decision == ToolPolicyDecision.DENY.value
+                                    else NOT_CARRIED_OUT
+                                ),
+                            }
+                        }
+                    )
+                planned_terminal_events.append(interrupted_event)
                 planned_outcomes.append(outcome)
-                planned_hook_states.append("finalized")
+                planned_hook_states.append("completed" if simulated is not None else "finalized")
                 continue
             policy_evidence = pending_approval_reader.effective_tool_policy_evidence(pending_call)
             is_unexposed = policy_evidence is ToolPolicyEvidence.UNEXPOSED
+            planned_policy = approval_support.policy_result_from_pending_tool_call(pending_call)
+            # A call a controller's fork planned as refused, proven never run: its
+            # refusal, published as execute publishes it, with no hook.
+            is_fork_refused = (
+                policy_evidence is ToolPolicyEvidence.AUTHORITATIVE
+                and pending_call.tool_call_id not in effective_started_ids
+                and is_fork_refusal(session, planned_policy)
+                and fork_refusal_never_ran(planned_policy)
+            )
+            # Recovery answered this call as a simulated one; these are its marks.
+            simulated_fields = (
+                None
+                if is_unexposed or is_fork_refused or simulated_terminals is None
+                else simulated_terminals.get(outcome.call.id)
+            )
+            # Refused at the fork's tool-call limit when planned: blocked, as live.
+            limit_refusal = (
+                recovered_limit_refusal(pending_call)
+                if limit_applies
+                and not is_unexposed
+                and not is_fork_refused
+                and pending_call.tool_call_id not in effective_started_ids
+                else None
+            )
             event_type = (
                 EventType.TOOL_CALL_BLOCKED
                 if is_unexposed
+                or limit_refusal is not None
+                or is_fork_refused
+                or (
+                    simulated_fields is not None
+                    and simulated_fields.get(SIMULATED_BY_FIELD) == BLOCKED
+                )
                 else (
                     EventType.TOOL_CALL_FAILED
                     if outcome.result.is_error
@@ -1448,6 +1538,8 @@ class DurableToolRound:
                             tool_call_id=outcome.call.id,
                         ),
                         "recovered": True,
+                        **({} if simulated_fields is None else dict(simulated_fields)),
+                        **({} if limit_refusal is None else limit_refusal[1]),
                         **(
                             {}
                             if exposure is None
@@ -1459,8 +1551,16 @@ class DurableToolRound:
                             }
                         ),
                         **(
+                            {
+                                "blocked_by": FORK_ALLOWANCE_BLOCKED_BY,
+                                "reason": outcome.result.content,
+                            }
+                            if is_fork_refused
+                            else {}
+                        ),
+                        **(
                             tool_argument_publication.unavailable_argument_projection().payload_fields()
-                            if is_unexposed
+                            if is_unexposed or is_fork_refused
                             else {}
                         ),
                         "result": outcome.result.model_dump(),
@@ -1468,7 +1568,9 @@ class DurableToolRound:
                 )
             )
             planned_outcomes.append(outcome)
-            planned_hook_states.append("completed" if is_unexposed else "finalized")
+            planned_hook_states.append(
+                "completed" if terminal_never_ran(planned_terminal_events[-1]) else "finalized"
+            )
         tool_round_publication.collect_tool_round_publication_evidence(
             session_id=session.id,
             pending_round=pending_round,
@@ -1801,22 +1903,14 @@ class DurableToolRound:
             raise AssertionError("Terminal staging requires a publication coordinator.")
         prepared_event = self._event_writer.prepare_candidate(event)
         interrupted_terminal = prepared_event.payload.get("interrupted") is True
-        exposure_blocked = (
-            prepared_event.type is EventType.TOOL_CALL_BLOCKED
-            and prepared_event.payload.get("blocked_by") == "tool_exposure"
-        )
-        pre_execution_authority_rejected = (
-            prepared_event.type is EventType.TOOL_CALL_FAILED
-            and prepared_event.payload.get("blocked_by")
-            in {"mcp_catalogue_authority", "targeted_tool_gateway", "targeted_tool_native"}
-        )
+        never_ran = terminal_never_ran(prepared_event)
         staged_event = await execution.coordinator.stage_terminal(
             tool_call_id=outcome.call.id,
             event=prepared_event,
             snapshot=snapshot,
             hooks_state=(
                 "completed"
-                if exposure_blocked or pre_execution_authority_rejected
+                if never_ran
                 else (
                     "pending"
                     if interrupted_terminal
@@ -1990,12 +2084,13 @@ class DurableToolRound:
                 staged_event
             )
             registered_tool = execution.registered_agent.executable_tool(tool_call.name)
-            if (
+            arguments_finalized_here = (
                 len(execution.tool_calls) > 1
                 and registered_tool is not None
                 and registered_tool.publish_arguments
                 and staged_event.type in {EventType.TOOL_CALL_COMPLETED, EventType.TOOL_CALL_FAILED}
-            ):
+            )
+            if arguments_finalized_here:
                 argument_projection = tool_argument_publication.finalized_argument_projection(
                     tool_call.arguments,
                     redactor=coordinator.redactor,
@@ -2042,9 +2137,16 @@ class DurableToolRound:
                     if publish_before_hooks and not hooks_already_completed
                     else None
                 ),
+                # A simulated call's hooks are already done, yet its arguments,
+                # shown to nothing real, are finalized here as for a completed
+                # call: that projection is persisted before the append, without
+                # running hooks, so a crash before the round commits leaves one
+                # consistent record. (The pre-dispatch rejections keep main's
+                # behaviour.)
                 deferred_terminal_finalizer=(
                     None
                     if hooks_already_completed
+                    and not (arguments_finalized_here and is_simulated_terminal(staged_event))
                     else partial(coordinator.complete_terminal_hooks, write_stage=write_stage)
                 ),
                 terminal_event_emitter=(execution.emit_terminal if batch is None else batch.emit),

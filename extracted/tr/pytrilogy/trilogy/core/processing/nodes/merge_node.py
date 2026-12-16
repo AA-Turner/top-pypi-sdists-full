@@ -39,29 +39,33 @@ from trilogy.core.processing.functional_dependency import (
     row_keys,
 )
 from trilogy.core.processing.grain_utility import (
-    JoinProofs,
     anti_join_preserved_grain,
     calculate_joined_pregrain,
     condition_key_grain,
     grain_satisfied_by_pregrain,
     has_condition_key_outside_grain,
     is_identity_group,
-    narrow_directional_join_types,
-    narrow_join_types,
     rows_unique_at_outputs,
 )
+from trilogy.core.processing.join_facts import OUTER_JOIN_TYPES
+from trilogy.core.processing.join_proofs import JoinProofs
 from trilogy.core.processing.join_resolution import (
-    OUTER_JOIN_TYPES,
     PlannedPairs,
-    compute_outer_null_status,
     get_node_joins,
-    held_region_spans,
+    narrow_keyless_joins,
+)
+from trilogy.core.processing.join_rows import (
+    compute_outer_null_status,
     merge_partial_addresses,
     narrow_covered_joins,
-    narrow_keyless_joins,
     preserved_sources,
     prune_outer_join_pairs,
     restore_unpadded_joins,
+)
+from trilogy.core.processing.join_sides import held_region_spans
+from trilogy.core.processing.join_type_narrowing import (
+    narrow_directional_join_types,
+    narrow_join_types,
 )
 from trilogy.core.processing.nodes.base_node import (
     NodeJoin,
@@ -422,7 +426,7 @@ def joined_scope(scope: SpanScope, sides: list[StrategyNode]) -> SpanScope:
     group reads through a parent (`SpanScope.reads`) is extended only where a
     side reads the holder's node (`region_reads`), which source search plans
     in place of a re-scan of the holder's table
-    (`source_planning._read_holders`). Anywhere else the merge holds it."""
+    (`source_holders._read_holders`). Anywhere else the merge holds it."""
     if not scope.reads:
         return scope
     joined = scope.reads - frozenset().union(*(region_reads(side) for side in sides))
@@ -473,8 +477,165 @@ class _SourceMaps:
     nullable_concepts: list[str]
 
 
+@dataclass(frozen=True)
+class _OwnProofs:
+    """What this merge's WHERE and its consumers' filters prove, past the
+    columns a COUNT zero-fills."""
+
+    proofs: set[str]
+    side_proofs: set[str]
+    or_groups: list[list[set[str]]]
+    key_proofs: set[str]
+    key_sources: dict[str, str]
+    domain_keys: set[str]
+
+
+def _own_proofs(
+    conditions: BoolExpr | None,
+    consumer: "ConsumerProofs | None",
+    key_reads: dict[str, str] | None,
+    zero: frozenset[str],
+) -> _OwnProofs:
+    proofs: set[str] = set()
+    side_proofs: set[str] = set()
+    or_groups: list[list[set[str]]] = []
+    key_proofs: set[str] = set()
+    key_sources: dict[str, str] = {}
+    domain_keys: set[str] = set()
+    if conditions:
+        proofs = non_null_proofs(conditions)
+        side_proofs = gather_non_null_proofs(conditions)
+        or_groups = gather_or_groups(conditions)
+    if consumer is not None:
+        proofs |= consumer.proofs
+        side_proofs |= consumer.side_proofs
+        or_groups += [[set(d) for d in group] for group in consumer.or_groups]
+        key_proofs = set(consumer.keys) - zero
+        domain_keys = {k for k, own in consumer.keys.items() if own} - zero
+        key_sources = {a: s for a, s in (key_reads or {}).items() if a in key_proofs}
+    if zero:
+        proofs -= zero
+        side_proofs -= zero
+        or_groups = [[d - zero for d in group] for group in or_groups]
+    return _OwnProofs(
+        proofs, side_proofs, or_groups, key_proofs, key_sources, domain_keys
+    )
+
+
+@dataclass(frozen=True)
+class _BranchProofs:
+    """What the filters applied inside the branches prove of the outputs, and
+    the outputs one branch holds complete and another partial."""
+
+    proofs: set[str]
+    mixed: set[str]
+
+
+def _branch_proofs(
+    final_datasets: list[QueryDatasource], output_addresses: set[str]
+) -> _BranchProofs:
+    # A query-level filter pushed into the single branch that exposes its
+    # columns still constrains the FINAL output: any output concept it
+    # proves non-null must not be re-nulled by an outer join. That holds
+    # only when no other branch supplies the column completely; with one
+    # branch COMPLETE and another PARTIAL on it, the merge legitimately
+    # spans rows outside the filter and the outer join must keep them.
+    branch_proofs: set[str] = set()
+    complete_addresses: set[str] = set()
+    partial_addresses: set[str] = set()
+    for source in final_datasets:
+        for condition in collect_applied_conditions(source):
+            branch_proofs |= non_null_proofs(condition)
+        source_partial = {c.address for c in source.partial_concepts}
+        source_outputs = {c.address for c in source.output_concepts}
+        complete_addresses |= source_outputs - source_partial
+        partial_addresses |= source_outputs & source_partial
+    mixed = complete_addresses & partial_addresses
+    return _BranchProofs((branch_proofs & output_addresses) - mixed, mixed)
+
+
+def _request_filtered(
+    conditions: BoolExpr | None,
+    preexisting_conditions: BoolExpr,
+    final_datasets: list[QueryDatasource],
+) -> tuple[set[str], dict[str, list[list[set[str]]]]]:
+    """The branches carrying an atom of the merge's PRE-APPLIED request WHERE
+    (preexisting_conditions the merge itself does not re-render), and per
+    branch the padding proofs of those atoms. Such a branch is the
+    population: every final row must have a match there. Branch-local
+    filters (a rowset's internal WHERE) are not request atoms and keep their
+    deliberate preservation."""
+    rendered = list(decompose_condition(conditions)) if conditions else []
+    # a rendered atom that holds on an absent group passes a side's
+    # padding: the side that applied it is the population too
+    # (`Filters.padding_passes_a_restated_gate`)
+    request_atoms = [
+        atom
+        for atom in decompose_condition(preexisting_conditions)
+        if not any(atom == r for r in rendered)
+    ] + [atom for atom in rendered if holds_on_absent_group(atom)]
+    filtered_ids: set[str] = set()
+    padding_proofs: dict[str, list[list[set[str]]]] = {}
+    for source in final_datasets:
+        applied = row_applied_atoms(source)
+        own = [a for a in request_atoms if any(a == b for b in applied)]
+        if own:
+            filtered_ids.add(source.identifier)
+            columns = {c.address for c in source.output_concepts}
+            padding_proofs[source.identifier] = [
+                side_padding_proofs(atom, columns) for atom in own
+            ]
+    return filtered_ids, padding_proofs
+
+
+def _drop_self_joins(node_joins: list[NodeJoin]) -> list[NodeJoin]:
+    return [
+        join
+        for join in node_joins
+        if not (
+            join.left is not None
+            and join.left.resolve().name == join.right.resolve().name
+        )
+    ]
+
+
 class MergeNode(StrategyNode):
     source_type = SourceType.MERGE
+    # Emit the joined relation row by row rather than collapsing to the
+    # declared grain (a bare axis-member projection keeps its fan-out).
+    whole_grain: bool
+    node_joins: list[NodeJoin] | None
+    # A deliberately-assembled multi-side merge (coalescing axis, presence
+    # probe): every parent is a distinct SIDE of a declared relation, so
+    # the single-parent/duplicate collapse shortcuts must not fire; same
+    # addresses across sides are different domains, not redundancy.
+    preserve_parents: bool
+    # An assembly stitch between sibling contributors: extension-family
+    # ownership (per_group span routing) applies, so join inference gets a
+    # host basis and preserves only the span owner. Mid-plan merges keep
+    # plain domain-preserving semantics.
+    host_stitch: bool
+    # The planner's join plan: which two parents pair on which keys. Join
+    # inference pairs on these alone.
+    planned_pairs: PlannedPairs | None
+    # parents (by id) that only supply values to rows the others hold (a
+    # WHERE's argument): a join never preserves a row of theirs
+    lookups: frozenset[int]
+    # parents (by id) holding only a WHERE aggregate's own groups
+    gates: frozenset[int]
+    # what every consumer's filter rejects (`consumer_proofs`): narrows
+    # the joins like this node's own WHERE, never rendered here. The rows
+    # it drops are rows every consumer drops, so an address the merge
+    # bound completely before stays complete for them
+    consumer_proofs: "ConsumerProofs | None"
+    unfiltered_partials: set[str] | None
+    # the columns it rendered off one source alone when it took them
+    # (`single_source_reads`): a consumer's join on one rejects that
+    # source's padded rows
+    key_reads: dict[str, str] | None
+    # the join types it planned before a parent narrowed, by the right
+    # parent's position (`consumer_proofs._pin_join_types`)
+    planned_join_types: JoinSequence | None
 
     def __init__(
         self,
@@ -520,54 +681,19 @@ class MergeNode(StrategyNode):
             existence_concepts=existence_concepts,
             ordering=ordering,
         )
-        # Emit the joined relation row by row rather than collapsing to the
-        # declared grain (a bare axis-member projection keeps its fan-out).
         self.whole_grain = whole_grain
         self.force_join_type = force_join_type
-        self.node_joins: list[NodeJoin] | None = node_joins
-        # A deliberately-assembled multi-side merge (coalescing axis, presence
-        # probe): every parent is a distinct SIDE of a declared relation, so
-        # the single-parent/duplicate collapse shortcuts must not fire; same
-        # addresses across sides are different domains, not redundancy.
+        self.node_joins = None if node_joins is None else _drop_self_joins(node_joins)
         self.preserve_parents = preserve_parents
-        # An assembly stitch between sibling contributors: extension-family
-        # ownership (per_group span routing) applies, so join inference gets a
-        # host basis and preserves only the span owner. Mid-plan merges keep
-        # plain domain-preserving semantics.
         self.host_stitch = host_stitch
         self.span_scope = environment.span_scope if span_scope is None else span_scope
-        # The planner's join plan: which two parents pair on which keys. Join
-        # inference pairs on these alone.
         self.planned_pairs = planned_pairs
-        # parents (by id) that only supply values to rows the others hold (a
-        # WHERE's argument): a join never preserves a row of theirs
         self.lookups = lookups
-        # parents (by id) holding only a WHERE aggregate's own groups
         self.gates = gates
-        # what every consumer's filter rejects (`consumer_proofs`): narrows
-        # the joins like this node's own WHERE, never rendered here. The rows
-        # it drops are rows every consumer drops, so an address the merge
-        # bound completely before stays complete for them
-        self.consumer_proofs: ConsumerProofs | None = None
-        self.unfiltered_partials: set[str] | None = None
-        # the columns it rendered off one source alone when it took them
-        # (`single_source_reads`): a consumer's join on one rejects that
-        # source's padded rows
-        self.key_reads: dict[str, str] | None = None
-        # the join types it planned before a parent narrowed, by the right
-        # parent's position (`consumer_proofs._pin_join_types`)
-        self.planned_join_types: JoinSequence | None = None
-
-        final_joins: list[NodeJoin] = []
-        if self.node_joins is not None:
-            for join in self.node_joins:
-                if (
-                    join.left is not None
-                    and join.left.resolve().name == join.right.resolve().name
-                ):
-                    continue
-                final_joins.append(join)
-            self.node_joins = final_joins
+        self.consumer_proofs = None
+        self.unfiltered_partials = None
+        self.key_reads = None
+        self.planned_join_types = None
 
     def translate_node_joins(self, node_joins: list[NodeJoin]) -> list[SourceJoin]:
         joins: list[SourceJoin] = []
@@ -611,6 +737,78 @@ class MergeNode(StrategyNode):
                 seen.add(right_value.identifier)
         return joins
 
+    def _host_grain(self, grain: BuildGrain) -> set[str] | None:
+        """The host side carries extension rows: when this node emits
+        `~`-licensed keys, the side covering ALL of them owns every extension
+        family; a feeder exposing only the stitch key is not a host even when
+        it covers the merge grain. With no licensed keys in play, grain
+        coverage decides. This plan's spans only: a rowset below is a row
+        source, its extension rows are not this plan's to host. Beside the
+        region contract, hosting keeps a domain merge from FULL-joining its
+        readers on coalesced keys."""
+        if not self.host_stitch:
+            return None
+        in_play = self.span_scope.keyspace.in_play_spans
+        licensed_outputs = {
+            c.address for c in self.output_concepts if c.address in in_play
+        }
+        return licensed_outputs or set(grain.components)
+
+    def _demanded_domains(
+        self, grain: BuildGrain, environment: BuildEnvironment
+    ) -> set[str]:
+        """Domains this node emits: visible outputs and the grain, each
+        expanded to its declared keys (a visible dim attribute demands its
+        key's domain even when a later wrapper does the grouping). A `~` key
+        outside this set licenses no extension rows here (get_join_type's
+        fact-to-dim anchoring)."""
+        hidden = self.hidden_concepts or set()
+        demanded_domains: set[str] = set()
+        for concept in self.output_concepts:
+            if concept.address in hidden:
+                continue
+            demanded_domains.add(concept.address)
+            demanded_domains |= row_keys(concept, environment)
+        for component in grain.components:
+            demanded_domains.add(component)
+            component_concept = environment.concepts.get(component)
+            if component_concept is not None:
+                demanded_domains |= row_keys(component_concept, environment)
+        return demanded_domains
+
+    def _inferred_joins(
+        self,
+        dataset_list: list[QueryDatasource],
+        grain: BuildGrain,
+        environment: BuildEnvironment,
+        planned_pairs: dict[frozenset[str], frozenset[str]] | None,
+        side_ranks: dict[str, int],
+    ) -> list[SourceJoin]:
+        host_grain = self._host_grain(grain)
+        demanded_domains = self._demanded_domains(grain, environment)
+        if planned_pairs is None:
+            raise ValueError(
+                f"Merge of {[d.identifier for d in dataset_list]} carries "
+                "no join plan, so its keys would be found by column "
+                "overlap. This is a planner bug."
+            )
+        return get_node_joins(
+            dataset_list,
+            environment=environment,
+            host_grain=host_grain,
+            demanded_domains=demanded_domains,
+            scope=joined_scope(self.span_scope, self.parents),
+            planned_pairs=planned_pairs,
+            side_ranks=side_ranks,
+            seed=_forced_seed(self.force_join_type, side_ranks),
+            applied=(decompose_condition(self.conditions) if self.conditions else ()),
+            consumer_applied=(
+                self.consumer_proofs.restrict(self._row_reads(dataset_list)).atoms
+                if self.consumer_proofs
+                else ()
+            ),
+        )
+
     def generate_joins(
         self,
         final_datasets,
@@ -639,64 +837,8 @@ class MergeNode(StrategyNode):
                 logger.info(
                     f"{self.logging_prefix}{LOGGER_PREFIX} inferring node joins to target grain {grain!s}"
                 )
-                # The host side carries extension rows: when this node emits
-                # `~`-licensed keys, the side covering ALL of them owns every
-                # extension family; a feeder exposing only the stitch key is not
-                # a host even when it covers the merge grain. With no licensed
-                # keys in play, grain coverage decides. This plan's spans only:
-                # a rowset below is a row source, its extension rows are not
-                # this plan's to host.
-                # Beside the region contract, hosting keeps a domain merge
-                # from FULL-joining its readers on coalesced keys.
-                host_grain: set[str] | None = None
-                if self.host_stitch:
-                    in_play = self.span_scope.keyspace.in_play_spans
-                    licensed_outputs = {
-                        c.address for c in self.output_concepts if c.address in in_play
-                    }
-                    host_grain = licensed_outputs or set(grain.components)
-                # Domains this node emits: visible outputs and the grain,
-                # each expanded to its declared keys (a visible dim attribute
-                # demands its key's domain even when a later wrapper does the
-                # grouping). A `~` key outside this set licenses no extension
-                # rows here (get_join_type's fact-to-dim anchoring).
-                hidden = self.hidden_concepts or set()
-                demanded_domains: set[str] = set()
-                for concept in self.output_concepts:
-                    if concept.address in hidden:
-                        continue
-                    demanded_domains.add(concept.address)
-                    demanded_domains |= row_keys(concept, environment)
-                for component in grain.components:
-                    demanded_domains.add(component)
-                    component_concept = environment.concepts.get(component)
-                    if component_concept is not None:
-                        demanded_domains |= row_keys(component_concept, environment)
-                if planned_pairs is None:
-                    raise ValueError(
-                        f"Merge of {[d.identifier for d in dataset_list]} carries "
-                        "no join plan, so its keys would be found by column "
-                        "overlap. This is a planner bug."
-                    )
-                joins = get_node_joins(
-                    dataset_list,
-                    environment=environment,
-                    host_grain=host_grain,
-                    demanded_domains=demanded_domains,
-                    scope=joined_scope(self.span_scope, self.parents),
-                    planned_pairs=planned_pairs,
-                    side_ranks=side_ranks or {},
-                    seed=_forced_seed(self.force_join_type, side_ranks or {}),
-                    applied=(
-                        decompose_condition(self.conditions) if self.conditions else ()
-                    ),
-                    consumer_applied=(
-                        self.consumer_proofs.restrict(
-                            self._row_reads(dataset_list)
-                        ).atoms
-                        if self.consumer_proofs
-                        else ()
-                    ),
+                joins = self._inferred_joins(
+                    dataset_list, grain, environment, planned_pairs, side_ranks or {}
                 )
         elif final_joins:
             logger.info(
@@ -782,120 +924,59 @@ class MergeNode(StrategyNode):
         final_datasets: list[QueryDatasource],
         zero: frozenset[str],
     ) -> JoinProofs:
-        proofs: set[str] = set()
-        side_proofs: set[str] = set()
-        or_groups: list[list[set[str]]] = []
-        key_proofs: set[str] = set()
-        key_sources: dict[str, str] = {}
-        domain_keys: set[str] = set()
-        if self.conditions:
-            proofs = non_null_proofs(self.conditions)
-            side_proofs = gather_non_null_proofs(self.conditions)
-            or_groups = gather_or_groups(self.conditions)
-        if self.consumer_proofs:
-            rows = self._row_reads(final_datasets)
-            consumer = self.consumer_proofs.restrict(rows)
-            proofs |= consumer.proofs
-            side_proofs |= consumer.side_proofs
-            or_groups += [[set(d) for d in group] for group in consumer.or_groups]
-            key_proofs = set(consumer.keys) - zero
-            domain_keys = {k for k, own in consumer.keys.items() if own} - zero
-            key_sources = {
-                a: s for a, s in (self.key_reads or {}).items() if a in key_proofs
-            }
-        if zero:
-            proofs -= zero
-            side_proofs -= zero
-            or_groups = [[d - zero for d in group] for group in or_groups]
+        consumer = (
+            self.consumer_proofs.restrict(self._row_reads(final_datasets))
+            if self.consumer_proofs
+            else None
+        )
+        own = _own_proofs(self.conditions, consumer, self.key_reads, zero)
         # A MULTISELECT align supplies explicit ``node_joins`` whose FULL is
         # intentional (each arm's rows survive even where the other arm, with
         # its own HAVING, has none), so arm-local evidence must not narrow it.
         if self.node_joins is not None:
             return JoinProofs(
-                proofs=proofs,
-                side_proofs=side_proofs,
-                or_groups=or_groups,
-                key_proofs=key_proofs,
-                key_sources=key_sources,
+                proofs=own.proofs,
+                side_proofs=own.side_proofs,
+                or_groups=own.or_groups,
+                key_proofs=own.key_proofs,
+                key_sources=own.key_sources,
             )
-        # A query-level filter pushed into the single branch that exposes its
-        # columns still constrains the FINAL output: any output concept it
-        # proves non-null must not be re-nulled by an outer join. That holds
-        # only when no other branch supplies the column completely; with one
-        # branch COMPLETE and another PARTIAL on it, the merge legitimately
-        # spans rows outside the filter and the outer join must keep them.
-        output_addresses = {c.address for c in self.output_concepts}
-        branch_proofs: set[str] = set()
-        complete_addresses: set[str] = set()
-        partial_addresses: set[str] = set()
-        for source in final_datasets:
-            for condition in collect_applied_conditions(source):
-                branch_proofs |= non_null_proofs(condition)
-            source_partial = {c.address for c in source.partial_concepts}
-            source_outputs = {c.address for c in source.output_concepts}
-            complete_addresses |= source_outputs - source_partial
-            partial_addresses |= source_outputs & source_partial
-        branch_proofs &= output_addresses
-        branch_proofs -= complete_addresses & partial_addresses
+        branch = _branch_proofs(
+            final_datasets, {c.address for c in self.output_concepts}
+        )
         # The same for this merge's own WHERE over a `~` key whose extension
         # rows the plan returns: the extension row carries the
         # dimension's key, so `customer_id in (2, 3)` keeps the customer with
         # no order and says nothing about the fact side. Proven non-null is
         # the coalesced key, not a side's column.
-        coalesced = (
-            complete_addresses
-            & partial_addresses
-            & self.span_scope.keyspace.output_demanded_spans
-        )
-        proofs -= coalesced
-        side_proofs -= coalesced
-        # A branch carrying an atom of this merge's PRE-APPLIED request WHERE
-        # (preexisting_conditions the merge itself does not re-render) is the
-        # population: every final row must have a match there. Branch-local
-        # filters (a rowset's internal WHERE) are not request atoms and keep
-        # their deliberate preservation.
-        filtered_ids: set[str] = set()
-        padding_proofs: dict[str, list[list[set[str]]]] = {}
-        if self.preexisting_conditions is not None:
-            rendered = (
-                list(decompose_condition(self.conditions)) if self.conditions else []
+        coalesced = branch.mixed & self.span_scope.keyspace.output_demanded_spans
+        filtered_ids, padding_proofs = (
+            _request_filtered(
+                self.conditions, self.preexisting_conditions, final_datasets
             )
-            # a rendered atom that holds on an absent group passes a side's
-            # padding: the side that applied it is the population too
-            # (`Filters.padding_passes_a_restated_gate`)
-            request_atoms = [
-                atom
-                for atom in decompose_condition(self.preexisting_conditions)
-                if not any(atom == r for r in rendered)
-            ] + [atom for atom in rendered if holds_on_absent_group(atom)]
-            for source in final_datasets:
-                applied = row_applied_atoms(source)
-                own = [a for a in request_atoms if any(a == b for b in applied)]
-                if own:
-                    filtered_ids.add(source.identifier)
-                    columns = {c.address for c in source.output_concepts}
-                    padding_proofs[source.identifier] = [
-                        side_padding_proofs(atom, columns) for atom in own
-                    ]
+            if self.preexisting_conditions is not None
+            else (set(), {})
+        )
         # Authored coalescing (union/full) relations declare row intent: only
         # the provably-row-identical narrowing pass may tighten them, the same
         # registry veto `get_join_type` honors. A `merge` declares identity,
         # not row intent: its FULL is licensed by domains that are equal
         # UNFILTERED, and a WHERE only one side can apply breaks that.
         graph = self.environment.domain_graph
-        coalescing = graph.full_relation_keys() | graph.coalescing_relation_members()
         return JoinProofs(
-            proofs=proofs,
-            branch_proofs=branch_proofs,
-            side_proofs=side_proofs,
-            or_groups=or_groups,
-            key_proofs=key_proofs,
-            key_sources=key_sources,
+            proofs=own.proofs - coalesced,
+            branch_proofs=branch.proofs,
+            side_proofs=own.side_proofs - coalesced,
+            or_groups=own.or_groups,
+            key_proofs=own.key_proofs,
+            key_sources=own.key_sources,
             filtered_ids=filtered_ids,
             padding_proofs=padding_proofs,
-            coalescing_keys=coalescing,
+            coalescing_keys=(
+                graph.full_relation_keys() | graph.coalescing_relation_members()
+            ),
             relation_keys=set(self.environment.all_scoped_join_group_members()),
-            domain_keys=domain_keys,
+            domain_keys=own.domain_keys,
         )
 
     def _group_decision(

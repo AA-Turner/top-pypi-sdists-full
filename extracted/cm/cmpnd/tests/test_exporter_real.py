@@ -50,7 +50,7 @@ class RequestCapture:
         return [r for r in self.requests if r.url.path == path]
 
     def payloads_to(self, path: str) -> list[dict]:
-        """Parse request bodies for a specific path, each trace of a ``/traces/batch`` list on its own."""
+        """Parse request bodies for a specific path, each trace of a ``/traces`` list on its own."""
         return [record for r in self.requests_to(path) for record in decode_records(r)]
 
 
@@ -157,8 +157,8 @@ class TestBatchTraceExport:
         exporter.export_trace(_make_trace())
         exporter._flush_batch(exporter._peek_pending())
 
-        assert len(capture.requests_to("/api/v1/traces/batch")) == 1
-        assert len(capture.payloads_to("/api/v1/traces/batch")) == 2
+        assert len(capture.requests_to("/api/v1/traces")) == 1
+        assert len(capture.payloads_to("/api/v1/traces")) == 2
 
 
 # ---------------------------------------------------------------------------

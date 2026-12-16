@@ -76,24 +76,20 @@ class QueriesResource(SyncAPIResource):
         scores. For example, you can group by model variant and calculate a mean score
         for each variant.
 
-        The evaluation must target cases, and the definition must match its latest data.
-        Every scorer the query reads, in a metric, a group_by column, or a pass_at_k per
-        column, must allow the query's target_kind, or the request returns 400. Saving
-        the query does not calculate results. Use the query's results operation to run
-        it.
+        The definition must match the evaluation's latest data. Every scorer the query
+        reads, in a metric, a group_by column, or a pass_at_k per column, must allow the
+        query's target_kind, or the request returns 400. Saving the query does not
+        calculate results. Use the query's results operation to run it.
 
-        Request bodies must be smaller than 1 MiB. Larger bodies are rejected with 413
-        Request Entity Too Large.
+        Request bodies must be at most 1 MiB. Bodies larger than the limit are rejected
+        with 413 Request Entity Too Large.
 
         Args:
           namespace: Namespace that assigned the scope reference.
 
-          scope_id: Project reference assigned by the namespace. For wandb, use the internal W&B
-              project ID, not the project name or entity/project path.
-
-              Percent-encode reserved characters so the reference occupies one URL path
-              segment. Only printable ASCII is accepted. References are compared exactly,
-              without parsing.
+          scope_id: For wandb, use the internal W&B project ID. Resolve an entity/project path with
+              GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+              the reference occupies one URL path segment. Only printable ASCII is accepted.
 
           extra_headers: Send extra headers
 
@@ -162,12 +158,9 @@ class QueriesResource(SyncAPIResource):
         Args:
           namespace: Namespace that assigned the scope reference.
 
-          scope_id: Project reference assigned by the namespace. For wandb, use the internal W&B
-              project ID, not the project name or entity/project path.
-
-              Percent-encode reserved characters so the reference occupies one URL path
-              segment. Only printable ASCII is accepted. References are compared exactly,
-              without parsing.
+          scope_id: For wandb, use the internal W&B project ID. Resolve an entity/project path with
+              GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+              the reference occupies one URL path segment. Only printable ASCII is accepted.
 
           cursor: The previous response's next_cursor value. Omit for the first page.
 
@@ -236,12 +229,9 @@ class QueriesResource(SyncAPIResource):
         Args:
           namespace: Namespace that assigned the scope reference.
 
-          scope_id: Project reference assigned by the namespace. For wandb, use the internal W&B
-              project ID, not the project name or entity/project path.
-
-              Percent-encode reserved characters so the reference occupies one URL path
-              segment. Only printable ASCII is accepted. References are compared exactly,
-              without parsing.
+          scope_id: For wandb, use the internal W&B project ID. Resolve an entity/project path with
+              GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+              the reference occupies one URL path segment. Only printable ASCII is accepted.
 
           extra_headers: Send extra headers
 
@@ -325,24 +315,20 @@ class AsyncQueriesResource(AsyncAPIResource):
         scores. For example, you can group by model variant and calculate a mean score
         for each variant.
 
-        The evaluation must target cases, and the definition must match its latest data.
-        Every scorer the query reads, in a metric, a group_by column, or a pass_at_k per
-        column, must allow the query's target_kind, or the request returns 400. Saving
-        the query does not calculate results. Use the query's results operation to run
-        it.
+        The definition must match the evaluation's latest data. Every scorer the query
+        reads, in a metric, a group_by column, or a pass_at_k per column, must allow the
+        query's target_kind, or the request returns 400. Saving the query does not
+        calculate results. Use the query's results operation to run it.
 
-        Request bodies must be smaller than 1 MiB. Larger bodies are rejected with 413
-        Request Entity Too Large.
+        Request bodies must be at most 1 MiB. Bodies larger than the limit are rejected
+        with 413 Request Entity Too Large.
 
         Args:
           namespace: Namespace that assigned the scope reference.
 
-          scope_id: Project reference assigned by the namespace. For wandb, use the internal W&B
-              project ID, not the project name or entity/project path.
-
-              Percent-encode reserved characters so the reference occupies one URL path
-              segment. Only printable ASCII is accepted. References are compared exactly,
-              without parsing.
+          scope_id: For wandb, use the internal W&B project ID. Resolve an entity/project path with
+              GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+              the reference occupies one URL path segment. Only printable ASCII is accepted.
 
           extra_headers: Send extra headers
 
@@ -411,12 +397,9 @@ class AsyncQueriesResource(AsyncAPIResource):
         Args:
           namespace: Namespace that assigned the scope reference.
 
-          scope_id: Project reference assigned by the namespace. For wandb, use the internal W&B
-              project ID, not the project name or entity/project path.
-
-              Percent-encode reserved characters so the reference occupies one URL path
-              segment. Only printable ASCII is accepted. References are compared exactly,
-              without parsing.
+          scope_id: For wandb, use the internal W&B project ID. Resolve an entity/project path with
+              GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+              the reference occupies one URL path segment. Only printable ASCII is accepted.
 
           cursor: The previous response's next_cursor value. Omit for the first page.
 
@@ -485,12 +468,9 @@ class AsyncQueriesResource(AsyncAPIResource):
         Args:
           namespace: Namespace that assigned the scope reference.
 
-          scope_id: Project reference assigned by the namespace. For wandb, use the internal W&B
-              project ID, not the project name or entity/project path.
-
-              Percent-encode reserved characters so the reference occupies one URL path
-              segment. Only printable ASCII is accepted. References are compared exactly,
-              without parsing.
+          scope_id: For wandb, use the internal W&B project ID. Resolve an entity/project path with
+              GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+              the reference occupies one URL path segment. Only printable ASCII is accepted.
 
           extra_headers: Send extra headers
 

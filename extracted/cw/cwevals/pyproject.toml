@@ -1,11 +1,11 @@
 [project]
 name = "cwevals"
-version = "0.0.1b3"
+version = "0.0.1b4"
 description = "The official Python library for the CoreWeave Evaluations API"
 dynamic = ["readme"]
 license = "Apache-2.0"
 authors = [
-{ name = "Core Weave Evaluations", email = "support@wandb.ai" },
+{ name = "CoreWeave, Inc.", email = "support@wandb.ai" },
 ]
 
 dependencies = [

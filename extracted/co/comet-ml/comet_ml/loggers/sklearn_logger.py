@@ -143,6 +143,7 @@ def pipeline_fit_logger_after(experiment, original, ret_val, *args, **kwargs):
 # * 1.3.0
 # * 1.5.0
 # * 1.8.0
+# * 1.10.0
 FIT_MODULES = [
     ("sklearn.linear_model._logistic", "LogisticRegressionCV.fit"),
     ("sklearn.model_selection._search", "GridSearchCV.fit"),
@@ -537,6 +538,7 @@ FIT_MODULES = [
     ("sklearn.frozen._frozen", "FrozenEstimator.fit"),
     ("sklearn.manifold._classical_mds", "ClassicalMDS.fit"),
     ("sklearn.calibration", "_TemperatureScaling.fit"),
+    ("sklearn.impute._iterative", "IterativeImputer.fit"),
 ]
 
 

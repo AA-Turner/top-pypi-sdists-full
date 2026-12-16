@@ -6,9 +6,12 @@ The execute/render split from issue #1823 keeps execution AI-free while
 
 from __future__ import annotations
 
+import datetime
 import time
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Literal
+
+import click
 
 from lintro.enums.action import Action, normalize_action
 from lintro.enums.tool_name import ToolName
@@ -68,12 +71,14 @@ from lintro.utils.execution.tool_configuration import (
     get_tool_display_name,
     get_tools_to_run,
     resolve_run_formatting,
+    tool_option_diagnostics,
 )
 from lintro.utils.gates import execute_gates
 from lintro.utils.incremental_record import finish_incremental_run
 from lintro.utils.npx_integrity import NpxIntegrityError
 from lintro.utils.output import OutputManager
 from lintro.utils.refused_command import command_refusal, mark_refused_command
+from lintro.utils.run_options import is_retired_finding
 from lintro.utils.tool_snapshots import (
     reset_upgrade_suggestions,
     with_version_lag_note,
@@ -97,8 +102,50 @@ __all__ = [
     "build_run_context",
     "execute_run",
     "refresh_artifact",
+    "auto_install_resolution",
+    "resolve_auto_install",
     "run_lint_tools_simple",
 ]
+
+
+def resolve_auto_install(auto_install: bool, configured: bool | None) -> bool:
+    """Resolve the run-wide auto-install setting.
+
+    Precedence: the ``--auto-install`` flag, then
+    ``execution.auto_install_deps``, then whether lintro runs in a container.
+    ``lintro config explain`` resolves it here too (#3677).
+
+    Args:
+        auto_install: Whether ``--auto-install`` was given.
+        configured: ``execution.auto_install_deps``, None when unset.
+
+    Returns:
+        Whether tools may install their dependencies.
+    """
+    return auto_install_resolution(auto_install, configured)[0]
+
+
+def auto_install_resolution(
+    auto_install: bool,
+    configured: bool | None,
+) -> tuple[bool, str]:
+    """Resolve the run-wide auto-install setting and name what decided it.
+
+    Args:
+        auto_install: Whether ``--auto-install`` was given.
+        configured: ``execution.auto_install_deps``, None when unset.
+
+    Returns:
+        Whether tools may install their dependencies, and the deciding
+        setting as ``lintro config explain`` reports it.
+    """
+    from lintro.utils.environment.container_detection import is_container_environment
+
+    if auto_install:
+        return True, "--auto-install"
+    if configured is not None:
+        return configured, "execution.auto_install_deps"
+    return is_container_environment(), "container detection (no setting given)"
 
 
 def build_run_context(
@@ -151,6 +198,7 @@ def build_run_context(
 
     from lintro.config.config_loader import get_config
     from lintro.utils.console import create_logger
+    from lintro.utils.profile_setting import resolve_profile
 
     # Explicit non-grid formats that must emit a single clean, parseable
     # document on stdout. For these we route all decorative console UI to
@@ -180,7 +228,10 @@ def build_run_context(
         lintro_config=lintro_config,
         clean_stdout_output=clean_stdout_output,
         group_by=group_by,
-        profile=profile,
+        profile=resolve_profile(
+            flag=profile,
+            configured=lintro_config.execution.profile is True,
+        ),
         # Only ``lintro check`` honours the detailed contract; a dry-run
         # preview selects with FIX, so it keeps fmt's 0/1 contract.
         exit_code_detail=(
@@ -318,6 +369,7 @@ def _execute_tools_sequential(
 
     for tool_name in tools_to_run:
         attempt_started = time.monotonic()
+        attempt_started_at = datetime.datetime.now(datetime.UTC)
         # The instance that ran, read for a refused command after the run.
         attempted: object = None
         try:
@@ -352,6 +404,7 @@ def _execute_tools_sequential(
 
             # Execute the tool
             started = time.monotonic()
+            started_at = datetime.datetime.now(datetime.UTC)
             if ctx.action == Action.FIX:
                 result = _run_fix_with_retry(
                     tool=tool,
@@ -376,7 +429,11 @@ def _execute_tools_sequential(
                 result,
                 record=ctx.action == Action.CHECK,
             )
-            result = replace(result, duration_seconds=time.monotonic() - started)
+            result = replace(
+                result,
+                duration_seconds=time.monotonic() - started,
+                started_at=started_at,
+            )
 
             # Populate doc_url on each issue from the plugin
             _enrich_issues_with_doc_urls(tool, result)
@@ -423,6 +480,7 @@ def _execute_tools_sequential(
                     "tool crashed" if ctx.action == Action.FIX else None
                 ),
                 duration_seconds=time.monotonic() - attempt_started,
+                started_at=attempt_started_at,
             )
         # A command lintro refused to spawn is an execution failure, however
         # the plugin reported it or whether it escaped as an exception (#3486).
@@ -553,6 +611,48 @@ def _run_verify_phase(
     )
 
 
+def _warn_config_options(ctx: RunContext, diagnostics: list[dict[str, str]]) -> None:
+    """Emit actionable findings once through the format-aware logger.
+
+    Args:
+        ctx: Current run.
+        diagnostics: Findings including informational overrides.
+    """
+    warnings = []
+    for item in diagnostics:
+        if item["code"] == "overridden_option" or is_retired_finding(item):
+            continue
+        detail = f"{item['location']}: {item['message']}"
+        if hint := item.get("suggestion"):
+            detail += f" (did you mean '{hint}'?)"
+        warnings.append(detail)
+    if warnings:
+        ctx.logger.console_output(
+            text="Configuration warning: " + "; ".join(warnings),
+            color="yellow",
+        )
+
+
+def _warn_retired_keys(diagnostics: list[dict[str, str]]) -> None:
+    """Tell the user on stderr, once per tool, that a retired key is ignored.
+
+    Stderr keeps machine-readable stdout intact, so the warning is shown for
+    every output format.
+
+    Args:
+        diagnostics: Findings from this run's option resolution.
+    """
+    for item in diagnostics:
+        if is_retired_finding(item):
+            click.echo(
+                click.style(
+                    f"Configuration warning: {item['location']}: {item['message']}",
+                    fg="yellow",
+                ),
+                err=True,
+            )
+
+
 def execute_run(
     *,
     ctx: RunContext,
@@ -667,6 +767,32 @@ def execute_run(
             color="cyan",
         )
 
+    # Parse tool options once for all tools
+    from lintro.utils.tool_options import (
+        merge_private_tool_options,
+        parse_tool_options,
+    )
+
+    tool_option_dict, dropped_options = merge_private_tool_options(
+        parse_tool_options(tool_options),
+        private_tool_options,
+    )
+    for dropped in dropped_options:
+        logger.console_output(
+            text=f"Ignoring reserved internal tool option: {dropped}",
+            color="yellow",
+        )
+
+    diagnostics = tool_option_diagnostics(
+        ctx.lintro_config,
+        tools_to_run,
+        tool_option_dict,
+        explicit=bool(tools and tools.lower() != "all"),
+    )
+    _warn_retired_keys(diagnostics)
+    if output_format.lower() != "json":
+        _warn_config_options(ctx, diagnostics)
+
     if not tools_to_run and not skipped_tools:
         if not_in_allowlist:
             logger.console_output(
@@ -677,7 +803,7 @@ def execute_run(
             )
         else:
             logger.console_output("No tools to run.")
-        return finalize_artifact(
+        artifact = finalize_artifact(
             ctx=ctx,
             all_results=[],
             total_issues=0,
@@ -686,6 +812,8 @@ def execute_run(
             paths=paths,
             partial_scan=incremental or diff_base is not None,
         )
+        artifact.config_diagnostics = diagnostics
+        return artifact
 
     if not tools_to_run and skipped_tools:
         report_skipped_tools(
@@ -709,22 +837,6 @@ def execute_run(
         logger.console_output(
             text="Incremental mode: only checking files changed since last run",
             color="cyan",
-        )
-
-    # Parse tool options once for all tools
-    from lintro.utils.tool_options import (
-        merge_private_tool_options,
-        parse_tool_options,
-    )
-
-    tool_option_dict, dropped_options = merge_private_tool_options(
-        parse_tool_options(tool_options),
-        private_tool_options,
-    )
-    for dropped in dropped_options:
-        logger.console_output(
-            text=f"Ignoring reserved internal tool option: {dropped}",
-            color="yellow",
         )
 
     # Create UnifiedConfigManager once before the loop
@@ -771,16 +883,10 @@ def execute_run(
 
     lintro_config = ctx.lintro_config
 
-    # Determine auto_install: CLI flag > config > container default
-    from lintro.utils.environment.container_detection import is_container_environment
-
-    is_container = is_container_environment()
-    if auto_install:
-        effective_auto_install = True
-    elif lintro_config.execution.auto_install_deps is not None:
-        effective_auto_install = lintro_config.execution.auto_install_deps
-    else:
-        effective_auto_install = is_container
+    effective_auto_install = resolve_auto_install(
+        auto_install,
+        lintro_config.execution.auto_install_deps,
+    )
 
     # Pre-execution config summary. Suppressed for clean-stdout formats
     # (json/sarif/csv/markdown) because it writes the rich Configuration box
@@ -965,6 +1071,7 @@ def execute_run(
         partial_scan=incremental or diff_base is not None,
     )
 
+    artifact.config_diagnostics = diagnostics
     artifact.python_formatting = decision
     return artifact
 

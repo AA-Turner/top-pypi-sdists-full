@@ -67,16 +67,24 @@ _RECORDS_CACHE: dict[str, tuple[int, int, dict]] = {}
 
 
 def _read_records(path: Path) -> dict:
+    """``path``'s records, ``{}`` when none; bounded inside `home_look.use_bounded_home_reads` (`load_home_file`)."""
+    from .....foundation.durable.home_look import load_home_file
+
+    return load_home_file(path, lambda: _load_records(path), unread={})
+
+
+def _load_records(path: Path) -> dict:
+    """``path``'s records; raises the `OSError` of a read that failed (a missing file is ``{}``)."""
     try:
         stat = path.stat()
-    except OSError:
+    except FileNotFoundError:
         return {}
     cached = _RECORDS_CACHE.get(str(path))
     if cached is not None and cached[0] == stat.st_mtime_ns and cached[1] == stat.st_size:
         return cached[2]
     try:
         records = json.loads(path.read_text())
-    except (OSError, ValueError):
+    except (FileNotFoundError, ValueError):
         return {}
     records = records if isinstance(records, dict) else {}
     _RECORDS_CACHE[str(path)] = (stat.st_mtime_ns, stat.st_size, records)

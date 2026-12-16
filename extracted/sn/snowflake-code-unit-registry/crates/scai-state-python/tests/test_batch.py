@@ -8,10 +8,12 @@ from __future__ import annotations
 
 import pytest
 
-from snowflake_code_unit_registry import BatchResult, CodeUnitRegistry, ErrorCode
+from snowflake_code_unit_registry import BatchResult, CodeUnitRegistry, ErrorCode, UnitEdit
 from snowflake_code_unit_registry._native import ScaiError
 from snowflake_code_unit_registry.types import (
     CodeUnit,
+    Dependencies,
+    Dependency,
     Kind,
     ObjectType,
     SourceMetadata,
@@ -96,3 +98,48 @@ def test_batch_rejects_intra_batch_duplicate_ids(registry_dir: str):
     assert details["firstIndex"] == 0
     assert details["duplicateIndex"] == 2
     assert details["batchSize"] == 3
+
+
+def test_batch_edits_round_trip(registry_dir: str):
+    registry = CodeUnitRegistry.init(registry_dir)
+    registry.create(_make_code_unit("predecessor", "Predecessor"))
+    original = _make_code_unit("edit", "First")
+    original.inScope = False
+    original.isMissing = True
+    original.dependencies = Dependencies(dependsOn=[Dependency(id="predecessor")])
+    original.extensions = {
+        "triggerMetadata": {"old": True},
+        "snowconvert": {"publishedArtifact": {"path": "gone.sql"}, "keep": 1},
+    }
+    registry.create(original)
+    result = registry.upsert_batch_edits([
+        UnitEdit(
+            {"id": "edit"},
+            checksum_mode="converted",
+            target="clear",
+            trigger_metadata={"action": "replace", "value": {"new": True}},
+        ),
+        UnitEdit.from_code_unit(_make_code_unit("merge", "Second")),
+    ])
+    assert result.succeeded == ["edit", "merge"]
+    assert result.failed == []
+    reopened = CodeUnitRegistry.open(registry_dir)
+    unit = reopened.get_by_id("edit")
+    assert unit.target is None
+    assert unit.inScope is False
+    assert unit.isMissing is True
+    assert [edge.id for edge in unit.dependencies.dependsOn] == ["predecessor"]
+    assert unit.extensions == {"triggerMetadata": {"new": True}, "snowconvert": {"keep": 1}}
+    assert reopened.get_by_id("merge").target.name == "SECOND"
+
+    result = reopened.upsert_batch_edits([
+        UnitEdit(
+            {"id": "edit", "dependencies": {"futureArray": [1, 2]}},
+            trigger_metadata={"action": "remove"},
+        ),
+    ])
+    assert result.succeeded == ["edit"]
+    assert result.failed == []
+    unit = reopened.get_by_id("edit")
+    assert [edge.id for edge in unit.dependencies.dependsOn] == ["predecessor"]
+    assert unit.extensions == {"snowconvert": {"keep": 1}}

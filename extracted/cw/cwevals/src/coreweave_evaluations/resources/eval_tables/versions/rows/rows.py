@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Optional
+
 import httpx
 
 from .compare import (
@@ -60,8 +62,10 @@ class RowsResource(SyncAPIResource):
         *,
         namespace: str | None = None,
         scope_id: str | None = None,
+        columns: str | Omit = omit,
         cursor: str | Omit = omit,
         filter: str | Omit = omit,
+        include_score_attributes: bool | Omit = omit,
         limit: int | Omit = omit,
         order_by: str | Omit = omit,
         # Use the following arguments if you need to pass additional parameters to the API that aren't available via kwargs.
@@ -82,9 +86,20 @@ class RowsResource(SyncAPIResource):
         - `i.<name>` for an input field.
         - `o.<name>` for an output field.
         - `s.<name>` for a score column.
+        - `tags:"<name>"` in `filter` only to match cases carrying that tag.
 
         `input`, `output`, and `score` are also accepted as the longer forms of `i`,
         `o`, and `s`.
+
+        Column selection changes the response shape without changing which rows match or
+        their order. Selected names resolve against the queried dataset version and
+        scorer versions, including JSON-valued columns. Fixed row fields and complete
+        attributes remain present. Exact selections return empty input/output objects
+        for unselected categories and non-object values, and an empty scores array when
+        no scores are selected. Missing fields and scores are omitted. Explicit nulls
+        remain present. Filters and sorting can use hidden columns. Cursors bind row
+        membership and ordering independently of column selection, so callers can change
+        columns while reading the same page or continuing a traversal.
 
         The encoded request target (path and query string) must be at most 8000 bytes.
         Larger requests return 414 URI Too Long with error code `request_uri_too_long`.
@@ -94,18 +109,22 @@ class RowsResource(SyncAPIResource):
         Args:
           namespace: Namespace that assigned the scope reference.
 
-          scope_id: Project reference assigned by the namespace. For wandb, use the internal W&B
-              project ID, not the project name or entity/project path.
+          scope_id: For wandb, use the internal W&B project ID. Resolve an entity/project path with
+              GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+              the reference occupies one URL path segment. Only printable ASCII is accepted.
 
-              Percent-encode reserved characters so the reference occupies one URL path
-              segment. Only printable ASCII is accepted. References are compared exactly,
-              without parsing.
+          columns: Comma-separated i.<name>, o.<name>, or s.<name> selectors with
+              input/output/score aliases and JSON-quoted names, such as i."two words". Omit,
+              leave blank, or use _ for all dynamic columns. Use none for zero. Unknown names,
+              duplicate selectors after alias normalization, and lists combining selectors
+              with _ or none are rejected.
 
           cursor: The previous response's next_cursor value. Omit for the first page.
 
           filter: Selects rows using column comparisons joined with AND, OR, and NOT. Parentheses
               group expressions. NOT and - bind tighter than AND and OR, and mixing AND and OR
-              at one level needs parentheses. Parentheses nest at most 32 deep.
+              at one level needs parentheses. Parentheses nest at most 32 deep. A number
+              compares numerically with an integer input, output, or score column.
 
               For string comparisons with = or !=, use these patterns:
 
@@ -113,17 +132,24 @@ class RowsResource(SyncAPIResource):
 
               - matches a literal asterisk \\ matches a literal backslash
 
+              When rows are cases, the predicate tags:"<name>" matches a case that has that
+              tag.
+
               A filter can contain at most 100 predicates and 65,536 bytes of normalized JSON
               literals in total.
 
-              Example for an evaluation with an accuracy score column:
+              Example:
 
-                  variant = "model-a" AND s.accuracy >= 0.8
+                  variant = "model-a" AND i.split = "test"
+
+          include_score_attributes: Include each score's attributes object in the response, such as judge
+              rationales. Omit or set to false to leave score attributes out.
 
           limit: Maximum number of results to return in one page.
 
           order_by: Column to sort by, optionally followed by desc for descending order. Without
-              desc, sorting is ascending. Omit to use the operation's standard order.
+              desc, sorting is ascending. Rows cannot be sorted by tags. Omit to use the
+              operation's standard order.
 
           extra_headers: Send extra headers
 
@@ -159,8 +185,10 @@ class RowsResource(SyncAPIResource):
                 timeout=timeout,
                 query=maybe_transform(
                     {
+                        "columns": columns,
                         "cursor": cursor,
                         "filter": filter,
+                        "include_score_attributes": include_score_attributes,
                         "limit": limit,
                         "order_by": order_by,
                     },
@@ -176,8 +204,10 @@ class RowsResource(SyncAPIResource):
         *,
         namespace: str | None = None,
         scope_id: str | None = None,
+        columns: Optional[row_search_params.Columns] | Omit = omit,
         cursor: str | Omit = omit,
         filter: str | Omit = omit,
+        include_score_attributes: bool | Omit = omit,
         limit: int | Omit = omit,
         order_by: str | Omit = omit,
         # Use the following arguments if you need to pass additional parameters to the API that aren't available via kwargs.
@@ -195,24 +225,36 @@ class RowsResource(SyncAPIResource):
         Filtering and sorting happen before pagination. Use this operation when the
         parameters are too large for a URL.
 
-        Request bodies must be smaller than 1 MiB. Larger bodies are rejected with 413
-        Request Entity Too Large.
+        Column selection changes the response shape without changing which rows match or
+        their order. Selected names resolve against the queried dataset version and
+        scorer versions, including JSON-valued columns. Fixed row fields and complete
+        attributes remain present. Exact selections return empty input/output objects
+        for unselected categories and non-object values, and an empty scores array when
+        no scores are selected. Missing fields and scores are omitted. Explicit nulls
+        remain present. Filters and sorting can use hidden columns. Cursors bind row
+        membership and ordering independently of column selection, so callers can change
+        columns while reading the same page or continuing a traversal.
+
+        Request bodies must be at most 1 MiB. Bodies larger than the limit are rejected
+        with 413 Request Entity Too Large.
 
         Args:
           namespace: Namespace that assigned the scope reference.
 
-          scope_id: Project reference assigned by the namespace. For wandb, use the internal W&B
-              project ID, not the project name or entity/project path.
+          scope_id: For wandb, use the internal W&B project ID. Resolve an entity/project path with
+              GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+              the reference occupies one URL path segment. Only printable ASCII is accepted.
 
-              Percent-encode reserved characters so the reference occupies one URL path
-              segment. Only printable ASCII is accepted. References are compared exactly,
-              without parsing.
+          columns: Input, output, and score field selections. Omit for all dynamic columns. An
+              empty object selects none. Omitted categories select none. Fixed row fields and
+              attributes remain present.
 
           cursor: The previous response's next_cursor value. Omit for the first page.
 
           filter: Selects rows using column comparisons joined with AND, OR, and NOT. Parentheses
               group expressions. NOT and - bind tighter than AND and OR, and mixing AND and OR
-              at one level needs parentheses. Parentheses nest at most 32 deep.
+              at one level needs parentheses. Parentheses nest at most 32 deep. A number
+              compares numerically with an integer input, output, or score column.
 
               For string comparisons with = or !=, use these patterns:
 
@@ -220,17 +262,24 @@ class RowsResource(SyncAPIResource):
 
               - matches a literal asterisk \\ matches a literal backslash
 
+              When rows are cases, the predicate tags:"<name>" matches a case that has that
+              tag.
+
               A filter can contain at most 100 predicates and 65,536 bytes of normalized JSON
               literals in total.
 
-              Example for an evaluation with an accuracy score column:
+              Example:
 
-                  variant = "model-a" AND s.accuracy >= 0.8
+                  variant = "model-a" AND i.split = "test"
+
+          include_score_attributes: Include each score's attributes object in the response, such as judge
+              rationales. Omit or set to false to leave score attributes out.
 
           limit: Maximum number of results to return in one page.
 
           order_by: Column to sort by, optionally followed by desc for descending order. Without
-              desc, sorting is ascending. Omit to use the operation's standard order.
+              desc, sorting is ascending. Rows cannot be sorted by tags. Omit to use the
+              operation's standard order.
 
           extra_headers: Send extra headers
 
@@ -263,8 +312,10 @@ class RowsResource(SyncAPIResource):
             ),
             body=maybe_transform(
                 {
+                    "columns": columns,
                     "cursor": cursor,
                     "filter": filter,
+                    "include_score_attributes": include_score_attributes,
                     "limit": limit,
                     "order_by": order_by,
                 },
@@ -311,8 +362,10 @@ class AsyncRowsResource(AsyncAPIResource):
         *,
         namespace: str | None = None,
         scope_id: str | None = None,
+        columns: str | Omit = omit,
         cursor: str | Omit = omit,
         filter: str | Omit = omit,
+        include_score_attributes: bool | Omit = omit,
         limit: int | Omit = omit,
         order_by: str | Omit = omit,
         # Use the following arguments if you need to pass additional parameters to the API that aren't available via kwargs.
@@ -333,9 +386,20 @@ class AsyncRowsResource(AsyncAPIResource):
         - `i.<name>` for an input field.
         - `o.<name>` for an output field.
         - `s.<name>` for a score column.
+        - `tags:"<name>"` in `filter` only to match cases carrying that tag.
 
         `input`, `output`, and `score` are also accepted as the longer forms of `i`,
         `o`, and `s`.
+
+        Column selection changes the response shape without changing which rows match or
+        their order. Selected names resolve against the queried dataset version and
+        scorer versions, including JSON-valued columns. Fixed row fields and complete
+        attributes remain present. Exact selections return empty input/output objects
+        for unselected categories and non-object values, and an empty scores array when
+        no scores are selected. Missing fields and scores are omitted. Explicit nulls
+        remain present. Filters and sorting can use hidden columns. Cursors bind row
+        membership and ordering independently of column selection, so callers can change
+        columns while reading the same page or continuing a traversal.
 
         The encoded request target (path and query string) must be at most 8000 bytes.
         Larger requests return 414 URI Too Long with error code `request_uri_too_long`.
@@ -345,18 +409,22 @@ class AsyncRowsResource(AsyncAPIResource):
         Args:
           namespace: Namespace that assigned the scope reference.
 
-          scope_id: Project reference assigned by the namespace. For wandb, use the internal W&B
-              project ID, not the project name or entity/project path.
+          scope_id: For wandb, use the internal W&B project ID. Resolve an entity/project path with
+              GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+              the reference occupies one URL path segment. Only printable ASCII is accepted.
 
-              Percent-encode reserved characters so the reference occupies one URL path
-              segment. Only printable ASCII is accepted. References are compared exactly,
-              without parsing.
+          columns: Comma-separated i.<name>, o.<name>, or s.<name> selectors with
+              input/output/score aliases and JSON-quoted names, such as i."two words". Omit,
+              leave blank, or use _ for all dynamic columns. Use none for zero. Unknown names,
+              duplicate selectors after alias normalization, and lists combining selectors
+              with _ or none are rejected.
 
           cursor: The previous response's next_cursor value. Omit for the first page.
 
           filter: Selects rows using column comparisons joined with AND, OR, and NOT. Parentheses
               group expressions. NOT and - bind tighter than AND and OR, and mixing AND and OR
-              at one level needs parentheses. Parentheses nest at most 32 deep.
+              at one level needs parentheses. Parentheses nest at most 32 deep. A number
+              compares numerically with an integer input, output, or score column.
 
               For string comparisons with = or !=, use these patterns:
 
@@ -364,17 +432,24 @@ class AsyncRowsResource(AsyncAPIResource):
 
               - matches a literal asterisk \\ matches a literal backslash
 
+              When rows are cases, the predicate tags:"<name>" matches a case that has that
+              tag.
+
               A filter can contain at most 100 predicates and 65,536 bytes of normalized JSON
               literals in total.
 
-              Example for an evaluation with an accuracy score column:
+              Example:
 
-                  variant = "model-a" AND s.accuracy >= 0.8
+                  variant = "model-a" AND i.split = "test"
+
+          include_score_attributes: Include each score's attributes object in the response, such as judge
+              rationales. Omit or set to false to leave score attributes out.
 
           limit: Maximum number of results to return in one page.
 
           order_by: Column to sort by, optionally followed by desc for descending order. Without
-              desc, sorting is ascending. Omit to use the operation's standard order.
+              desc, sorting is ascending. Rows cannot be sorted by tags. Omit to use the
+              operation's standard order.
 
           extra_headers: Send extra headers
 
@@ -410,8 +485,10 @@ class AsyncRowsResource(AsyncAPIResource):
                 timeout=timeout,
                 query=await async_maybe_transform(
                     {
+                        "columns": columns,
                         "cursor": cursor,
                         "filter": filter,
+                        "include_score_attributes": include_score_attributes,
                         "limit": limit,
                         "order_by": order_by,
                     },
@@ -427,8 +504,10 @@ class AsyncRowsResource(AsyncAPIResource):
         *,
         namespace: str | None = None,
         scope_id: str | None = None,
+        columns: Optional[row_search_params.Columns] | Omit = omit,
         cursor: str | Omit = omit,
         filter: str | Omit = omit,
+        include_score_attributes: bool | Omit = omit,
         limit: int | Omit = omit,
         order_by: str | Omit = omit,
         # Use the following arguments if you need to pass additional parameters to the API that aren't available via kwargs.
@@ -446,24 +525,36 @@ class AsyncRowsResource(AsyncAPIResource):
         Filtering and sorting happen before pagination. Use this operation when the
         parameters are too large for a URL.
 
-        Request bodies must be smaller than 1 MiB. Larger bodies are rejected with 413
-        Request Entity Too Large.
+        Column selection changes the response shape without changing which rows match or
+        their order. Selected names resolve against the queried dataset version and
+        scorer versions, including JSON-valued columns. Fixed row fields and complete
+        attributes remain present. Exact selections return empty input/output objects
+        for unselected categories and non-object values, and an empty scores array when
+        no scores are selected. Missing fields and scores are omitted. Explicit nulls
+        remain present. Filters and sorting can use hidden columns. Cursors bind row
+        membership and ordering independently of column selection, so callers can change
+        columns while reading the same page or continuing a traversal.
+
+        Request bodies must be at most 1 MiB. Bodies larger than the limit are rejected
+        with 413 Request Entity Too Large.
 
         Args:
           namespace: Namespace that assigned the scope reference.
 
-          scope_id: Project reference assigned by the namespace. For wandb, use the internal W&B
-              project ID, not the project name or entity/project path.
+          scope_id: For wandb, use the internal W&B project ID. Resolve an entity/project path with
+              GET /v1/namespaces/wandb/projects/resolve. Percent-encode reserved characters so
+              the reference occupies one URL path segment. Only printable ASCII is accepted.
 
-              Percent-encode reserved characters so the reference occupies one URL path
-              segment. Only printable ASCII is accepted. References are compared exactly,
-              without parsing.
+          columns: Input, output, and score field selections. Omit for all dynamic columns. An
+              empty object selects none. Omitted categories select none. Fixed row fields and
+              attributes remain present.
 
           cursor: The previous response's next_cursor value. Omit for the first page.
 
           filter: Selects rows using column comparisons joined with AND, OR, and NOT. Parentheses
               group expressions. NOT and - bind tighter than AND and OR, and mixing AND and OR
-              at one level needs parentheses. Parentheses nest at most 32 deep.
+              at one level needs parentheses. Parentheses nest at most 32 deep. A number
+              compares numerically with an integer input, output, or score column.
 
               For string comparisons with = or !=, use these patterns:
 
@@ -471,17 +562,24 @@ class AsyncRowsResource(AsyncAPIResource):
 
               - matches a literal asterisk \\ matches a literal backslash
 
+              When rows are cases, the predicate tags:"<name>" matches a case that has that
+              tag.
+
               A filter can contain at most 100 predicates and 65,536 bytes of normalized JSON
               literals in total.
 
-              Example for an evaluation with an accuracy score column:
+              Example:
 
-                  variant = "model-a" AND s.accuracy >= 0.8
+                  variant = "model-a" AND i.split = "test"
+
+          include_score_attributes: Include each score's attributes object in the response, such as judge
+              rationales. Omit or set to false to leave score attributes out.
 
           limit: Maximum number of results to return in one page.
 
           order_by: Column to sort by, optionally followed by desc for descending order. Without
-              desc, sorting is ascending. Omit to use the operation's standard order.
+              desc, sorting is ascending. Rows cannot be sorted by tags. Omit to use the
+              operation's standard order.
 
           extra_headers: Send extra headers
 
@@ -514,8 +612,10 @@ class AsyncRowsResource(AsyncAPIResource):
             ),
             body=await async_maybe_transform(
                 {
+                    "columns": columns,
                     "cursor": cursor,
                     "filter": filter,
+                    "include_score_attributes": include_score_attributes,
                     "limit": limit,
                     "order_by": order_by,
                 },

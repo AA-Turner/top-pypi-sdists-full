@@ -23,11 +23,11 @@ if _descriptor._USE_C_DESCRIPTORS == False:
   DESCRIPTOR._options = None
   DESCRIPTOR._serialized_options = b'\n\023com.futu.openapi.pbZ+github.com/futuopen/ftapi4go/pb/initconnect'
   _C2S._serialized_start=49
-  _C2S._serialized_end=201
-  _S2C._serialized_start=204
-  _S2C._serialized_end=355
-  _REQUEST._serialized_start=357
-  _REQUEST._serialized_end=397
-  _RESPONSE._serialized_start=399
-  _RESPONSE._serialized_end=496
+  _C2S._serialized_end=216
+  _S2C._serialized_start=219
+  _S2C._serialized_end=370
+  _REQUEST._serialized_start=372
+  _REQUEST._serialized_end=412
+  _RESPONSE._serialized_start=414
+  _RESPONSE._serialized_end=511
 # @@protoc_insertion_point(module_scope)

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: fhempy
-Version: 2.31.0
+Version: 2.32.0
 Summary: Python binding for FHEM to support Python modules
 License-File: LICENSE
 Author: Dominik Karall
@@ -13,7 +13,7 @@ Classifier: Programming Language :: Python :: 3.14
 Classifier: Programming Language :: Python :: 3.15
 Requires-Dist: aiofiles (==25.1.0)
 Requires-Dist: aiohttp[speedups] (==3.14.5)
-Requires-Dist: async-upnp-client (==0.49.0)
+Requires-Dist: async-upnp-client (==0.49.2)
 Requires-Dist: ifaddr (==0.2.0)
 Requires-Dist: markdown2 (==2.5.5)
 Requires-Dist: orjson (==3.13.0)
@@ -22,7 +22,7 @@ Requires-Dist: pexpect (==4.9.0)
 Requires-Dist: pycryptodomex (==3.24.2)
 Requires-Dist: requests (==2.34.2)
 Requires-Dist: websockets (==17.4)
-Requires-Dist: zeroconf (==0.151.5)
+Requires-Dist: zeroconf (==0.153.0)
 Project-URL: Bug Tracker, https://github.com/fhempy/fhempy/issues
 Project-URL: Homepage, https://github.com/fhempy/fhempy
 Project-URL: Sponsorship, https://github.com/sponsors/fhempy
@@ -40,7 +40,7 @@ Description-Content-Type: text/markdown
 </p>
 
 <p align="center">
-  <b>89 ready-to-use integrations for <a href="https://fhem.de">FHEM</a>, written in Python. Now with Matter support.</b>
+  <b>91 ready-to-use integrations for <a href="https://fhem.de">FHEM</a>, written in Python. Now with Matter support.</b>
 </p>
 
 <p align="center">
@@ -333,6 +333,7 @@ For Bluetooth and Matter (both ways):
 |[bose_soundtouch](FHEM/bindings/python/fhempy/lib/bose_soundtouch/README.md)|Bose SoundTouch speakers usable again after the Bose cloud shutdown: presets, internet radio, multiroom, text to speech, set up automatically, same commands as BOSEST|
 |[dlna_dmr](FHEM/bindings/python/fhempy/lib/dlna_dmr/)|Control DLNA MediaRenderer devices|
 |[googlecast](FHEM/bindings/python/fhempy/lib/googlecast/README.md)|Control Cast devices and stream Spotify|
+|[google_translate_tts](FHEM/bindings/python/fhempy/lib/google_translate_tts/README.md)|Online text to speech with Google Translate (no account) for Cast speakers, Bose SoundTouch and the voice assistant|
 |[piper](FHEM/bindings/python/fhempy/lib/piper/README.md)|Local text to speech without cloud: natural voices for Cast speakers, Bose SoundTouch and the voice assistant|
 |[spotify](FHEM/bindings/python/fhempy/lib/spotify/README.md)|Control Spotify Connect and use FHEM as Spotify Connect player|
 
@@ -365,6 +366,7 @@ For Bluetooth and Matter (both ways):
 |[notifications](FHEM/bindings/python/fhempy/lib/notifications/README.md)|Notification center in FHEMWEB: updates and problems of all modules with a button, e.g. a new Zigbee2MQTT version with Update button, optional on the phone|
 |[object_detection](FHEM/bindings/python/fhempy/lib/object_detection/README.md)|TensorFlow Lite object detection|
 |[openmeteo_weather](FHEM/bindings/python/fhempy/lib/openmeteo_weather/README.md)|Weather and forecast from Open-Meteo (replaces google_weather)|
+|[openwrt](FHEM/bindings/python/fhempy/lib/openwrt/README.md)|Manage an OpenWrt router: devices and presence, WireGuard VPN server with QR codes, VPN connections with devices, services or an own Wi-Fi through them, everything editable in LuCI|
 |[piclock](FHEM/bindings/python/fhempy/lib/piclock/README.md)|Create a LED clock with MAX7219|
 |[prusalink](FHEM/bindings/python/fhempy/lib/prusalink/README.md)|Prusa 3D printer|
 |[push](FHEM/bindings/python/fhempy/lib/push/README.md)|Push notifications to phones and tablets (Android, iPhone), no app and no account, replaces Pushbullet|

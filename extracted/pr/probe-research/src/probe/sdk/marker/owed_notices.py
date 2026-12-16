@@ -251,7 +251,7 @@ def _is_epoch(value: object) -> bool:
 #: with no `probe` package; `tests/test_statusline_fixes.py` pins the keys to both vocabularies.
 CAPTURE_REASON_FIXES = {
     "running": "",
-    "not started": "start a new chat; capture starts with the chat",
+    "not started": "type /probe on to restart it",
     "not installed": INSTALL_HINT,
     "not paired": INSTALL_HINT,
     "killswitch": "turn transcripts back on: probe capture on",
@@ -267,7 +267,6 @@ CAPTURE_REASON_FIXES = {
 DAEMON_REASON_FIXES = {
     "not-started": "see probe doctor",
     "expired": "see probe doctor",
-    "stopped": "see probe doctor",
     "gateway": "check the network, then see probe doctor",
     "budget": "see probe doctor",
     "unauthorized": DAEMON_HINT,
@@ -282,8 +281,51 @@ def get_capture_fix(reason: str) -> str:
     return CAPTURE_REASON_FIXES.get(reason, "see probe doctor")
 
 
-def get_daemon_fix(reason: "str | None") -> str:
-    """How to fix a daemon reason; an unknown one points at doctor."""
+#: The capture reading's key for why the Probe service stopped recording the chat (`not started` only):
+#: `{"at": epoch s, "reason": a STOP_CAUSE_TEXT key, "revives": bool}`, from its ended row (daemon-resume-false-outage
+#: B5). No process id here: that is doctor's detail row alone (R22).
+STOPPED_KEY = "stopped"
+#: `cause.reason` of the service's ended row (`recorders.dormant.StopCause`) in plain words (R22).
+STOP_CAUSE_TEXT = {
+    "window_closed": "the agent window that carried it closed",
+    "chat_ended": "its chat ended",
+    "recorder_stopped": "its recorder stopped",
+    "recorder_failed": "its recorder kept failing",
+    "transcript_replaced": "its transcript file was replaced",
+    "server_refused": "the Probe server refused it",
+}
+
+
+def describe_stop(stopped: object) -> str:
+    """`stopped at 11:51: the agent window that carried it closed`, or "" for a reading that names no known cause."""
+    if not isinstance(stopped, dict) or not _is_epoch(stopped.get("at")):
+        return ""
+    words = STOP_CAUSE_TEXT.get(stopped.get("reason") if isinstance(stopped.get("reason"), str) else "")
+    if words is None:
+        return ""
+    at = stopped["at"]
+    clock = "%H:%M" if time.localtime(at)[:3] == time.localtime()[:3] else "%b %d %H:%M"
+    return f"stopped at {time.strftime(clock, time.localtime(at))}: {words}"
+
+
+def get_capture_words(state: dict | None) -> "tuple[str, str]":
+    """The capture note's reason and fix (`_capture_reason`, "" for none): a `not started` whose recording the service
+    stopped says when and why, and `/probe on` restarts it unless the server or a swapped file ended it for good."""
+    reason = _capture_reason(state)
+    if reason != NOT_STARTED_REASON:
+        return reason, get_capture_fix(reason) if reason else ""
+    stopped = state["capture"].get(STOPPED_KEY) if isinstance(state, dict) else None
+    words = describe_stop(stopped)
+    if not words:
+        return reason, get_capture_fix(reason)
+    return words, get_capture_fix(reason) if stopped.get("revives") is not False else "see probe doctor"
+
+
+def get_daemon_fix(reason: "str | None", session_id: "str | None" = None) -> str:
+    """How to fix a daemon reason; an unknown one points at doctor. `/probe on` for chat `session_id` when that
+    brings it back (`can_probe_on_restart`, B6)."""
+    if session_id and can_probe_on_restart(session_id, reason):
+        return PROBE_ON_RESTART_FIX
     return DAEMON_REASON_FIXES.get(reason or "", "see probe doctor")
 
 
@@ -321,7 +363,8 @@ def message(
     if reason == _CHOSEN_OFF_REASON:
         fields.append(NOTE_TRANSCRIPTS_OFF)
     elif reason:
-        fields.append(f"{NOTE_TRANSCRIPT_NOT_RECORDED}: {reason}; fix: {get_capture_fix(reason)}")
+        words, fix = get_capture_words(state)
+        fields.append(f"{NOTE_TRANSCRIPT_NOT_RECORDED}: {words}; fix: {fix}")
     return STATUS_DIVIDER.join(fields)
 
 

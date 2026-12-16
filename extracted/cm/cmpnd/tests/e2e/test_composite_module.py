@@ -39,13 +39,19 @@ class TestCompositeModuleIdentity:
         trace_id = trace_capture.last_trace_id
         assert trace_id is not None
 
+        # Serve folds a trace's labels and its start from separate streams, so the
+        # module class can show before the program does. Wait for both.
+        expected_program = generated_program_id(writer)
         data = server_client.get_trace(
             trace_id,
-            ready=lambda detail: detail["trace"].get("labels", {}).get("dspy.module_class") == "ArticleWriter",
+            ready=lambda detail: (
+                detail["trace"].get("program_id") == expected_program
+                and detail["trace"].get("labels", {}).get("dspy.module_class") == "ArticleWriter"
+            ),
         )
         trace = data["trace"]
 
-        assert trace["program_id"] == generated_program_id(writer), "Custom module should name its program"
+        assert trace["program_id"] == expected_program, "Custom module should name its program"
         assert trace["labels"]["dspy.module_class"] == "ArticleWriter"
 
     def test_custom_module_has_component_signatures(self, server_client: ServerClient, trace_capture: TraceCapture):

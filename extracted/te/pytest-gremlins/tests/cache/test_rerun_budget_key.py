@@ -6,11 +6,6 @@ import math
 from typing import TYPE_CHECKING
 
 import pytest
-from rerun_samples import (  # type: ignore[import-not-found]
-    GREMLIN_ARGS,
-    SAMPLE,
-    verdicts,
-)
 
 from pytest_gremlins import plugin
 from pytest_gremlins.cache.incremental import (
@@ -23,11 +18,18 @@ from pytest_gremlins.plugin import (
     _check_cache_for_gremlin,
 )
 from pytest_gremlins.reporting.results import GremlinResultStatus
+from tests.rerun_samples import (
+    GREMLIN_ARGS,
+    SAMPLE,
+    verdicts,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
 
     from pytest_gremlins.cache.types import CachedGremlinResult
+
+pytestmark = pytest.mark.usefixtures('utf8_child_output')
 
 TEST_HASHES = {'tests/test_x.py::test_a': 'hash_a'}
 SAME_EFFECTIVE_TIMEOUT = 60

@@ -24,7 +24,12 @@ setuptools.setup(
     name="comet_ml",
     packages=find_packages(),
     package_data={"comet_ml": ["schemas/*.json", "py.typed"]},
-    url="https://www.comet.com",
+    url="https://github.com/comet-ml/comet-python-sdk",
+    project_urls={
+        "Source": "https://github.com/comet-ml/comet-python-sdk",
+        "Documentation": "https://www.comet.com/docs/v2/api-and-sdk/python-sdk/overview/",
+        "Website": "https://www.comet.com",
+    },
     author="Comet ML Inc.",
     author_email="mail@comet.com",
     description="Supercharging Machine Learning",
@@ -79,5 +84,5 @@ setuptools.setup(
         "Programming Language :: Python :: 3.12",
     ],
     license="MIT",
-    version="3.59.0",
+    version="3.59.1",
 )

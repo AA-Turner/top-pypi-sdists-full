@@ -30,6 +30,8 @@ __all__ = (
     "AuditPolicyStateType",
     "AuthSchemeType",
     "AutomationModeType",
+    "BranchAvailableWaiterName",
+    "BranchDeletedWaiterName",
     "BranchStatusType",
     "ClientPasswordAuthTypeType",
     "ClusterScalabilityTypeType",
@@ -52,6 +54,8 @@ __all__ = (
     "DBSnapshotAvailableWaiterName",
     "DBSnapshotCompletedWaiterName",
     "DBSnapshotDeletedWaiterName",
+    "DataGroupActiveWaiterName",
+    "DataGroupDeletedWaiterName",
     "DataGroupStatusType",
     "DatabaseInsightsModeType",
     "DefaultAuthSchemeType",
@@ -148,6 +152,8 @@ ApplyMethodType = Literal["immediate", "pending-reboot"]
 AuditPolicyStateType = Literal["locked", "unlocked"]
 AuthSchemeType = Literal["SECRETS"]
 AutomationModeType = Literal["all-paused", "full"]
+BranchAvailableWaiterName = Literal["branch_available"]
+BranchDeletedWaiterName = Literal["branch_deleted"]
 BranchStatusType = Literal[
     "available", "creating", "deleting", "failed", "incompatible-network", "insufficient-capacity"
 ]
@@ -178,7 +184,7 @@ DBClusterGroupEngineType = Literal["aurora-mysql", "aurora-postgresql"]
 DBClusterGroupSnapshotStatusType = Literal["available", "creating", "deleting", "failed"]
 DBClusterGroupSnapshotTypeType = Literal["automated", "awsbackup", "manual"]
 DBClusterGroupStatusType = Literal[
-    "available", "creating", "deleting", "incompatible-restore", "modifying"
+    "available", "creating", "deleting", "incompatible-restore", "modifying", "upgrading"
 ]
 DBClusterSnapshotAvailableWaiterName = Literal["db_cluster_snapshot_available"]
 DBClusterSnapshotDeletedWaiterName = Literal["db_cluster_snapshot_deleted"]
@@ -207,6 +213,8 @@ DBProxyStatusType = Literal[
 DBSnapshotAvailableWaiterName = Literal["db_snapshot_available"]
 DBSnapshotCompletedWaiterName = Literal["db_snapshot_completed"]
 DBSnapshotDeletedWaiterName = Literal["db_snapshot_deleted"]
+DataGroupActiveWaiterName = Literal["data_group_active"]
+DataGroupDeletedWaiterName = Literal["data_group_deleted"]
 DataGroupStatusType = Literal[
     "active",
     "cancelling-move",
@@ -448,6 +456,8 @@ ServiceName = Literal[
     "cloudtrail-data",
     "cloudwatch",
     "cloudwatchomni",
+    "coda",
+    "coda-access",
     "codeartifact",
     "codebuild",
     "codecatalyst",
@@ -670,6 +680,7 @@ ServiceName = Literal[
     "osis",
     "outposts",
     "partnercentral-account",
+    "partnercentral-analytics",
     "partnercentral-benefits",
     "partnercentral-channel",
     "partnercentral-marketing",
@@ -775,6 +786,7 @@ ServiceName = Literal[
     "sso",
     "sso-admin",
     "sso-oidc",
+    "startups",
     "stepfunctions",
     "storagegateway",
     "sts",
@@ -870,6 +882,10 @@ PaginatorName = Literal[
     "download_db_log_file_portion",
 ]
 WaiterName = Literal[
+    "branch_available",
+    "branch_deleted",
+    "data_group_active",
+    "data_group_deleted",
     "db_cluster_available",
     "db_cluster_deleted",
     "db_cluster_snapshot_available",
@@ -913,6 +929,7 @@ RegionName = Literal[
     "me-south-1",
     "mx-central-1",
     "sa-east-1",
+    "sa-west-1",
     "us-east-1",
     "us-east-2",
     "us-west-1",

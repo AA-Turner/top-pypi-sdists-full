@@ -977,7 +977,7 @@ def test_a_traces_spans_pack_into_bodies_under_the_request_limit(monkeypatch: py
 
 def test_full_traces_pack_into_bodies_under_the_request_limit(monkeypatch: pytest.MonkeyPatch):
     """A backlog of finished traces leaves as several requests under the limit: one
-    trace alone to /traces, several as a list to /traces/batch, each byte for byte
+    trace alone and several as a list, both to /traces, each byte for byte
     what json.dumps gives, and every trace exactly once."""
     import gzip
     import json
@@ -999,12 +999,11 @@ def test_full_traces_pack_into_bodies_under_the_request_limit(monkeypatch: pytes
     for body in bodies:
         text = gzip.decompress(body.content).decode("utf-8")
         carried_traces = [traces[i] for i in body.records]
+        assert body.path == "/api/v1/traces"
         if len(carried_traces) == 1:
-            assert body.path == "/api/v1/traces"
             assert text == json.dumps(carried_traces[0])
             sent.append(json.loads(text))
         else:
-            assert body.path == "/api/v1/traces/batch"
             assert len(text) <= 10_000 + 20
             assert text == json.dumps(carried_traces)
             sent.extend(json.loads(text))
@@ -1519,7 +1518,7 @@ class TestAFinishedTraceLeavesAtOnce:
             assert self._wait_for(sent, 2, 5.0), "traces that finished mid-request waited for the interval"
             time.sleep(0.5)
             assert len(sent) == 2, "the five traces left in one request once the first returned"
-            assert sent[1][1] == "/api/v1/traces/batch" and len(sent[1][2]) == 5
+            assert sent[1][1] == "/api/v1/traces" and len(sent[1][2]) == 5
         finally:
             exporter.shutdown(timeout=1.0)
 

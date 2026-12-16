@@ -13,6 +13,7 @@ Usage::
     from types_boto3_marketplace_discovery.client import MarketplaceDiscoveryClient
     from types_boto3_marketplace_discovery.paginator import (
         GetOfferTermsPaginator,
+        GetPrincipalOfferTermsPaginator,
         ListFulfillmentOptionsPaginator,
         ListListingAttributesPaginator,
         ListPurchaseOptionsPaginator,
@@ -24,6 +25,7 @@ Usage::
     client: MarketplaceDiscoveryClient = session.client("marketplace-discovery")
 
     get_offer_terms_paginator: GetOfferTermsPaginator = client.get_paginator("get_offer_terms")
+    get_principal_offer_terms_paginator: GetPrincipalOfferTermsPaginator = client.get_paginator("get_principal_offer_terms")
     list_fulfillment_options_paginator: ListFulfillmentOptionsPaginator = client.get_paginator("list_fulfillment_options")
     list_listing_attributes_paginator: ListListingAttributesPaginator = client.get_paginator("list_listing_attributes")
     list_purchase_options_paginator: ListPurchaseOptionsPaginator = client.get_paginator("list_purchase_options")
@@ -42,6 +44,8 @@ from botocore.paginate import PageIterator, Paginator
 from .type_defs import (
     GetOfferTermsInputPaginateTypeDef,
     GetOfferTermsOutputTypeDef,
+    GetPrincipalOfferTermsInputPaginateTypeDef,
+    GetPrincipalOfferTermsOutputTypeDef,
     ListFulfillmentOptionsInputPaginateTypeDef,
     ListFulfillmentOptionsOutputTypeDef,
     ListListingAttributesInputPaginateTypeDef,
@@ -62,6 +66,7 @@ else:
 
 __all__ = (
     "GetOfferTermsPaginator",
+    "GetPrincipalOfferTermsPaginator",
     "ListFulfillmentOptionsPaginator",
     "ListListingAttributesPaginator",
     "ListPurchaseOptionsPaginator",
@@ -88,6 +93,27 @@ class GetOfferTermsPaginator(_GetOfferTermsPaginatorBase):
         """
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/marketplace-discovery/paginator/GetOfferTerms.html#MarketplaceDiscovery.Paginator.GetOfferTerms.paginate)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_marketplace_discovery/paginators/#getoffertermspaginator)
+        """
+
+
+if TYPE_CHECKING:
+    _GetPrincipalOfferTermsPaginatorBase = Paginator[GetPrincipalOfferTermsOutputTypeDef]
+else:
+    _GetPrincipalOfferTermsPaginatorBase = Paginator  # type: ignore[assignment]
+
+
+class GetPrincipalOfferTermsPaginator(_GetPrincipalOfferTermsPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/marketplace-discovery/paginator/GetPrincipalOfferTerms.html#MarketplaceDiscovery.Paginator.GetPrincipalOfferTerms)
+    [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_marketplace_discovery/paginators/#getprincipaloffertermspaginator)
+    """
+
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[GetPrincipalOfferTermsInputPaginateTypeDef]
+    ) -> PageIterator[GetPrincipalOfferTermsOutputTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/marketplace-discovery/paginator/GetPrincipalOfferTerms.html#MarketplaceDiscovery.Paginator.GetPrincipalOfferTerms.paginate)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_marketplace_discovery/paginators/#getprincipaloffertermspaginator)
         """
 
 

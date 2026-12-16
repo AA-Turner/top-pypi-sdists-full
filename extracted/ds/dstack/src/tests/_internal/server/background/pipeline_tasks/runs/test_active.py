@@ -34,6 +34,10 @@ from dstack._internal.core.models.runs import (
     RunTerminationReason,
 )
 from dstack._internal.server.background.pipeline_tasks.runs import RunWorker
+from dstack._internal.server.background.pipeline_tasks.runs.active import (
+    ActiveResult,
+    ActiveRunUpdateMap,
+)
 from dstack._internal.server.models import (
     JobModel,
     RunModel,
@@ -802,6 +806,8 @@ class TestRunActiveWorker:
             run=run,
             status=JobStatus.FAILED,
             termination_reason=JobTerminationReason.FAILED_TO_START_DUE_TO_NO_CAPACITY,
+            job_provisioning_data=get_job_provisioning_data(hostname=None),
+            last_processed_at=trigger_time + timedelta(minutes=19),
         )
         lock_run(run)
         await session.commit()
@@ -1473,11 +1479,6 @@ class TestRunActiveWorker:
         await session.commit()
         item = run_to_pipeline_item(run)
         new_lock_token = uuid.uuid4()
-
-        from dstack._internal.server.background.pipeline_tasks.runs.active import (
-            ActiveResult,
-            ActiveRunUpdateMap,
-        )
 
         async def intercept_process(context):
             # Change the lock token to simulate concurrent modification

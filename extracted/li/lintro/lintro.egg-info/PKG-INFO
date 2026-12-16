@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: lintro
-Version: 0.189.0
+Version: 0.190.0
 Summary: A unified CLI tool for code formatting, linting, and quality assurance
 Author-email: lgtm-hq <turbocoder13@gmail.com>
 License-Expression: MIT
@@ -31,6 +31,7 @@ Requires-Dist: pydantic>=2.12.5
 Requires-Dist: pyyaml>=6.0
 Requires-Dist: rich>=14.2.0
 Requires-Dist: tabulate>=0.9.0
+Requires-Dist: tomlkit>=0.13.3
 Requires-Dist: httpx>=0.28.1
 Requires-Dist: defusedxml>=0.7.1
 Requires-Dist: identify>=2.6.19

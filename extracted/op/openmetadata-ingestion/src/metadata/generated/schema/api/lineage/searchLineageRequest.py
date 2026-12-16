@@ -34,6 +34,18 @@ class SearchLineageRequest(BaseModel):
     layerSize: Annotated[
         int | None, Field(description="Size of the search result.")
     ] = 1000
+    graphPage: Annotated[
+        bool | None,
+        Field(
+            description="With a node-level `queryFilter`: cut a page of the lineage graph, each parent with its first children and only the links to them, paged by `layerFrom`, `layerSize` and `parentFqn`. False returns every node the filter keeps, with every edge between them."
+        ),
+    ] = False
+    parentFqn: Annotated[
+        str | None,
+        Field(
+            description="With a node-level `queryFilter` and `graphPage`: the node whose children `layerFrom` and `layerSize` page. The lineage is still walked from `fqn`, so these are the children its filtered paging count promised. Unset pages the children of `fqn`."
+        ),
+    ] = None
     queryFilter: Annotated[str | None, Field(description="Query Filter")] = None
     columnFilter: Annotated[
         str | None,

@@ -111,6 +111,8 @@ TOKEN_ENV = "PROBE_TOKEN"
 #: a per-run token, so a forwarded value never acts as a full credential (`read_env_token`).
 RUN_TOKEN_ENV = "PROBE_RUN_TOKEN"
 SERVICE_TOKEN_ENV = "PROBE_SERVICE_TOKEN"
+#: A team API key's prefix: read-only and team-scoped, whichever field or variable carries it.
+TEAM_KEY_PREFIX = "probe_svc_"
 MCP_TOKEN_ENV = "PROBE_MCP_TOKEN"
 MCP_URL_ENV = "PROBE_MCP_URL"
 INGEST_TOKEN_ENV = "PROBE_INGEST_TOKEN"
@@ -354,8 +356,10 @@ def _load_json_file(
     migrate: bool = False,
     require_regular: bool = False,
     max_bytes: int | None = None,
+    should_raise_os_errors: bool = False,
 ) -> dict:
-    """Read one JSON-object config, optionally migrating the machine shape.
+    """Read one JSON-object config, optionally migrating the machine shape. ``should_raise_os_errors``: a read that
+    failed (not a missing file) raises its `OSError` (`load_file`'s bounded read tells it from an empty config).
 
     Readers get ``{}`` for an unreadable file too (``mcp/server/server.py`` calls ``.get()``
     unguarded). Writers must pass ``strict=True``: a corrupt file read as empty would
@@ -371,6 +375,8 @@ def _load_json_file(
     except FileNotFoundError:
         return {}
     except (OSError, ValueError) as exc:
+        if should_raise_os_errors and isinstance(exc, OSError) and not strict:
+            raise
         if strict:
             raise ConfigUnreadable(
                 f"{path} exists but could not be read ({exc}). Refusing to overwrite it "
@@ -397,8 +403,14 @@ def _load_json_file(
 
 
 def load_file(*, strict: bool = False) -> dict:
-    """The raw machine config, migrated to v2 in memory. ``{}`` when absent."""
-    return _load_json_file(config_path(), strict=strict, migrate=True)
+    """The raw machine config, migrated to v2 in memory. ``{}`` when absent. A reader's read is bounded inside
+    `home_look.use_bounded_home_reads` (a drain's credential lookups): it may raise `HomeNotAnswering`, never read as ``{}``."""
+    path = config_path()
+    if strict:
+        return _load_json_file(path, strict=True, migrate=True)
+    from ...foundation.durable.home_look import load_home_file
+
+    return load_home_file(path, lambda: _load_json_file(path, migrate=True, should_raise_os_errors=True), unread={})
 
 
 def current_context_name(data: dict | None = None) -> str:
@@ -428,12 +440,12 @@ def normalize_endpoint(url: str | None) -> str:
     return urlunsplit((scheme, f"{userinfo}{at}{hostport}", parts.path.rstrip("/"), parts.query, parts.fragment))
 
 
-def load_context(name: str | None = None) -> dict:
-    """The flat credential dict for one context. ``{}`` when it does not exist.
+def load_context(name: str | None = None, *, is_strict: bool = False) -> dict:
+    """The flat credential dict for one context. ``{}`` when it does not exist (``is_strict``: only then).
 
     ``load_file()`` is the whole file, every context.
     """
-    data = load_file()
+    data = load_file(strict=is_strict)
     contexts = data.get(CONTEXTS_KEY)
     if not isinstance(contexts, dict):
         return {}
@@ -682,15 +694,17 @@ def resolve(
     project: str | None = None,
     context: str | None = None,
     env: Mapping[str, str] | None = None,
+    is_strict: bool = False,
 ) -> Settings:
     """Merge explicit args, env, and the config file into one Settings object.
 
     `env`: variables to read instead of this process's (the daemon host answers a session's
-    read with that session's key and URL: `probe.daemon.host.reads`). The config file is found as always."""
+    read with that session's key and URL: `probe.daemon.host.reads`). The config file is found as always.
+    `is_strict`: a config that exists but cannot be read raises `ConfigUnreadable` instead of reading as empty."""
     from .workspace_limit import Source, resolve_limit
 
     env = os.environ if env is None else env
-    file = load_context(context)
+    file = load_context(context, is_strict=is_strict)
     anchor = file.get(WORKSPACE_KEY) if isinstance(file.get(WORKSPACE_KEY), dict) else {}
     limit = resolve_limit(file, env)
     # A job limited by `PROBE_WORKSPACE_LIMIT` files into that workspace too unless

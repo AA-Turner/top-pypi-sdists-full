@@ -75,6 +75,7 @@ from cayu.tools._web_access_results import (
 )
 from cayu.tools.base import (
     _COMMAND_POLICY_DENIAL_SOURCE,
+    _FORK_TOOL_CALL_LIMIT_DENIAL_SOURCE,
     _POLICY_DENIAL_TRUNCATION_MARKER,
     _TOOL_POLICY_DENIAL_SOURCE,
     ToolEffect,
@@ -165,6 +166,7 @@ _INTERACTION_TERMINAL_EVENT_TYPE_VALUES = frozenset(
 )
 _POLICY_DENIAL_DECISIONS = {
     _TOOL_POLICY_DENIAL_SOURCE: frozenset({"deny"}),
+    _FORK_TOOL_CALL_LIMIT_DENIAL_SOURCE: frozenset({"deny"}),
     _COMMAND_POLICY_DENIAL_SOURCE: frozenset(
         {
             "deny",
@@ -3586,7 +3588,12 @@ def _recognize_policy_block_controls(
         controls["blocked_by"] = blocked_by
         controls["reason"] = "not_exposed_in_request"
         return
-    if blocked_by in {"before_tool_call_hook", "tool_policy_reauthorization"}:
+    if blocked_by in {
+        "before_tool_call_hook",
+        "tool_policy_reauthorization",
+        # A fork controller's lineage refusing a tool its allowance no longer holds.
+        "fork_controller_allowance",
+    }:
         if decision is not None or requested_decision is not None:
             raise ValueError("Hook-origin tool blocks cannot assert a policy decision.")
         controls["blocked_by"] = blocked_by

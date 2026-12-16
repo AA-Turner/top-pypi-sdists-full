@@ -6,7 +6,7 @@ which route a record can take is its type:
 * ``ClosedSpan`` goes to ``POST /traces/{id}/spans``, and rides a completed trace's body.
 * ``TraceStart`` goes to ``POST /traces/{id}/start``. It carries the trace's started
   fact and the label changes reported so far.
-* ``CompletedTrace`` goes whole to ``POST /traces`` (or ``/traces/batch``), or, when its
+* ``CompletedTrace`` goes whole to ``POST /traces``, alone or in a list, or, when its
   spans already streamed, to ``POST /traces/{id}/finalize``. It carries the started fact,
   the completion fact, every label change and the trace's closed spans.
 

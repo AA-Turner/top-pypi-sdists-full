@@ -20,7 +20,7 @@ class Bedrock(BaseModel):
         awsBaseConfig.AWSBaseConfig | None,
         Field(description="AWS credentials configuration for Bedrock service."),
     ] = None
-    modelId: str | None = "anthropic.claude-3-5-sonnet-20240620-v1:0"
+    modelId: str | None = "eu.anthropic.claude-haiku-5-5"
     temperature: float | None = 0.0
     maxTokens: int | None = 4096
     timeoutSeconds: int | None = 60
@@ -46,6 +46,16 @@ class Google(BaseModel):
     )
     apiKey: str | None = None
     modelId: str | None = "gemini-2.5-flash"
+    vertexProject: Annotated[
+        str | None,
+        Field(
+            description="Google Cloud project for Vertex AI embedding requests. When set, Google embeddings use Vertex AI with Application Default Credentials; chat continues to use the Gemini API."
+        ),
+    ] = None
+    vertexLocation: Annotated[
+        str | None,
+        Field(description="Google Cloud location for Vertex AI embedding requests."),
+    ] = "us-central1"
     endpoint: str | None = None
     temperature: float | None = 0.0
     maxTokens: int | None = 4096
@@ -57,7 +67,7 @@ class Anthropic(BaseModel):
         extra="forbid",
     )
     apiKey: str | None = None
-    modelId: str | None = "claude-3-5-sonnet-20240620"
+    modelId: str | None = "claude-sonnet-5-5"
     baseUrl: str | None = "https://api.anthropic.com"
     temperature: float | None = 0.0
     maxTokens: int | None = 4096
@@ -83,6 +93,12 @@ class Openai1(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
+    deploymentName: Annotated[
+        str | None,
+        Field(
+            description="Azure OpenAI deployment for embeddings. Setting it requires llmConfiguration.openai.endpoint. When unset, uses the deploymentName from llmConfiguration.openai."
+        ),
+    ] = None
     embeddingModelId: str | None = "text-embedding-3-small"
     embeddingDimension: int | None = 1536
 

@@ -150,8 +150,10 @@ def describe_queue_fate(folder: Path) -> str:
         is_durable = True
     if is_durable:
         return "Probe's service on this machine sends them from there."
+    from ..outbox.home_copy import describe_copy_fate
+
     return ("That folder goes with this machine: at a run's close, what is still queued goes to Probe's storage "
-            "and the server delivers it.")
+            f"and the server delivers it. {describe_copy_fate()}")
 
 
 #: An append that failed for want of space (plan 1.5): ENOSPC, and EDQUOT

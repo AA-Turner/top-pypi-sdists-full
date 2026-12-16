@@ -17,7 +17,7 @@ from decimal import Decimal
 from enum import StrEnum
 from typing import TYPE_CHECKING, Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from cayu._fork_controller_errors import ForkControllerDenied
 from cayu._fork_controller_reads import (
@@ -26,7 +26,7 @@ from cayu._fork_controller_reads import (
     FORK_CONTROLLER_READ_MAX_BYTES,
     ForkControllerReads,
 )
-from cayu._validation import require_durable_clean_nonblank
+from cayu._validation import MAX_DURABLE_JSON_INTEGER, require_durable_clean_nonblank
 from cayu.approvals.actors import ResolutionActor, ResolutionActorSource
 from cayu.budgets.base import (
     BudgetLimit,
@@ -41,6 +41,7 @@ from cayu.budgets.base import (
 from cayu.budgets.pricing import PriceBook, default_price_book
 from cayu.mcp.tools import McpToolset
 from cayu.sessions._fork_controller_bounds import fork_lineage_admits
+from cayu.sessions._fork_simulation import fork_simulated_tools, fork_stand_in_tools
 from cayu.sessions.event_queries import EventOrder, EventQuery
 from cayu.sessions.fork_overlays import (
     ForkOverlay,
@@ -55,6 +56,7 @@ from cayu.sessions.supervision_events import (
     SupervisionEventPage,
     SupervisionEventQuery,
 )
+from cayu.tools.base import tool_pauses_session
 from cayu.tools.exposure import (
     TOOL_EXPOSURE_MAX_REGISTERED_TOOLS,
     ToolCapabilityCeiling,
@@ -78,6 +80,51 @@ ForkCapPricing = Callable[[], Awaitable[PriceBook]]
 _FORK_CONTROLLER_MAX_SUBJECTS = 64
 _FORK_CONTROLLER_MAX_AGENTS = 256
 _VERIFIED_FORK_CONTROLLER_TOKEN = object()
+
+
+def _revoked_host_tools_message(
+    ceiling: ToolCapabilityCeiling,
+    registered_agent: RegisteredAgentState,
+    allowed: frozenset[str],
+) -> str:
+    names = [
+        name
+        for name in ceiling.tool_names
+        if name in registered_agent.tools and name not in allowed
+    ]
+    listed = ", ".join(names)
+    return (
+        f"The fork holds {listed}, which this controller may no longer use, so it cannot run. "
+        "Fork again from the source to continue under the current allowance, or ask the host "
+        f"to allow {listed} again."
+    )
+
+
+#: Why a controller's fork may not run: the host enrolled the controller without model runs.
+FORK_CONTROLLER_MODEL_RUNS_OFF = (
+    "The host has not allowed this controller to run its forks: it is enrolled without "
+    "allow_model_runs. Ask the host to enroll it with allow_model_runs."
+)
+#: Why a controller's fork may not run: the controller that owns it is no longer enrolled.
+FORK_CONTROLLER_NOT_ENROLLED = (
+    "The controller that owns this fork is no longer enrolled on this host, so the fork "
+    "cannot run. Ask the host to enroll the controller again."
+)
+
+
+class ForkHostToolRule(StrEnum):
+    """A rule that allows a controller's forks host tools by what each tool declares.
+
+    ``effect_free_without_approval`` admits each tool of the forked agent that,
+    in the registration the process runs when the fork is made, replayed or
+    resumed, declares the effect ``none``, has a tool policy that lets it run
+    without a person's approval (policy coverage ``allowed``, which the Cloud
+    registry reports as approval ``never``), and is not an MCP tool, whose
+    effect comes from the MCP server's ``readOnlyHint`` rather than from the
+    application's author.
+    """
+
+    EFFECT_FREE_WITHOUT_APPROVAL = "effect_free_without_approval"
 
 
 class ForkControllerMode(StrEnum):
@@ -131,13 +178,41 @@ class ForkController:
     mode; only ``observe`` exists. ``allow_model_runs`` is False by default:
     the controller may create forks but not run them, so a fork with an
     ``initial_invocation`` and every resume are refused before any work starts.
-    Turning it on requires ``fork_budget_limit``, the host's spend cap for each
+    Turning it on sets no cap of its own.
+    ``fork_budget_limit`` is optional: the host's spend cap for each
     session in the controller's fork lineage; see ``fork_lineage_budget_limits``.
     ``total_budget_limit`` is optional: a host that sets it also caps what the
     whole lineage spends together, across every fork, resume and subagent.
+    Either needs no other. With neither, the forks' model steps run uncapped by
+    the controller: nothing is reserved and no request is held to a reservation.
     ``total_budget_epoch`` is optional and needs ``total_budget_limit``: each
     epoch keeps the total in its own ledger, so a host that grants a new total
     for a new period sets a new epoch and the new total starts from nothing.
+    ``host_tool_rule`` is optional: with it a fork may also hold the tools the
+    rule admits from its agent's current registration (``ForkHostToolRule``),
+    so the allowance follows every release without a list of names.
+    ``excluded_host_tools`` narrows the rule and needs it; a name no agent
+    registers is ignored, and a name ``host_tools`` also lists is refused.
+    ``simulate_host_tools`` is False by default. With it a fork may also hold
+    any other tool its agent registers, except tools that pause the session
+    (such as ``ask_user``): those tools are simulated. A call to one is answered
+    by the runtime without running the tool, its policy or its hooks, never
+    waits for a person, and is marked on its events. Which tools a fork
+    simulates is fixed when the fork is created.
+    ``stand_in_tools`` names the simulated tools whose author-written
+    ``Tool.stand_in`` the host trusts to answer their simulated calls; it needs
+    ``simulate_host_tools``. A stand-in is the tool author's code, run for a
+    call nobody approved, so the host names each tool whose author it trusts.
+    Enrolling it in an app needs the app's tool timeout, and refuses a name no
+    enrolled agent registers with a ``stand_in``.
+    ``max_tool_calls_per_fork`` is optional and unset by default, which is no
+    limit: a whole number of at least 1 that bounds the tool calls each
+    session of the lineage runs for real over its whole life, across resumes
+    and recovery. A simulated call is not counted (one a stand-in answers
+    included) and is never refused by it, nor is a call blocked before it runs
+    (invalid arguments, denied by policy). A call past it is not run and is
+    answered with a marked result telling the model to finish with what it
+    has. It bounds paid or rate-limited reads, which the dollar caps don't.
     """
 
     name: str
@@ -152,6 +227,11 @@ class ForkController:
     fork_budget_limit: BudgetLimit | None = None
     total_budget_limit: BudgetLimit | None = None
     total_budget_epoch: str | None = None
+    host_tool_rule: ForkHostToolRule | None = None
+    excluded_host_tools: tuple[str, ...] = ()
+    simulate_host_tools: bool = False
+    stand_in_tools: tuple[str, ...] = ()
+    max_tool_calls_per_fork: int | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "name", validate_fork_controller_name(self.name, "name"))
@@ -167,6 +247,30 @@ class ForkController:
                 )
         if type(self.allow_model_runs) is not bool:
             raise TypeError("allow_model_runs must be a bool.")
+        if type(self.simulate_host_tools) is not bool:
+            raise TypeError("simulate_host_tools must be a bool.")
+        object.__setattr__(
+            self,
+            "stand_in_tools",
+            _unique_names(
+                self.stand_in_tools,
+                "stand_in_tools",
+                TOOL_EXPOSURE_MAX_REGISTERED_TOOLS,
+                allow_empty=True,
+            ),
+        )
+        if self.stand_in_tools and not self.simulate_host_tools:
+            raise ValueError(
+                "stand_in_tools answers simulated calls, so it needs simulate_host_tools=True."
+            )
+        if self.max_tool_calls_per_fork is not None:
+            if type(self.max_tool_calls_per_fork) is not int:
+                raise TypeError("max_tool_calls_per_fork must be a whole number or None.")
+            if not 1 <= self.max_tool_calls_per_fork <= MAX_DURABLE_JSON_INTEGER:
+                raise ValueError(
+                    "max_tool_calls_per_fork must be a whole number of at least 1 (and at most "
+                    f"{MAX_DURABLE_JSON_INTEGER}); leave it unset for no limit."
+                )
         if self.fork_budget_limit is not None:
             object.__setattr__(
                 self, "fork_budget_limit", _validated_fork_budget_limit(self.fork_budget_limit)
@@ -176,12 +280,6 @@ class ForkController:
                 self,
                 "total_budget_limit",
                 _validated_fork_budget_limit(self.total_budget_limit, "total_budget_limit"),
-            )
-        if self.allow_model_runs and self.fork_budget_limit is None:
-            raise ValueError(
-                "allow_model_runs=True requires fork_budget_limit, the host's spend cap "
-                "for each fork, such as BudgetLimit.usd(5, reservation=BudgetReservation("
-                "max_input_tokens=200_000, max_output_tokens=16_000))."
             )
         object.__setattr__(
             self,
@@ -203,6 +301,38 @@ class ForkController:
                 allow_empty=True,
             ),
         )
+        object.__setattr__(
+            self,
+            "excluded_host_tools",
+            _unique_names(
+                self.excluded_host_tools,
+                "excluded_host_tools",
+                TOOL_EXPOSURE_MAX_REGISTERED_TOOLS,
+                allow_empty=True,
+            ),
+        )
+        if self.host_tool_rule is not None and type(self.host_tool_rule) is not ForkHostToolRule:
+            if type(self.host_tool_rule) is not str:
+                raise TypeError("host_tool_rule must be a ForkHostToolRule.")
+            try:
+                rule = ForkHostToolRule(self.host_tool_rule)
+            except ValueError:
+                raise ValueError(
+                    "host_tool_rule must be 'effect_free_without_approval'; no other rule exists."
+                ) from None
+            object.__setattr__(self, "host_tool_rule", rule)
+        if self.excluded_host_tools and self.host_tool_rule is None:
+            raise ValueError(
+                "excluded_host_tools narrows host_tool_rule, so it needs one; set the rule or "
+                "leave the exclusions out."
+            )
+        both = [name for name in self.host_tools if name in self.excluded_host_tools]
+        if both:
+            raise ValueError(
+                "host_tools and excluded_host_tools both name "
+                + ", ".join(both)
+                + "; a tool is either allowed by name or kept out of the rule."
+            )
         if type(self.mode) is not ForkControllerMode:
             if type(self.mode) is not str:
                 raise TypeError("mode must be a ForkControllerMode.")
@@ -243,6 +373,9 @@ def _validated_fork_budget_limit(value: object, field: str = "fork_budget_limit"
     Both are hard limits of the same shape. The total keeps the default
     ``scope='session'`` too: the runtime, not the scope, makes it count the
     controller's whole lineage.
+    Each needs a reservation because the reservation is how a cap is enforced:
+    each step's worst case is held against the cap before it runs, and the
+    request is held to it, so the step cannot cost more than the cap admitted.
     """
 
     if type(value) is not BudgetLimit:
@@ -332,11 +465,39 @@ class ForkAgentAvailability(BaseModel):
     ) = None
 
 
+class ForkAgentHostTools(BaseModel):
+    """The host tools a fork of one enrolled agent may hold, as this process registers it now.
+
+    ``host_tools`` are the agent's registered tools a fork may hold: the
+    controller's ``host_tools`` names the agent registers and what its
+    ``host_tool_rule`` admits, sorted. A fork that omits its tool ceiling gets
+    these, within the source session's own ceiling; a ceiling naming any other
+    host tool is refused. ``by_rule`` are those the rule admits, empty without
+    a rule. Provider-hosted tool types are not listed; they ride on the agent.
+    ``simulated_tools`` are the agent's other registered tools a fork may hold
+    as simulated when the controller is enrolled with ``simulate_host_tools``,
+    sorted; left out of a serialized answer without simulation. Tools that
+    pause the session are never simulated. ``stand_in_tools`` are those whose
+    trusted stand-in answers their simulated calls; left out when there are none.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    agent: str
+    host_tools: tuple[str, ...]
+    by_rule: tuple[str, ...] = ()
+    # Absent without simulation, so the answer of a host that doesn't simulate is unchanged.
+    simulated_tools: tuple[str, ...] = Field(default=(), exclude_if=lambda value: not value)
+    stand_in_tools: tuple[str, ...] = Field(default=(), exclude_if=lambda value: not value)
+
+
 class ForkControllerEnrollment(BaseModel):
     """What one authenticated controller subject is allowed to do.
 
     It describes only the caller's own enrollment: never other controllers,
     other subjects of the same controller, or agents it is not enrolled for.
+    ``max_tool_calls_per_fork`` is the host's limit on the tool calls each of
+    its forks runs for real, left out of a serialized answer without one.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -352,6 +513,15 @@ class ForkControllerEnrollment(BaseModel):
     total_budget_limit: ForkTotalBudgetLimitView | None = None
     agent_availability: tuple[ForkAgentAvailability, ...] = ()
     rebuildable_environment_kinds: tuple[str, ...] = ()
+    host_tool_rule: ForkHostToolRule | None = None
+    excluded_host_tools: tuple[str, ...] = ()
+    agent_host_tools: tuple[ForkAgentHostTools, ...] = ()
+    simulate_host_tools: bool = Field(default=False, exclude_if=lambda value: not value)
+    stand_in_tools: tuple[str, ...] = Field(default=(), exclude_if=lambda value: not value)
+    # Absent without a limit, so the answer of a host that sets none is unchanged.
+    max_tool_calls_per_fork: int | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -425,6 +595,35 @@ class ForkControllerAccess:
             ),
             rebuildable_environment_kinds=tuple(
                 sorted(self.__app._environment_registry.rebuilders)
+            ),
+            host_tool_rule=controller.host_tool_rule,
+            excluded_host_tools=controller.excluded_host_tools,
+            agent_host_tools=tuple(self._agent_host_tools(agent) for agent in controller.agents),
+            simulate_host_tools=controller.simulate_host_tools,
+            stand_in_tools=controller.stand_in_tools,
+            max_tool_calls_per_fork=controller.max_tool_calls_per_fork,
+        )
+
+    def _agent_host_tools(self, agent_name: str) -> ForkAgentHostTools:
+        controller = self.__verified.controller
+        registered_agent = self.__app._get_registered_agent(agent_name)
+        by_rule = fork_controller_rule_host_tools(controller, registered_agent)
+        allowed = {*controller.host_tools, *by_rule}
+        return ForkAgentHostTools(
+            agent=agent_name,
+            host_tools=tuple(
+                sorted(
+                    name
+                    for name in registered_agent.tools
+                    if name in allowed and name not in controller.served_tool_names
+                )
+            ),
+            by_rule=by_rule,
+            simulated_tools=fork_controller_simulatable_tools(controller, registered_agent),
+            stand_in_tools=fork_controller_stand_in_tools(
+                controller,
+                registered_agent,
+                fork_controller_simulatable_tools(controller, registered_agent),
             ),
         )
 
@@ -703,13 +902,17 @@ class ForkControllerAccess:
         try:
             registered_agent = self.__app._get_registered_agent(session.agent_name)
         except KeyError:
+            # Same reason the host's own continuations give for this fork.
             raise ForkControllerDenied(
-                "The session is not an agent this controller may fork."
+                self.__app._agent_registry.unregistered_fork_refusal(session)
+                or "The session is not an agent this controller may fork."
             ) from None
         if registered_agent.policy_agent_name not in self.__verified.controller.agents:
             raise ForkControllerDenied("The session is not an agent this controller may fork.")
         require_requested_fork_controller_host_tools(
-            self.__verified.controller, request.tool_capability_ceiling
+            self.__verified.controller,
+            request.tool_capability_ceiling,
+            registered_agents=(registered_agent,),
         )
         # The host-tool allowance is re-checked too: narrowing it revokes host
         # tools that an existing fork's durable ceiling still names.
@@ -717,6 +920,8 @@ class ForkControllerAccess:
             self.__verified.controller,
             tool_capability_ceiling_from_session_metadata(session.metadata),
             registered_agent,
+            simulated=fork_simulated_tools(session.metadata),
+            stand_ins=fork_stand_in_tools(session.metadata),
         )
         request = request.model_copy(
             update={"profile_adoption": self._verified_adoption(request.profile_adoption)}
@@ -764,21 +969,193 @@ def fork_overlay_agent_name(
     return fork_controller_agent_name(host_agent_name, controller.name)
 
 
+def fork_controller_rule_host_tools(
+    controller: ForkController,
+    registered_agent: RegisteredAgentState,
+) -> tuple[str, ...]:
+    """The host tools the controller's ``host_tool_rule`` admits for one agent, sorted.
+
+    Read from the agent's registration as this process holds it now, so the
+    answer follows each release, and an MCP refresh, with nothing stored. A
+    tool qualifies when it declares the effect ``none``, its tool policy lets it
+    run without a person's approval (static coverage ``allowed``, the registry's
+    approval ``never``; conditional, gated, denied and unreadable policies
+    don't qualify), it is not an MCP tool (its effect is the server's hint) and
+    not a tool the controller serves, it does not pause the session
+    (``tool_pauses_session``: a fork must not park itself and be continued by a
+    wake or an answer, outside its controller), and ``excluded_host_tools``
+    doesn't name it.
+    """
+
+    if controller.host_tool_rule is None:
+        return ()
+    from cayu.mcp.tools import McpToolAdapter
+    from cayu.runtime.manifest import _tool_policy_coverage
+    from cayu.tools.base import ToolEffect
+
+    excluded = {*controller.excluded_host_tools, *registered_agent.fork_controller_tool_names}
+    return tuple(
+        sorted(
+            name
+            for name, registered in registered_agent.tools.items()
+            if name not in excluded
+            and registered.effect is ToolEffect.NONE
+            and not isinstance(registered.tool, McpToolAdapter)
+            and not tool_pauses_session(registered.tool)
+            and _tool_policy_coverage(registered_agent.tool_policy, name, registered.schema)
+            == "allowed"
+        )
+    )
+
+
+def fork_controller_host_tool_allowance(
+    controller: ForkController,
+    registered_agent: RegisteredAgentState,
+) -> frozenset[str]:
+    """Every tool name a fork of this agent may hold: named, admitted by the rule, or served."""
+
+    return frozenset(
+        (
+            *controller.host_tools,
+            *fork_controller_rule_host_tools(controller, registered_agent),
+            *controller.served_tool_names,
+        )
+    )
+
+
+def require_fork_controller_session_tools(
+    controller: ForkController,
+    session: Session,
+    registered_agent: RegisteredAgentState,
+) -> None:
+    """Fail closed when one of the controller's forks holds a tool it may not hold now.
+
+    The runtime calls this before each model step and operation of each fork
+    the controller made, whatever continues it (the controller, a wake, a
+    recovery, a host's own resume or dispatch), so a fork whose allowance no
+    longer holds is revoked as the controller's own resume would be.
+    """
+
+    require_fork_controller_host_tools(
+        controller,
+        tool_capability_ceiling_from_session_metadata(session.metadata),
+        registered_agent,
+        simulated=fork_simulated_tools(session.metadata),
+        stand_ins=fork_stand_in_tools(session.metadata),
+    )
+
+
 def require_fork_controller_host_tools(
     controller: ForkController,
     ceiling: ToolCapabilityCeiling,
     registered_agent: RegisteredAgentState,
+    *,
+    simulated: frozenset[str] = frozenset(),
+    stand_ins: frozenset[str] = frozenset(),
 ) -> None:
     """Fail closed when a fork's durable ceiling names a host tool outside the allowance.
 
     A host tool is one the child's agent registers and the controller does not
     serve. A name the agent no longer registers cannot run, so it is not one.
+    The allowance is evaluated now, so a tool the rule stops admitting in a
+    later release is revoked exactly like a name removed from ``host_tools``.
+    A tool the fork simulates (``simulated``, from its record) is admitted only
+    while the controller is still enrolled with ``simulate_host_tools``; a fork
+    with a simulated tool is refused once it isn't.
     """
 
-    allowed = {*controller.host_tools, *controller.served_tool_names}
+    if simulated and not controller.simulate_host_tools:
+        # Even a simulated tool that has since joined the allowance stays simulated
+        # in this fork, so turning simulation off revokes the fork itself.
+        raise ForkControllerDenied("The host no longer lets this controller simulate tools.")
+    if not stand_ins <= set(controller.stand_in_tools):
+        # A fork's stand-ins are fixed with it; one the host stops trusting revokes it.
+        raise ForkControllerDenied("The host no longer trusts a stand-in this fork uses.")
+    allowed = fork_controller_host_tool_allowance(controller, registered_agent) | simulated
     if any(name in registered_agent.tools and name not in allowed for name in ceiling.tool_names):
-        raise ForkControllerDenied("The fork holds a host tool this controller may not use.")
+        raise ForkControllerDenied(_revoked_host_tools_message(ceiling, registered_agent, allowed))
     require_fork_controller_hosted_tools(controller, registered_agent)
+
+
+def fork_controller_simulatable_tools(
+    controller: ForkController,
+    registered_agent: RegisteredAgentState,
+) -> tuple[str, ...]:
+    """The agent's tools a fork may hold as simulated, sorted; empty without simulation.
+
+    Every registered tool outside the allowance, except the controller's own
+    served tools and tools that pause the session for a person or a timer,
+    which a fork can't simulate an answer to.
+    """
+
+    if not controller.simulate_host_tools:
+        return ()
+    allowed = fork_controller_host_tool_allowance(controller, registered_agent)
+    served = registered_agent.fork_controller_tool_names
+    return tuple(
+        sorted(
+            name
+            for name, registered in registered_agent.tools.items()
+            if name not in allowed
+            and name not in served
+            and not tool_pauses_session(registered.tool)
+        )
+    )
+
+
+def fork_controller_stand_in_tools(
+    controller: ForkController,
+    registered_agent: RegisteredAgentState,
+    simulated: Iterable[str],
+) -> tuple[str, ...]:
+    """The simulated tools whose stand-in answers their calls, sorted.
+
+    Those of ``simulated`` the host names in ``stand_in_tools`` and whose tool
+    defines its own ``stand_in``.
+    """
+
+    from cayu.tools.base import Tool
+
+    trusted = set(controller.stand_in_tools)
+    return tuple(
+        sorted(
+            name
+            for name in simulated
+            if name in trusted
+            and name in registered_agent.tools
+            and type(registered_agent.tools[name].tool).stand_in is not Tool.stand_in
+        )
+    )
+
+
+def fork_controller_simulated_tools(
+    controller: ForkController,
+    ceiling: ToolCapabilityCeiling,
+    registered_agent: RegisteredAgentState,
+    *,
+    source_simulated: frozenset[str],
+) -> tuple[str, ...]:
+    """The tools a new fork with ``ceiling`` simulates, sorted.
+
+    Its ceiling's tools outside the allowance, and every tool its source
+    simulated that the ceiling still holds: a lineage never turns a simulated
+    tool real, even after the tool becomes allowed or simulation is turned off.
+    """
+
+    if not controller.simulate_host_tools and source_simulated:
+        # Read from the source's own record, not the new ceiling (which the
+        # allowance may already have stripped of every simulated name): a
+        # simulating source is revoked once simulation is off, so no new fork
+        # of it is made, whatever it asks for, as its resume is refused.
+        raise ForkControllerDenied("The host no longer lets this controller simulate tools.")
+    simulatable = set(fork_controller_simulatable_tools(controller, registered_agent))
+    return tuple(
+        sorted(
+            name
+            for name in ceiling.tool_names
+            if name in registered_agent.tools and (name in simulatable or name in source_simulated)
+        )
+    )
 
 
 def require_fork_controller_model_runs(controller: ForkController) -> None:
@@ -789,7 +1166,7 @@ def require_fork_controller_model_runs(controller: ForkController) -> None:
     """
 
     if not controller.allow_model_runs:
-        raise ForkControllerDenied("The host has not allowed this controller to run its forks.")
+        raise ForkControllerDenied(FORK_CONTROLLER_MODEL_RUNS_OFF)
 
 
 FORK_CONTROLLER_BUDGET_NAMESPACE_PREFIX = "fork_controller:"
@@ -862,7 +1239,8 @@ def fork_lineage_budget_limits(
     or anything created under the fork), or ``None`` outside any controller's
     lineage, which gets no limits. A controller's lineage runs only while that
     controller is enrolled with ``allow_model_runs``, and then under its
-    per-fork cap, and under its total when the host set one. The runtime
+    per-fork cap and its total, each only when the host set it; with neither
+    this returns no limits and the lineage runs uncapped by the controller. The runtime
     applies this before each model step, whatever started the run, so a host
     resume, a dispatch, a recovery or a subagent under the fork is gated and
     capped exactly like the controller's own resume.
@@ -872,12 +1250,27 @@ def fork_lineage_budget_limits(
         return ()
     controller = controllers.get(owner)
     if controller is None:
-        raise ForkControllerDenied("The host has not allowed this controller to run its forks.")
+        raise ForkControllerDenied(FORK_CONTROLLER_NOT_ENROLLED)
     require_fork_controller_model_runs(controller)
     return (
         *fork_controller_budget_limits(controller, session_id, instance_id),
         *fork_controller_total_budget_limits(controller),
     )
+
+
+def fork_controller_tool_call_limits(controllers: Iterable[ForkController]) -> dict[str, int]:
+    """Each controller's ``max_tool_calls_per_fork`` by name, for those that set one.
+
+    Read from the current enrollment before each round of a fork is planned,
+    like the caps, so the limit is never part of an execution profile and a
+    host may change it without making existing forks fail profile checks.
+    """
+
+    return {
+        controller.name: controller.max_tool_calls_per_fork
+        for controller in controllers
+        if controller.max_tool_calls_per_fork is not None
+    }
 
 
 def priced_fork_controller(controller: ForkController, pricing: PriceBook) -> ForkController:
@@ -961,10 +1354,18 @@ def require_fork_controller_hosted_tools(
 def require_requested_fork_controller_host_tools(
     controller: ForkController,
     *requested: ToolCapabilityCeiling | None,
+    registered_agents: Iterable[RegisteredAgentState],
 ) -> None:
-    """Deny explicit ceilings that name anything but allowed host tools or served tools."""
+    """Deny explicit ceilings that name anything but allowed host tools or served tools.
 
-    allowed = {*controller.host_tools, *controller.served_tool_names}
+    The allowance is the union over ``registered_agents``: before the fork's
+    agent is known, every enrolled agent's; once it is known, that agent's alone.
+    """
+
+    allowed: set[str] = {*controller.host_tools, *controller.served_tool_names}
+    for registered_agent in registered_agents:
+        allowed.update(fork_controller_rule_host_tools(controller, registered_agent))
+        allowed.update(fork_controller_simulatable_tools(controller, registered_agent))
     if any(
         name not in allowed
         for ceiling in requested
@@ -977,10 +1378,16 @@ def require_requested_fork_controller_host_tools(
 def fork_controller_host_tool_ceiling(
     controller: ForkController,
     ceiling: ToolCapabilityCeiling,
+    registered_agent: RegisteredAgentState,
 ) -> ToolCapabilityCeiling:
-    """Narrow a resolved child ceiling to the controller's allowance plus its served tools."""
+    """Narrow a resolved child ceiling to the agent's allowance plus the controller's tools.
 
-    allowed = {*controller.host_tools, *controller.served_tool_names}
+    With ``simulate_host_tools`` the tools a fork may hold as simulated stay too.
+    """
+
+    allowed = fork_controller_host_tool_allowance(controller, registered_agent) | frozenset(
+        fork_controller_simulatable_tools(controller, registered_agent)
+    )
     return ToolCapabilityCeiling(
         tool_names=tuple(name for name in ceiling.tool_names if name in allowed)
     )
@@ -1014,6 +1421,7 @@ __all__ = [
     "FORK_CONTROLLER_EVENT_QUERY_FIELDS",
     "FORK_CONTROLLER_READ_DEFAULT_BYTES",
     "FORK_CONTROLLER_READ_MAX_BYTES",
+    "ForkAgentHostTools",
     "ForkBudgetLimitView",
     "ForkCapPricing",
     "ForkController",
@@ -1021,6 +1429,7 @@ __all__ = [
     "ForkControllerDenied",
     "ForkControllerEnrollment",
     "ForkControllerMode",
+    "ForkHostToolRule",
     "ForkTotalBudgetLimitView",
     "VerifiedForkController",
     "fork_controller_access",

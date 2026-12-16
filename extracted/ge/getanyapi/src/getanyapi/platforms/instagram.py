@@ -57,6 +57,7 @@ class InstagramAudioReelsInput(TypedDict, total=False):
     requireFields: NotRequired[
         list[
             Literal[
+                "facebookViews",
                 "locationId",
                 "locationLat",
                 "locationLng",
@@ -271,6 +272,8 @@ class InstagramHashtagTopPostsInput(TypedDict, total=False):
             Literal[
                 "audioId",
                 "coauthors",
+                "facebookLikes",
+                "facebookViews",
                 "locationId",
                 "locationLat",
                 "locationLng",
@@ -393,7 +396,10 @@ class InstagramPostInput(TypedDict, total=False):
                 "carouselCount",
                 "coauthors",
                 "countsHidden",
+                "displayedViews",
                 "durationSeconds",
+                "facebookLikes",
+                "facebookViews",
                 "hasAudio",
                 "height",
                 "locationAddress",
@@ -580,7 +586,17 @@ class InstagramReelsSearchInput(TypedDict, total=False):
     query: Required[str]
     """Search keyword (e.g. "crossfit")."""
     requireFields: NotRequired[
-        list[Literal["captionLanguage", "captionsUrl", "reposts", "saves"] | str]
+        list[
+            Literal[
+                "captionLanguage",
+                "captionsUrl",
+                "facebookLikes",
+                "facebookViews",
+                "reposts",
+                "saves",
+            ]
+            | str
+        ]
     ]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `saves`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a reel that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge. On a paginated walk it applies to the first page only; later pages stay with the source that page chose, at the price it was quoted."""
     source: NotRequired[list[str]]
@@ -879,6 +895,8 @@ class InstagramTaggedPostsInput(TypedDict, total=False):
                 "carouselCount",
                 "countsHidden",
                 "displayName",
+                "facebookLikes",
+                "facebookViews",
                 "locationAddress",
                 "locationCity",
                 "media",
@@ -955,6 +973,8 @@ class InstagramUserPostsInput(TypedDict, total=False):
                 "coauthors",
                 "countsHidden",
                 "durationSeconds",
+                "facebookLikes",
+                "facebookViews",
                 "isPinned",
                 "locationAddress",
                 "locationId",
@@ -995,6 +1015,9 @@ class InstagramUserReelsInput(TypedDict, total=False):
         list[
             Literal[
                 "countsHidden",
+                "displayedViews",
+                "facebookLikes",
+                "facebookViews",
                 "isPinned",
                 "locationAddress",
                 "locationId",
@@ -1035,6 +1058,8 @@ class InstagramUserReelsLoggedInInput(TypedDict, total=False):
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
     preferQuality: NotRequired[Literal["best_value", "best_quality"]]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Choose `best_value` to prefer the source with the lowest price per quality-weighted benchmark score, or `best_quality` to prefer the source with the highest published benchmark score, which may choose a dearer source even for a small score difference. This can raise your price: when a dearer source scores better, you are quoted and charged its price. Sources without a current benchmark are tried last, and the request is never refused for lacking one. Cannot be combined with `preferLatencyUnderMs`. Has no effect on an API without a benchmark, and on a paginated walk applies to the first page only: later pages stay with the source that page chose, at the price it was quoted."""
+    requireFields: NotRequired[list[Literal["facebookLikes"] | str]]
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `facebookLikes`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a reel that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
     userId: NotRequired[str]
@@ -1054,6 +1079,8 @@ class InstagramUserRepostsInput(TypedDict, total=False):
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Prefer sources whose typical response time (median over the trailing 30 days, as published on this endpoint's lane health) is under this many milliseconds; among those, the cheapest serves. This can raise your price: when the cheapest source misses the target, a faster and dearer one serves, and you are quoted and charged its price. If no source is that fast the request is still served, by whichever source offers the best speed for its price - it is never refused for being slow. Sources we have not timed are tried last. This is a preference, not a guarantee: the median describes past requests and is not a ceiling on this one, and it excludes any wait this request itself asks for. On a paginated walk it applies to the first page only: later pages stay with the source that page chose, at the price it was quoted. Minimum: 1."""
     preferQuality: NotRequired[Literal["best_value", "best_quality"]]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Choose `best_value` to prefer the source with the lowest price per quality-weighted benchmark score, or `best_quality` to prefer the source with the highest published benchmark score, which may choose a dearer source even for a small score difference. This can raise your price: when a dearer source scores better, you are quoted and charged its price. Sources without a current benchmark are tried last, and the request is never refused for lacking one. Cannot be combined with `preferLatencyUnderMs`. Has no effect on an API without a benchmark, and on a paginated walk applies to the first page only: later pages stay with the source that page chose, at the price it was quoted."""
+    requireFields: NotRequired[list[Literal["facebookLikes"] | str]]
+    """Optional; omit it and routing is unchanged, with the cheapest source serving. Name the output fields this request must be able to return, for example `facebookLikes`, and it is served only by a source that returns every one of them. Fields you do not name are still returned whenever the serving source has them. This can raise your price: when the cheapest source cannot return a named field, a dearer source serves, and you are quoted and charged its price. A named field can still be absent on a post that genuinely lacks it. Naming a combination that no single source returns together is refused as invalid input, with no charge."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is refused with no charge, so omit `source` to be served by another. On a paginated walk, later pages must include the source that served page one, or omit `source`."""
     userId: Required[str]
@@ -1142,6 +1169,16 @@ class InstagramAudioReelsReel(BaseModel):
     duration_seconds: float | None = Field(
         default=None, alias="durationSeconds", description="Reel duration in seconds."
     )
+    facebook_likes: int | None = Field(
+        default=None,
+        alias="facebookLikes",
+        description="Likes of the reel on Facebook when it is cross-posted there, as the serving source reports them; a large count may be capped rather than exact. Null when it is not cross-posted to Facebook or the serving source does not report it.",
+    )
+    facebook_views: int | None = Field(
+        default=None,
+        alias="facebookViews",
+        description="Plays of the reel on Facebook when it is cross-posted there. Null when it is not cross-posted to Facebook or the serving source does not report it.",
+    )
     handle: str = Field(
         description="Populated whenever the provider has data for the entity."
     )
@@ -1185,7 +1222,9 @@ class InstagramAudioReelsReel(BaseModel):
         alias="paidPartnership",
         description="Whether the post is tagged as a paid partnership. Null when this source does not report it.",
     )
-    plays: int
+    plays: int = Field(
+        description="Instagram's own play count for the reel, without the Facebook plays of a cross-posted reel. This is not the view count Instagram's app shows, which can be much smaller; instagram.post returns that figure as displayedViews."
+    )
     product_type: str | None = Field(
         default=None,
         alias="productType",
@@ -1677,6 +1716,16 @@ class InstagramHashtagTopPostsPost(BaseModel):
         alias="durationSeconds",
         description="Video duration in seconds. Absent on photo posts.",
     )
+    facebook_likes: int | None = Field(
+        default=None,
+        alias="facebookLikes",
+        description="Likes of the post on Facebook when it is cross-posted there, as the serving source reports them; a large count may be capped rather than exact. Null when it is not cross-posted to Facebook or the serving source does not report it.",
+    )
+    facebook_views: int | None = Field(
+        default=None,
+        alias="facebookViews",
+        description="Plays of the post on Facebook when it is cross-posted there. Null when it is not cross-posted to Facebook or the serving source does not report it.",
+    )
     hashtags: list[str] | None = Field(
         default=None,
         description="Hashtags carried in the caption, each including its leading #. Populated whenever the provider has data for the entity. Present whenever the upstream returns this record.",
@@ -1756,7 +1805,8 @@ class InstagramHashtagTopPostsPost(BaseModel):
         default=None, description="True when the posting account is verified."
     )
     views: int | None = Field(
-        default=None, description="Play count. Present on video posts."
+        default=None,
+        description="Instagram's own play count for the post, without the Facebook plays of a cross-posted reel. This is not the view count Instagram's app shows, which can be much smaller; instagram.post returns that figure as displayedViews. Present on video posts.",
     )
 
 
@@ -2225,6 +2275,11 @@ class InstagramPostData(BaseModel):
         alias="displayUrl",
         description="Populated whenever the provider has data for the entity.",
     )
+    displayed_views: int | None = Field(
+        default=None,
+        alias="displayedViews",
+        description="The view count Instagram's app shows on the reel or video, which can be much smaller than plays. Null on a photo, or when the serving source does not report it.",
+    )
     duration_seconds: float | None = Field(
         default=None,
         alias="durationSeconds",
@@ -2234,6 +2289,16 @@ class InstagramPostData(BaseModel):
         default=None,
         alias="expiresUtc",
         description="When `hostedUrl` stops working, as a UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds. Present only when the request set `hostVideo` to true.",
+    )
+    facebook_likes: int | None = Field(
+        default=None,
+        alias="facebookLikes",
+        description="Likes of the reel on Facebook when it is cross-posted there, as the serving source reports them; a large count may be capped rather than exact. Null when it is not cross-posted to Facebook or the serving source does not report it.",
+    )
+    facebook_views: int | None = Field(
+        default=None,
+        alias="facebookViews",
+        description="Plays of the reel on Facebook when it is cross-posted there. Null when it is not cross-posted to Facebook or the serving source does not report it.",
     )
     has_audio: bool | None = Field(
         default=None,
@@ -2296,7 +2361,7 @@ class InstagramPostData(BaseModel):
     )
     plays: int | None = Field(
         default=None,
-        description="Number of plays of the reel or video. Absent when Instagram does not expose a play count for this media, and on lanes that cannot serve it.",
+        description="Instagram's own play count for the reel or video, without the Facebook plays of a cross-posted reel. This is not the view count Instagram's app shows, which can be much smaller and is displayedViews. Absent when Instagram does not expose a play count for this media. Null or absent when the serving source does not report it.",
     )
     product_type: str | None = Field(
         default=None,
@@ -2616,6 +2681,16 @@ class InstagramProfileLatestPost(BaseModel):
         alias="durationSeconds",
         description="Video duration in seconds. Absent on photo posts.",
     )
+    facebook_likes: int | None = Field(
+        default=None,
+        alias="facebookLikes",
+        description="Likes of the post on Facebook when it is cross-posted there, as the serving source reports them; a large count may be capped rather than exact. Null when it is not cross-posted to Facebook or the serving source does not report it.",
+    )
+    facebook_views: int | None = Field(
+        default=None,
+        alias="facebookViews",
+        description="Plays of the post on Facebook when it is cross-posted there. Null when it is not cross-posted to Facebook or the serving source does not report it.",
+    )
     hashtags: list[str] | None = Field(
         default=None,
         description="Hashtags carried in the caption, each including its leading #.",
@@ -2702,7 +2777,8 @@ class InstagramProfileLatestPost(BaseModel):
         default=None, description="True when the posting account is verified."
     )
     views: int | None = Field(
-        default=None, description="Play count, present on video posts and reels only."
+        default=None,
+        description="Instagram's own play count for the post, without the Facebook plays of a cross-posted reel. This is not the view count Instagram's app shows, which can be much smaller; instagram.post returns that figure as displayedViews. Present on video posts and reels only.",
     )
 
 
@@ -3014,6 +3090,16 @@ class InstagramReelsSearchReel(BaseModel):
     duration_seconds: float = Field(
         alias="durationSeconds", description="Reel duration in seconds."
     )
+    facebook_likes: int | None = Field(
+        default=None,
+        alias="facebookLikes",
+        description="Likes of the reel on Facebook when it is cross-posted there, as the serving source reports them; a large count may be capped rather than exact. Null when it is not cross-posted to Facebook or the serving source does not report it.",
+    )
+    facebook_views: int | None = Field(
+        default=None,
+        alias="facebookViews",
+        description="Plays of the reel on Facebook when it is cross-posted there. Null when it is not cross-posted to Facebook or the serving source does not report it.",
+    )
     has_audio: bool | None = Field(
         default=None,
         alias="hasAudio",
@@ -3098,7 +3184,10 @@ class InstagramReelsSearchReel(BaseModel):
     video_url: str | None = Field(
         default=None, alias="videoUrl", description="Direct URL to the reel video."
     )
-    views: int | None = Field(default=None, description="Play count of the reel.")
+    views: int | None = Field(
+        default=None,
+        description="Instagram's own play count for the reel, without the Facebook plays of a cross-posted reel. This is not the view count Instagram's app shows, which can be much smaller; instagram.post returns that figure as displayedViews.",
+    )
 
 
 class InstagramSearchData(BaseModel):
@@ -3983,6 +4072,16 @@ class InstagramTaggedPostsPost(BaseModel):
         alias="durationSeconds",
         description="Video length in seconds, present on video posts and reels only.",
     )
+    facebook_likes: int | None = Field(
+        default=None,
+        alias="facebookLikes",
+        description="Likes of the post on Facebook when it is cross-posted there, as the serving source reports them; a large count may be capped rather than exact. Null when it is not cross-posted to Facebook or the serving source does not report it.",
+    )
+    facebook_views: int | None = Field(
+        default=None,
+        alias="facebookViews",
+        description="Plays of the post on Facebook when it is cross-posted there. Null when it is not cross-posted to Facebook or the serving source does not report it.",
+    )
     hashtags: list[str] | None = Field(
         default=None,
         description="Hashtags carried in the caption, each including its leading #. Populated whenever the provider has data for the entity. Present whenever the upstream returns this record.",
@@ -4081,7 +4180,7 @@ class InstagramTaggedPostsPost(BaseModel):
     )
     views: int | None = Field(
         default=None,
-        description="Number of views on the post, when the upstream reports one.",
+        description="Instagram's own play count for the post, without the Facebook plays of a cross-posted reel. This is not the view count Instagram's app shows, which can be much smaller; instagram.post returns that figure as displayedViews. Absent when the serving source does not report one.",
     )
 
 
@@ -4313,6 +4412,16 @@ class InstagramUserPostsPost(BaseModel):
         alias="durationSeconds",
         description="Video duration in seconds. Absent on photo posts.",
     )
+    facebook_likes: int | None = Field(
+        default=None,
+        alias="facebookLikes",
+        description="Likes of the post on Facebook when it is cross-posted there, as the serving source reports them; a large count may be capped rather than exact. Null when it is not cross-posted to Facebook or the serving source does not report it.",
+    )
+    facebook_views: int | None = Field(
+        default=None,
+        alias="facebookViews",
+        description="Plays of the post on Facebook when it is cross-posted there. Null when it is not cross-posted to Facebook or the serving source does not report it.",
+    )
     hashtags: list[str] | None = Field(
         default=None,
         description="Hashtags carried in the caption, each including its leading #. Populated whenever the provider has data for the entity. Present whenever the upstream returns this record.",
@@ -4401,7 +4510,8 @@ class InstagramUserPostsPost(BaseModel):
     )
     verified: bool = Field(description="True when the posting account is verified.")
     views: int | None = Field(
-        default=None, description="Play count, present on video posts and reels only."
+        default=None,
+        description="Instagram's own play count for the post, without the Facebook plays of a cross-posted reel. This is not the view count Instagram's app shows, which can be much smaller; instagram.post returns that figure as displayedViews. Present on video posts and reels only.",
     )
 
 
@@ -4506,8 +4616,23 @@ class InstagramUserReelsReel(BaseModel):
         alias="displayName",
         description="Display name of the posting account.",
     )
+    displayed_views: int | None = Field(
+        default=None,
+        alias="displayedViews",
+        description="The view count Instagram's app shows on the reels tab, which can be much smaller than views. Null when the serving source does not report it; none of AnyAPI's own sources do.",
+    )
     duration_seconds: float = Field(
         alias="durationSeconds", description="Reel duration in seconds."
+    )
+    facebook_likes: int | None = Field(
+        default=None,
+        alias="facebookLikes",
+        description="Likes of the reel on Facebook when it is cross-posted there, as the serving source reports them; a large count may be capped rather than exact. Null when it is not cross-posted to Facebook or the serving source does not report it.",
+    )
+    facebook_views: int | None = Field(
+        default=None,
+        alias="facebookViews",
+        description="Plays of the reel on Facebook when it is cross-posted there. Null when it is not cross-posted to Facebook or the serving source does not report it.",
     )
     hashtags: list[str] | None = Field(
         default=None,
@@ -4604,7 +4729,9 @@ class InstagramUserReelsReel(BaseModel):
         description="Username of the account that posted the reel. A reels tab includes collaborator reels, so this is not always the requested handle. Populated whenever the provider has data for the entity."
     )
     verified: bool = Field(description="True when the posting account is verified.")
-    views: int
+    views: int = Field(
+        description="Instagram's own play count for the reel, without the Facebook plays of a cross-posted reel. This is not the view count Instagram's app shows, which can be much smaller; displayedViews holds that figure when the serving source reports it."
+    )
 
 
 class InstagramUserReelsCoauthor(BaseModel):
@@ -4726,7 +4853,7 @@ class InstagramUserReelsLoggedInReel(BaseModel):
     facebook_likes: int | None = Field(
         default=None,
         alias="facebookLikes",
-        description="Likes of the reel on Facebook when it is cross-posted there. Null when the reel is not cross-posted to Facebook.",
+        description="Likes of the reel on Facebook when it is cross-posted there, as the serving source reports them; a large count may be capped rather than exact. Null when the reel is not cross-posted to Facebook.",
     )
     facebook_views: int | None = Field(
         default=None,
@@ -4831,7 +4958,7 @@ class InstagramUserReelsLoggedInReel(BaseModel):
     )
     verified: bool = Field(description="True when the posting account is verified.")
     views: int = Field(
-        description="Instagram plays of the reel, excluding Facebook plays of a cross-posted reel."
+        description="Instagram's own play count for the reel, without the Facebook plays of a cross-posted reel. This is not the view count Instagram's app shows, which can be much smaller; instagram.post returns that figure as displayedViews."
     )
 
 
@@ -4964,6 +5091,16 @@ class InstagramUserRepostsPost(BaseModel):
         alias="createdUtc",
         description="UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds.",
     )
+    facebook_likes: int | None = Field(
+        default=None,
+        alias="facebookLikes",
+        description="Likes of the post on Facebook when it is cross-posted there, as the serving source reports them; a large count may be capped rather than exact. Null when it is not cross-posted to Facebook or the serving source does not report it.",
+    )
+    facebook_views: int | None = Field(
+        default=None,
+        alias="facebookViews",
+        description="Plays of the post on Facebook when it is cross-posted there. Null when it is not cross-posted to Facebook or the serving source does not report it.",
+    )
     has_audio: bool | None = Field(
         default=None,
         alias="hasAudio",
@@ -5056,7 +5193,8 @@ class InstagramUserRepostsPost(BaseModel):
         description="Direct video file URL, present on video posts and reels only.",
     )
     views: int | None = Field(
-        default=None, description="Play count, present on video posts and reels only."
+        default=None,
+        description="Instagram's own play count for the post, without the Facebook plays of a cross-posted reel. This is not the view count Instagram's app shows, which can be much smaller; instagram.post returns that figure as displayedViews. Present on video posts and reels only.",
     )
     width: int | None = Field(default=None, description="Media width in pixels.")
 

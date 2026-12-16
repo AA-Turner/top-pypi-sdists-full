@@ -11,7 +11,11 @@ from .wandb_image_boxes_v1_param import WandbImageBoxesV1Param
 __all__ = ["WandbImageV1Param"]
 
 
-class WandbImageV1Param(TypedDict, total=False, extra_items=object):  # type: ignore[call-arg]
+class WandbImageV1Param(  # type: ignore[call-arg]
+    TypedDict,
+    total=False,
+    extra_items=object,  # pyright: ignore[reportGeneralTypeIssues]
+):
     """A V1 W&B image value in an evaluation input or output field.
 
     Row comparison across EvaluationVersions matches this value by every property except `uri`. An empty optional property matches a missing one.

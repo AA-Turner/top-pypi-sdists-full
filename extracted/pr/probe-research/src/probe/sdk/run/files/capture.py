@@ -14,6 +14,11 @@ from ...capture.logs import early as _early
 from ...capture.logs import stream as _logstream
 from ...capture import outputs as _outputs
 
+#: The capture check's reads at a close (`_warn_if_capture_incomplete`) end this long after they start: a warning is
+#: never worth more of a close than `log()` may block (PROBE_OUTBOX_LOCK_TIMEOUT_SEC's default). Its few small reads
+#: answer in well under a second when the API answers; a service gone quiet (S6: 87-103 s) costs this, not the close.
+CAPTURE_CHECK_SECONDS = 10.0
+
 
 class CaptureMixin:
     """Part of Run: its methods run with `self` the Run; compose() folds them into Run."""
@@ -202,13 +207,15 @@ class CaptureMixin:
         finish() is about to deliver (the async_writes false-positive).
         Its reads end by ``by`` (monotonic; before the close's reserve), and none
         is sent once it passed: a slow run read here held `finish(flush_timeout=2)`
-        20 s and made the close miss its limit (smoke S1.1 of 0.840.0)."""
+        20 s and made the close miss its limit (smoke S1.1 of 0.840.0), and by `CAPTURE_CHECK_SECONDS` at most: a
+        service that went quiet held `finish()` 87-103 s here (cluster smoke S6)."""
         from ...delivery.transport.deadlines import deadline_scope
 
-        if by <= time.monotonic():
+        now = time.monotonic()
+        if by <= now:
             return
         try:
-            with deadline_scope(by):
+            with deadline_scope(min(by, now + CAPTURE_CHECK_SECONDS)):
                 result = self._client.check_run(self.id)
         except BaseException:  # noqa: BLE001
             return  # a completeness probe must never break a close-out

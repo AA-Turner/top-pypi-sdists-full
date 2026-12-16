@@ -77,6 +77,12 @@
 /// Structural validation of a script's declared `scriptMetadata.IO[]` against
 /// the file references a test case supplies.
 pub mod script_io;
+mod source_identity;
+
+pub(crate) use source_identity::{
+    atomic_postgres_identity_projection, needs_postgres_source_write_check, supplied_postgres_pair,
+    validate_postgres_source_write, IDENTITY_FIELD,
+};
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -401,6 +407,10 @@ fn validate_kind_rules(value: &Value, filename: &str, issues: &mut Vec<Validatio
     }
     apply_required_when_constraints(value, filename, issues);
     apply_allowed_field_constraints(value, filename, issues);
+
+    if let Err(message) = source_identity::check_postgres_source_identity(value) {
+        push_issue(issues, filename, message);
+    }
 
     let Some(kind) = value.get("kind").and_then(|v| v.as_str()) else {
         return;
@@ -783,9 +793,8 @@ fn walk_pointer_in_document<'a>(value: &'a Value, pointer: &str) -> Vec<DocOccur
 
 // ── Imperative cross-element helpers ─────────────────────────────────────
 
-/// `databaseObject` identity rules: at least one of `source` or `target`
-/// must carry a complete identity (`objectType` + `name`), and when a side
-/// is present at all both fields are required on it.
+/// Ordinary database objects require an objectType and name on each
+/// present side. The PostgreSQL subtype check owns pair-backed cast identity.
 fn apply_database_object_identity(
     value: &Value,
     filename: &str,
@@ -793,6 +802,12 @@ fn apply_database_object_identity(
 ) {
     let source = value.get("source");
     let target = value.get("target");
+    if matches!(
+        source.and_then(source_identity::PostgresSourceType::for_side),
+        Some(source_identity::PostgresSourceType::Cast)
+    ) {
+        return;
+    }
 
     let side_complete = |side: Option<&Value>| {
         side.is_some_and(|s| s.get("objectType").is_some() && s.get("name").is_some())

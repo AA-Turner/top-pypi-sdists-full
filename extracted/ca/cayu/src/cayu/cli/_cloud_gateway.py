@@ -20,6 +20,8 @@ serves when its operator turns it on (with WorkOS or OIDC sign-in):
 - `usage` reads an Agent's settled requests and spend (`/v1/gateway/agents/{id}/usage`),
   one request (`/v1/gateway/requests/{id}`), and the Organization's month
   (`_cloud_gateway_month`).
+  `usage agent-month` reads Cloud's sum of one UTC month of an Agent's requests per day and
+  per model (`/v1/gateway/agents/{id}/usage/summary`).
 
 Organization admins manage everything. Personal keys (a developer's own, within an admin's
 allowance) exist only where the install offers them (`/v1/me`'s
@@ -43,7 +45,8 @@ from urllib.parse import quote
 
 from cayu.cli._cloud_api import CloudApiClient, CloudApiError
 from cayu.cli._cloud_api_keys import new_private_file, write_private_file
-from cayu.cli._cloud_gateway_month import add_month_parser, month_usage
+from cayu.cli._cloud_compass import _invalid_here
+from cayu.cli._cloud_gateway_month import add_month_parser, month_argument, month_usage
 from cayu.cli._cloud_gateway_timezone import (
     TimezoneRefused,
     add_timezone_parser,
@@ -76,7 +79,8 @@ _MAX_PAGE = 100
 #: `usage agent --all` reads at most this many pages before it stops and gives the cursor.
 MAX_USAGE_PAGES = 100
 _NANO_PER_USD = 1_000_000_000
-_USD = re.compile(r"(0|[1-9][0-9]{0,7})(\.[0-9]{1,9})?")
+# Any whole number of dollars, to the nano-dollar the request counts in; Cloud judges the rest.
+_USD = re.compile(r"(0|[1-9][0-9]*)(\.[0-9]{1,9})?")
 _DURATION = re.compile(r"([1-9][0-9]{0,4})([dh])")
 _PERIOD_AMOUNT = re.compile(r"([a-z]+)=(.+)")
 
@@ -130,6 +134,12 @@ _FORBIDDEN = {
         "but not made, rotated or restricted here."
     ),
 }
+# An install from before the Agent's month summary has no route for it.
+AGENT_MONTH_UNAVAILABLE = (
+    "This Cayu Cloud doesn't have an Agent's monthly usage summary yet. `cayu cloud gateway "
+    "usage agent --application APP --since YYYY-MM-01T00:00:00Z` lists the Agent's requests "
+    "instead."
+)
 NO_MODELS_NEXT = "Choose them with `cayu cloud gateway models set --model MODEL`."
 # What to do next after a Gateway refusal whose own message stays as it is.
 _NEXT_STEPS = {
@@ -432,6 +442,9 @@ def _add_usage_parser(areas: argparse._SubParsersAction[argparse.ArgumentParser]
             "List the Agent's settled requests with their cost, and totals by model, model "
             "level and model slot. One page by default; --all reads every page (up to "
             f"{MAX_USAGE_PAGES}), and --since/--until keep the requests made in that time. "
+            "Cloud keeps the pages to that window (an older Cloud lists every page, newest "
+            "first, and the command keeps the window itself, stopping at a page older than "
+            "--since). "
             "An evaluation's requests count apart, as evaluation spend."
         ),
     )
@@ -446,6 +459,25 @@ def _add_usage_parser(areas: argparse._SubParsersAction[argparse.ArgumentParser]
     )
     _add_json_argument(agent)
     agent.set_defaults(_cloud_render=render_usage)
+
+    agent_month = actions.add_parser(
+        "agent-month",
+        help="An Agent's requests and spend for one month, per day and per model.",
+        description=(
+            "Sum one UTC month of the Agent's settled requests and their cost, per day and per "
+            "model. Cloud reads a bounded number of requests for one summary; past that the "
+            "totals are partial and the command says so."
+        ),
+    )
+    agent_month.add_argument("--application", required=True, help=APPLICATION_HELP)
+    agent_month.add_argument(
+        "month",
+        nargs="?",
+        type=month_argument,
+        help="The UTC month as YYYY-MM, such as 2026-11 (default: the current UTC month).",
+    )
+    _add_json_argument(agent_month)
+    agent_month.set_defaults(_cloud_render=render_agent_month)
 
     request = actions.add_parser(
         "request",
@@ -644,6 +676,9 @@ def _explained(
         if served is None:
             return _error("gateway_management_unavailable", MANAGEMENT_UNKNOWN)
         return exc
+    invalid = _invalid_here(exc)
+    if invalid is not None:
+        return invalid
     detail = exc.body or {}
     if exc.code == "personal_keys_unavailable":
         return _with_message(exc, PERSONAL_KEYS_UNAVAILABLE)
@@ -1615,33 +1650,58 @@ def _agent_usage(
     assert agent is not None
     path = f"{_AGENTS}/{quote(agent, safe='')}/usage"
     query = _page_query(arguments)
-    if not (arguments.all or arguments.since or arguments.until):
+    since, until = arguments.since, arguments.until
+    windowed = since is not None or until is not None
+    if not (arguments.all or windowed):
         return client.request("GET", path, query=query)
+    if since is not None and until is not None and not since < until:
+        raise _error("invalid_input", "--since must be earlier than --until.")
     query.setdefault("limit", str(_MAX_PAGE))
+    # Cloud keeps a page to the window and seeks to it by index. A Cloud older than that
+    # refuses the parameters; it is read without them, and the filter below keeps the window.
+    window = {
+        name: at.isoformat() for name, at in (("since", since), ("until", until)) if at is not None
+    }
     items: list[dict[str, Any]] = []
     totals: dict[str, dict[str, list[int]]] = {
         name: {} for name in ("by_model", "by_level", "by_slot", "by_evaluation")
     }
     page: dict[str, Any] = {}
     pages = 0
+    remaining: str | None = None
     while pages < MAX_USAGE_PAGES:
-        page = client.request("GET", path, query=query)
+        try:
+            page = client.request("GET", path, query={**query, **window})
+        except CloudApiError as exc:
+            if not (window and pages == 0 and _unsupported(exc)):
+                raise
+            window = {}
+            continue
         pages += 1
-        items += page.get("items", [])
+        listed = page.get("items", [])
+        items += listed
         for name, summed in totals.items():
             for total in page.get(name, []):
                 counted = summed.setdefault(total["key"], [0, 0])
                 counted[0] += total["requests"]
                 counted[1] += total["customer_cost_nano_usd"]
-        cursor = page.get("next_cursor")
-        if cursor is None:
+        remaining = page.get("next_cursor")
+        if remaining is None or page.get("complete") is True:
+            remaining = None
             break
-        query = {**query, "cursor": cursor}
-    windowed = arguments.since is not None or arguments.until is not None
+        # Pages list requests newest first, so after a page whose requests all came before
+        # `since` every later page is older still.
+        if since is not None and listed and all(_before(item, since) for item in listed):
+            remaining = None
+            break
+        query = {**query, "cursor": remaining}
+    evaluations_windowed = False
     if windowed:
-        items = [item for item in items if _within(item, arguments.since, arguments.until)]
-        # Evaluations' requests carry no times on these pages, so their totals stay over
-        # every page read (`evaluations_windowed` says so).
+        kept = [item for item in items if _within(item, since, until)]
+        # Cloud windows an evaluation's requests with the Agent's when it keeps the window;
+        # otherwise their totals cover every page read (`evaluations_windowed` says which).
+        evaluations_windowed = bool(window) and len(kept) == len(items)
+        items = kept
         totals = {
             "by_model": _summed(items, lambda item: item.get("model_id")),
             "by_level": _summed(items, lambda item: item.get("model_level")),
@@ -1652,8 +1712,8 @@ def _agent_usage(
         "organization_id": page.get("organization_id"),
         "agent_id": page.get("agent_id"),
         "items": items,
-        "complete": page.get("next_cursor") is None,
-        "next_cursor": page.get("next_cursor"),
+        "complete": remaining is None,
+        "next_cursor": remaining,
         "pages": pages,
         "requests": len(items),
         "customer_cost_nano_usd": sum(item["customer_cost_nano_usd"] for item in items),
@@ -1668,8 +1728,21 @@ def _agent_usage(
     if windowed:
         result["since"] = None if arguments.since is None else arguments.since.isoformat()
         result["until"] = None if arguments.until is None else arguments.until.isoformat()
-        result["evaluations_windowed"] = False
+        result["evaluations_windowed"] = evaluations_windowed
     return result
+
+
+def _unsupported(exc: CloudApiError) -> bool:
+    """Cloud's refusal of a query it doesn't take, such as a window from an older Cloud."""
+
+    return exc.status_code == 400 and exc.code == "unsupported_request"
+
+
+def _before(item: Mapping[str, Any], since: datetime) -> bool:
+    try:
+        return datetime.fromisoformat(item["requested_at"]) < since
+    except (KeyError, TypeError, ValueError):
+        return False
 
 
 def _within(item: Mapping[str, Any], since: datetime | None, until: datetime | None) -> bool:
@@ -1691,6 +1764,25 @@ def _summed(
             counted[0] += 1
             counted[1] += item["customer_cost_nano_usd"]
     return summed
+
+
+def _agent_month(
+    arguments: argparse.Namespace, client: CloudApiClient, agent: str | None
+) -> dict[str, Any]:
+    assert agent is not None
+    path = f"{_AGENTS}/{quote(agent, safe='')}/usage/summary"
+    month = arguments.month or datetime.now(UTC).strftime("%Y-%m")
+    try:
+        return client.request("GET", path, query={"month": month})
+    except CloudApiError as exc:
+        if not _route_missing(exc):
+            raise
+        # Cloud refuses an Agent that isn't the Organization's with 403, never 404, so a
+        # missing route is Gateway management turned off or an install older than the summary.
+        explained = _explained(exc, client, _USAGE_FLAG)
+        if explained is not exc:
+            raise explained from None
+        raise _error("gateway_usage_summary_unavailable", AGENT_MONTH_UNAVAILABLE) from None
 
 
 def _request(arguments: argparse.Namespace, client: CloudApiClient, _: str | None) -> Any:
@@ -1757,6 +1849,7 @@ _ACTIONS: dict[tuple[str, str], tuple[_Action, str]] = {
     ("timezone", "show"): (_show_timezone, _POLICY_FLAG),
     ("timezone", "set"): (_set_timezone, _POLICY_FLAG),
     ("usage", "agent"): (_agent_usage, _USAGE_FLAG),
+    ("usage", "agent-month"): (_agent_month, _USAGE_FLAG),
     ("usage", "request"): (_request, _KEYS_FLAG),
 }
 
@@ -1892,7 +1985,8 @@ def render_usage(outcome: Mapping[str, Any]) -> str:
     )
     cost = sum(item.get("customer_cost_nano_usd", 0) for item in items)
     cursor = result.get("next_cursor")
-    # A page can be empty and still have more after it, so totals are final only at the end.
+    # A page can be empty and still have more after it, so totals are final only at the end:
+    # the last page, or for --since a page older than the window.
     label = "Total" if cursor is None else "Total so far"
     lines.append("")
     lines.append(f"{label}: {len(items)} settled requests, {nano_to_dollars(cost)}")
@@ -1908,10 +2002,42 @@ def render_usage(outcome: Mapping[str, Any]) -> str:
     if cursor is not None and "pages" in result:
         window = " the window may hold more;" if "since" in result else ""
         lines.append(
-            f"Stopped after {result['pages']} pages with more remaining:{window} go on with "
-            "--cursor below."
+            f"Stopped at the limit of {result['pages']} pages one command reads, with more "
+            f"remaining:{window} go on with --cursor below."
         )
     return "\n".join([*lines, *_next_page(result)])
+
+
+def render_agent_month(outcome: Mapping[str, Any]) -> str:
+    result = outcome["result"]
+    lines = [
+        f"Agent {_cell(result.get('agent_id'))}, {_cell(result.get('month'))} (UTC): "
+        f"{_cell(result.get('requests'))} settled requests, "
+        f"{nano_to_dollars(result.get('customer_cost_nano_usd'))}"
+    ]
+    if result.get("complete") is False:
+        lines.append(
+            "Partial: the Agent has more settled requests this month than one summary reads, "
+            "so these totals leave some out. `usage agent` with --since and --until lists the "
+            "month's requests."
+        )
+    for header, key, rows in (
+        ("DAY", "day", result.get("by_day") or []),
+        ("MODEL", "model_id", result.get("by_model") or []),
+    ):
+        lines.append("")
+        lines += _table(
+            (header, "REQUESTS", "COST"),
+            [
+                (
+                    _cell(row.get(key)),
+                    _cell(row.get("requests")),
+                    nano_to_dollars(row.get("customer_cost_nano_usd")),
+                )
+                for row in rows
+            ],
+        )
+    return "\n".join(lines)
 
 
 def _next_page(result: Mapping[str, Any]) -> list[str]:

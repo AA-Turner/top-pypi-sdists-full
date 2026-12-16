@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import time
+import uuid
 
 import dspy
 import pytest
@@ -136,6 +137,35 @@ class TestExecute:
         fake_id = "00000000-0000-0000-0000-000000000000"
         with pytest.raises(Exception):
             platform_client().run_deployment(fake_id, question="test")
+
+
+class TestBackgroundRun:
+    """A run the caller submits and comes back for, which ``run_deployment`` never does."""
+
+    def test_a_submitted_run_settles_and_is_read_back(self, deployment_id):
+        client = platform_client()
+        run_id = client.submit_deployment_run(deployment_id, {"question": "What is 2+2?"})["deployment_run_id"]
+
+        settled = client.wait_deployment_run(run_id, timeout=120)
+        assert settled["status"] == "completed", settled
+
+        header = client.get_deployment_run(run_id)
+        assert (header["status"], header["deployment_id"]) == ("completed", str(deployment_id))
+        assert client.get_deployment_run_result(run_id)["output"]["answer"]
+        listed = client.list_deployment_runs(deployment_id)["deployment_runs"]
+        assert run_id in {run["deployment_run_id"] for run in listed}
+
+
+class TestDeployRefused:
+    def test_a_provider_the_organization_does_not_have_is_refused_by_name(self, program):
+        """``get_provider`` catches a wrong name before the deploy. This provider skips
+        that lookup, as one an owner removed after it would, so serve refuses the deploy
+        and the client shows serve's message."""
+        missing = cmpnd.Provider.for_testing(f"e2e-missing-{uuid.uuid4().hex[:12]}")
+        with pytest.raises(RuntimeError) as refused:
+            platform_client().deploy_program(program, provider=missing, timeout=120)
+        assert "HTTP 422" in str(refused.value)
+        assert missing.name in str(refused.value)
 
 
 # ---------------------------------------------------------------------------

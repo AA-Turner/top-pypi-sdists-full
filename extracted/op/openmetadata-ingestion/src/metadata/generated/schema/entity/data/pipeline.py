@@ -146,7 +146,7 @@ class PipelineStatus(BaseModel):
     timestamp: Annotated[
         basic.Timestamp,
         Field(
-            description="Unique key identifying this execution within the pipeline's status history. Connector defined and NOT a reliable wall clock: sources fill it with whatever is stable per run, from a scheduler's logical date to the ingestion time. For when the execution actually ran, use `endTime` or the per-task `startTime`/`endTime`."
+            description="Unique key identifying this execution within the pipeline's status history. Connector defined and NOT a reliable wall clock: sources fill it with whatever is stable per run, from a scheduler's logical date to the ingestion time. For when the execution actually ran, use `startTime` and `endTime`."
         ),
     ]
     executionStatus: Annotated[
@@ -160,6 +160,12 @@ class PipelineStatus(BaseModel):
         str | None,
         Field(
             description="External execution ID from the orchestrator (e.g., Airflow run_id)"
+        ),
+    ] = None
+    startTime: Annotated[
+        basic.Timestamp | None,
+        Field(
+            description="Wall clock time the execution started. When it is not sent, the server sets it to the earliest task `startTime`. Executions are ordered by it, so the latest execution is the one that started last (ADR:2026-12-10-pipeline-runs-are-ordered-by-their-start-time)."
         ),
     ] = None
     endTime: Annotated[

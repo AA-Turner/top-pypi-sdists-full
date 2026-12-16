@@ -24,6 +24,14 @@ from .versions import (
     VersionsResourceWithStreamingResponse,
     AsyncVersionsResourceWithStreamingResponse,
 )
+from .trajectories import (
+    TrajectoriesResource,
+    AsyncTrajectoriesResource,
+    TrajectoriesResourceWithRawResponse,
+    AsyncTrajectoriesResourceWithRawResponse,
+    TrajectoriesResourceWithStreamingResponse,
+    AsyncTrajectoriesResourceWithStreamingResponse,
+)
 
 __all__ = [
     "CasesResource",
@@ -38,6 +46,12 @@ __all__ = [
     "AsyncFieldsResourceWithRawResponse",
     "FieldsResourceWithStreamingResponse",
     "AsyncFieldsResourceWithStreamingResponse",
+    "TrajectoriesResource",
+    "AsyncTrajectoriesResource",
+    "TrajectoriesResourceWithRawResponse",
+    "AsyncTrajectoriesResourceWithRawResponse",
+    "TrajectoriesResourceWithStreamingResponse",
+    "AsyncTrajectoriesResourceWithStreamingResponse",
     "VersionsResource",
     "AsyncVersionsResource",
     "VersionsResourceWithRawResponse",

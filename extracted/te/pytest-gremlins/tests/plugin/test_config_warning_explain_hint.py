@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures('utf8_child_output')
+
 _NO_CATEGORIES = ('-p', 'no:test_categories')
 _TARGET = 'def add(a, b):\n    return a + b\n'
 _NO_GREMLIN_TARGET = 'X = 1\n'
@@ -16,7 +18,7 @@ def _run(pytester: pytest.Pytester, target: str, test_source: str, *args: str) -
     pytester.makepyprojecttoml(_UNKNOWN_KEY)
     pytester.makepyfile(target=target, test_target=test_source)
     result = pytester.runpytest_subprocess('--gremlins', '--gremlin-targets=target.py', *args, *_NO_CATEGORIES)
-    return result.stdout.str() + result.stderr.str()
+    return '\n'.join(result.outlines) + '\n'.join(result.errlines)
 
 
 @pytest.mark.medium

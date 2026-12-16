@@ -44,7 +44,9 @@ class PipelineSummary(BaseModel):
     ] = None
     lastRunTime: Annotated[
         basic.Timestamp | None,
-        Field(description="Timestamp of last pipeline execution"),
+        Field(
+            description="When the last pipeline execution ran: its `endTime`, else the latest task `endTime`, else the latest task `startTime`, else the execution's `timestamp` key."
+        ),
     ] = None
     lastRunStatus: Annotated[
         LastRunStatus | None, Field(description="Status of last execution")

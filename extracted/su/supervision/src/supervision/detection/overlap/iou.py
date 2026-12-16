@@ -13,6 +13,7 @@ import numpy.typing as npt
 from supervision._cv2._geometry import _intersect_convex_convex
 from supervision.detection.shapes._obb_frame import _offsets_from_origin
 from supervision.detection.shapes.compact_mask import CompactMask
+from supervision.image.ops import _true_bounds
 
 #: ``np.bitwise_count`` (popcount) was added in NumPy 2.0; the packed mask
 #: overlap path needs it.
@@ -26,6 +27,14 @@ _FLOAT32_EXACT_PIXELS = 2**24
 #: Upper bound, in bytes, of the temporary the packed intersection kernel builds
 #: per block of true-mask rows (the bitwise AND plus its popcount).
 _PACKED_BLOCK_BYTES = 4 * 1024 * 1024
+
+#: Bytes of packed words compared at once within the mask boxes, small enough to
+#: stay in the processor cache.
+_BOXED_BLOCK_BYTES = 256 * 1024
+
+#: Pixels a float matrix product converts in the time packed counting compares one
+#: word. Packed counting within the mask boxes runs when it compares fewer words.
+_CONVERTED_PIXELS_PER_WORD = 4
 
 
 def _count_dtype(pixels: int) -> type[np.floating]:
@@ -423,9 +432,14 @@ def _has_coordinates_beyond_float64_exact_int(boxes: npt.NDArray[np.number]) -> 
     """Return True if a 64-bit integer array exceeds float64's exact integer range."""
     if not np.issubdtype(boxes.dtype, np.integer) or boxes.dtype.itemsize < 8:
         return False
+    # A fully masked array, such as one NMS block, has no min or max to convert.
+    if np.ma.count(boxes) == 0:
+        return False
     if np.issubdtype(boxes.dtype, np.unsignedinteger):
         return int(boxes.max()) > _FLOAT64_EXACT_INT_LIMIT
+    # Signed boxes: true when any coordinate falls outside plus or minus 2**53.
     return (
+        # The min and max bound every coordinate, so two reductions cover the array.
         int(boxes.min()) < -_FLOAT64_EXACT_INT_LIMIT
         or int(boxes.max()) > _FLOAT64_EXACT_INT_LIMIT
     )
@@ -502,9 +516,12 @@ def _box_overlap_float64(
             npt.NDArray[np.float64], np.empty((count_true, count_det), dtype=np.float64)
         )
 
+    # Exact path: subtract large integer coordinates as Python ints; else float64 below.
     if (
+        # Both inputs are integer arrays; a float input takes the float64 path.
         np.issubdtype(boxes_true.dtype, np.integer)
         and np.issubdtype(boxes_detection.dtype, np.integer)
+        # A coordinate beyond float64's exact range; the scan runs after dtype checks.
         and (
             _has_coordinates_beyond_float64_exact_int(boxes_true)
             or _has_coordinates_beyond_float64_exact_int(boxes_detection)
@@ -1103,9 +1120,13 @@ def _keypoint_oks_batch(
     if count_true == 0 or count_det == 0:
         return np.zeros((count_true, count_det), dtype=np.float64)
 
+    # Reject keypoints that are not `(N, K, 2)` targets and `(M, K, 2)` detections.
     if (
+        # Not a 3-D array; runs first because the next check indexes `shape[2]`.
         keypoints_true.ndim != 3
+        # A last axis that does not hold the two coordinates of a point.
         or keypoints_true.shape[2] != 2
+        # Detections whose `(K, 2)` tail differs from the targets' (also wrong rank).
         or keypoints_detection.shape[1:] != keypoints_true.shape[1:]
     ):
         raise ValueError(
@@ -1396,7 +1417,9 @@ def _packed_mask_iou_batch(
     masks_true_area = _count_pixels(true_words).astype(count_dtype)
     # Words that are empty in the detections cannot add to any intersection; the
     # areas above were taken before they were dropped.
-    true_words = true_words[:, detection_columns]
+    if len(detection_columns) < true_words.shape[1]:
+        # Keep the word axis contiguous in the broadcast AND below.
+        true_words = np.take(true_words, detection_columns, axis=1)
 
     intersection_area = np.empty(
         (len(true_words), len(detection_words)), dtype=count_dtype
@@ -1408,7 +1431,11 @@ def _packed_mask_iou_batch(
         )
 
     return _overlap_from_areas(
-        intersection_area, masks_true_area, detection_area, overlap_metric
+        intersection_area=intersection_area,
+        masks_true_area=masks_true_area,
+        masks_detection_area=detection_area,
+        overlap_metric=overlap_metric,
+        binary_counts=True,
     )
 
 
@@ -1449,11 +1476,177 @@ def _count_pixels(words: npt.NDArray[Any]) -> npt.NDArray[np.integer]:
     return cast(npt.NDArray[np.integer], np.bitwise_count(words).sum(axis=-1))
 
 
+def _foreground_boxes(
+    masks: Sequence[npt.NDArray[np.bool_]] | npt.NDArray[np.bool_],
+) -> npt.NDArray[np.int64]:
+    """Find the tight box of each mask.
+
+    Args:
+        masks: `N` boolean masks of shape `(H, W)`, as a stack or a sequence.
+
+    Returns:
+        Array of shape `(N, 4)` with `(x_min, y_min, x_max, y_max)` boxes whose right
+            and bottom edges are exclusive. An empty mask gets all zeros.
+
+    Example:
+        ```pycon
+        >>> import numpy as np
+        >>> from supervision.detection.overlap.iou import _foreground_boxes
+        >>> masks = np.zeros((2, 8, 16), dtype=bool)
+        >>> masks[1, 2:4, 3:5] = True
+        >>> _foreground_boxes(masks).tolist()
+        [[0, 0, 0, 0], [3, 2, 5, 4]]
+
+        ```
+    """
+    boxes = np.zeros((len(masks), 4), dtype=np.int64)
+    for index, mask in enumerate(masks):
+        bounds = _true_bounds(mask)
+        if bounds is not None:
+            boxes[index] = bounds
+    return boxes
+
+
+def _pack_boxed_masks(
+    masks: Sequence[npt.NDArray[np.bool_]] | npt.NDArray[np.bool_],
+    boxes: npt.NDArray[np.int64],
+) -> npt.NDArray[np.uint64]:
+    """Pack masks into words, reading only the rows inside their boxes.
+
+    Args:
+        masks: `N` boolean masks of shape `(H, W)`, as a stack or a sequence. At
+            least one.
+        boxes: Boxes of the masks from
+            :func:`~supervision.detection.overlap.iou._foreground_boxes`.
+
+    Returns:
+        2D `uint64` array of shape `(N, K)`, equal to the result of
+            :func:`~supervision.detection.overlap.iou._pack_masks`.
+
+    Example:
+        ```pycon
+        >>> import numpy as np
+        >>> from supervision.detection.overlap.iou import (
+        ...     _foreground_boxes,
+        ...     _pack_boxed_masks,
+        ...     _pack_masks,
+        ... )
+        >>> masks = np.zeros((2, 8, 16), dtype=bool)
+        >>> masks[1, 2:4, 3:5] = True
+        >>> words = _pack_boxed_masks(masks, _foreground_boxes(masks))
+        >>> words.shape
+        (2, 2)
+        >>> np.array_equal(words, _pack_masks(masks))
+        True
+
+        ```
+    """
+    height, width = masks[0].shape
+    words = np.zeros((len(masks), -(-height * width // 64)), dtype=np.uint64)
+    packed_bytes = words.view(np.uint8)
+    for index, (_, top, _, bottom) in enumerate(boxes.tolist()):
+        # Start at a row whose first pixel opens a byte; every eighth row does.
+        first_row = top // 8 * 8
+        packed = np.packbits(masks[index][first_row:bottom])
+        first_byte = first_row * width // 8
+        packed_bytes[index, first_byte : first_byte + len(packed)] = packed
+    return words
+
+
+def _try_boxed_mask_iou(
+    masks_true: npt.NDArray[np.bool_],
+    masks_detection: npt.NDArray[np.bool_],
+    overlap_metric: OverlapMetric,
+) -> npt.NDArray[np.floating] | None:
+    """Count shared pixels only for masks whose boxes intersect, and only over the rows
+    of the box. Requires NumPy >= 2.0.
+
+    Args:
+        masks_true: Boolean masks of shape `(N, H, W)`, not empty.
+        masks_detection: Boolean masks of shape `(M, H, W)`, not empty. When it is
+            `masks_true` itself, each pair is counted once.
+        overlap_metric: Pairwise overlap measure.
+
+    Returns:
+        Pairwise overlap of shape `(N, M)`, or `None` if comparing the rows of all
+            intersecting boxes is estimated to cost more than a float matrix product.
+
+    Example:
+        ```pycon
+        >>> import numpy as np
+        >>> from supervision.detection.overlap.iou import (
+        ...     _HAS_BITWISE_COUNT,
+        ...     OverlapMetric,
+        ...     _try_boxed_mask_iou,
+        ... )
+        >>> masks = np.zeros((2, 8, 16), dtype=bool)
+        >>> masks[0, 2:4, 3:5] = True
+        >>> masks[1, 2:4, 3:7] = True
+        >>> not _HAS_BITWISE_COUNT or _try_boxed_mask_iou(
+        ...     masks, masks, OverlapMetric.IOU
+        ... ).tolist() == [[1.0, 0.5], [0.5, 1.0]]
+        True
+
+        ```
+    """
+    height, width = masks_true.shape[1:]
+    symmetric = masks_true is masks_detection
+    true_boxes = _foreground_boxes(masks_true)
+    detection_boxes = true_boxes if symmetric else _foreground_boxes(masks_detection)
+    intersecting: npt.NDArray[np.bool_] = np.all(
+        np.maximum(true_boxes[:, None, :2], detection_boxes[None, :, :2])
+        < np.minimum(true_boxes[:, None, 2:], detection_boxes[None, :, 2:]),
+        axis=2,
+    )
+    if symmetric:
+        intersecting = np.triu(intersecting)
+
+    first_words = true_boxes[:, 1] * width // 64
+    last_words = -(-true_boxes[:, 3] * width // 64)
+    compared_words = int(intersecting.sum(axis=1) @ (last_words - first_words))
+    converted_pixels = (len(masks_true) + len(masks_detection)) * height * width
+    if compared_words * _CONVERTED_PIXELS_PER_WORD > converted_pixels:
+        return None
+
+    true_words = _pack_boxed_masks(masks_true, true_boxes)
+    detection_words = (
+        true_words if symmetric else _pack_boxed_masks(masks_detection, detection_boxes)
+    )
+    count_dtype = _count_dtype(height * width)
+    intersection_area = np.zeros(intersecting.shape, dtype=count_dtype)
+    for index in np.flatnonzero(intersecting.any(axis=1)).tolist():
+        columns = np.flatnonzero(intersecting[index])
+        box_words = slice(int(first_words[index]), int(last_words[index]))
+        mask_words = true_words[index, box_words]
+        step = max(_BOXED_BLOCK_BYTES // mask_words.nbytes, 1)
+        for start in range(0, len(columns), step):
+            block = columns[start : start + step]
+            intersection_area[index, block] = _count_pixels(
+                detection_words[block, box_words] & mask_words
+            )
+    if symmetric:
+        intersection_area = np.maximum(intersection_area, intersection_area.T)
+
+    true_area = _count_pixels(true_words).astype(count_dtype)
+    detection_area = (
+        true_area if symmetric else _count_pixels(detection_words).astype(count_dtype)
+    )
+    return _overlap_from_areas(
+        intersection_area,
+        true_area,
+        detection_area,
+        overlap_metric,
+        binary_counts=True,
+    )
+
+
 def _overlap_from_areas(
     intersection_area: npt.NDArray[np.floating],
     masks_true_area: npt.NDArray[np.floating],
     masks_detection_area: npt.NDArray[np.floating],
     overlap_metric: OverlapMetric = OverlapMetric.IOU,
+    *,
+    binary_counts: bool = False,
 ) -> npt.NDArray[np.floating]:
     """Internal function.
 
@@ -1466,6 +1659,8 @@ def _overlap_from_areas(
         masks_detection_area: 1D `np.ndarray` of shape `(M,)` with mask areas.
         overlap_metric: Metric used to compute the degree of overlap
             between pairs of masks (e.g., IoU, IoS).
+        binary_counts: Whether all areas are exact counts of binary pixels.
+            In that case the division mask already handles every zero denominator.
 
     Returns:
         Pairwise overlap of shape `(N, M)`.
@@ -1497,7 +1692,8 @@ def _overlap_from_areas(
             "only 'IOU' and 'IOS' are supported"
         )
 
-    ious = np.nan_to_num(ious)
+    if not binary_counts:
+        ious = np.nan_to_num(ious)
     return cast(npt.NDArray[np.floating], ious)
 
 
@@ -1506,6 +1702,7 @@ def _mask_iou_batch_packed(
     masks_detection: npt.NDArray[np.bool_],
     overlap_metric: OverlapMetric,
     memory_limit: int,
+    filled_bytes: int = 0,
 ) -> npt.NDArray[np.floating]:
     """Internal function.
 
@@ -1519,6 +1716,7 @@ def _mask_iou_batch_packed(
         overlap_metric: Metric used to compute the degree of overlap
             between pairs of masks (e.g., IoU, IoS).
         memory_limit: Memory limit in MB that sizes the chunks of `masks_true`.
+        filled_bytes: Bytes held by dense copies of masked inputs.
 
     Returns:
         Pairwise overlap of shape `(N, M)`.
@@ -1527,56 +1725,109 @@ def _mask_iou_batch_packed(
     pixels = masks_true.shape[1] * masks_true.shape[2]
     limit_bytes = memory_limit * 1024 * 1024
     count_dtype = _count_dtype(pixels)
-    word_bytes = ((pixels + 63) // 64) * 8
+    packed_words = _pack_masks(masks_detection)
+    detection_counts = _count_pixels(packed_words)
+    detection_area = detection_counts.astype(count_dtype)
+    # Integer sums coexist first with byte popcounts and then with float areas.
+    counting_bytes = (
+        packed_words.nbytes
+        + detection_counts.nbytes
+        + max(packed_words.size, detection_area.nbytes)
+    )
+    del detection_counts
+    detection_columns = np.flatnonzero(packed_words.any(axis=0))
+    detection_words = packed_words
+    if len(detection_columns) < packed_words.shape[1]:
+        detection_words = np.take(packed_words, detection_columns, axis=1)
+    # Self-overlap reuses the full stack to compute areas before dropping columns.
+    packed_true = packed_words if masks_true is masks_detection else None
 
-    # Fixed buffers: packing the detections peaks at the packed words plus their
-    # padded copy, and the reduced detection words stay beside the originals with
-    # the int64 index of their non-empty columns. A strided batch only needs a
-    # spatial copy when its two spatial strides cannot form a flat view.
-    packed_detection_bytes = detection_count * word_bytes
-    fixed_bytes = 2 * packed_detection_bytes + detection_count * 8 + word_bytes
+    # Reshaping and padding can allocate copies that expire before intersection.
+    raw_bytes = (pixels + 7) // 8
+    word_bytes = packed_words.shape[1] * packed_words.itemsize
+    packing_bytes = packed_words.nbytes
+    if raw_bytes < word_bytes:
+        packing_bytes += detection_count * raw_bytes
     height, width = masks_detection.shape[1:]
+    # Extra `_pack_masks` memory: a whole-stack copy when flattening copies each mask.
     if (
+        # Both axes longer than one pixel, since a length-one axis flattens as a view.
         height > 1
         and width > 1
+        # Rows not `width` columns apart, so the axes cannot merge without a copy.
         and masks_detection.strides[1] != width * masks_detection.strides[2]
     ):
-        fixed_bytes += masks_detection.size
-    # The kernel intersects a block of true rows at once; each row costs the
-    # bitwise AND plus its popcount, and one row is the unavoidable minimum.
-    row_temp_bytes = packed_detection_bytes + packed_detection_bytes // 8
-    detection_floor = fixed_bytes + row_temp_bytes
+        packing_bytes += masks_detection.nbytes
+    # Else, Fortran-ordered masks flatten as a view but their packed bytes need a copy.
+    elif (
+        # At least 2 rows of 2 packed bytes; only then does Fortran order differ from C.
+        detection_count > 1
+        and raw_bytes > 1
+        # Not C-contiguous, yet the flattened view is Fortran-contiguous.
+        and not masks_detection.flags.c_contiguous
+        and masks_detection.reshape(detection_count, pixels).flags.f_contiguous
+    ):
+        # Here flattening is a view. Fortran-ordered packed bytes need a
+        # contiguous copy after padding, when the unpadded array is gone.
+        packing_bytes = 2 * packed_words.nbytes
+
+    # Indexing needs temporary bytes even for nearly empty stacks.
+    indexing_bytes = (
+        packed_words.nbytes
+        + detection_area.nbytes
+        + packed_words.shape[1]
+        + detection_columns.nbytes
+    )
+    # During column reduction both arrays coexist only when np.take made a copy.
+    fixed_bytes = (
+        detection_area.nbytes + detection_columns.nbytes + detection_words.nbytes
+    )
+    reduction_bytes = fixed_bytes
+    reduced_bytes = 0
+    if detection_words is not packed_words:
+        reduced_bytes = detection_words.shape[1] * detection_words.itemsize
+        reduction_bytes += packed_words.nbytes
+        if packed_true is not None:
+            fixed_bytes += packed_words.nbytes
+    del packed_words
+
+    # Intersect only the retained columns. Each row needs the AND and popcount.
+    row_temp_bytes = detection_words.nbytes + detection_words.size
+    detection_floor = filled_bytes + max(
+        packing_bytes,
+        counting_bytes,
+        indexing_bytes,
+        reduction_bytes,
+        fixed_bytes + row_temp_bytes,
+    )
     if detection_floor > limit_bytes > 0:
         warnings.warn(
-            f"detection masks ({detection_floor // 1024 // 1024} MB) exceed "
-            f"memory_limit ({memory_limit} MB); chunking cannot reduce peak "
-            "memory below this floor.",
+            f"detection masks and working buffers ({detection_floor:,} bytes) "
+            f"exceed memory_limit ({memory_limit} MiB). Chunking cannot reduce "
+            "peak memory below this floor.",
             UserWarning,
             stacklevel=3,
         )
     # Give the block temporaries at most half of the headroom, so the chunks of
     # true masks keep room too and a tight limit does not force one-row chunks.
-    headroom_bytes = max(limit_bytes - fixed_bytes, 0)
-    block_budget = min(_PACKED_BLOCK_BYTES, headroom_bytes // 2)
-    block_rows = max(block_budget // max(row_temp_bytes, 1), 1)
-
-    packed_words = _pack_masks(masks_detection)
-    detection_area = _count_pixels(packed_words).astype(count_dtype)
-    # Reduce the detections to their non-empty words once, not once per chunk.
-    detection_columns = np.flatnonzero(packed_words.any(axis=0))
-    # `take` returns C order; fancy indexing would return F order and need a copy.
-    detection_words = np.take(packed_words, detection_columns, axis=1)
-    # Self-overlap (NMS) compares one stack with itself: slice its packed words
-    # instead of packing every chunk again.
-    packed_true = packed_words if masks_true is masks_detection else None
-    del packed_words
-
     output_bytes = true_count * detection_count * 8
-    per_true_row = 3 * word_bytes + 8 + 3 * detection_count * 8
-    if not masks_true.flags.c_contiguous:
-        per_true_row += pixels
-    detection_bytes = fixed_bytes + block_rows * row_temp_bytes
-    step = max((limit_bytes - detection_bytes - output_bytes) // per_true_row, 1)
+    headroom_bytes = max(limit_bytes - filled_bytes - fixed_bytes - output_bytes, 0)
+    block_budget = min(_PACKED_BLOCK_BYTES, headroom_bytes // 2)
+    block_rows = min(true_count, max(block_budget // max(row_temp_bytes, 1), 1))
+
+    # Allow up to eight bytes each for intersection, denominator and result,
+    # plus the boolean division mask. Only separate inputs need packing per chunk.
+    pair_bytes = 3 * 8 + 1
+    per_true_row = (
+        8 + detection_count * pair_bytes + max(word_bytes // 8, reduced_bytes)
+    )
+    if packed_true is None:
+        per_true_row += word_bytes
+        if raw_bytes < word_bytes:
+            per_true_row += raw_bytes
+        if not masks_true.flags.c_contiguous:
+            per_true_row += pixels
+    step = max((headroom_bytes - block_rows * row_temp_bytes) // per_true_row, 1)
 
     result = np.empty((true_count, detection_count), dtype=float)
     for chunk_start in range(0, true_count, step):
@@ -1594,7 +1845,119 @@ def _mask_iou_batch_packed(
             detection_columns,
             block_rows,
         )
+        del true_words
     return result
+
+
+def _small_crop_boxes(masks: npt.NDArray[np.bool_]) -> npt.NDArray[np.int32] | None:
+    """Find tight boxes if every crop occupies at most 1/64 of the canvas.
+
+    Bound the work even for fragmented masks, whose run lengths can cost four bytes per
+    pixel. Empty masks keep a single background pixel at (0, 0).
+
+    Args:
+        masks: Boolean mask stack of shape ``(N, H, W)``.
+
+    Returns:
+        Inclusive ``(N, 4)`` boxes, or ``None`` if the canvas exceeds the coordinate
+        range or a crop exceeds the area budget.
+
+    Example:
+        ```pycon
+        >>> import numpy as np
+        >>> from supervision.detection.overlap.iou import _small_crop_boxes
+        >>> masks = np.zeros((1, 16, 16), dtype=bool)
+        >>> masks[0, 5:7, 3:5] = True
+        >>> _small_crop_boxes(masks).tolist()
+        [[3, 5, 4, 6]]
+
+        ```
+    """
+    height, width = masks.shape[1:]
+    # Crop offsets, shapes and individual run lengths are stored in int32.
+    limit = np.iinfo(np.int32).max
+    if max(height, width) > limit:
+        return None
+    max_area = min(height * width // 64, limit)
+    boxes = np.zeros((len(masks), 4), dtype=np.int32)
+    for index, mask in enumerate(masks):
+        bounds = _true_bounds(mask)
+        if bounds is None:
+            continue
+        x1, y1, right, bottom = bounds
+        if (right - x1) * (bottom - y1) > max_area:
+            return None
+        # The crop encoder takes inclusive end coordinates.
+        boxes[index] = x1, y1, right - 1, bottom - 1
+    return boxes
+
+
+def _try_compact_mask_iou(
+    masks_true: npt.NDArray[np.bool_],
+    masks_detection: npt.NDArray[np.bool_],
+    overlap_metric: OverlapMetric,
+) -> npt.NDArray[np.floating] | None:
+    """Encode only after both batches qualify, reusing one encoding for self-IoU.
+
+    Args:
+        masks_true: Boolean reference masks of shape ``(N, H, W)``.
+        masks_detection: Boolean detection masks of shape ``(M, H, W)``.
+        overlap_metric: Pairwise overlap measure.
+
+    Returns:
+        The overlap matrix or ``None`` if either batch cannot use tight crops.
+
+    Example:
+        ```pycon
+        >>> import numpy as np
+        >>> from supervision.detection.overlap.iou import (
+        ...     OverlapMetric, _try_compact_mask_iou,
+        ... )
+        >>> masks = np.zeros((2, 16, 16), dtype=bool)
+        >>> masks[0, 1, 1] = True
+        >>> _try_compact_mask_iou(masks, masks, OverlapMetric.IOU).tolist()
+        [[1.0, 0.0], [0.0, 0.0]]
+
+        ```
+    """
+    boxes_true = _small_crop_boxes(masks_true)
+    if boxes_true is None:
+        return None
+    symmetric = masks_true is masks_detection
+    boxes_detection = boxes_true if symmetric else _small_crop_boxes(masks_detection)
+    if boxes_detection is None:
+        return None
+
+    shape = (masks_true.shape[1], masks_true.shape[2])
+    compact_true = CompactMask.from_dense(masks_true, boxes_true, shape)
+    compact_detection = (
+        compact_true
+        if symmetric
+        else CompactMask.from_dense(masks_detection, boxes_detection, shape)
+    )
+    return compact_mask_iou_batch(compact_true, compact_detection, overlap_metric)
+
+
+def _as_dense_masks(masks: npt.NDArray[Any] | CompactMask) -> npt.NDArray[Any]:
+    """Treat masked pixels as background before dropping ndarray subclasses.
+
+    Args:
+        masks: Dense or compact mask stack.
+
+    Returns:
+        A dense array with hidden pixels set to false.
+
+    Example:
+        ```pycon
+        >>> masks = np.ma.array([[[True, True]]], mask=[[[True, False]]])
+        >>> _as_dense_masks(masks).tolist()
+        [[[False, True]]]
+
+        ```
+    """
+    if isinstance(masks, np.ma.MaskedArray):
+        masks = masks.filled(False)
+    return np.asarray(masks)
 
 
 def mask_iou_batch(
@@ -1610,7 +1973,8 @@ def mask_iou_batch(
     :class:`~supervision.detection.shapes.compact_mask.CompactMask` objects. When both
     inputs are :class:`~supervision.detection.shapes.compact_mask.CompactMask`, the
     computation uses :func:`~supervision.detection.overlap.iou.compact_mask_iou_batch`
-    to avoid materialising full ``(N, H, W)`` arrays.
+    to avoid materialising full ``(N, H, W)`` arrays. Masked pixels in NumPy
+    masked arrays count as background.
 
     Args:
         masks_true: 3D `np.ndarray` representing ground-truth masks.
@@ -1619,17 +1983,26 @@ def mask_iou_batch(
             between pairs of masks (e.g., IoU, IoS), as an
             :class:`~supervision.detection.overlap.iou.OverlapMetric` or its
             case-insensitive name.
-        memory_limit: Memory limit in MB, default is 1024 * 5 MB (5GB).
-            Controls chunking of ``masks_true`` based on estimated working
-            buffers. Boolean masks whose float32 copies fit the limit use one
-            float matrix product. Boolean masks that do not fit it use
-            bit-packed counting on NumPy >= 2.0, which needs 16-32x less memory
-            and so warns only when the packed buffers alone exceed the limit;
-            other inputs chunk the float copies. A ``UserWarning`` is raised
-            when detection buffers alone exceed the limit, as chunking cannot
-            reduce peak memory below that floor. The output and a minimum
-            one-row chunk may also exceed the limit. Ignored when both inputs
-            are :class:`~supervision.detection.shapes.compact_mask.CompactMask`.
+        memory_limit: Working memory budget in MiB (default 5120). Copies made
+            when filling masked inputs count toward the estimate. The budget
+            does not impose a hard cap on allocations. When the estimated
+            float working set fits, larger boolean masks are compared
+            inside their foreground boxes on NumPy >= 2.0, unless comparing the
+            rows of all intersecting boxes is estimated to cost more than a float
+            matrix product. Small batches of boolean masks can otherwise use
+            bit-packed counting on NumPy >= 2.0, or tight foreground crops on
+            older versions, even when a float matrix product fits. Other arrays
+            that fit use one float matrix product. When the estimate exceeds the
+            budget, boolean masks use bit-packed counting on NumPy >= 2.0 and
+            other arrays use chunked float copies.
+            A ``UserWarning`` reports when the estimated minimum working buffers
+            for the detections plus any filled copies exceed a positive limit.
+            A shared input is filled only once. Packed counting
+            includes the minimum intersection block in that estimate and accounts for
+            temporary packing buffers separately. The output and a minimum
+            one-row chunk may also exceed the limit. The budget is ignored
+            when either batch is empty or both inputs are
+            :class:`~supervision.detection.shapes.compact_mask.CompactMask`.
 
     Returns:
         Pairwise IoU of masks from `masks_true` and `masks_detection`.
@@ -1661,11 +2034,11 @@ def mask_iou_batch(
     if isinstance(masks_true, CompactMask) and isinstance(masks_detection, CompactMask):
         return compact_mask_iou_batch(masks_true, masks_detection, overlap_metric)
 
-    # Materialise any CompactMask that was passed alongside a dense array.
-    if isinstance(masks_true, CompactMask):
-        masks_true = np.asarray(masks_true)
-    if isinstance(masks_detection, CompactMask):
-        masks_detection = np.asarray(masks_detection)
+    # Validate shapes before filling masked inputs so empty comparisons need no copy.
+    symmetric = masks_true is masks_detection
+    true_input, detection_input = masks_true, masks_detection
+    masks_true = np.asarray(true_input)
+    masks_detection = masks_true if symmetric else np.asarray(detection_input)
 
     if masks_true.ndim != 3 or masks_detection.ndim != 3:
         raise ValueError(
@@ -1677,9 +2050,23 @@ def mask_iou_batch(
             "masks_true and masks_detection must share the same (H, W); got "
             f"{masks_true.shape[1:]} and {masks_detection.shape[1:]}."
         )
-    # A single pass already handles empty inputs and avoids np.vstack([]) below.
+    # No pairs require counting, even when the other stack exceeds the budget.
     if masks_true.shape[0] == 0 or masks_detection.shape[0] == 0:
-        return _mask_iou_batch_split(masks_true, masks_detection, overlap_metric)
+        return np.empty((masks_true.shape[0], masks_detection.shape[0]), dtype=float)
+
+    # Filling an all-visible mask returns a view. Charge only copies that stay
+    # alive throughout the comparison, once for a shared input.
+    filled_bytes = 0
+    if isinstance(true_input, np.ma.MaskedArray):
+        masks_true = _as_dense_masks(true_input)
+        if not np.may_share_memory(masks_true, true_input):
+            filled_bytes += masks_true.nbytes
+    if symmetric:
+        masks_detection = masks_true
+    elif isinstance(detection_input, np.ma.MaskedArray):
+        masks_detection = _as_dense_masks(detection_input)
+        if not np.may_share_memory(masks_detection, detection_input):
+            filled_bytes += masks_detection.nbytes
 
     # Peak memory of a single matmul pass: the flattened detection masks (shared
     # across chunks) plus, per true-mask row, its flattened pixels and the three
@@ -1689,20 +2076,54 @@ def mask_iou_batch(
     pixels = masks_true.shape[1] * masks_true.shape[2]
     itemsize = np.dtype(_count_dtype(pixels)).itemsize
     limit_bytes = memory_limit * 1024 * 1024
-    detection_bytes = masks_detection.shape[0] * pixels * itemsize
+    fixed_bytes = filled_bytes + masks_detection.shape[0] * pixels * itemsize
     per_true_row = pixels * itemsize + 3 * masks_detection.shape[0] * 8
-    float_fits = detection_bytes + masks_true.shape[0] * per_true_row <= limit_bytes
-    # The float matmul is the faster kernel on a fast BLAS, so bit-packed counting
-    # is kept for the inputs where its 16-32x smaller working set matters: those
-    # whose float copies would not fit `memory_limit`.
-    if not float_fits and _use_packed(masks_true, masks_detection):
-        return _mask_iou_batch_packed(
-            masks_true, masks_detection, overlap_metric, memory_limit
+    float_fits = fixed_bytes + masks_true.shape[0] * per_true_row <= limit_bytes
+    small_batch = max(len(masks_true), len(masks_detection)) <= 32
+    # Compare masks inside their boxes; it returns `None` when a matrix product is
+    # cheaper.
+    if (
+        # The float working set fits `memory_limit`; the packed words take less.
+        float_fits
+        # Below these sizes finding the boxes costs more than it saves.
+        and pixels >= (512**2 if small_batch else 256**2)
+        # Both stacks boolean, on a NumPy that counts set bits.
+        and _use_packed(masks_true, masks_detection)
+    ):
+        boxed_result = _try_boxed_mask_iou(masks_true, masks_detection, overlap_metric)
+        if boxed_result is not None:
+            return boxed_result
+    # Without a bit count, encode small batches of tight crops as runs instead.
+    # Try the tight-crop compact overlap; it returns `None` when a crop is too large.
+    if (
+        # The float working set fits `memory_limit`; else packed or chunked below.
+        float_fits
+        # NumPy cannot count set bits, so the masks were not compared above.
+        and not _HAS_BITWISE_COUNT
+        # A small batch, since a large one is cheaper through one matrix product.
+        and small_batch
+        # High-resolution masks: height times width of at least 512**2 pixels.
+        and pixels >= 512**2
+        # Both stacks boolean, because the crop encoder reads boolean bytes.
+        and masks_true.dtype == masks_detection.dtype == np.bool_
+    ):
+        compact_result = _try_compact_mask_iou(
+            masks_true, masks_detection, overlap_metric
         )
-    if detection_bytes > limit_bytes > 0:
+        if compact_result is not None:
+            return compact_result
+    # The float matmul is the faster kernel on a fast BLAS, so bit-packed counting
+    # normally pays off when the float copies exceed the budget. Small batches
+    # of large masks also benefit because converting the pixels dominates.
+    prefer_packed = not float_fits or (small_batch and pixels >= 256**2)
+    if prefer_packed and _use_packed(masks_true, masks_detection):
+        return _mask_iou_batch_packed(
+            masks_true, masks_detection, overlap_metric, memory_limit, filled_bytes
+        )
+    if fixed_bytes > limit_bytes > 0:
         warnings.warn(
-            f"detection masks ({detection_bytes // 1024 // 1024} MB) exceed "
-            f"memory_limit ({memory_limit} MB); chunking cannot reduce peak "
+            f"detection masks and working buffers ({fixed_bytes:,} bytes) exceed "
+            f"memory_limit ({memory_limit} MiB); chunking cannot reduce peak "
             "memory below this floor.",
             UserWarning,
             stacklevel=2,
@@ -1711,7 +2132,7 @@ def mask_iou_batch(
         return _mask_iou_batch_split(masks_true, masks_detection, overlap_metric)
 
     ious = []
-    step = max((limit_bytes - detection_bytes) // per_true_row, 1)
+    step = max((limit_bytes - fixed_bytes) // per_true_row, 1)
     for chunk_start in range(0, masks_true.shape[0], step):
         ious.append(
             _mask_iou_batch_split(

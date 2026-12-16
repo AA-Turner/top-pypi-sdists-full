@@ -14,7 +14,7 @@ _sym_db = _symbol_database.Default()
 import Qot_Common_pb2 as Qot__Common__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\"Qot_GetEventContractComboRfq.proto\x12\x1cQot_GetEventContractComboRfq\x1a\x10Qot_Common.proto\">\n\x03\x43\x32S\x12*\n\x0c\x63omboLegList\x18\x01 \x03(\x0b\x32\x14.Qot_Common.ComboLeg\x12\x0b\n\x03mvc\x18\x02 \x02(\t\"{\n\x03S2C\x12*\n\x0c\x63omboLegList\x18\x01 \x03(\x0b\x32\x14.Qot_Common.ComboLeg\x12\x10\n\x08\x62idPrice\x18\x02 \x01(\x01\x12\x10\n\x08\x61skPrice\x18\x03 \x01(\x01\x12\x0f\n\x07quoteId\x18\x04 \x01(\t\x12\x13\n\x0bshouldRetry\x18\x05 \x01(\x08\"9\n\x07Request\x12.\n\x03\x63\x32s\x18\x01 \x02(\x0b\x32!.Qot_GetEventContractComboRfq.C2S\"r\n\x08Response\x12\x15\n\x07retType\x18\x01 \x02(\x05:\x04-400\x12\x0e\n\x06retMsg\x18\x02 \x01(\t\x12\x0f\n\x07\x65rrCode\x18\x03 \x01(\x05\x12.\n\x03s2c\x18\x04 \x01(\x0b\x32!.Qot_GetEventContractComboRfq.S2CBR\n\x13\x63om.futu.openapi.pbZ;github.com/futuopen/ftapi4go/pb/qotgeteventcontractcomborfq')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\"Qot_GetEventContractComboRfq.proto\x12\x1cQot_GetEventContractComboRfq\x1a\x10Qot_Common.proto\"K\n\x03\x43\x32S\x12*\n\x0c\x63omboLegList\x18\x01 \x03(\x0b\x32\x14.Qot_Common.ComboLeg\x12\x0b\n\x03mvc\x18\x02 \x02(\t\x12\x0b\n\x03qty\x18\x03 \x01(\x01\"{\n\x03S2C\x12*\n\x0c\x63omboLegList\x18\x01 \x03(\x0b\x32\x14.Qot_Common.ComboLeg\x12\x10\n\x08\x62idPrice\x18\x02 \x01(\x01\x12\x10\n\x08\x61skPrice\x18\x03 \x01(\x01\x12\x0f\n\x07quoteId\x18\x04 \x01(\t\x12\x13\n\x0bshouldRetry\x18\x05 \x01(\x08\"9\n\x07Request\x12.\n\x03\x63\x32s\x18\x01 \x02(\x0b\x32!.Qot_GetEventContractComboRfq.C2S\"r\n\x08Response\x12\x15\n\x07retType\x18\x01 \x02(\x05:\x04-400\x12\x0e\n\x06retMsg\x18\x02 \x01(\t\x12\x0f\n\x07\x65rrCode\x18\x03 \x01(\x05\x12.\n\x03s2c\x18\x04 \x01(\x0b\x32!.Qot_GetEventContractComboRfq.S2CBR\n\x13\x63om.futu.openapi.pbZ;github.com/futuopen/ftapi4go/pb/qotgeteventcontractcomborfq')
 
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, globals())
 _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'Qot_GetEventContractComboRfq_pb2', globals())
@@ -23,11 +23,11 @@ if _descriptor._USE_C_DESCRIPTORS == False:
   DESCRIPTOR._options = None
   DESCRIPTOR._serialized_options = b'\n\023com.futu.openapi.pbZ;github.com/futuopen/ftapi4go/pb/qotgeteventcontractcomborfq'
   _C2S._serialized_start=86
-  _C2S._serialized_end=148
-  _S2C._serialized_start=150
-  _S2C._serialized_end=273
-  _REQUEST._serialized_start=275
-  _REQUEST._serialized_end=332
-  _RESPONSE._serialized_start=334
-  _RESPONSE._serialized_end=448
+  _C2S._serialized_end=161
+  _S2C._serialized_start=163
+  _S2C._serialized_end=286
+  _REQUEST._serialized_start=288
+  _REQUEST._serialized_end=345
+  _RESPONSE._serialized_start=347
+  _RESPONSE._serialized_end=461
 # @@protoc_insertion_point(module_scope)

@@ -35,6 +35,7 @@ import uuid
 
 import pytest
 
+from cmpnd_ingest.endpoints import Endpoints
 from tests.real_models import _provider, _readiness
 
 PLATFORM_API_KEY = _provider.API_KEY
@@ -58,8 +59,11 @@ PROGRAM_NAME = "release-gate-trace-search"
 
 
 def _post(path: str, body: object, *, timeout: float = 30.0, method: str = "POST") -> tuple[int, typing.Any]:
+    # The platform states where each route answers: ingest routes on its ingest
+    # address, the rest on its API address.
+    url = Endpoints(PLATFORM_ENDPOINT, PLATFORM_API_KEY).url(method, path)
     req = urllib.request.Request(
-        f"{PLATFORM_ENDPOINT}{path}",
+        url,
         data=json.dumps(body).encode(),
         method=method,
         headers={"Content-Type": "application/json", "X-API-Key": PLATFORM_API_KEY or ""},

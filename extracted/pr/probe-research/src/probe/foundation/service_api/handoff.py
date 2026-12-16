@@ -204,9 +204,10 @@ def prepare_state_root(outbox_root: str | os.PathLike | None = None) -> None:
     except OSError:
         pass
     if outbox_root is None:
-        from probe.foundation.outbox_root import ensure_private_fallback_root, get_outbox_root
+        from probe.foundation.outbox_root import ensure_private_fallback_root, get_outbox_place
 
-        outbox_root = get_outbox_root()
+        place = get_outbox_place()  # NO_HOME, LOCAL: the plain private root, never the outbox's roomy one (F3)
+        outbox_root = ensure_private_fallback_root() if place.placement.is_private else place.root
         if not _is_writable(outbox_root):
             outbox_root = ensure_private_fallback_root()
     paths.set_root(os.path.join(str(outbox_root), FALLBACK_ROOT_NAME))

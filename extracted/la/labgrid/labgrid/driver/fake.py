@@ -15,6 +15,7 @@ from .consoleexpectmixin import ConsoleExpectMixin
 class FakeConsoleDriver(ConsoleExpectMixin, Driver, ConsoleProtocol):
     txdelay = attr.ib(default=0.0, validator=attr.validators.instance_of(float))
     txchunk = attr.ib(default=1, validator=attr.validators.instance_of(int))
+    linesep = attr.ib(default="\n", validator=attr.validators.instance_of(str))
 
     def __attrs_post_init__(self):
         super().__attrs_post_init__()
@@ -24,13 +25,13 @@ class FakeConsoleDriver(ConsoleExpectMixin, Driver, ConsoleProtocol):
     def _read(self, *_, **__):
         if self.rxq:
             return self.rxq.pop()
-        return b''
+        return b""
 
     def _write(self, data, *_):
         self.txq.append(data)
         mo = re.match(rb'^echo "(\w+)""(\w+)"\n$', data)
         if mo:
-            self.rxq.insert(0, b''.join(mo.groups())+b'\n')
+            self.rxq.insert(0, b"".join(mo.groups()) + b"\n")
 
     def open(self):
         pass
@@ -65,6 +66,7 @@ class FakeFileTransferDriver(Driver, FileTransferProtocol):
     @Driver.check_active
     def put(self, *args):
         pass
+
 
 @target_factory.reg_driver
 @attr.s(eq=False)

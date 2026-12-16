@@ -3,9 +3,10 @@ from __future__ import annotations
 import warnings
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from copy import copy
+from copy import copy, deepcopy
 from dataclasses import dataclass, field
-from typing import Any, Literal, cast, overload
+from itertools import chain
+from typing import TYPE_CHECKING, Any, Literal, cast, overload
 
 import numpy as np
 import numpy.typing as npt
@@ -15,16 +16,22 @@ from supervision.config import (
     HEADING_DATA_FIELD,
     NATIVE_OBB_DATA_FIELD,
     ORIENTED_BOX_COORDINATES,
+    XYXY_DATA_FIELD,
 )
 from supervision.detection._data import (
+    array_equal_or_none,
     as_array_unless_ragged,
+    copy_or_share,
     get_data_item,
     is_data_equal,
     is_metadata_equal,
     merge_data,
     merge_metadata,
     merge_metadata_lenient,
+    set_data_item,
+    stack_optional,
 )
+from supervision.detection._keypoints import _keypoint_boxes, _pack_keypoints
 from supervision.detection.inference.adapters import (
     extract_ultralytics_masks,
     extract_ultralytics_semantic_masks,
@@ -80,6 +87,11 @@ from supervision.detection.overlap.nms import (
     oriented_box_non_max_suppression,  # noqa: F401
     oriented_box_soft_non_max_suppression,  # noqa: F401
 )
+from supervision.detection.shapes._footprints import (
+    _detections_to_union_mask,
+    _oriented_box_corners,
+    _polygons_union_mask,
+)
 from supervision.detection.shapes._obb_frame import (
     corners_to_frame,
     frame_to_corners,
@@ -100,6 +112,7 @@ from supervision.detection.shapes.boxes import (
 from supervision.detection.shapes.compact_mask import CompactMask, _compact_mask_union
 from supervision.detection.shapes.converters import (
     MIN_POLYGON_POINT_COUNT,
+    _finite_vertices_to_int32,
     mask_to_xyxy,
     polygon_to_mask,
     rle_to_mask,
@@ -117,12 +130,15 @@ from supervision.utils.internal import (
     SupervisionWarnings,
     _to_numpy,
     get_instance_variables,
+    warn_deprecated,
 )
 from supervision.validators import (
-    _validate_data,
     _validate_detections_fields,
     _validate_resolution,
 )
+
+if TYPE_CHECKING:
+    from supervision.key_points.core import KeyPoints
 
 #: VLM parsers taking a string result and returning `(xyxy, class_id, class_name)`.
 _VLM_BOX_PARSERS: dict[VLM, Callable[..., tuple[Any, Any, Any]]] = {
@@ -250,7 +266,17 @@ class Detections:
             detections, or `None` when tracker ids are not available.
         data: A dictionary containing additional
             data where each key is a string representing the data type, and the value
-            is either a NumPy array or a list of corresponding data.
+            is either a NumPy array or a list of corresponding data. Values are per
+            object: entry `i` describes the box `xyxy[i]`, except shared
+            zero-dimensional entries copied by
+            :meth:`~supervision.detection.core.Detections.from_key_points`. Common
+            keys are `class_name`, `iscrowd`, `area`, `xyxyxyxy` and `ignore`. Key
+            points written by that method are held under `keypoints_xy`,
+            `keypoints_confidence`, `keypoints_class_id`, `keypoints_class_name` and
+            `keypoints_visible`: the joints of an object lead its row, padding
+            trails and has the class name `""`. Detections from
+            :meth:`~supervision.key_points.core.KeyPoints.as_detections` keep
+            `keypoints_class_name` in skeleton slots instead.
         metadata: A dictionary containing collection-level metadata
             that applies to the entire set of detections. This may include information such
             as the video name, camera parameters, timestamp, or other global metadata.
@@ -305,14 +331,6 @@ class Detections:
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, Detections):
             return NotImplemented
-
-        def array_equal_or_none(
-            a: npt.NDArray[np.generic] | None,
-            b: npt.NDArray[np.generic] | None,
-        ) -> bool:
-            if a is None or b is None:
-                return a is b
-            return bool(np.array_equal(a, b))
 
         def mask_equal(
             a: npt.NDArray[np.generic] | CompactMask | None,
@@ -462,8 +480,11 @@ class Detections:
                 class_id=np.zeros(len(masks), dtype=int),
             )
 
+        # Populated boxes; mask-only results returned above, other objects get empty.
         if (
+            # The result exposes `boxes` at all, which the next operand reads.
             hasattr(ultralytics_results, "boxes")
+            # The boxes are populated; `None` marks the mask-only result handled above.
             and ultralytics_results.boxes is not None
         ):
             class_id = _to_numpy(ultralytics_results.boxes.cls).astype(int)
@@ -743,8 +764,11 @@ class Detections:
             )
             ```
         """
+        # Transformers v5 segmentation output: a bare map tensor or a dict holding one.
         if (
+            # A bare segmentation map tensor, not a result dict.
             transformers_results.__class__.__name__ == "Tensor"
+            # A result dict carrying the `segmentation` map.
             or "segmentation" in transformers_results
         ):
             return cls(
@@ -861,7 +885,9 @@ class Detections:
                       full-frame without a box crop.
                     - Polygon-derived masks (`points`) are cropped to the
                       axis-aligned bounds of their rounded vertices, clipped
-                      to the image. Every filled polygon pixel is retained.
+                      to the image. When rounded vertices exceed the signed
+                      32-bit range, the crop instead follows the visible
+                      foreground bounds. Every filled polygon pixel is retained.
                     - Size-mismatched COCO-RLE masks are resized directly in
                       RLE space and retained full-frame, without a box crop.
                       When the RLE grid or the image has a side above 32768
@@ -983,8 +1009,11 @@ class Detections:
         )
         # Every other task returns a list (or, for multi-label classification, a
         # dict keyed by class name), so only a semantic result holds this field.
-        if isinstance(semantic_predictions, dict) and (
-            "segmentation_mask" in semantic_predictions
+        if (
+            # A dict, not the list most tasks return; `None` marks a non-dict response.
+            isinstance(semantic_predictions, dict)
+            # A semantic result carries its class map under this key.
+            and "segmentation_mask" in semantic_predictions
         ):
             return cls.from_semantic_segmentation(
                 roboflow_result, compact_masks=compact_masks
@@ -1245,7 +1274,6 @@ class Detections:
             )
             ```
         """
-        from supervision import _cv2 as cv2
 
         width, height = _validate_resolution(resolution_wh)
 
@@ -1296,27 +1324,15 @@ class Detections:
 
                 full_mask: npt.NDArray[np.bool_] = np.zeros((height, width), dtype=bool)
                 for poly in pred_masks:
-                    polygon = np.array(poly, dtype=np.int32)
+                    # Clip finite vertices; other input keeps the plain int32 cast.
+                    clipped = _finite_vertices_to_int32(np.asarray(poly))
+                    polygon = (
+                        clipped
+                        if clipped is not None
+                        else np.array(poly, dtype=np.int32)
+                    )
                     if polygon.ndim != 2 or polygon.shape[0] < MIN_POLYGON_POINT_COUNT:
-                        if polygon.ndim == 2 and polygon.shape[1] == 2:
-                            if polygon.shape[0] == 1:
-                                x, y = polygon[0]
-                                if 0 <= x < width and 0 <= y < height:
-                                    full_mask[y, x] = True
-                            elif polygon.shape[0] == 2:
-                                # polygon_to_mask blanks < MIN_POLYGON_POINT_COUNT
-                                # vertices; draw the two-point line directly instead.
-                                line_mask = np.zeros((height, width), dtype=np.uint8)
-                                cv2.line(
-                                    line_mask,
-                                    tuple(polygon[0]),
-                                    tuple(polygon[1]),
-                                    color=(1,),
-                                    thickness=1,
-                                )
-                                np.logical_or(
-                                    full_mask, line_mask.astype(bool), out=full_mask
-                                )
+                        _draw_degenerate_polygon(full_mask, polygon)
                         continue
                     mask = polygon_to_mask(
                         polygon=polygon, resolution_wh=(width, height)
@@ -2270,6 +2286,101 @@ class Detections:
         )
 
     @classmethod
+    def from_key_points(cls, key_points: KeyPoints) -> Detections:
+        """Create detections that keep the key points of each object in ``data``.
+
+        Joints at ``[0, 0]`` or at a non-finite position are missing. The others
+        move to the front of their row, so ``keypoints_xy``,
+        ``keypoints_confidence``, ``keypoints_class_id``,
+        ``keypoints_class_name`` and, when ``visible`` is set,
+        ``keypoints_visible`` follow the layout Roboflow Workflows reads. The
+        skeleton slot of each joint is in ``keypoints_class_id``; padding has the
+        class name ``""``. A third coordinate is dropped. When there is no
+        ``keypoint_confidence``, every present joint gets ``1.0``. A present joint
+        gets its slot number as a string when ``keypoints_class_name`` is absent
+        or its name is ``""`` or ``b""``.
+        :meth:`~supervision.key_points.core.KeyPoints.from_detections` puts the
+        joints back into their slots; a pose whose stored names follow the COCO
+        order comes back with all 17 columns. Scores, names and other values stored
+        for a missing joint are not kept.
+        :meth:`~supervision.detection.core.Detections.merge` needs the same number
+        of joints in every input.
+
+        Joint-aligned ``keypoint_visibility`` and ``covariance`` entries move with
+        the coordinates. The other entries of ``data`` are copied as they are, so a
+        shared zero-dimensional entry stays zero-dimensional and
+        :meth:`~supervision.detection.core.Detections.merge` rejects it. Entries
+        stored under the ``keypoints_*`` names above are rebuilt from the key
+        points and replace the ones in ``data``.
+
+        Boxes stored in ``data["xyxy"]`` keep their dtype. Otherwise, boxes are
+        computed from usable joints as in
+        :meth:`~supervision.key_points.core.KeyPoints.as_detections`. An object
+        without a usable joint keeps its row with the box ``[0, 0, 0, 0]``.
+        Computed boxes use ``float32``. A coordinate just beyond its range can
+        round to the nearest finite limit. If conversion overflows to infinity,
+        construction raises ``ValueError``. Tiny coordinates can round to ``0``.
+        ``confidence`` is ``detection_confidence``, else the mean
+        ``keypoint_confidence``.
+
+        Args:
+            key_points: Key points to convert.
+
+        Returns:
+            The detections, one per skeleton, owning their arrays.
+
+        Raises:
+            ValueError: If ``data["keypoints_class_name"]`` or ``data["xyxy"]``
+                does not match the shape of ``xy``, or a box is not finite.
+
+        Examples:
+            ```pycon
+            >>> import numpy as np
+            >>> import supervision as sv
+            >>> key_points = sv.KeyPoints(
+            ...     xy=np.array([[[10, 20], [0, 0], [30, 40]]], dtype=np.float32)
+            ... )
+            >>> detections = sv.Detections.from_key_points(key_points)
+            >>> detections.xyxy.tolist()
+            [[10.0, 20.0, 30.0, 40.0]]
+            >>> detections.data["keypoints_class_id"].tolist()
+            [[0, 2, 0]]
+            >>> detections.data["keypoints_class_name"].tolist()
+            [['0', '2', '']]
+
+            ```
+        """
+        data = _pack_keypoints(
+            xy=key_points.xy,
+            confidence=key_points.keypoint_confidence,
+            visible=key_points.visible,
+            data=key_points.data,
+        )
+        xyxy = data.pop(XYXY_DATA_FIELD, None)
+        if xyxy is None:
+            xyxy = _keypoint_boxes(key_points.xy[..., :2], key_points._usable_mask())
+
+        confidence = None
+        if key_points.detection_confidence is not None:
+            confidence = key_points.detection_confidence.astype(np.float32)
+        elif key_points.keypoint_confidence is not None:
+            scores = key_points.keypoint_confidence
+            # A skeleton without joint columns has no score to average.
+            joint_count = max(scores.shape[1], 1)
+            confidence = (scores.sum(axis=1) / joint_count).astype(np.float32)
+
+        class_id = None
+        if key_points.class_id is not None:
+            class_id = key_points.class_id.copy()
+
+        return cls(
+            xyxy=np.asarray(xyxy),
+            confidence=confidence,
+            class_id=class_id,
+            data=data,
+        )
+
+    @classmethod
     def empty(cls) -> Detections:
         """Create an empty Detections object with no bounding boxes, confidences, or
         class IDs.
@@ -2315,6 +2426,69 @@ class Detections:
             ```
         """
         return len(self.xyxy) == 0
+
+    def complement(self, resolution_wh: tuple[int, int]) -> Detections:
+        """Return one detection that covers everything these detections do not.
+
+        Annotate the result to act on the negative space of a frame, for example to
+        dim or tint the background with
+        :class:`~supervision.annotators.core.MaskAnnotator`.
+
+        The covered region is the union of the segmentation masks when
+        :attr:`~supervision.detection.core.Detections.mask` is set, otherwise of the
+        oriented boxes in ``data[ORIENTED_BOX_COORDINATES]``, otherwise of the boxes
+        in :attr:`~supervision.detection.core.Detections.xyxy`. Oriented boxes
+        accept four ordered coordinate pairs as ``(N, 4, 2)`` or flat ``(N, 8)``.
+
+        Args:
+            resolution_wh: Frame width and height in pixels. Pass the size of the
+                image you annotate; masks of another size are cropped or zero-padded
+                to it.
+
+        Returns:
+            A :class:`~supervision.detection.core.Detections` with exactly one row.
+                Its `mask`, of shape `(1, height, width)`, marks the uncovered
+                pixels and its `xyxy` spans the whole frame. `class_id` is `0`, so
+                annotators that color by class work on it, and `metadata` is copied.
+                `confidence`, `tracker_id` and `data` are not set. Empty detections
+                give a mask of the whole frame.
+
+        Raises:
+            ValueError: If `resolution_wh` is not a pair of positive integers.
+            ValueError: If non-empty detections have a dense mask whose shape
+                is not `(N, H, W)`, where `N` is the number of detections.
+            ValueError: If non-empty detections without masks use oriented boxes
+                whose corners have neither shape `(N, 4, 2)` nor `(N, 8)`.
+
+        Examples:
+            ```pycon
+            >>> import supervision as sv
+            >>> detections = sv.Detections(xyxy=np.array([[1, 1, 3, 3]]))
+            >>> outside = detections.complement(resolution_wh=(4, 4))
+            >>> print(outside.mask[0].astype(int))
+            [[1 1 1 1]
+             [1 0 0 1]
+             [1 0 0 1]
+             [1 1 1 1]]
+            >>> print(outside.xyxy)
+            [[0. 0. 4. 4.]]
+
+            ```
+        """
+        width, height = _validate_resolution(resolution_wh)
+        # PolygonZone also rasterizes oriented boxes and keeps its (N, 4, 2) rule.
+        if len(self) and self.mask is None and ORIENTED_BOX_COORDINATES in self.data:
+            covered = _polygons_union_mask(
+                polygons=_oriented_box_corners(self), resolution_wh=(width, height)
+            )
+        else:
+            covered = _detections_to_union_mask(self, (width, height))
+        return self.__class__(
+            xyxy=np.array([[0, 0, width, height]], dtype=np.float32),
+            mask=~covered[np.newaxis],
+            class_id=np.array([0], dtype=int),
+            metadata=dict(self.metadata),
+        )
 
     @classmethod
     def merge(cls, detections_list: list[Detections]) -> Detections:
@@ -2482,12 +2656,7 @@ class Detections:
             return CompactMask.merge(compact_list)
 
         def stack_or_none(name: str) -> npt.NDArray[np.generic] | None:
-            values = [getattr(d, name) for d in detections_list]
-            if all(v is None for v in values):
-                return None
-            if any(v is None for v in values):
-                raise ValueError(f"All or none of the '{name}' fields must be None")
-            return cast(npt.NDArray[np.generic], np.hstack(values))
+            return stack_optional([getattr(d, name) for d in detections_list], name)
 
         mask = cast(npt.NDArray[np.bool_] | CompactMask | None, stack_mask_or_none())
         confidence = cast(npt.NDArray[np.floating] | None, stack_or_none("confidence"))
@@ -2591,6 +2760,19 @@ class Detections:
         has the same value for the key. Fusion requires `confidence` and, unless
         `class_agnostic=True`, `class_id`.
 
+        For nonempty inputs, `class_id` can widen the dtype of fused `xyxy` and
+        `confidence` in class-aware fusion. This is deprecated in `0.34.0`. From
+        `0.37.0`, only `xyxy` and `confidence` determine the dtype, with a minimum
+        of `float32`. See :meth:`~supervision.detection.core.Detections.with_fusion`.
+
+        When every input is empty, only fields and `data` keys present in all
+        inputs survive, and metadata values must also agree across all inputs.
+        The result copies those fields from the first input, preserving its dtypes,
+        mask type and shape, `data` containers and corner layout. Each retained
+        `data` or `metadata` value is deep-copied when possible. If that fails,
+        a shallow copy shares nested objects. If both copies fail, the value
+        itself is shared by reference.
+
         Args:
             *detections: The detections of each source, at least one.
             threshold: Overlap a detection must strictly exceed to join a cluster.
@@ -2659,26 +2841,27 @@ class Detections:
         sources = np.repeat(np.arange(len(detections)), lengths)
 
         nonempty = [item for item in detections if len(item)]
-        keep_mask = all(item.mask is not None for item in nonempty)
-        keep_confidence = all(d.confidence is not None for d in nonempty)
-        keep_class_id = all(d.class_id is not None for d in nonempty)
-        keep_tracker_id = all(d.tracker_id is not None for d in nonempty)
-        shared_keys: set[str] = set()
-        if nonempty:
-            shared_keys = set.intersection(*(set(d.data) for d in nonempty))
+        # With no rows anywhere, the empty inputs themselves set the shared schema.
+        contributors = nonempty or list(detections)
+        keep_mask = all(item.mask is not None for item in contributors)
+        keep_confidence = all(d.confidence is not None for d in contributors)
+        keep_class_id = all(d.class_id is not None for d in contributors)
+        keep_tracker_id = all(d.tracker_id is not None for d in contributors)
+        shared_keys = set.intersection(*(set(d.data) for d in contributors))
         array_keys = {
             key
             for key in shared_keys
-            if any(isinstance(d.data[key], np.ndarray) for d in nonempty)
+            if any(isinstance(d.data[key], np.ndarray) for d in contributors)
         }
         oriented_shape = None
-        if ORIENTED_BOX_COORDINATES in shared_keys:
+        # Empty corners may have any shape, so only rows give a layout to follow.
+        if nonempty and ORIENTED_BOX_COORDINATES in shared_keys:
             oriented_shape = np.asarray(
                 nonempty[0].data[ORIENTED_BOX_COORDINATES]
             ).shape[1:]
-        metadata, _ = merge_metadata_lenient([d.metadata for d in nonempty])
+        metadata, _ = merge_metadata_lenient([d.metadata for d in contributors])
         aligned = []
-        for item in nonempty:
+        for item in contributors:
             aligned_detections = copy(item)
             if not keep_mask:
                 aligned_detections.mask = None
@@ -2692,7 +2875,7 @@ class Detections:
             for key, value in item.data.items():
                 if key not in shared_keys:
                     continue
-                if key in array_keys:
+                if nonempty and key in array_keys:
                     # Ragged lists must reach merge_data without forced conversion.
                     value = as_array_unless_ragged(value)
                 aligned_detections.data[key] = value
@@ -2713,9 +2896,36 @@ class Detections:
             options["can_seed"] = can_seed
         if return_groups:
             options["return_groups"] = True
-        result: Detections | tuple[Detections, list[list[int]]] = cls.merge(
-            aligned
-        ).with_fusion(
+        if nonempty:
+            merged = cls.merge(aligned)
+        else:
+            # `merge` would drop the fields of empty inputs. Copy only the retained
+            # fields of the first one into a plain `Detections`, as `merge` returns,
+            # so legacy overrides still bind and subclass attributes are not copied.
+            first = aligned[0]
+            xyxy, mask, confidence, class_id, tracker_id = deepcopy(
+                (
+                    first.xyxy,
+                    first.mask,
+                    first.confidence,
+                    first.class_id,
+                    first.tracker_id,
+                )
+            )
+            # Values of unknown type are copied one by one, and shared when they
+            # cannot be copied, so one uncopyable value never fails the call.
+            merged = Detections(
+                xyxy=xyxy,
+                mask=mask,
+                confidence=confidence,
+                class_id=class_id,
+                tracker_id=tracker_id,
+                data={key: copy_or_share(value) for key, value in first.data.items()},
+                metadata={
+                    key: copy_or_share(value) for key, value in first.metadata.items()
+                },
+            )
+        result: Detections | tuple[Detections, list[list[int]]] = merged.with_fusion(
             threshold,
             class_agnostic,
             overlap_metric,
@@ -2904,6 +3114,9 @@ class Detections:
             and metadata are never shared with the original,
             even when the selection is empty or the input has zero detections.
 
+        A Python boolean `index` is deprecated in 0.34.0 and will raise
+        `TypeError` in 0.37.0. Use an integer row index instead.
+
         Example:
             ```pycon
             >>> import numpy as np
@@ -2914,6 +3127,22 @@ class Detections:
 
             ```
         """
+        selected = self._select_rows(index)
+        # Warn only after the selection succeeded. `True` on a single row already
+        # raises, so it needs no warning.
+        # Only a boolean scalar warns; a boolean mask array is still supported.
+        if isinstance(index, (bool, np.bool_)) and not (index and len(self) == 1):
+            warn_deprecated(
+                "Boolean scalar indexing on Detections is deprecated in 0.34.0 "
+                "and will raise TypeError in 0.37.0. Use an integer row index instead."
+            )
+        return selected
+
+    def _select_rows(
+        self,
+        index: int | np.integer[Any] | slice | list[int] | npt.NDArray[np.generic],
+    ) -> Detections:
+        """Select rows like :meth:`select`, without any deprecation warning."""
         mask: npt.NDArray[np.bool_] | CompactMask | None
         if len(self) == 0:
             if isinstance(self.mask, CompactMask):
@@ -2953,8 +3182,11 @@ class Detections:
 
         def _own(arr: npt.NDArray[Any]) -> npt.NDArray[Any]:
             """Return an owning copy when slicing, viewing, or forwarding 0-D data."""
+            # Copy only when the result would otherwise share memory with `self`.
             return (
                 arr.copy()
+                # Slices are views, 0-D data is forwarded as-is, and a non-None `base`
+                # means `arr` already views another buffer; only then is a copy needed.
                 if (needs_copy or arr.ndim == 0 or arr.base is not None)
                 else arr
             )
@@ -2969,6 +3201,8 @@ class Detections:
                 data[key] = [
                     row.copy() if isinstance(row, np.ndarray) else row for row in value
                 ]
+        # NumPy rejects a bad selector here, before `CompactMask` can warn about it.
+        xyxy = _own(self.xyxy[array_index])
         if isinstance(self.mask, CompactMask):
             mask = self.mask[cast(Any, array_index)]
         elif self.mask is not None:
@@ -2976,7 +3210,7 @@ class Detections:
         else:
             mask = None
         return Detections(
-            xyxy=_own(self.xyxy[array_index]),
+            xyxy=xyxy,
             mask=mask,
             confidence=(
                 _own(self.confidence[array_index])
@@ -3010,6 +3244,9 @@ class Detections:
         method returns a new Detections object that represents a subset of the original
         detections. When provided with a string, it accesses the corresponding item in
         the data dictionary.
+
+        Indexing with a Python boolean scalar is deprecated in 0.34.0 and will
+        raise `TypeError` in 0.37.0. Use an integer row index instead.
 
         Args:
             index: The index, indices, or key to access a subset of the Detections
@@ -3101,16 +3338,7 @@ class Detections:
             ValueError: If `value` has a length or shape incompatible with
                 the detection count.
         """
-        if not isinstance(value, (np.ndarray, list)):
-            raise TypeError("Value must be a np.ndarray or a list")
-
-        if isinstance(value, list):
-            # Keep a list of items with different shapes, such as polygons with
-            # different vertex counts, as the constructor does.
-            value = as_array_unless_ragged(value)
-
-        _validate_data({key: value}, len(self))
-        self.data[key] = value
+        set_data_item(self.data, key, value, len(self))
 
     @property
     def area(self) -> npt.NDArray[np.generic]:
@@ -3543,9 +3771,12 @@ class Detections:
         promotion, which can round integer coordinates when promoted to float.
 
         Compact masks stay compact as inputs and outputs, and no full-image mask
-        stack is allocated for merging. A temporary bbox-local dense canvas of up
-        to 16 Mi pixels may be allocated for the union. Overlap evaluation still
-        decodes overlapping mask crops.
+        stack is allocated for merging. Matching decodes the mask crops it
+        compares and keeps up to 16 Mi pixels of them between rounds. It holds
+        the union of a group on a dense canvas over the crop boxes of its
+        members; a group whose box grows past 16 Mi pixels is matched on
+        encoded masks instead. The final union of a group may allocate another
+        bbox-local dense canvas of up to 16 Mi pixels.
 
         Args:
             threshold: The intersection-over-union threshold
@@ -3623,6 +3854,43 @@ class Detections:
         merge_groups = strategy.nmm_groups(
             self, class_agnostic, threshold, overlap_metric
         )
+
+        # Fast path: assemble merged rows from selections when every column is plain.
+        if (
+            # Base class with no mask or a row-mergeable one: subclasses and other
+            # mask layouts take the per-group path.
+            type(self) is Detections
+            and _has_row_mergeable_mask(self.mask)
+            # Plain containers, no oriented boxes; the row path is axis-aligned only.
+            and type(self.metadata) is dict
+            and type(self.data) is dict
+            and ORIENTED_BOX_COORDINATES not in self.data
+            and NATIVE_OBB_DATA_FIELD not in self.data
+            # Float box and score arrays keep the dtypes the per-group merge returns.
+            and type(self.xyxy) is np.ndarray
+            and type(self.confidence) is np.ndarray
+            and self.xyxy.dtype in (np.float32, np.float64)
+            and self.confidence.dtype in (np.float32, np.float64)
+            # Id arrays, if any, in native byte order; row selection copies them as is.
+            and all(
+                type(a) is np.ndarray and a.dtype.isnative
+                for a in (self.class_id, self.tracker_id)
+                if a is not None
+            )
+            # Row-selectable data: lists, or non-scalar native-byte-order arrays.
+            and all(
+                type(a) is list
+                or (type(a) is np.ndarray and a.ndim > 0 and a.dtype.isnative)
+                for a in self.data.values()
+            )
+            # Full scans, run last: first member matches argmax only for finite scores;
+            # non-finite boxes would poison the area weights.
+            and np.isfinite(self.confidence).all()
+            and np.isfinite(self.xyxy).all()
+            # No groups leaves the empty result to the per-group path.
+            and merge_groups
+        ):
+            return _merge_box_rows(self, merge_groups)
 
         result: list[Detections] = []
         for merge_group in merge_groups:
@@ -3761,11 +4029,18 @@ class Detections:
         axis-aligned path.
 
         Fusion evaluates coordinates and scores as float64, and counts mask
-        votes exactly for those scores. The fused `xyxy` and `confidence` use the dtype
-        that stacking `xyxy`, `confidence` and, unless `class_agnostic=True`,
-        `class_id` into one array would give, widened to at least float32; a
-        float32 input with `class_agnostic=True` therefore stays float32 and
-        integer boxes become floating point.
+        votes exactly for those scores. For nonempty inputs, fused `xyxy` and
+        `confidence` use the common dtype of `xyxy`, `confidence` and, unless
+        `class_agnostic=True`, `class_id`, widened to at least `float32`.
+        Including `class_id` in this calculation is deprecated in `0.34.0`.
+        From `0.37.0`, `float32` boxes and scores will stay `float32` even with
+        `int64` class IDs. Pass `xyxy` and `confidence` as `float64` to keep
+        `float64`, or cast `class_id` to `int16` for `float32` now if all IDs fit.
+
+        Scores are rounded to the output dtype before sorting, so close scores
+        can tie and change which box wins in a subsequent
+        :meth:`~supervision.detection.core.Detections.with_nms` or
+        :meth:`~supervision.detection.core.Detections.with_nmm` call.
         Axis-aligned boxes whose areas or pairwise area sums overflow `float64`
         are unsupported for box fusion and can produce unreliable overlap scores.
 
@@ -3854,6 +4129,9 @@ class Detections:
             ValueError: If `class_id` is None and `class_agnostic` is False.
             ValueError: If boxes have unordered or nonfinite coordinates, scores
                 are negative or nonfinite, or class-aware IDs are nonfinite.
+            ValueError: If the envelope of a fused oriented box is finite but
+                overflows the output dtype, for example `float32`; pass `xyxy` as
+                `float64`.
             ValueError: If `threshold` is not within the closed range from 0 to 1.
             ValueError: If `num_models` is not `None` and not a positive integer.
             ValueError: If `overlap_on` or `box_weights` is not a valid value, or
@@ -4287,10 +4565,14 @@ class Detections:
             result = without_mask.select(winner_rows)
         else:
             result = self.select(winner_rows)
+        # Fast path: unite dense boolean masks into the winners in place; else below.
         if (
+            # The base class only; a subclass's selection may behave differently.
             type(self) is Detections
+            # Dense boolean masks; other dtypes keep their legacy promotion below.
             and isinstance(mask, np.ndarray)
             and mask.dtype == np.bool_
+            # The selection produced a dense array that it owns and can be written to.
             and isinstance(result.mask, np.ndarray)
         ):
             # select owns the winner masks. Read the other masks one at a time
@@ -4328,11 +4610,26 @@ class Detections:
             output_dtype: Floating dtype of the result's `xyxy`.
         """
         input_corners = np.asarray(self.data[ORIENTED_BOX_COORDINATES])
-        envelope = np.concatenate(
+        wide_envelope = np.concatenate(
             [fused_corners.min(axis=1), fused_corners.max(axis=1)], axis=1
-        ).astype(output_dtype)
+        )
+        with np.errstate(over="ignore"):
+            envelope = wide_envelope.astype(output_dtype)
         unfused = np.bincount(labels[labels >= 0], minlength=len(fused_corners)) == 1
         envelope[unfused] = self.xyxy[winner_rows[unfused]]
+        # Marks clusters whose finite envelope overflowed the output dtype, which
+        # would leave an invalid `xyxy`.
+        overflowed = (
+            # The envelope was finite before the cast.
+            np.isfinite(wide_envelope).all(axis=1)
+            # The cast to the output dtype made it infinite.
+            & ~np.isfinite(envelope).all(axis=1)
+        )
+        if overflowed.any():
+            raise ValueError(
+                f"The envelope of a fused oriented box does not fit in "
+                f"{np.dtype(output_dtype)}. Pass `xyxy` as float64."
+            )
         result.xyxy = envelope
         if input_corners.ndim == 2:
             fused_corners = fused_corners.reshape(len(fused_corners), 8)
@@ -4539,12 +4836,201 @@ def _merge_obb_corners(
     return cast(npt.NDArray[np.floating], merged.astype(output_dtype))
 
 
+def _has_row_mergeable_mask(mask: npt.NDArray[np.bool_] | CompactMask | None) -> bool:
+    """Tell whether merge groups with these masks can be assembled as rows.
+
+    :func:`~supervision.detection.core._merge_box_rows` unions the masks of a
+    group into the row of its winner, which it can do for the layouts below.
+
+    Args:
+        mask: The masks of the detections, if any.
+
+    Returns:
+        `True` when there are no masks, when `mask` is a boolean array of
+        exactly the `np.ndarray` type, and when it is exactly a
+        :class:`~supervision.detection.shapes.compact_mask.CompactMask` with
+        int32 crop shapes and offsets. For these, a union written into the
+        selected rows keeps their dtype. `False` for array subclasses, other
+        dtypes and other crop geometry dtypes.
+
+    Example:
+        ```pycon
+        >>> _has_row_mergeable_mask(np.zeros((1, 2, 2), dtype=bool))
+        True
+        >>> _has_row_mergeable_mask(np.zeros((1, 2, 2), dtype=np.uint8))
+        False
+
+        ```
+    """
+    if mask is None:
+        return True
+    if type(mask) is np.ndarray:
+        return mask.dtype == np.bool_
+    return (
+        type(mask) is CompactMask
+        and mask._crop_shapes.dtype == np.int32
+        and mask._offsets.dtype == np.int32
+    )
+
+
+def _merge_box_rows(detections: Detections, groups: list[list[int]]) -> Detections:
+    """Assemble ordinary floating-point box groups with one winner selection.
+
+    The greedy kernels put the highest-scoring member first, including ties.
+    Preserve the original confidence rounding for area-weighted groups. Masks
+    accepted by :func:`~supervision.detection.core._has_row_mergeable_mask` are
+    unioned per group into the winner's row, with no single-row
+    :class:`~supervision.detection.core.Detections` built on the way.
+
+    Args:
+        detections: Axis-aligned boxes with finite scores and coordinates,
+            with or without masks.
+        groups: Non-empty lists of member indices in greedy order.
+
+    Returns:
+        One row per group with the winner's data, the union of its boxes and
+        the union of its masks.
+
+    Raises:
+        ValueError: If a multi-member group has no confidence scores.
+
+    Example:
+        ```pycon
+        >>> boxes = np.array([[0., 0., 8., 8.], [1., 0., 9., 8.]])
+        >>> batch = Detections(xyxy=boxes, confidence=np.array([0.9, 0.7]))
+        >>> _merge_box_rows(batch, [[0, 1]]).xyxy.tolist()
+        [[0.0, 0.0, 9.0, 8.0]]
+
+        ```
+    """
+    winners = np.fromiter((group[0] for group in groups), dtype=np.intp)
+    result = detections.select(winners)
+    # Match the key iteration order of merge_data.
+    if len(result.data) > 1:
+        result.data = {key: result.data[key] for key in set(result.data.keys())}
+    if result.metadata:
+        # Repeated values need not compare equal (for example, scalar NaN).
+        # Preserve both levels of validation, within and between groups.
+        result.metadata = merge_metadata(
+            [
+                merge_metadata([result.metadata] * len(group))
+                if len(group) > 1
+                else result.metadata
+                for group in groups
+            ]
+        )
+    merged = np.fromiter((i for i, g in enumerate(groups) if len(g) > 1), dtype=np.intp)
+    if not len(merged):
+        return result
+    sizes = np.fromiter((len(groups[i]) for i in merged), dtype=np.intp)
+    indices = np.fromiter(chain.from_iterable(groups[i] for i in merged), dtype=np.intp)
+    ends = np.cumsum(sizes)
+    starts = ends - sizes
+    boxes = detections.xyxy[indices]
+    result.xyxy[merged, :2] = np.minimum.reduceat(boxes[:, :2], starts, axis=0)
+    result.xyxy[merged, 2:] = np.maximum.reduceat(boxes[:, 2:], starts, axis=0)
+    if detections.confidence is None or result.confidence is None:
+        raise ValueError("Detections confidence must be given for NMM to be executed.")
+    scores = detections.confidence[indices].astype(np.float64, copy=False)
+    corners = boxes.astype(np.float64, copy=False)
+    areas = (corners[:, 2] - corners[:, 0]) * (corners[:, 3] - corners[:, 1])
+    all_weighted = len(merged) == len(groups)
+    for pos, start, end in zip(merged, starts, ends):
+        weights = areas[start:end]
+        total = float(weights.sum())
+        if total > 0:
+            result.confidence[pos] = np.float32(
+                np.dot(weights, scores[start:end]) / total
+            )
+        else:
+            all_weighted = False
+    if all_weighted:
+        result.confidence = result.confidence.astype(np.float32, copy=False)
+    source, target = detections.mask, result.mask
+    if isinstance(source, CompactMask) and isinstance(target, CompactMask):
+        for pos, start, end in zip(merged, starts, ends):
+            members = indices[start:end]
+            # The union only reads its inputs, so the run lengths are borrowed.
+            union = _compact_mask_union(
+                [
+                    CompactMask(
+                        rles=[source._rles[int(member)] for member in members],
+                        crop_shapes=source._crop_shapes[members],
+                        offsets=source._offsets[members],
+                        image_shape=source.image_shape,
+                    )
+                ]
+            )
+            target._rles[pos] = union._rles[0]
+            target._crop_shapes[pos] = union._crop_shapes[0]
+            target._offsets[pos] = union._offsets[0]
+        # Cached crops would still describe the rows as selected.
+        target._cached_crops = None
+    elif source is not None and target is not None:
+        dense_source = cast(npt.NDArray[np.bool_], source)
+        dense_target = cast(npt.NDArray[np.bool_], target)
+        for pos, start, end in zip(merged, starts, ends):
+            # The winner's own mask is already in its row.
+            for member in indices[start + 1 : end]:
+                dense_target[pos] |= dense_source[member]
+    return result
+
+
+def _draw_degenerate_polygon(
+    full_mask: npt.NDArray[np.bool_], polygon: npt.NDArray[np.int32]
+) -> None:
+    """Paint a one- or two-vertex `(N, 2)` polygon into `full_mask` in place.
+
+    :func:`~supervision.detection.shapes.converters.polygon_to_mask` blanks a
+    polygon with fewer than `MIN_POLYGON_POINT_COUNT` vertices, so a single vertex
+    marks its pixel and two vertices draw a line. Any other shape is ignored.
+
+    Args:
+        full_mask: Boolean `(height, width)` mask to update.
+        polygon: Integer vertices with fewer than `MIN_POLYGON_POINT_COUNT` rows, or
+            an array that is not `(N, 2)`.
+
+    Example:
+        ```pycon
+        >>> mask = np.zeros((4, 4), dtype=bool)
+        >>> _draw_degenerate_polygon(mask, np.array([[1, 2]], dtype=np.int32))
+        >>> np.argwhere(mask).tolist()
+        [[2, 1]]
+
+        ```
+    """
+    from supervision import _cv2 as cv2
+
+    # Only `(N, 2)` vertex lists can be drawn; any other shape is skipped.
+    if polygon.ndim != 2 or polygon.shape[1] != 2:
+        return
+    height, width = full_mask.shape
+    # One vertex: mark that single pixel.
+    if polygon.shape[0] == 1:
+        x, y = polygon[0]
+        # Only a vertex inside the frame; a negative index wraps and a large one fails.
+        if 0 <= x < width and 0 <= y < height:
+            full_mask[y, x] = True
+    # Two vertices: draw the line between them.
+    elif polygon.shape[0] == 2:
+        line_mask = np.zeros((height, width), dtype=np.uint8)
+        cv2.line(
+            line_mask,
+            tuple(polygon[0]),
+            tuple(polygon[1]),
+            color=(1,),
+            thickness=1,
+        )
+        np.logical_or(full_mask, line_mask.astype(bool), out=full_mask)
+
+
 def _merge_detection_group(detections: list[Detections]) -> Detections:
     """Merge a group of single-object Detections into one merged detection.
 
-    Used internally by :meth:`~supervision.detection.core.Detections.with_nmm`
-    to combine each merge group into a single output detection. The
-    highest-confidence detection is the
+    :meth:`~supervision.detection.core.Detections.with_nmm` uses this fallback
+    for groups that cannot be assembled by
+    :func:`~supervision.detection.core._merge_box_rows`.
+    The highest-confidence detection is the
     "winner" whose class_id, tracker_id, and data fields are preserved. Native
     OBB groups retain that exact observed winner, including its front and
     confidence. Ordinary groups union their boxes and area-weight confidence.

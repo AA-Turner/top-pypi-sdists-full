@@ -139,6 +139,7 @@ __all__ = (
     "SecurityControlPropertyType",
     "SecurityControlsProviderType",
     "SecurityHubFeatureType",
+    "SecurityHubPlanType",
     "SecurityHubServiceName",
     "ServiceName",
     "SeverityLabelType",
@@ -700,6 +701,7 @@ ScopeTypeType = Literal["SUBSCRIPTION", "TENANT"]
 SecurityControlPropertyType = Literal["Parameters"]
 SecurityControlsProviderType = Literal["AWS", "Azure", "GCP"]
 SecurityHubFeatureType = Literal["SecurityHub", "SecurityHubV2"]
+SecurityHubPlanType = Literal["SECURITYHUB", "SECURITYHUB_ESSENTIALS"]
 SeverityLabelType = Literal["CRITICAL", "HIGH", "INFORMATIONAL", "LOW", "MEDIUM"]
 SeverityRatingType = Literal["CRITICAL", "HIGH", "LOW", "MEDIUM"]
 SoftwareGroupByFieldType = Literal[
@@ -868,6 +870,8 @@ ServiceName = Literal[
     "cloudtrail-data",
     "cloudwatch",
     "cloudwatchomni",
+    "coda",
+    "coda-access",
     "codeartifact",
     "codebuild",
     "codecatalyst",

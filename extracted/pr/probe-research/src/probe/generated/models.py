@@ -147,6 +147,7 @@ from .enums import (  # noqa: F401 - re-exported
     GenerationPhase,
     GitHubIntegrationState,
     GitHubSetupFlow,
+    GoodbyeReason,
     GpuUnsupported,
     GradeStatus,
     Grant,
@@ -226,6 +227,7 @@ from .enums import (  # noqa: F401 - re-exported
     Job,
     Source1,
     PaneAnchorKind,
+    PaneChange,
     PaneCheckErrorKind,
     PaneCheckOnData,
     PaneCheckReason,
@@ -2433,6 +2435,7 @@ class MaxNodes(RootModel[int]):
 class EnrollmentTokenOut(BaseModel):
     created_at: AwareDatetime = Field(..., title='Created At')
     created_by: UUID | None = Field(..., title='Created By')
+    created_by_name: str | None = Field(None, title='Created By Name')
     expires_at: AwareDatetime = Field(..., title='Expires At')
     id: UUID = Field(..., title='Id')
     is_for_jobs: bool | None = Field(False, title='Is For Jobs')
@@ -7695,6 +7698,10 @@ class Alias(RootModel[str]):
     )
 
 
+class RunKey(RootModel[str]):
+    root: str = Field(..., pattern='^[0-9a-f]{64}$', title='Run Key')
+
+
 class Note4(RootModel[str]):
     root: str = Field(..., max_length=256, title='Note')
 
@@ -9028,6 +9035,23 @@ class SessionEntityOut(BaseModel):
     slug: str | None = Field(None, title='Slug')
 
 
+class SessionGoodbyeIn(BaseModel):
+    """
+    Why the chat stops polling on purpose: its switch moved to `off`, or it ended cleanly.
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    reason: GoodbyeReason
+
+
+class SessionGoodbyeOut(BaseModel):
+    reason: GoodbyeReason
+    recorded: bool = Field(..., title='Recorded')
+    session_id: str = Field(..., title='Session Id')
+
+
 class SessionHoursOut(BaseModel):
     """
     One session's agent-hours on one experiment.
@@ -10230,6 +10254,16 @@ class TokenCreated(BaseModel):
     scopes: list[str] | None = Field(None, title='Scopes')
     token: str = Field(..., title='Token')
     token_prefix: str = Field(..., title='Token Prefix')
+
+
+class TokenCreatorOut(BaseModel):
+    """
+    Who made the enrollment token a node joined with (not always who installed it: a helm update keeps the
+    release's token). A name only for current members; anyone else shows no name and no id (MRG D7).
+    """
+
+    is_member: bool = Field(..., title='Is Member')
+    name: str | None = Field(..., title='Name')
 
 
 class TokenExtend(BaseModel):
@@ -12614,6 +12648,7 @@ class EnrollmentTokenCreate(BaseModel):
 class EnrollmentTokenCreated(BaseModel):
     created_at: AwareDatetime = Field(..., title='Created At')
     created_by: UUID | None = Field(..., title='Created By')
+    created_by_name: str | None = Field(None, title='Created By Name')
     expires_at: AwareDatetime = Field(..., title='Expires At')
     id: UUID = Field(..., title='Id')
     is_for_jobs: bool | None = Field(False, title='Is For Jobs')
@@ -14338,6 +14373,49 @@ class PaneSeriesData(BaseModel):
     unmatched: list[str] | None = Field(None, title='Unmatched')
 
 
+class PaneVersion(BaseModel):
+    """
+    One change to a pane, without its content (`GET .../versions/{v}` has that).
+    """
+
+    change: PaneChange
+    changed_at: AwareDatetime = Field(..., title='Changed At')
+    changed_by: str | None = Field(None, title='Changed By')
+    changed_via: PaneWriterKind
+    is_current: bool | None = Field(False, title='Is Current')
+    restored_from: int | None = Field(None, title='Restored From')
+    title: str | None = Field(None, title='Title')
+    version: int = Field(..., title='Version')
+
+
+class PaneVersionDetail(BaseModel):
+    """
+    One version with the content it holds (all None for a delete).
+    """
+
+    change: PaneChange
+    changed_at: AwareDatetime = Field(..., title='Changed At')
+    changed_by: str | None = Field(None, title='Changed By')
+    changed_via: PaneWriterKind
+    html: str | None = Field(None, title='Html')
+    is_current: bool | None = Field(False, title='Is Current')
+    position: int | None = Field(None, title='Position')
+    recipe: PaneRecipe | None = None
+    restored_from: int | None = Field(None, title='Restored From')
+    title: str | None = Field(None, title='Title')
+    version: int = Field(..., title='Version')
+
+
+class PaneVersionList(BaseModel):
+    """
+    A pane's history, newest first: at most `MAX_VERSIONS_PER_PANE` versions.
+    """
+
+    has_pane: bool = Field(..., title='Has Pane')
+    slug: str = Field(..., title='Slug')
+    versions: list[PaneVersion] = Field(..., title='Versions')
+
+
 class PaperCitationsOut(BaseModel):
     keys: list[str] | None = Field(None, title='Keys')
     links: list[CitationLinkOut] | None = Field(None, title='Links')
@@ -15211,7 +15289,7 @@ class RunClaim(BaseModel):
     external_id: str = Field(..., max_length=1024, min_length=3, title='External Id')
     project_id: UUID = Field(..., title='Project Id')
     run: ClaimedRunFields | None = None
-    run_key: str | None = Field(None, pattern='^[0-9a-f]{64}$', title='Run Key')
+    run_key: RunKey | None = Field(None, title='Run Key')
     same_as: SameAs | None = None
     source: str = Field(..., pattern='^[a-z][a-z0-9_-]{0,63}$', title='Source')
 
@@ -17482,6 +17560,7 @@ class NodeDetailOut(BaseModel):
     state: NodeState
     state_changed_at: AwareDatetime = Field(..., title='State Changed At')
     state_reason: str | None = Field(..., title='State Reason')
+    token_creator: TokenCreatorOut | None
     uninstall: NodeUninstallOut | None
     zone: str | None = Field(..., title='Zone')
 
@@ -17512,6 +17591,7 @@ class NodeOut(BaseModel):
     state: NodeState
     state_changed_at: AwareDatetime = Field(..., title='State Changed At')
     state_reason: str | None = Field(..., title='State Reason')
+    token_creator: TokenCreatorOut | None
     uninstall: NodeUninstallOut | None
     zone: str | None = Field(..., title='Zone')
 
@@ -17614,11 +17694,13 @@ class PaneSaved(BaseModel):
     previous_updated_at: AwareDatetime | None = Field(None, title='Previous Updated At')
     recipe: PaneRecipe
     replaced: bool = Field(..., title='Replaced')
+    restored_from: int | None = Field(None, title='Restored From')
     slug: str = Field(..., title='Slug')
     title: str = Field(..., title='Title')
     updated_at: AwareDatetime = Field(..., title='Updated At')
     updated_via: PaneWriterKind
     url: str = Field(..., title='Url')
+    version: int | None = Field(None, title='Version')
 
 
 class PaperCreate(BaseModel):

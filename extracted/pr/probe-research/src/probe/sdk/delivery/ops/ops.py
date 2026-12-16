@@ -416,6 +416,26 @@ def delivery_client() -> Any:
     return getattr(importlib.import_module(module), name)
 
 
+def mark_possibly_sent(op: dict, at: float) -> bool:
+    """Mark ``op`` as possibly sent at ``at`` (`FIRST_SENT_KEY`), as a send whose answer never came does, when it
+    goes under a key and says no send yet: a keyed http op (its `idempotency_key`), or a note change (keyed when it
+    goes, `<op id>-<n>`). A sub-note create also gets the key its first send uses (`<op id>-1`), so a send past the
+    key's life asks whether it landed instead of starting a fresh key's life. Unkeyed routes are stored by their own
+    identity (`REPLAY_SAFE`): left alone. For a copy of this write that another machine sent (`outbox.home_copy`,
+    F3b): resent within the key's life the server replays it, after it the write is set aside, never applied twice.
+    Whether it changed ``op``."""
+    if FIRST_SENT_KEY in op:
+        return False
+    kind = op.get("kind")
+    if not isinstance(op.get("idempotency_key"), str) and kind not in (NOTE_CHANGE, SUB_NOTE_CHANGE):
+        return False
+    op[FIRST_SENT_KEY] = at
+    note = op.get("note") if isinstance(op.get("note"), dict) else {}
+    if kind == SUB_NOTE_CHANGE and note.get("change") == "create" and not isinstance(op.get("note_sent"), dict):
+        op["note_sent"] = {"n": 1, "key": f"{str(op.get('op_id') or '')[:80]}-1", "text": note.get("text")}
+    return True
+
+
 def is_key_past_life(op: dict) -> bool:
     """Whether this op's first possibly-landed send is older than the client trusts its key (I4):
     a resend could then run a second time, so the op is set aside instead."""

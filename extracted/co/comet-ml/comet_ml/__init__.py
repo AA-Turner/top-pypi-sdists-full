@@ -103,7 +103,7 @@ from .utils import (
 
 ui = UI()
 
-__author__ = "Gideon<Gideon@comet.ml>"
+__author__ = "Comet ML Inc."
 __all__ = [
     "API",
     "APIExperiment",

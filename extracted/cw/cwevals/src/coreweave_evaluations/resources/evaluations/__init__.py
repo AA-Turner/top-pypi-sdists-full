@@ -8,6 +8,14 @@ from .rows import (
     RowsResourceWithStreamingResponse,
     AsyncRowsResourceWithStreamingResponse,
 )
+from .scores import (
+    ScoresResource,
+    AsyncScoresResource,
+    ScoresResourceWithRawResponse,
+    AsyncScoresResourceWithRawResponse,
+    ScoresResourceWithStreamingResponse,
+    AsyncScoresResourceWithStreamingResponse,
+)
 from .metrics import (
     MetricsResource,
     AsyncMetricsResource,
@@ -32,6 +40,14 @@ from .scorers import (
     ScorersResourceWithStreamingResponse,
     AsyncScorersResourceWithStreamingResponse,
 )
+from .progress import (
+    ProgressResource,
+    AsyncProgressResource,
+    ProgressResourceWithRawResponse,
+    AsyncProgressResourceWithRawResponse,
+    ProgressResourceWithStreamingResponse,
+    AsyncProgressResourceWithStreamingResponse,
+)
 from .versions import (
     VersionsResource,
     AsyncVersionsResource,
@@ -48,20 +64,60 @@ from .evaluations import (
     EvaluationsResourceWithStreamingResponse,
     AsyncEvaluationsResourceWithStreamingResponse,
 )
+from .score_metrics import (
+    ScoreMetricsResource,
+    AsyncScoreMetricsResource,
+    ScoreMetricsResourceWithRawResponse,
+    AsyncScoreMetricsResourceWithRawResponse,
+    ScoreMetricsResourceWithStreamingResponse,
+    AsyncScoreMetricsResourceWithStreamingResponse,
+)
+from .trajectory_rows import (
+    TrajectoryRowsResource,
+    AsyncTrajectoryRowsResource,
+    TrajectoryRowsResourceWithRawResponse,
+    AsyncTrajectoryRowsResourceWithRawResponse,
+    TrajectoryRowsResourceWithStreamingResponse,
+    AsyncTrajectoryRowsResourceWithStreamingResponse,
+)
 
 __all__ = [
+    "ProgressResource",
+    "AsyncProgressResource",
+    "ProgressResourceWithRawResponse",
+    "AsyncProgressResourceWithRawResponse",
+    "ProgressResourceWithStreamingResponse",
+    "AsyncProgressResourceWithStreamingResponse",
+    "ScoresResource",
+    "AsyncScoresResource",
+    "ScoresResourceWithRawResponse",
+    "AsyncScoresResourceWithRawResponse",
+    "ScoresResourceWithStreamingResponse",
+    "AsyncScoresResourceWithStreamingResponse",
     "MetricsResource",
     "AsyncMetricsResource",
     "MetricsResourceWithRawResponse",
     "AsyncMetricsResourceWithRawResponse",
     "MetricsResourceWithStreamingResponse",
     "AsyncMetricsResourceWithStreamingResponse",
+    "ScoreMetricsResource",
+    "AsyncScoreMetricsResource",
+    "ScoreMetricsResourceWithRawResponse",
+    "AsyncScoreMetricsResourceWithRawResponse",
+    "ScoreMetricsResourceWithStreamingResponse",
+    "AsyncScoreMetricsResourceWithStreamingResponse",
     "RowsResource",
     "AsyncRowsResource",
     "RowsResourceWithRawResponse",
     "AsyncRowsResourceWithRawResponse",
     "RowsResourceWithStreamingResponse",
     "AsyncRowsResourceWithStreamingResponse",
+    "TrajectoryRowsResource",
+    "AsyncTrajectoryRowsResource",
+    "TrajectoryRowsResourceWithRawResponse",
+    "AsyncTrajectoryRowsResourceWithRawResponse",
+    "TrajectoryRowsResourceWithStreamingResponse",
+    "AsyncTrajectoryRowsResourceWithStreamingResponse",
     "ScorersResource",
     "AsyncScorersResource",
     "ScorersResourceWithRawResponse",

@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: atlan-application-sdk
-Version: 3.65.0
+Version: 3.66.0
 Summary: Atlan Application SDK is a Python library for developing applications on the Atlan Platform
 Project-URL: Repository, https://github.com/atlanhq/application-sdk
 Project-URL: Documentation, https://github.com/atlanhq/application-sdk/README.md
@@ -20,22 +20,23 @@ Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
 Requires-Python: <3.15,>=3.11
-Requires-Dist: atlan-application-sdk-api==3.65.0
+Requires-Dist: anyio>=4.14.2
+Requires-Dist: atlan-application-sdk-api==3.66.0
 Requires-Dist: authlib<2,>=1.9.11
 Requires-Dist: azure-identity>=1.15.0
 Requires-Dist: boto3<2.0.0,>=1.38.6
 Requires-Dist: certifi>=2026.10.19
-Requires-Dist: fastapi<0.166.0,>=0.165.0
+Requires-Dist: fastapi<0.169.0,>=0.168.0
 Requires-Dist: google-auth<3.0.0,>=2.0.0
 Requires-Dist: httpx-retries<1,>=0.6.0
 Requires-Dist: httpx<1,>=0.29.0
 Requires-Dist: loguru<0.9.0,>=0.8.0
 Requires-Dist: obstore<0.13.0,>=0.12.0
-Requires-Dist: opentelemetry-api<1.46.0,>=1.45.0
-Requires-Dist: opentelemetry-exporter-otlp-proto-grpc<2.0.0,>=1.45.0
-Requires-Dist: opentelemetry-exporter-prometheus<0.67,>=0.66b0
-Requires-Dist: opentelemetry-instrumentation-fastapi<0.67,>=0.66b0
-Requires-Dist: opentelemetry-sdk<2.0.0,>=1.45.0
+Requires-Dist: opentelemetry-api<1.47.0,>=1.46.1
+Requires-Dist: opentelemetry-exporter-otlp-proto-grpc<2.0.0,>=1.46.1
+Requires-Dist: opentelemetry-exporter-prometheus<0.68,>=0.67b1
+Requires-Dist: opentelemetry-instrumentation-fastapi<0.68,>=0.67b1
+Requires-Dist: opentelemetry-sdk<2.0.0,>=1.46.1
 Requires-Dist: orjson<4.0.0,>=3.11.6
 Requires-Dist: packaging>=24.0
 Requires-Dist: prometheus-client<1.0,>=0.20.0
@@ -44,11 +45,12 @@ Requires-Dist: pyatlan<12,>=11.10.0
 Requires-Dist: pydantic<3.0.0,>=2.10.6
 Requires-Dist: pyjwt<3,>=2.12.0
 Requires-Dist: python-dotenv<2.0.0,>=1.2.2
-Requires-Dist: python-multipart>=0.0.26
-Requires-Dist: pyyaml<7.0.0,>=6.0.2
+Requires-Dist: python-multipart>=0.0.31
+Requires-Dist: pyyaml<7.0.0,>=6.0.5
 Requires-Dist: rocksdict<0.4.0,>=0.3.0
 Requires-Dist: temporalio<2.0.0,>=1.38.0
 Requires-Dist: typing-extensions<5,>=4.12.2
+Requires-Dist: urllib3>=2.8.1
 Requires-Dist: uvicorn[standard]<1.0.0,>=0.30.0
 Provides-Extra: azure
 Requires-Dist: azure-identity>=1.15.0; extra == 'azure'

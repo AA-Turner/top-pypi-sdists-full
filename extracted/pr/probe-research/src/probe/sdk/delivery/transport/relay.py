@@ -34,6 +34,8 @@ INLINE_BYTES = 512 * 1024
 #: How long the answer may stay silent past the request's own timeouts (the service sends
 #: `api.progress` while a body streams, so a long download is never cut by this).
 MARGIN_S = 5.0
+#: How long past the caller's deadline scope its answer may still come (the service's own lag).
+DEADLINE_GRACE_S = 1.0
 #: A file body's slowest upload this allows before giving up on the answer (bytes a second).
 SLOWEST_UPLOAD_BPS = 256 * 1024
 #: On a GET read as it comes (the live events' SSE, `Transport.open_stream`): the service holds the response
@@ -86,6 +88,13 @@ class RelayTransport(httpx.BaseTransport):
                 answer = _THROUGH_DROP
             except (handoff.ServiceUnavailable, ServiceError) as exc:
                 raise httpx.ConnectError(f"the Probe service did not send it: {exc}", request=request) from exc
+            except TimeoutError as exc:
+                if _get_deadline_s() == 0.0:  # the caller's deadline cut the wait (`_answer_timeout`): the SDK's timeout
+                    from .deadlines import DeadlineCutReadTimeout
+
+                    raise DeadlineCutReadTimeout(f"the Probe service's answer came past the deadline: {exc!r}",
+                                                 request=request) from exc
+                raise httpx.ReadError(f"the Probe service's answer broke off: {exc!r}", request=request) from exc
             except (OSError, ValueError) as exc:
                 raise httpx.ReadError(f"the Probe service's answer broke off: {exc!r}", request=request) from exc
             finally:
@@ -346,10 +355,14 @@ def _get_deadline_s() -> float | None:
 
 
 def _answer_timeout(request: httpx.Request, body_length: int) -> float:
-    """How long the answer may be silent: the request's own timeouts, a margin, and the upload."""
+    """How long the answer may be silent: the request's own timeouts, a margin, and the upload; never past the
+    caller's deadline scope and `DEADLINE_GRACE_S` (each attempt gets at most what is left of it, `deadline_scope`),
+    so a service gone quiet costs what is left of the deadline, not its four timeouts' sum (cluster smoke S6)."""
     parts = request.extensions.get("timeout") or {}
     total = sum(float(v) if v is not None else 300.0 for v in (parts.get(k) for k in ("connect", "read", "write", "pool")))
-    return total + MARGIN_S + body_length / SLOWEST_UPLOAD_BPS
+    wait = total + MARGIN_S + body_length / SLOWEST_UPLOAD_BPS
+    left = _get_deadline_s()
+    return wait if left is None else min(wait, left + DEADLINE_GRACE_S)
 
 
 def _to_response(answer: object, request: httpx.Request, sink) -> httpx.Response:
@@ -391,8 +404,12 @@ def _to_httpx_error(kind: str, message: str, request: httpx.Request) -> httpx.HT
 
     if kind in (RelayFailure.CONNECT, RelayFailure.REFUSED):
         return httpx.ConnectError(message, request=request)
-    if kind == RelayFailure.EXPIRED:
-        return httpx.PoolTimeout(message, request=request)  # never sent: replayable
+    if kind == RelayFailure.EXPIRED:  # never sent: replayable
+        if _get_deadline_s() == 0.0:  # past the caller's deadline: the SDK's timeout, never "unreachable"
+            from .deadlines import DeadlineCutPoolTimeout
+
+            return DeadlineCutPoolTimeout(message, request=request)
+        return httpx.PoolTimeout(message, request=request)
     if kind == RelayFailure.TIMEOUT:
         return httpx.ReadTimeout(message, request=request)
     if kind == RelayFailure.PROTOCOL:

@@ -273,6 +273,8 @@ from .type_defs import (
     UpdateOrganizationConfigurationRequestTypeDef,
     UpdateSecurityControlRequestTypeDef,
     UpdateSecurityHubConfigurationRequestTypeDef,
+    UpdateSecurityHubV2RequestTypeDef,
+    UpdateSecurityHubV2ResponseTypeDef,
     UpdateStandardsControlRequestTypeDef,
 )
 
@@ -1610,6 +1612,17 @@ class SecurityHubClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/securityhub/client/update_security_hub_configuration.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_securityhub/client/#update_security_hub_configuration)
+        """
+
+    def update_security_hub_v2(
+        self, **kwargs: Unpack[UpdateSecurityHubV2RequestTypeDef]
+    ) -> UpdateSecurityHubV2ResponseTypeDef:
+        """
+        Changes the Security Hub plan for your account in the current Amazon Web
+        Services Region.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/securityhub/client/update_security_hub_v2.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_securityhub/client/#update_security_hub_v2)
         """
 
     def update_standards_control(

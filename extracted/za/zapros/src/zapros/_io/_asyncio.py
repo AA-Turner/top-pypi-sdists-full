@@ -67,16 +67,34 @@ class AsyncIOStream(AsyncBaseNetworkStream):
         self._upgrade_ssl_context = upgrade_ssl_context or default_ssl_context()
         self._tls_state: _AsyncTLSState | None = None
 
-    async def _flush_outgoing(self, timeout: float | None = None) -> None:
+    def _flush_outgoing(self) -> None:
+        # Hands everything to the transport without waiting for it to be sent, so that a read
+        # never waits on backpressure, and never suspends while holding decrypted data.
         assert self._tls_state is not None
-        pending = self._tls_state.outgoing_bio.read(DEFAULT_READ_SIZE)
+        pending = self._tls_state.outgoing_bio.read()
         if pending:
             with map_asyncio_write_exceptions():
                 self._tls_state.writer.write(pending)
-                if timeout is None:
-                    await self._tls_state.writer.drain()
-                else:
-                    await asyncio.wait_for(self._tls_state.writer.drain(), timeout)
+
+    async def _drain(self, timeout: float | None) -> None:
+        assert self._tls_state is not None
+        with map_asyncio_write_exceptions():
+            if timeout is None:
+                await self._tls_state.writer.drain()
+                return
+
+            # Not `asyncio.wait_for`: before Python 3.12 it swallows a cancellation
+            # that arrives once the awaitable is done, which `drain()` usually is.
+            draining = asyncio.ensure_future(self._tls_state.writer.drain())
+            try:
+                done, _ = await asyncio.wait({draining}, timeout=timeout)
+            except BaseException:
+                draining.cancel()
+                raise
+            if not done:
+                draining.cancel()
+                raise asyncio.TimeoutError
+            draining.result()
 
     async def _pump_incoming(self, timeout: float | None = None) -> None:
         assert self._tls_state is not None
@@ -96,13 +114,13 @@ class AsyncIOStream(AsyncBaseNetworkStream):
         while True:
             try:
                 result = func(*args)
-                await self._flush_outgoing()
+                self._flush_outgoing()
                 return result
             except ssl.SSLWantReadError:
-                await self._flush_outgoing()
+                self._flush_outgoing()
                 await self._pump_incoming(read_timeout)
             except ssl.SSLWantWriteError:
-                await self._flush_outgoing()
+                self._flush_outgoing()
             except (ssl.SSLError, ssl.SSLEOFError) as e:
                 raise ConnectionError(str(e)) from e
 
@@ -118,6 +136,7 @@ class AsyncIOStream(AsyncBaseNetworkStream):
     async def write_all(self, data: bytes, timeout: float | None = None) -> int:
         if self._tls_state is not None:
             await self._call_sslobject_method(self._tls_state.ssl_object.write, data)
+            await self._drain(timeout)
             return len(data)
 
         with map_asyncio_write_exceptions():
@@ -194,38 +213,26 @@ class AsyncIOTransport(AsyncBaseTransport):
             async with self._lock:
                 self.ssl_context.set_alpn_protocols(alpn_protocols)
 
+        kwargs: dict[str, Any] = {}
+        if not is_uvloop():
+            # uvloop's open_connection doesn't support `happy_eyeballs_delay` and `interleave`
+            kwargs["happy_eyeballs_delay"] = 0.25
+            kwargs["interleave"] = 1
+        if tls and timeout is not None:
+            kwargs["ssl_handshake_timeout"] = timeout
+
         with map_asyncio_connect_exceptions():
+            connecting = asyncio.open_connection(
+                host,
+                port,
+                ssl=self.ssl_context if tls else None,
+                server_hostname=server_hostname if tls else None,
+                **kwargs,
+            )
             if timeout is None:
-                if is_uvloop():
-                    # uvloop's open_connection doesn't support `happy_eyeballs_delay` and `interleave`
-                    reader, writer = await asyncio.open_connection(
-                        host,
-                        port,
-                        ssl=self.ssl_context if tls else None,
-                        server_hostname=server_hostname if tls else None,
-                    )
-                else:
-                    reader, writer = await asyncio.open_connection(
-                        host,
-                        port,
-                        ssl=self.ssl_context if tls else None,
-                        server_hostname=server_hostname if tls else None,
-                        happy_eyeballs_delay=0.25,
-                        interleave=1,
-                    )
+                reader, writer = await connecting
             else:
-                reader, writer = await asyncio.wait_for(
-                    asyncio.open_connection(
-                        host,
-                        port,
-                        ssl=self.ssl_context if tls else None,
-                        server_hostname=server_hostname if tls else None,
-                        happy_eyeballs_delay=0.25,
-                        interleave=1,
-                        ssl_handshake_timeout=timeout if tls else None,
-                    ),
-                    timeout,
-                )
+                reader, writer = await asyncio.wait_for(connecting, timeout)
 
         return AsyncIOStream(
             reader,

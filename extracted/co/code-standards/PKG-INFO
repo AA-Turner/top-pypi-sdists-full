@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: code-standards
-Version: 9.658.0
+Version: 9.669.0
 Summary: One deterministic quality gate for Sarj Python, TypeScript, Swift, Kotlin, shell, SQL, IaC, and repository policy.
 Project-URL: Homepage, https://code-standards.sarj.ai/
 Project-URL: Documentation, https://code-standards.sarj.ai/cli/
@@ -32,9 +32,9 @@ Requires-Dist: referencing==0.37.0
 Requires-Dist: repo-standards==8.27.0
 Requires-Dist: ruff==0.17.7
 Requires-Dist: sarj-iac-lint==0.86.0
-Requires-Dist: sarj-python-lint==1.502.0
+Requires-Dist: sarj-python-lint==1.512.0
 Requires-Dist: sarj-rule-contracts==0.11.0
-Requires-Dist: sarj-sql-lint==0.71.0
+Requires-Dist: sarj-sql-lint==0.73.1
 Requires-Dist: shellcheck-py==0.11.0.1; (sys_platform == 'darwin' and platform_machine == 'arm64') or (sys_platform == 'darwin' and platform_machine == 'x86_64') or (sys_platform == 'linux' and platform_machine == 'x86_64') or (sys_platform == 'win32' and platform_machine == 'AMD64')
 Requires-Dist: sqlfluff==4.6.0
 Requires-Dist: typer==0.29.3

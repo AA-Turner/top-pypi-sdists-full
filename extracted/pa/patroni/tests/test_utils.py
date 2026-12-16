@@ -5,8 +5,9 @@ import unittest
 from unittest.mock import Mock, patch
 
 from patroni.exceptions import PatroniException
-from patroni.utils import apply_keepalive_limit, enable_keepalive, get_major_version, get_postgres_version, \
-    getaddrinfo, parse_int, polling_loop, Retry, RetryFailedError, unquote, validate_directory
+from patroni.utils import apply_keepalive_limit, enable_keepalive, get_major_version, \
+    get_postgres_version, getaddrinfo, keepalive_libpq_params, parse_int, polling_loop, \
+    process_user_options, Retry, RetryFailedError, unquote, validate_directory
 
 
 class TestUtils(unittest.TestCase):
@@ -15,6 +16,8 @@ class TestUtils(unittest.TestCase):
         self.assertIsNone(parse_int('1e999'))
         self.assertIsNone(parse_int('1e999MB', 'B'))
 
+    @patch('time.sleep', Mock())
+    @patch('time.monotonic', Mock(side_effect=[0, 0, 0.001]))
     def test_polling_loop(self):
         self.assertEqual(list(polling_loop(0.001, interval=0.001)), [0])
 
@@ -53,6 +56,14 @@ class TestUtils(unittest.TestCase):
         for platform in ('linux2', 'darwin'):
             with patch('sys.platform', platform):
                 self.assertLess(apply_keepalive_limit('TCP_KEEPIDLE', sys.maxsize), sys.maxsize)
+
+    def test_keepalive_libpq_params(self):
+        self.assertEqual(keepalive_libpq_params(30, 20), {'keepalives_idle': 20, 'keepalives_interval': 3,
+                                                          'keepalives_count': 3, 'tcp_user_timeout': 30000})
+        # libpq fails to connect if a value is out of the range allowed by the platform
+        with patch('sys.platform', 'linux'):
+            params = keepalive_libpq_params(100000, 50000)
+        self.assertEqual((params['keepalives_idle'], params['keepalives_interval']), (32767, 22411))
 
     def test_unquote(self):
         self.assertEqual(unquote('value'), 'value')
@@ -119,6 +130,68 @@ class TestUtils(unittest.TestCase):
             self.assertEqual(get_major_version(), '10')
         with patch('subprocess.check_output', Mock(side_effect=OSError)):
             self.assertRaises(PatroniException, get_major_version, 'postgres')
+
+    def test_process_user_options(self):
+        def error_handler(msg):
+            raise Exception(msg)
+
+        self.assertEqual(process_user_options('initdb', ['string'], (), error_handler), ['--string'])
+        self.assertEqual(
+            process_user_options(
+                'initdb',
+                [{'key': 'value'}],
+                (), error_handler
+            ),
+            ['--key=value'])
+        if sys.platform != 'win32':
+            self.assertEqual(
+                process_user_options(
+                    'initdb',
+                    [{'key': 'value with spaces'}],
+                    (), error_handler
+                ),
+                ["--key=value with spaces"])
+            self.assertEqual(
+                process_user_options(
+                    'initdb',
+                    [{'key': "'value with spaces'"}],
+                    (), error_handler
+                ),
+                ["--key=value with spaces"])
+            self.assertEqual(
+                process_user_options(
+                    'initdb',
+                    {'key': 'value with spaces'},
+                    (), error_handler
+                ),
+                ["--key=value with spaces"])
+            self.assertEqual(
+                process_user_options(
+                    'initdb',
+                    {'key': "'value with spaces'"},
+                    (), error_handler
+                ),
+                ["--key=value with spaces"])
+            # not allowed options in list of dicts/strs are filtered out
+            self.assertEqual(
+                process_user_options(
+                    'pg_basebackup',
+                    [{'checkpoint': 'fast'}, {'dbname': 'dbname=postgres'}, 'gzip', {'label': 'standby'}, 'verbose'],
+                    ('dbname', 'verbose'),
+                    print
+                ),
+                ['--checkpoint=fast', '--gzip', '--label=standby'],
+            )
+            # not allowed options in dict format are also filtered out (issue #3533)
+            self.assertEqual(
+                process_user_options(
+                    'pg_basebackup',
+                    {'checkpoint': 'fast', 'dbname': 'dbname=postgres', 'label': 'standby'},
+                    ('dbname',),
+                    print
+                ),
+                ['--checkpoint=fast', '--label=standby'],
+            )
 
     def test_getaddrinfo(self):
         ipv4 = (socket.AF_INET, socket.SOCK_STREAM, 6, '', ('127.0.0.1', 5432))

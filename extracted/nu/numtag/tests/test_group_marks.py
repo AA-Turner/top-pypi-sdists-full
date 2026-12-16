@@ -25,15 +25,15 @@ CLDR = {
     "it": (".", ","), "kab": (" ", ","), "lt": (" ", ","), "ms": (",", "."), "mt": (",", "."), "nb": (" ", ","),
     "nl": (".", ","), "nn": (" ", ","), "oc": (" ", ","), "pl": (" ", ","), "pt-BR": (".", ","),
     "pt-PT": (" ", ","), "ro": (".", ","), "ru": (" ", ","), "sk": (" ", ","),
-    "sl": (".", ","), "sq": ("\xa0", ","), "sr": (".", ","), "sv": (" ", ","), "tr": (".", ","), "uk": (" ", ","),
+    "sl": (".", ","), "sq": ("\xa0", ","), "sr": (".", ","), "sr-Latn": (".", ","), "sv": (" ", ","), "tr": (".", ","), "uk": (" ", ","),
     "ja": (",", "."), "zh": (",", "."),
 }
 #: Written pt and gl text groups digits with a dot ("1.500"), where CLDR gives a no-break space.
 #: Each lexicon keeps the dot; the ruling is in docs/rulings.md.
 DOT_EXCEPTIONS = {"cs": ".", "gl": ".", "oc": ".", "pt-PT": "."}
 NO_BREAK_SPACE_LANGS = ("et", "fi", "hu", "lt", "nb", "nn", "sv")
-#: CLDR 49.0.0 has no numbers file for Aragonese, and Levantine Arabic and Mirandese have no CLDR locale.
-NO_CLDR_DATA = ("an", "apc", "mwl")
+#: CLDR 49.0.0 has no numbers file for Aragonese, and Mirandese and the Arabic lects have no CLDR locale.
+NO_CLDR_DATA = ("acw", "aeb", "afb", "an", "apc", "arq", "ars", "ary", "arz", "mwl")
 #: A plain space, a no-break space and a narrow no-break space.
 SPACES = (" ", "\u00a0", "\u202f")
 #: The readers. scripts/writer_rbnf.py gives the marks of a writer-only lexicon from CLDR common/main, and no reader uses them.

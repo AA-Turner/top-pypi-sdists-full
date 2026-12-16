@@ -52,6 +52,7 @@ from cayu.budgets.base import (
     _EffectiveBudgetLimit,
     _expired_reservation_reason,
     _is_expired_reservation_reason,
+    _is_reserved_session_cap,
     _operation_budget_limits_for_session,
     _reservation_result,
     _unpriced_cost,
@@ -721,6 +722,24 @@ def _validate_ledger_reconciliation_against_reservation_record(
     ):
         raise RuntimeError("Budget ledger settlement changed its requested outcome.")
     return reconciliation
+
+
+def _released_before_dispatch_under_another_reason(record: BudgetReservationRecord) -> bool:
+    """Whether a reservation was released, charging nothing, before any dispatch fence.
+
+    Only the runtime's pre-dispatch barrier may release a fenced reservation,
+    and it uses the shared reason; an expired release already replays.
+    Releases under the shared reason or an expiry reason stay on the ledger's
+    replay path, which writes and so also restores a missing settlement row.
+    """
+
+    return (
+        record.status == "released"
+        and record.dispatch_id is None
+        and record.actual_amount is None
+        and record.reason != PRE_PROVIDER_DISPATCH_BUDGET_RELEASE_REASON
+        and not _is_expired_reservation_reason(record.reason)
+    )
 
 
 def _validate_ledger_reservation_against_recovery_context(
@@ -1423,18 +1442,24 @@ class RunLimitController:
         clock: Callable[[], datetime],
         budget_binding_receiver: BudgetBindingReceiver | None = None,
         common_root_budget_binding_enabled: bool = False,
+        fork_lineage_tools: Callable[[str, Session], None] | None = None,
         fork_caps: Callable[[str | None, str, str], tuple[_EffectiveBudgetLimit, ...]]
         | None = None,
         fork_cap_pricing: Callable[[str], Awaitable[None]] | None = None,
         session_caps: Callable[[Session], tuple[_EffectiveBudgetLimit, ...]] | None = None,
+        fork_tool_call_limits: Callable[[], Mapping[str, int]] | None = None,
     ) -> None:
         self._session_store = session_store
+        # Each enrolled controller's tool-call limit, by name; outside every profile, like the caps.
+        self._fork_tool_call_limits = fork_tool_call_limits
         # Other caps the host builds for one session, such as a knowledge recheck's.
         self._session_caps = session_caps
         # The gate and per-fork cap for a session's lineage owner, id and instance id.
         self._fork_lineage_budget_limits = fork_caps
         # Prices an owner's caps before ``fork_caps`` reads them on the async path.
         self._fork_cap_pricing = fork_cap_pricing
+        # Refuses a lineage session holding a tool its controller's allowance no longer does.
+        self._fork_lineage_tools = fork_lineage_tools
         # Lineage owners of unmarked sessions, settled through their parents, by
         # session id and instance id, so each incarnation walks its parents once.
         self._fork_lineage_owners: OrderedDict[tuple[str, str], str | None] = OrderedDict()
@@ -1471,6 +1496,32 @@ class RunLimitController:
         caps = () if self._session_caps is None else self._session_caps(session)
         if self._fork_lineage_budget_limits is None:
             return caps
+        owner = await self._fork_lineage_owner(session)
+        if owner is not None and self._fork_cap_pricing is not None:
+            await self._fork_cap_pricing(owner)
+        limits = self._fork_lineage_budget_limits(owner, session.id, session.instance_id)
+        if owner is not None and self._fork_lineage_tools is not None:
+            # The host-tool allowance is read from the current enrollment too,
+            # so a fork that holds a tool it no longer may stops here.
+            self._fork_lineage_tools(owner, session)
+        for limit in limits:
+            if (
+                lineage_owner := fork_controller_total_owner(limit)
+            ) is not None and fork_controller_total_epoch(limit) is None:
+                # An epoch's total counts only what reserved against its own
+                # ledger entry, so spend outside it is another period's, never
+                # this one's: there is nothing for the ledger to miss.
+                await self._require_total_holds_lineage_spend(lineage_owner, limit)
+            elif owner is not None and _is_reserved_session_cap(limit):
+                await self._require_fork_cap_holds_session_spend(session, limit)
+        return (*limits, *caps)
+
+    async def _fork_lineage_owner(self, session: Session) -> str | None:
+        """The controller that owns the session's fork lineage, or ``None`` outside one.
+
+        A malformed or unsettled lineage fails closed.
+        """
+
         try:
             owner = self._own_row_fork_lineage_owner(session)
             if owner is _UNRESOLVED_FORK_LINEAGE:
@@ -1484,20 +1535,23 @@ class RunLimitController:
             raise ForkControllerDenied(
                 "The session's fork lineage cannot be resolved; it cannot run."
             ) from None
-        if owner is not None and self._fork_cap_pricing is not None:
-            await self._fork_cap_pricing(cast("str", owner))
-        limits = self._fork_lineage_budget_limits(
-            cast("str | None", owner), session.id, session.instance_id
-        )
-        for limit in limits:
-            if (
-                lineage_owner := fork_controller_total_owner(limit)
-            ) is not None and fork_controller_total_epoch(limit) is None:
-                # An epoch's total counts only what reserved against its own
-                # ledger entry, so spend outside it is another period's, never
-                # this one's: there is nothing for the ledger to miss.
-                await self._require_total_holds_lineage_spend(lineage_owner, limit)
-        return (*limits, *caps)
+        return cast("str | None", owner)
+
+    async def fork_tool_call_limit(self, session: Session) -> int | None:
+        """The host's limit on the tool calls this session may run for real, or ``None``.
+
+        Set for each session of a fork controller's lineage whose controller is
+        enrolled with ``max_tool_calls_per_fork``, and read from the current
+        enrollment before each round is planned, so it is kept out of
+        execution-profile identity like the caps.
+        """
+
+        limits = {} if self._fork_tool_call_limits is None else self._fork_tool_call_limits()
+        if not limits:
+            # No controller sets one, so no session's lineage is even read.
+            return None
+        owner = await self._fork_lineage_owner(session)
+        return None if owner is None else limits.get(owner)
 
     async def _require_total_holds_lineage_spend(
         self, owner: str, limit: _EffectiveBudgetLimit
@@ -1510,30 +1564,63 @@ class RunLimitController:
         forks jointly pass the total, so the lineage fails closed instead.
         """
 
-        from cayu.runtime._cost_accounting import CostAccountingOutputTooLarge
-
-        # Any cost line counts, priced or not: provider-hosted evidence without
-        # a completion is a line that neither step counter records.
-        try:
-            snapshot = await self._session_store.read_cost_accounting(
-                EventQuery(),
-                limit.pricing,
-                currency=limit.currency,
-                details=True,
-                max_detail_bytes=_UNRESERVED_SPEND_DETAIL_BYTES,
-                fork_lineage_owner=owner,
-                without_reservation_for=limit.budget_limit_id,
-            )
-            unreserved = snapshot.details is None or bool(snapshot.details.line_items)
-        except CostAccountingOutputTooLarge:
-            unreserved = True
-        if unreserved:
+        if await self._spent_without_reserving(limit, EventQuery(), fork_lineage_owner=owner):
             raise ForkControllerDenied(
                 "The controller's forks spent before its total_budget_limit was set, so the "
                 "budget ledger cannot hold that spend against the total; they cannot run "
                 "under it. Give the total an epoch, or enroll the controller under a new "
                 "name, to start a new total."
             )
+
+    async def _require_fork_cap_holds_session_spend(
+        self, session: Session, limit: _EffectiveBudgetLimit
+    ) -> None:
+        """Refuse a per-fork cap whose ledger entry does not hold all of the fork's spend.
+
+        A cap is optional, so a fork may have run uncapped, or under a total alone,
+        before the host set a per-fork cap. The ledger entry holds only attempts
+        that reserved against the cap, so that spend would go uncounted and the
+        fork could pass the cap by it. It is read before every step, never
+        remembered: another process serving the same fork without the cap, such
+        as one still on the previous enrollment during a rollout, can add such
+        spend between two steps here. One step of a capped fork reads this
+        session's cost lines that have no accepted reservation for the cap; an
+        uncapped fork reads nothing.
+        """
+
+        if await self._spent_without_reserving(limit, EventQuery(session_id=session.id)):
+            raise ForkControllerDenied(
+                "The fork spent before its controller's fork_budget_limit was set, so the "
+                "budget ledger cannot hold that spend against the cap; it cannot run under "
+                "it. Fork again from the source to run under the cap."
+            )
+
+    async def _spent_without_reserving(
+        self,
+        limit: _EffectiveBudgetLimit,
+        query: EventQuery,
+        *,
+        fork_lineage_owner: str | None = None,
+    ) -> bool:
+        """Whether any cost line the query reads did not reserve against ``limit``."""
+
+        from cayu.runtime._cost_accounting import CostAccountingOutputTooLarge
+
+        # Any cost line counts, priced or not: provider-hosted evidence without
+        # a completion is a line that neither step counter records.
+        try:
+            snapshot = await self._session_store.read_cost_accounting(
+                query,
+                limit.pricing,
+                currency=limit.currency,
+                details=True,
+                max_detail_bytes=_UNRESERVED_SPEND_DETAIL_BYTES,
+                fork_lineage_owner=fork_lineage_owner,
+                without_reservation_for=limit.budget_limit_id,
+            )
+        except CostAccountingOutputTooLarge:
+            return True
+        return snapshot.details is None or bool(snapshot.details.line_items)
 
     def known_fork_lineage_budget_limits(
         self, session: Session
@@ -3552,6 +3639,35 @@ class RunLimitController:
                 deferred_failure = first_error
             return deferred_failure
 
+    async def _prior_pre_dispatch_release(
+        self,
+        record: BudgetReservationRecord,
+    ) -> BudgetReconciliation:
+        """Return the committed settlement of a reservation released before dispatch."""
+
+        raw_settlement = await self._budget_ledger.load_settlement(
+            budget_settlement_id(record.reservation_id)
+        )
+        if raw_settlement is None:
+            raise RuntimeError("Budget ledger released a reservation without its settlement.")
+        settlement = _validate_ledger_settlement_record(raw_settlement)
+        try:
+            return _validate_ledger_reconciliation_against_reservation_record(
+                settlement.reconciliation,
+                record=record,
+                expected_status="released",
+                expected_settlement_kind="released",
+                expected_actual_amount=None,
+                expected_reason=record.reason,
+                expected_billing_identity=record.billing_identity,
+            )
+        except TypeError:
+            raise
+        except Exception:
+            raise RuntimeError(
+                "Budget ledger pre-provider release changed its requested outcome."
+            ) from None
+
     async def release_pre_provider_dispatch_reservations(
         self,
         *,
@@ -3575,35 +3691,53 @@ class RunLimitController:
             raise ValueError("Model-completion recovery lost its reservation authority.")
         dispatch_id = require_clean_nonblank(dispatch_id, "dispatch_id")
         released_at = self._clock()
-        original_records: list[BudgetReservationRecord] = []
-        for reservation_id, context in zip(reservation_ids, recovery_contexts, strict=True):
-            raw_record = await self._budget_ledger.load_reservation(reservation_id)
-            if raw_record is None:
-                raise KeyError(f"Budget reservation not found: {reservation_id}")
-            record = _validate_ledger_reservation_against_recovery_context(
-                raw_record,
-                context=context,
-                dispatch_id=dispatch_id,
-            )
-            if record.status not in {"active", "released"}:
-                raise RuntimeError(
-                    "Budget ledger pre-provider release changed its reservation authority."
-                )
-            original_records.append(record)
 
-        async def release_once() -> tuple[BudgetReconciliation, ...]:
-            raw = await self._budget_ledger.release_pre_provider_dispatch(
-                reservation_ids=reservation_ids,
-                dispatch_id=dispatch_id,
-                reason=PRE_PROVIDER_DISPATCH_BUDGET_RELEASE_REASON,
-                occurred_at=released_at,
-            )
-            if type(raw) is not tuple or len(raw) != len(reservation_ids):
+        async def load_records() -> tuple[BudgetReservationRecord, ...]:
+            records: list[BudgetReservationRecord] = []
+            for reservation_id, context in zip(reservation_ids, recovery_contexts, strict=True):
+                raw_record = await self._budget_ledger.load_reservation(reservation_id)
+                if raw_record is None:
+                    raise KeyError(f"Budget reservation not found: {reservation_id}")
+                record = _validate_ledger_reservation_against_recovery_context(
+                    raw_record,
+                    context=context,
+                    dispatch_id=dispatch_id,
+                )
+                if record.status not in {"active", "released"}:
+                    raise RuntimeError(
+                        "Budget ledger pre-provider release changed its reservation authority."
+                    )
+                records.append(record)
+            return tuple(records)
+
+        original_records = await load_records()
+
+        async def release_once(
+            records: tuple[BudgetReservationRecord, ...],
+        ) -> tuple[BudgetReconciliation, ...]:
+            # A model step that failed before dispatch may already have
+            # released some of these under its own reason (its stage write
+            # raised although it committed). Keep each such release rather
+            # than ask the ledger for a conflicting one.
+            released = {
+                record.reservation_id: await self._prior_pre_dispatch_release(record)
+                for record in records
+                if _released_before_dispatch_under_another_reason(record)
+            }
+            pending = [record for record in records if record.reservation_id not in released]
+            raw: object = ()
+            if pending:
+                raw = await self._budget_ledger.release_pre_provider_dispatch(
+                    reservation_ids=tuple(record.reservation_id for record in pending),
+                    dispatch_id=dispatch_id,
+                    reason=PRE_PROVIDER_DISPATCH_BUDGET_RELEASE_REASON,
+                    occurred_at=released_at,
+                )
+            if type(raw) is not tuple or len(raw) != len(pending):
                 raise RuntimeError(
                     "Budget ledger returned an incomplete pre-provider release batch."
                 )
-            reconciliations: list[BudgetReconciliation] = []
-            for record, item in zip(original_records, raw, strict=True):
+            for record, item in zip(pending, raw, strict=True):
                 try:
                     reconciliation = _validate_ledger_reconciliation_against_reservation_record(
                         item,
@@ -3620,15 +3754,18 @@ class RunLimitController:
                     raise RuntimeError(
                         "Budget ledger pre-provider release changed its requested outcome."
                     ) from None
-                reconciliations.append(reconciliation)
-            return tuple(reconciliations)
+                released[record.reservation_id] = reconciliation
+            return tuple(released[reservation_id] for reservation_id in reservation_ids)
 
         async def release_with_exact_replay() -> tuple[BudgetReconciliation, ...]:
             try:
-                return await release_once()
+                return await release_once(original_records)
             except (Exception, asyncio.CancelledError) as first_error:
                 try:
-                    return await release_once()
+                    # Such a step release may have committed after the first
+                    # load. Reload, through every check of the first load, so
+                    # the one replay sees what the ledger holds now.
+                    return await release_once(await load_records())
                 except (Exception, asyncio.CancelledError) as replay_error:
                     add_exception_note_safely(
                         replay_error,
@@ -5737,6 +5874,7 @@ class RunLimitGate:
         self._run_budget_authorities = run_budget_authorities
         self._budget_notify_events = budget_notify_events
         self._pricing_provider_name = pricing_provider_name
+        self._pricing_model: str | None = None
         self._execution_profile_fingerprint = execution_profile_fingerprint
         self._usage_tracker = controller.usage_tracker(session.id)
         # A run that finishes with a structured answer stops ordinary tool calls
@@ -5747,6 +5885,16 @@ class RunLimitGate:
             if reserve_finish_time and limits.on_limit == "finish"
             else 0
         )
+
+    def set_pricing_target(self, *, pricing_provider_name: str, model: str) -> None:
+        """Keep shared loop and tool checks on the selected model target."""
+
+        pricing_provider_name = require_clean_nonblank(
+            pricing_provider_name, "pricing_provider_name"
+        )
+        model = require_clean_nonblank(model, "model")
+        self._pricing_provider_name = pricing_provider_name
+        self._pricing_model = model
 
     def _elapsed_seconds(self) -> float:
         return self._controller.elapsed_seconds(
@@ -5859,7 +6007,7 @@ class RunLimitGate:
             usage_tracker=self._usage_tracker,
             billing_identity_state=billing_identity_state,
             pricing_provider_name=pricing_provider_name or self._pricing_provider_name,
-            model=model,
+            model=model or self._pricing_model,
             additional_usage_events=additional_usage_events,
             execution_identity=execution_identity,
             execution_profile_fingerprint=self._execution_profile_fingerprint,
@@ -5883,7 +6031,7 @@ class RunLimitGate:
             usage_tracker=self._usage_tracker,
             billing_identity_state=billing_identity_state,
             pricing_provider_name=pricing_provider_name or self._pricing_provider_name,
-            model=model,
+            model=model or self._pricing_model,
             additional_usage_events=additional_usage_events,
             execution_identity=execution_identity,
             execution_profile_fingerprint=self._execution_profile_fingerprint,

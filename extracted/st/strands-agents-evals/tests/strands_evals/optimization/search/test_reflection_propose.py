@@ -1,9 +1,11 @@
 """Tests for `Reflection.propose`: a scripted model drives the real agent, shell, and submit tool."""
 
 import asyncio
+import hashlib
 import json
 import os
 import tempfile
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -24,8 +26,9 @@ from strands.types.exceptions import (
 from strands_evals.optimization import Criteria, InfrastructureError, Maximize, Reflection, Space, TextValue
 from strands_evals.optimization.candidate import Candidate
 from strands_evals.optimization.prompt_templates.reflection.reflection_v0 import CUT_OFF
+from strands_evals.optimization.search import reflection as reflection_module
 from strands_evals.optimization.search.proposer import ProposalRequest
-from strands_evals.optimization.search.reflection import _ShortenToolResultsOnOverflow
+from strands_evals.optimization.search.reflection import _guard, _ShortenToolResultsOnOverflow
 from strands_evals.types.trace import TextContent, ToolResultContent, UserMessage
 from tests.strands_evals.optimization.scripted_model import CutOff, ScriptedModel, ToolUse
 from tests.strands_evals.optimization.search.test_reflection_evidence import (
@@ -236,6 +239,29 @@ async def test_a_transient_error_on_every_try_is_raised_after_8_tries():
     assert [e for e, _ in events] == ["proposer_retry"] * 8 + ["proposer_usage"]  # the 8th failure is raised
 
 
+@pytest.mark.parametrize("attempts", [1, 3])
+async def test_model_attempts_sets_how_many_times_a_failing_call_is_tried(attempts):
+    """Also for a transient error that isn't a throttle: the retried errors stay Reflection's own."""
+    error = EventStreamError({"Error": {"Code": "internalServerException", "Message": "Oops."}}, "ConverseStream")
+    model = ScriptedModel([error])
+    reflection = Reflection(model, model_attempts=attempts)
+    reflection._warned = True
+    with pytest.raises(EventStreamError):
+        await reflection.propose(request())
+    assert model.calls == attempts
+
+
+async def test_max_retry_delay_caps_the_wait_before_a_call_is_tried_again(monkeypatch):
+    monkeypatch.setattr("strands_evals.optimization.search.reflection._RETRY_DELAY", 4)  # the real first wait
+    turns = [ModelThrottledException("slow down")] * 2
+    turns += [write("p.txt", "Be brief."), submit(prompt="p.txt"), "Done."]
+    started = time.monotonic()
+    (patch,), events, _ = await propose(turns, max_retry_delay=0)
+    assert time.monotonic() - started < 3  # uncapped, the two waits would be 4 s and 8 s
+    assert patch.updates == {"prompt": "Be brief.\n"}
+    assert [e for e, _ in events] == ["proposer_retry"] * 2
+
+
 async def test_an_infrastructure_failure_on_every_try_raises():
     model = ScriptedModel([InfrastructureError("bedrock is down")])
     reflection = Reflection(model)
@@ -409,13 +435,89 @@ async def test_a_value_copying_a_shown_tool_result_is_screened():
     assert events[0][1]["reason"].startswith("copies 40 characters from a shown trial verbatim")
 
 
-async def test_a_key_outside_the_block_is_dropped():
-    turns = [write("p.txt", "Be brief."), write("t.txt", "warm"), submit(prompt="p.txt", tone="t.txt"), "Done."]
+async def test_a_name_outside_the_block_is_refused_and_can_be_resubmitted_in_the_same_turn():
+    turns = [
+        write("p.txt", "Be brief."),
+        write("t.txt", "warm"),
+        submit(prompt="p.txt", tone="t.txt"),  # `tone` is in the space, not in this block: nothing is taken
+        submit(prompt="p.txt"),
+        "Done.",
+    ]
     reflection = Reflection(ScriptedModel(turns))
     reflection._warned = True
     (patch,) = await reflection.propose(request(keys=("prompt",)))
     assert patch.updates == {"prompt": "Be brief.\n"}
-    assert patch.state["dropped"] == {"tone": "not one of this block's keys"}
+    assert patch.state["dropped"] == {}
+    (rejected,) = patch.state["rejected"]
+    assert rejected["name"] == "tone" and rejected["reason"].startswith("not one of the parameters to rewrite")
+
+
+async def test_a_wrong_name_is_sent_back_and_the_resubmission_taken():
+    turns = [write("p.txt", "Be brief."), submit(system_prompt="p.txt"), "Submitted.", submit(prompt="p.txt"), "Fixed."]
+    (patch,), _, _ = await propose(turns)
+    assert patch.updates == {"prompt": "Be brief.\n"}
+    assert patch.state["rejected"][0]["name"] == "system_prompt"
+
+
+EMPTY_FILE = [ToolUse("shell", {"command": ": > p.txt"}), submit(prompt="p.txt"), "Submitted."]
+
+
+async def test_an_empty_file_is_never_proposed():
+    patches, events, _ = await propose(EMPTY_FILE, over_limit_retries=0)
+    assert patches == []
+    assert [e for e, _ in events] == ["proposer_usage"]
+
+
+async def test_an_empty_file_is_sent_back_and_the_rewrite_taken():
+    turns = [*EMPTY_FILE, write("p.txt", "Be brief."), submit(prompt="p.txt"), "Fixed."]
+    (patch,), _, _ = await propose(turns)
+    assert patch.updates == {"prompt": "Be brief.\n"}
+    assert patch.state["rejected"][0]["name"] == "prompt"
+
+
+def test_the_guard_drops_a_key_outside_the_block():
+    """The submit tool refuses such a name first; the guard drops one that reaches it anyway."""
+    updates, dropped, screened = _guard(request(keys=("prompt",)), {"tone": "warm"}, ["prompt"], {})
+    assert (updates, dropped, screened) == ({}, {"tone": "not one of this block's keys"}, [])
+
+
+def fail_on_deep_prompt(monkeypatch, check):
+    """Make one of the guard's checks raise `RecursionError` for a prompt starting with `[[[`, as `Space.validate`
+    does on deeply nested JSON or YAML: `check` is "validate" or "leak" (the leakage screen)."""
+    if check == "validate":
+        validate = Space.validate
+
+        def failing_validate(self, values):
+            if str(values.get("prompt", "")).startswith("[[["):
+                raise RecursionError("maximum recursion depth exceeded")
+            validate(self, values)
+
+        monkeypatch.setattr(Space, "validate", failing_validate)
+    else:
+        leak = reflection_module._leak
+
+        def failing_leak(value, *args):
+            if value.startswith("[[["):
+                raise RecursionError("maximum recursion depth exceeded")
+            return leak(value, *args)
+
+        monkeypatch.setattr(reflection_module, "_leak", failing_leak)
+
+
+@pytest.mark.parametrize("check", ["validate", "leak"])
+async def test_a_value_that_cannot_be_checked_is_dropped_and_the_others_kept(monkeypatch, caplog, check):
+    fail_on_deep_prompt(monkeypatch, check)
+    turns = [write("p.txt", "[[[1]]]"), write("t.txt", "warm"), submit(prompt="p.txt", tone="t.txt"), "Done."]
+    (patch,), events, _ = await propose(turns)
+    assert patch.updates == {"tone": "warm"}
+    reason = "could not be checked: RecursionError: maximum recursion depth exceeded"
+    assert patch.state["dropped"] == {"prompt": reason}
+    assert events == []
+    (record,) = [r for r in caplog.records if r.name == reflection_module.__name__]
+    assert record.levelname == "WARNING" and record.exc_info is not None and record.exc_info[0] is RecursionError
+    assert record.getMessage() == (
+        "key=<prompt>, error_type=<RecursionError> | dropped a submitted value that could not be checked"
+    )
 
 
 async def test_a_refused_shell_command_is_kept_with_its_proposal():
@@ -672,8 +774,9 @@ def usage_events(events):
 async def test_nothing_submitted_logs_the_calls_spend():
     patches, events, _ = await propose(["I see nothing to change."])
     assert patches == []
-    (usage,) = usage_events(events)
-    assert events == [("proposer_usage", {"usage": usage})]
+    ((event, fields),) = events
+    assert event == "proposer_usage" and set(fields) == {"usage", "reason", "rationale", "state"}
+    usage = fields["usage"]
     assert (usage.tokens, usage.model_calls, usage.models) == (15, 1, ["scripted-model"])
 
 
@@ -695,6 +798,7 @@ async def test_a_failing_agent_logs_its_spend_then_raises():
         await reflection.propose(request(events=events))
     assert [e for e, _ in events] == ["proposer_usage"]
     assert usage_events(events)[0].tokens == 15  # the one model call that answered
+    assert set(events[-1][1]) == {"usage"}  # a call that raises gives no reason: `proposer_error` follows
 
 
 async def test_a_patch_carries_its_calls_spend_and_logs_none():
@@ -703,6 +807,28 @@ async def test_a_patch_carries_its_calls_spend_and_logs_none():
     (patch,), events, _ = await propose(turns)
     assert [e for e, _ in events] == ["proposer_retry"]
     assert patch.usage.tokens == 4 * 15  # the four model calls that answered, around the one retried
+
+
+async def test_a_value_that_cannot_be_checked_logs_the_calls_spend_instead_of_raising(monkeypatch):
+    fail_on_deep_prompt(monkeypatch, "validate")
+    patches, events, _ = await propose([write("p.txt", "[[[1]]]"), submit(prompt="p.txt"), "Done."])
+    assert patches == []
+    (usage,) = usage_events(events)
+    assert usage.tokens == 3 * 15
+
+
+async def test_guardrails_that_raise_log_the_calls_spend_then_raise(monkeypatch):
+    def unreadable(trajectory):
+        raise RuntimeError("unreadable trajectory")
+
+    monkeypatch.setattr(reflection_module, "_message_text", unreadable)
+    reflection = Reflection(ScriptedModel([write("p.txt", "Be brief."), submit(prompt="p.txt"), "Done."]))
+    reflection._warned = True
+    events = []
+    with pytest.raises(RuntimeError, match="unreadable trajectory"):
+        await reflection.propose(request(events=events))
+    (usage,) = usage_events(events)
+    assert events == [("proposer_usage", {"usage": usage})] and usage.tokens == 3 * 15
 
 
 async def test_nothing_to_learn_from_logs_no_spend():
@@ -746,3 +872,115 @@ async def test_a_later_slot_raising_logs_the_spend_of_the_patches_never_returned
     assert [e for e, _ in events] == ["proposer_usage"] * 2
     failed, first = usage_events(events)
     assert (failed.tokens, first.tokens) == (0, 45)  # the failing slot's call answered nothing; slot 0's patch
+
+
+# ---- why a call proposed nothing: `reason`, `rationale`, and `state` on its `proposer_usage` ----------------------
+
+
+def empty_call(events):
+    """The fields of the call's one `proposer_usage` event."""
+    (fields,) = [fields for event, fields in events if event == "proposer_usage"]
+    return fields
+
+
+async def test_nothing_submitted_records_why_and_the_agents_reply():
+    _, events, _ = await propose(["I see nothing to change."])
+    fields = empty_call(events)
+    assert (fields["reason"], fields["rationale"]) == ("nothing_submitted", "I see nothing to change.")
+    assert fields["state"]["trials"] == 2 and fields["state"]["digest"]["failing_cases"] == 1
+
+
+async def test_an_empty_reply_records_no_rationale():
+    _, events, _ = await propose([""])
+    fields = empty_call(events)
+    assert (fields["reason"], fields["rationale"]) == ("nothing_submitted", None)
+
+
+async def test_an_unchanged_submission_records_unchanged():
+    _, events, _ = await propose([write("p.txt", "Be helpful."), submit(prompt="p.txt"), "Same."])
+    fields = empty_call(events)
+    assert (fields["reason"], fields["rationale"]) == ("unchanged", "Same.")
+    assert fields["state"]["dropped"] == {}
+
+
+async def test_every_submission_refused_records_rejected():
+    header = "# Version 0 (the baseline)\nrank: 1\n\nBe brief."
+    _, events, _ = await propose([write("p.txt", header), submit(prompt="p.txt"), "Submitted."], over_limit_retries=1)
+    fields = empty_call(events)
+    assert fields["reason"] == "rejected"
+    assert fields["state"]["rejected"][0]["name"] == "prompt"
+
+
+async def test_a_refusal_then_an_unchanged_submission_records_unchanged():
+    header = "# Version 0 (the baseline)\nrank: 1\n\nBe brief."
+    turns = [write("p.txt", header), submit(prompt="p.txt"), "Submitted."]
+    turns += [write("p.txt", "Be helpful."), submit(prompt="p.txt"), "Fixed."]
+    _, events, _ = await propose(turns)
+    fields = empty_call(events)
+    assert fields["reason"] == "unchanged" and fields["state"]["rejected"][0]["name"] == "prompt"
+
+
+async def test_a_value_still_over_its_cap_records_dropped_with_its_send_backs():
+    turns = [write("p.txt", "x" * 80), submit(prompt="p.txt"), "Done."]
+    turns += [write("p.txt", "y" * 80), submit(prompt="p.txt"), "Again."]
+    _, events, _ = await propose(turns, over_limit_retries=1)
+    fields = empty_call(events)
+    assert (fields["reason"], fields["rationale"]) == ("dropped", "Done.")  # the first call's text
+    assert fields["state"]["revised"] == [{"prompt": 80}]
+    assert "over the size_cap of 60" in fields["state"]["dropped"]["prompt"]
+
+
+async def test_a_screened_value_records_dropped():
+    turns = [write("p.txt", "If the order is order-123, apologize."), submit(prompt="p.txt"), "Ok."]
+    _, events, _ = await propose(turns)
+    fields = empty_call(events)
+    assert fields["reason"] == "dropped"
+    assert fields["state"]["dropped"] == {"prompt": "adds the name of a shown case, 'order-123'"}
+
+
+async def test_a_value_outside_the_block_records_rejected():
+    """The submit tool refuses a name that isn't one of the block's keys, so nothing is accepted."""
+    reflection = Reflection(ScriptedModel([write("t.txt", "warm"), submit(tone="t.txt"), "Done."]))
+    reflection._warned = True
+    events = []
+    assert await reflection.propose(request(keys=("prompt",), events=events)) == []
+    fields = empty_call(events)
+    assert fields["reason"] == "rejected" and fields["state"]["rejected"][0]["name"] == "tone"
+    assert fields["state"]["dropped"] == {}
+
+
+async def test_a_submission_naming_a_missing_file_records_nothing_submitted():
+    _, events, _ = await propose([submit(prompt="missing.txt"), "Submitted."])
+    fields = empty_call(events)
+    assert fields["reason"] == "nothing_submitted" and fields["state"]["rejected"] == []
+
+
+async def test_an_empty_calls_state_has_a_patchs_keys():
+    (patch,), _, _ = await propose([write("p.txt", "Be brief."), submit(prompt="p.txt"), "Done."])
+    _, events, _ = await propose(["Nothing."])
+    state = empty_call(events)["state"]
+    assert set(state) == set(patch.state) and set(state["digest"]) == set(patch.state["digest"])
+    assert state["digest"] == patch.state["digest"]  # the same parent's trials: the same digest
+
+
+async def test_the_recorded_digest_hash_is_of_the_text_the_agent_read():
+    class Recording(ScriptedModel):
+        def __init__(self, turns):
+            super().__init__(turns)
+            self.last_messages = []
+
+        async def stream(self, messages, *args, **kwargs):
+            self.last_messages = messages
+            async for event in super().stream(messages, *args, **kwargs):
+                yield event
+
+    model = Recording([ToolUse("shell", {"command": "cat ../traces/DIGEST.md"}), "Read it."])
+    reflection = Reflection(model)
+    reflection._warned = True
+    events = []
+    assert await reflection.propose(request(events=events)) == []
+    (result,) = [b["toolResult"] for m in model.last_messages for b in m["content"] if "toolResult" in b]
+    read = result["content"][0]["text"].removesuffix("\n[exit code 0]")
+    digest = empty_call(events)["state"]["digest"]
+    assert set(digest) == {"sha256", "chars", "failing_cases"}  # the text itself isn't stored
+    assert (digest["sha256"], digest["chars"]) == (hashlib.sha256(read.encode()).hexdigest(), len(read))

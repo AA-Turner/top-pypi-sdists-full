@@ -47,6 +47,8 @@ from .literals import (
     OfferTargetAgreementIntentStringType,
     OfferTargetingStringType,
     OwnershipTypeType,
+    PrincipalOfferSortByType,
+    PrincipalOfferStateStringType,
     RecommendationSeverityType,
     RecommendedFeatureIdType,
     RecommendedFeatureStatusType,
@@ -62,9 +64,9 @@ from .literals import (
 )
 
 if sys.version_info >= (3, 12):
-    from typing import NotRequired, TypedDict
+    from typing import Literal, NotRequired, TypedDict
 else:
-    from typing_extensions import NotRequired, TypedDict
+    from typing_extensions import Literal, NotRequired, TypedDict
 
 
 __all__ = (
@@ -205,6 +207,22 @@ __all__ = (
     "OfferTargetAgreementIntentFilterTypeDef",
     "OfferTargetingFilterTypeDef",
     "PaginatorConfigTypeDef",
+    "PrincipalOfferAcceptanceStrategyFilterTypeDef",
+    "PrincipalOfferAvailabilityEndDateFilterDateRangeTypeDef",
+    "PrincipalOfferAvailabilityEndDateFilterTypeDef",
+    "PrincipalOfferBuyerAccountsFilterTypeDef",
+    "PrincipalOfferEntityIdFilterTypeDef",
+    "PrincipalOfferFiltersTypeDef",
+    "PrincipalOfferLastModifiedDateFilterDateRangeTypeDef",
+    "PrincipalOfferLastModifiedDateFilterTypeDef",
+    "PrincipalOfferNameFilterTypeDef",
+    "PrincipalOfferReleaseDateFilterDateRangeTypeDef",
+    "PrincipalOfferReleaseDateFilterTypeDef",
+    "PrincipalOfferSortTypeDef",
+    "PrincipalOfferStateFilterTypeDef",
+    "PrincipalOfferSummaryTypeDef",
+    "PrincipalOfferTargetAgreementIdFilterTypeDef",
+    "PrincipalOfferTargetAgreementIntentFilterTypeDef",
     "ProductContentRecommendationsTypeDef",
     "PutResourcePolicyRequestTypeDef",
     "RecommendationCitationTypeDef",
@@ -548,6 +566,17 @@ class OfferSummaryTypeDef(TypedDict):
     CreatedBySource: NotRequired[OfferCreatedBySourceStringType]
 
 
+class PrincipalOfferSummaryTypeDef(TypedDict):
+    Name: NotRequired[str]
+    ReleaseDate: NotRequired[str]
+    AvailabilityEndDate: NotRequired[str]
+    BuyerAccounts: NotRequired[list[str]]
+    State: NotRequired[PrincipalOfferStateStringType]
+    TargetAgreementId: NotRequired[str]
+    TargetAgreementIntent: NotRequired[Literal["Amend"]]
+    AcceptanceStrategy: NotRequired[Literal["AutoAcceptance"]]
+
+
 class ResaleAuthorizationSummaryTypeDef(TypedDict):
     Name: NotRequired[str]
     ProductId: NotRequired[str]
@@ -596,6 +625,11 @@ class OfferSetSortTypeDef(TypedDict):
 
 class OfferSortTypeDef(TypedDict):
     SortBy: NotRequired[OfferSortByType]
+    SortOrder: NotRequired[SortOrderType]
+
+
+class PrincipalOfferSortTypeDef(TypedDict):
+    SortBy: NotRequired[PrincipalOfferSortByType]
     SortOrder: NotRequired[SortOrderType]
 
 
@@ -780,6 +814,50 @@ class OfferSetLastModifiedDateFilterDateRangeTypeDef(TypedDict):
 
 
 class OfferSetReleaseDateFilterDateRangeTypeDef(TypedDict):
+    AfterValue: NotRequired[str]
+    BeforeValue: NotRequired[str]
+
+
+class PrincipalOfferAcceptanceStrategyFilterTypeDef(TypedDict):
+    ValueList: NotRequired[Sequence[Literal["AutoAcceptance"]]]
+
+
+class PrincipalOfferAvailabilityEndDateFilterDateRangeTypeDef(TypedDict):
+    AfterValue: NotRequired[str]
+    BeforeValue: NotRequired[str]
+
+
+class PrincipalOfferBuyerAccountsFilterTypeDef(TypedDict):
+    WildCardValue: NotRequired[str]
+
+
+class PrincipalOfferEntityIdFilterTypeDef(TypedDict):
+    ValueList: NotRequired[Sequence[str]]
+
+
+class PrincipalOfferNameFilterTypeDef(TypedDict):
+    ValueList: NotRequired[Sequence[str]]
+    WildCardValue: NotRequired[str]
+
+
+class PrincipalOfferStateFilterTypeDef(TypedDict):
+    ValueList: NotRequired[Sequence[PrincipalOfferStateStringType]]
+
+
+class PrincipalOfferTargetAgreementIdFilterTypeDef(TypedDict):
+    ValueList: NotRequired[Sequence[str]]
+
+
+class PrincipalOfferTargetAgreementIntentFilterTypeDef(TypedDict):
+    ValueList: NotRequired[Sequence[Literal["Amend"]]]
+
+
+class PrincipalOfferLastModifiedDateFilterDateRangeTypeDef(TypedDict):
+    AfterValue: NotRequired[str]
+    BeforeValue: NotRequired[str]
+
+
+class PrincipalOfferReleaseDateFilterDateRangeTypeDef(TypedDict):
     AfterValue: NotRequired[str]
     BeforeValue: NotRequired[str]
 
@@ -1063,6 +1141,7 @@ class EntitySummaryTypeDef(TypedDict):
     DataProductSummary: NotRequired[DataProductSummaryTypeDef]
     SaaSProductSummary: NotRequired[SaaSProductSummaryTypeDef]
     OfferSummary: NotRequired[OfferSummaryTypeDef]
+    PrincipalOfferSummary: NotRequired[PrincipalOfferSummaryTypeDef]
     ResaleAuthorizationSummary: NotRequired[ResaleAuthorizationSummaryTypeDef]
     MachineLearningProductSummary: NotRequired[MachineLearningProductSummaryTypeDef]
     OfferSetSummary: NotRequired[OfferSetSummaryTypeDef]
@@ -1077,6 +1156,7 @@ class EntityTypeSortTypeDef(TypedDict):
     SaaSProductSort: NotRequired[SaaSProductSortTypeDef]
     AmiProductSort: NotRequired[AmiProductSortTypeDef]
     OfferSort: NotRequired[OfferSortTypeDef]
+    PrincipalOfferSort: NotRequired[PrincipalOfferSortTypeDef]
     ContainerProductSort: NotRequired[ContainerProductSortTypeDef]
     ResaleAuthorizationSort: NotRequired[ResaleAuthorizationSortTypeDef]
     MachineLearningProductSort: NotRequired[MachineLearningProductSortTypeDef]
@@ -1144,6 +1224,18 @@ class OfferSetLastModifiedDateFilterTypeDef(TypedDict):
 
 class OfferSetReleaseDateFilterTypeDef(TypedDict):
     DateRange: NotRequired[OfferSetReleaseDateFilterDateRangeTypeDef]
+
+
+class PrincipalOfferAvailabilityEndDateFilterTypeDef(TypedDict):
+    DateRange: NotRequired[PrincipalOfferAvailabilityEndDateFilterDateRangeTypeDef]
+
+
+class PrincipalOfferLastModifiedDateFilterTypeDef(TypedDict):
+    DateRange: NotRequired[PrincipalOfferLastModifiedDateFilterDateRangeTypeDef]
+
+
+class PrincipalOfferReleaseDateFilterTypeDef(TypedDict):
+    DateRange: NotRequired[PrincipalOfferReleaseDateFilterDateRangeTypeDef]
 
 
 class ResaleAuthorizationAvailabilityEndDateFilterTypeDef(TypedDict):
@@ -1297,6 +1389,19 @@ class OfferSetFiltersTypeDef(TypedDict):
     LastModifiedDate: NotRequired[OfferSetLastModifiedDateFilterTypeDef]
 
 
+class PrincipalOfferFiltersTypeDef(TypedDict):
+    EntityId: NotRequired[PrincipalOfferEntityIdFilterTypeDef]
+    Name: NotRequired[PrincipalOfferNameFilterTypeDef]
+    ReleaseDate: NotRequired[PrincipalOfferReleaseDateFilterTypeDef]
+    AvailabilityEndDate: NotRequired[PrincipalOfferAvailabilityEndDateFilterTypeDef]
+    BuyerAccounts: NotRequired[PrincipalOfferBuyerAccountsFilterTypeDef]
+    State: NotRequired[PrincipalOfferStateFilterTypeDef]
+    LastModifiedDate: NotRequired[PrincipalOfferLastModifiedDateFilterTypeDef]
+    TargetAgreementId: NotRequired[PrincipalOfferTargetAgreementIdFilterTypeDef]
+    TargetAgreementIntent: NotRequired[PrincipalOfferTargetAgreementIntentFilterTypeDef]
+    AcceptanceStrategy: NotRequired[PrincipalOfferAcceptanceStrategyFilterTypeDef]
+
+
 class ResaleAuthorizationFiltersTypeDef(TypedDict):
     EntityId: NotRequired[ResaleAuthorizationEntityIdFilterTypeDef]
     Name: NotRequired[ResaleAuthorizationNameFilterTypeDef]
@@ -1352,6 +1457,7 @@ class EntityTypeFiltersTypeDef(TypedDict):
     SaaSProductFilters: NotRequired[SaaSProductFiltersTypeDef]
     AmiProductFilters: NotRequired[AmiProductFiltersTypeDef]
     OfferFilters: NotRequired[OfferFiltersTypeDef]
+    PrincipalOfferFilters: NotRequired[PrincipalOfferFiltersTypeDef]
     ContainerProductFilters: NotRequired[ContainerProductFiltersTypeDef]
     ResaleAuthorizationFilters: NotRequired[ResaleAuthorizationFiltersTypeDef]
     MachineLearningProductFilters: NotRequired[MachineLearningProductFiltersTypeDef]

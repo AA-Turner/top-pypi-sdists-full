@@ -1,6 +1,6 @@
 use super::{
-    Alphabet, COMPILED, COMPILED_BYTES, Compiled, Dfa, Handles, MAX_STATES, Products, RegularSet,
-    WITNESS_BYTES,
+    Alphabet, COMPILED, COMPILED_BYTES, Compiled, Dfa, Handles, MAX_STATES, Product, Products,
+    RegularSet, WITNESS_BYTES, WORDS_COUNTED,
 };
 use crate::descr::lattice_tests::Algebra;
 use proptest::prelude::*;
@@ -260,6 +260,7 @@ fn paired_table() -> impl Strategy<Value = super::Dfa> {
                     class_count: classes,
                     transitions,
                     accepting: accepting.iter().chain(&accepting).copied().collect(),
+                    text_lengths: super::ReadOnce::unread(),
                 }
             })
     })
@@ -826,6 +827,7 @@ fn a_table_with_a_transition_off_it_stops_a_debug_build() {
         class_count: 1,
         transitions: vec![5],
         accepting: vec![true],
+        text_lengths: super::ReadOnce::unread(),
     };
     let _ = malformed.minimal();
 }
@@ -842,6 +844,7 @@ fn each_defect_of_a_table_is_one_well_formed_refuses() {
         class_count: 2,
         transitions: vec![1, 0, 1, 1],
         accepting: vec![false, true],
+        text_lengths: super::ReadOnce::unread(),
     };
     assert!(good().well_formed());
     let mut off_the_table = good();
@@ -857,6 +860,7 @@ fn each_defect_of_a_table_is_one_well_formed_refuses() {
         class_count: 1,
         transitions: Vec::new(),
         accepting: Vec::new(),
+        text_lengths: super::ReadOnce::unread(),
     };
     let no_class = super::Dfa {
         class_count: 0,
@@ -1075,11 +1079,17 @@ fn the_memo_starts_over_at_its_bound() {
     memo.keep(true, "c", None);
     assert_eq!(memo.held, 1);
     assert_eq!(memo.utf8.len() + memo.raw.len(), 1);
+    memo.keep_written("d{3}", Some("ddd".into()));
+    memo.keep_written("(", None);
+    assert_eq!((memo.held, memo.written.len()), (9, 2));
     memo.keep(false, &"d".repeat(COMPILED_BYTES), None);
     assert_eq!(
         memo.held, COMPILED_BYTES,
         "a language as heavy as the bound is kept alone"
     );
+    assert!(memo.written.is_empty() && memo.utf8.is_empty());
+    memo.keep_written(&"e".repeat(COMPILED_BYTES + 1), None);
+    assert!(memo.written.is_empty(), "a heavier one is not kept");
     memo.keep(false, &"e".repeat(COMPILED_BYTES + 1), None);
     assert_eq!(memo.held, COMPILED_BYTES, "a heavier one is not kept");
     assert!(
@@ -1158,6 +1168,49 @@ fn a_guess_reads_each_part_at_its_least() {
     );
     assert_eq!(counted(WITNESS_BYTES + 1), None);
     assert_eq!(RegularSet::a_text_of("a)|(b"), None);
+}
+
+/// A word is written where the pattern is sure to match it: `^` before everything and
+/// `$` after it hold of the whole text, and any other assertion, a class of no
+/// character, a pattern that does not parse and a word past the bound write none. No
+/// table is built for one.
+#[test]
+fn a_word_is_written_where_the_pattern_is_sure_to_match_it() {
+    let (full, over) = ("a".repeat(4096), "a{4097}");
+    for (pattern, word) in [
+        ("", Some("")),
+        ("^", Some("")),
+        ("$", Some("")),
+        ("^$", Some("")),
+        ("^[a-z]{2,}$", Some("aa")),
+        ("^é+", Some("é")),
+        ("a|bcd$", None),
+        ("x|yz", Some("x")),
+        ("$^", None),
+        ("^^a", None),
+        ("a$$", None),
+        ("(?:^a)", Some("a")),
+        ("(^a)b", None),
+        (r"a\b", None),
+        (r"\ba", None),
+        ("(?m)^a", None),
+        ("[a&&b]", None),
+        ("a)|(b", None),
+        ("a{4096}", Some(full.as_str())),
+        (over, None),
+    ] {
+        for _ in 0..2 {
+            assert_eq!(
+                RegularSet::word_written(pattern).as_deref(),
+                word,
+                "{pattern}"
+            );
+        }
+    }
+    COMPILED.with_borrow(|memo| {
+        assert!(memo.utf8.is_empty() && memo.raw.is_empty());
+        assert_eq!(memo.written.len(), 20);
+    });
 }
 
 /// The WTF-8 spelling of `points`, a lone surrogate spelled the way the
@@ -1260,30 +1313,146 @@ fn a_product_of_two_tables_is_built_once() {
     assert!(joined.holds(b"ba") && joined.holds(b"a"));
 }
 
+/// A table's lengths over text are read once and are no part of what it is: read or not, it
+/// is equal to another of its language, in order and in hash, and its lengths in bytes are
+/// read apart from those in characters.
+#[test]
+fn a_tables_lengths_are_no_part_of_its_language() {
+    use std::hash::BuildHasher;
+    let hash = |set: &RegularSet| rustc_hash::FxBuildHasher.hash_one(&*set.dfa);
+    let set = language("é{2,3}");
+    let unread = RegularSet {
+        dfa: Arc::new((*set.dfa).clone()),
+    };
+    let within = |least, most| Some(super::Lengths { least, most });
+    for _ in 0..2 {
+        assert_eq!(set.lengths(Alphabet::Text), within(2, Some(3)));
+        assert_eq!(set.lengths(Alphabet::Bytes), within(4, Some(6)));
+    }
+    assert!(set.dfa.text_lengths.0.get().is_some() && unread.dfa.text_lengths.0.get().is_none());
+    assert_eq!(set, unread);
+    assert_eq!(set.dfa.cmp(&unread.dfa), std::cmp::Ordering::Equal);
+    let (read, anew) = (&set.dfa.text_lengths, &unread.dfa.text_lengths);
+    assert_eq!(read.partial_cmp(anew), Some(std::cmp::Ordering::Equal));
+    assert_eq!(hash(&set), hash(&unread));
+}
+
+/// A language two products reach is one table, so a product built on it is found again
+/// whichever way it was reached.
+#[test]
+fn a_language_two_products_reach_is_one_table() {
+    let [a, b, c] = ["a+b*", "[ab]{2,5}", "ba|c"].map(language);
+    let join = |x: &RegularSet, y: &RegularSet| x.union(y).expect("a small product");
+    let (first, last) = (join(&join(&a, &b), &c), join(&a, &join(&b, &c)));
+    assert!(Arc::ptr_eq(&first.dfa, &last.dfa));
+}
+
 /// The product memo holds no more than [`COMPILED_BYTES`], as the language
 /// memo does: a product that fills it exactly is kept beside what it holds,
 /// the next one starts it over, and one heavier than the bound alone is not
-/// kept at all.
+/// kept at all. A table two products hold is weighed once.
 #[test]
 fn the_product_memo_starts_over_at_its_bound() {
-    let table = || Arc::new(Dfa::empty());
-    let tables = || [table(), table()];
     let mut memo = Products::default();
-    memo.keep((1, 1, false), tables(), None, COMPILED_BYTES - 1);
-    memo.keep((2, 2, false), tables(), None, 1);
-    assert_eq!(memo.held, COMPILED_BYTES);
-    assert_eq!(memo.built.len(), 2);
-    memo.keep((3, 3, false), tables(), None, 1);
-    assert_eq!(memo.held, 1);
-    assert_eq!(memo.built.len(), 1);
-    memo.keep((4, 4, false), tables(), None, COMPILED_BYTES);
+    let keep = |memo: &mut Products, at: usize, weights: &[(usize, usize)]| {
+        let product = Product {
+            _tables: [Arc::new(Dfa::empty()), Arc::new(Dfa::empty())],
+            built: None,
+        };
+        memo.keep_weighing((at, at, false), product, weights);
+        (memo.held, memo.built.len())
+    };
     assert_eq!(
-        memo.held, COMPILED_BYTES,
+        keep(&mut memo, 1, &[(10, COMPILED_BYTES - 2), (11, 1)]),
+        (COMPILED_BYTES - 1, 1)
+    );
+    assert_eq!(
+        keep(&mut memo, 2, &[(11, 1), (12, 1)]),
+        (COMPILED_BYTES, 2),
+        "the table both hold is weighed once"
+    );
+    assert_eq!(keep(&mut memo, 3, &[(10, COMPILED_BYTES - 2)]).1, 3);
+    assert_eq!(
+        keep(&mut memo, 4, &[(11, 1), (13, 1)]),
+        (2, 1),
+        "started over, the memo weighs every table of the product"
+    );
+    assert_eq!(
+        keep(&mut memo, 5, &[(14, COMPILED_BYTES)]),
+        (COMPILED_BYTES, 1),
         "a product as heavy as the bound is kept alone"
     );
-    memo.keep((5, 5, false), tables(), None, COMPILED_BYTES + 1);
-    assert_eq!(memo.held, COMPILED_BYTES, "a heavier one is not kept");
-    assert!(!memo.built.contains_key(&(5, 5, false)));
+    assert_eq!(
+        keep(&mut memo, 6, &[(15, COMPILED_BYTES + 1)]).1,
+        0,
+        "a heavier one is not kept"
+    );
+}
+
+/// What a product weighs is its tables' bytes, a table it holds twice once.
+#[test]
+fn a_product_weighs_its_tables() {
+    let [a, b] = ["a+b*", "[ab]{2,5}"].map(|pattern| language(pattern).dfa);
+    let mut memo = Products::default();
+    memo.keep(
+        (0, 0, true),
+        [Arc::clone(&a), Arc::clone(&a)],
+        Some(Arc::clone(&a)),
+    );
+    assert_eq!(memo.held, a.bytes());
+    memo.keep((0, 1, true), [Arc::clone(&a), Arc::clone(&b)], None);
+    assert_eq!(memo.held, a.bytes() + b.bytes());
+}
+
+proptest! {
+    // THEORY: one-language-one-table
+    /// The table of a list of words is the join of a table a word, state for state.
+    #[test]
+    fn a_table_of_words_is_the_join_of_each(
+        mut words in proptest::collection::vec(
+            proptest::collection::vec(proptest::sample::select(b"abc\xC3\xA9".to_vec()), 0..6),
+            0..9,
+        ),
+    ) {
+        words.sort();
+        let joined = words.iter().fold(RegularSet::empty(), |set, word| {
+            set.union(&one_word(word)).expect("a few short words")
+        });
+        prop_assert_eq!(RegularSet::of_words(&words), Some(joined));
+    }
+}
+
+/// A list of words fits the states its own table has, the sink among them, whatever the
+/// words' lengths sum to: the longest word one table holds is the longest [`RegularSet::word`]
+/// builds, and words that end alike share the states they end in.
+#[test]
+fn a_table_of_words_is_bounded_by_its_states() {
+    let word = |length: usize, first: u8| {
+        let mut word = vec![b'z'; length];
+        word[0] = first;
+        word
+    };
+    let fits = |words: &[Vec<u8>]| RegularSet::of_words(words).is_some();
+    let longest = MAX_STATES - 2;
+    assert!(fits(&[word(longest, b'a')]) && !fits(&[word(longest + 1, b'a')]));
+    assert_eq!(
+        RegularSet::of_words(&[word(longest, b'a')]),
+        RegularSet::word(&word(longest, b'a'))
+    );
+    let alike: Vec<Vec<u8>> = (b'a'..=b'y').map(|first| word(longest, first)).collect();
+    assert!(fits(&alike), "every word's end is one chain");
+    let apart = [
+        word(longest, b'a'),
+        [word(longest, b'b'), vec![b'y']].concat(),
+    ];
+    assert!(!fits(&apart));
+    // A build is charged its table, as one of a product is.
+    let many = [vec![b'a'; 300], vec![b'b'; 300]];
+    let within = |units| {
+        let _allowance = crate::descr::budget::armed(units);
+        fits(&many)
+    };
+    assert!(within(1 << 20) && !within(0));
 }
 
 /// A complement, a word and an order bound built again are handed the table
@@ -1499,4 +1668,29 @@ proptest! {
             }
         }
     }
+}
+
+/// A count of a language's words is proved up to the words it holds: every number where
+/// they run without end, and of a finite one no more than the list is read to.
+#[test]
+fn a_language_holds_as_many_words_as_it_is_counted_to() {
+    let holds = |pattern: &str, count| {
+        RegularSet::pattern(pattern, Alphabet::Text)
+            .unwrap()
+            .holds_words(count)
+    };
+    let most = |pattern: &str| {
+        (0..=2 * WORDS_COUNTED)
+            .take_while(|&count| holds(pattern, count))
+            .count()
+            - 1
+    };
+    assert!(RegularSet::empty().holds_words(0));
+    assert!(!RegularSet::empty().holds_words(1));
+    assert_eq!(most(""), 1);
+    assert_eq!(most("a|bc|bcd"), 3);
+    assert_eq!(most("[0-7][0-7]"), WORDS_COUNTED);
+    assert_eq!(most("[0-9][0-9]"), WORDS_COUNTED);
+    assert!(holds("a*", usize::MAX) && holds("b(ab)+", usize::MAX));
+    assert!(!holds(".", usize::MAX));
 }

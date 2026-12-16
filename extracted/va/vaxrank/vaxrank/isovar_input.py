@@ -11,7 +11,12 @@ import json
 import msgspec
 
 from .input_scope import InputScope, combine_scopes, scope_from_mapping
-from .isovar_antigens import RESULT_FAMILIES, antigens_from_isovar
+from .isovar_antigens import (
+    antigens_from_fragments,
+    antigens_from_isovar,
+    is_isovar_result_document,
+    isovar_result_family,
+)
 from .isovar_options import FAMILIES, IsovarSourceOptions, merge_options, producer_options, source_options
 from .native_serialization import _json_loads
 
@@ -355,7 +360,7 @@ def load_isovar_input(path, *, scope=None, genome=None, options=None, configured
     document = _read_json(path)
     if not isinstance(document, dict):
         raise ValueError('Isovar input must be an object')
-    if document.get('schema') in RESULT_FAMILIES:
+    if is_isovar_result_document(document):
         document = dict(schema=ISOVAR_INPUT_SCHEMA, result=document)
     if document.get('schema') != ISOVAR_INPUT_SCHEMA:
         raise ValueError('Expected ' + ISOVAR_INPUT_SCHEMA + ' or a supported Isovar result')
@@ -381,7 +386,7 @@ def load_isovar_input(path, *, scope=None, genome=None, options=None, configured
         result = document['result']
         if isinstance(result, str):
             result = _read_json(_resolve_path(result, path.parent))
-        family = RESULT_FAMILIES.get(result.get('schema'))
+        family = isovar_result_family(result)
         resolved = merge_options(document.get('options'), sources.get(family), options)
         dataset = antigens_from_isovar(result, options=resolved, **adapter)
     else:
@@ -418,38 +423,57 @@ def nc_orf_antigens_from_isovar_results(
     candidate_normal_observations=None,
     normal_conflict_policy='hold_for_review',
 ):
-    """Adapt bundled or explicit ``IsovarResult.nc_orf_result`` outputs into an ``AntigenDataset``.
+    """Adapt bundled or explicit ``IsovarResult`` ncORF outputs into an ``AntigenDataset``.
 
     In Isovar >= 1.106.0, ``run_isovar(..., nc_orf_catalog="bundled")`` screens
     overlapping GRCh38 ORFdata ncORF/uORF models by default and attaches
-    ``result.nc_orf_result["result"]`` in the ``isovar.variant_orfs.v1`` schema.
-    This adapter validates and combines every assessed ncORF result through
-    :func:`antigens_from_isovar`, retaining read/fragment support, cis-phasing
-    provenance, and explicit admission evidence.
+    ``result.nc_orf_result["result"]`` and ``result.nc_orf_protein_candidates``.
+    When an embedded ``nc_orf_result["result"]`` dict is present, it is adapted
+    through :func:`antigens_from_isovar`; otherwise, live
+    ``nc_orf_protein_candidates`` on ``IsovarResult`` are converted via
+    :func:`topiary.nc_orf_fragments_from_isovar_result` and adapted through
+    :func:`antigens_from_fragments`.
     """
+    from topiary import nc_orf_fragments_from_isovar_result
     from .antigen_input import AntigenDataset
 
     resolved_scope = scope or InputScope()
     combined = AntigenDataset({}, scope=resolved_scope)
     for isovar_result in isovar_results:
         nc_orf_result = getattr(isovar_result, 'nc_orf_result', None)
-        if not isinstance(nc_orf_result, dict):
+        inner = nc_orf_result.get('result') if isinstance(nc_orf_result, dict) else None
+        if isinstance(inner, dict):
+            dataset = antigens_from_isovar(
+                inner,
+                scope=resolved_scope,
+                species=species,
+                somatic=somatic,
+                options=options,
+                tumor_specificity=tumor_specificity,
+                candidate_attestations=candidate_attestations,
+                normal_observations=normal_observations,
+                candidate_normal_observations=candidate_normal_observations,
+                normal_conflict_policy=normal_conflict_policy,
+            )
+        elif getattr(isovar_result, 'nc_orf_protein_candidates', None):
+            fragments = nc_orf_fragments_from_isovar_result(isovar_result)
+            if not fragments:
+                continue
+            dataset = antigens_from_fragments(
+                fragments,
+                source_family='variant_orfs',
+                scope=resolved_scope,
+                species=species,
+                somatic=somatic,
+                options=options,
+                tumor_specificity=tumor_specificity,
+                candidate_attestations=candidate_attestations,
+                normal_observations=normal_observations,
+                candidate_normal_observations=candidate_normal_observations,
+                normal_conflict_policy=normal_conflict_policy,
+            )
+        else:
             continue
-        inner = nc_orf_result.get('result')
-        if not isinstance(inner, dict):
-            continue
-        dataset = antigens_from_isovar(
-            inner,
-            scope=resolved_scope,
-            species=species,
-            somatic=somatic,
-            options=options,
-            tumor_specificity=tumor_specificity,
-            candidate_attestations=candidate_attestations,
-            normal_observations=normal_observations,
-            candidate_normal_observations=candidate_normal_observations,
-            normal_conflict_policy=normal_conflict_policy,
-        )
         for name, antigen in dataset.antigens.items():
             if name in combined.antigens and combined.antigens[name] != antigen:
                 raise ValueError('Isovar ncORF results produced conflicting candidate identities')

@@ -34,6 +34,7 @@ from snowflake_code_unit_registry.types import (
     Parameters,
     Part,
     Planning,
+    SourceIdentity,
     ReturnDef,
     Signature,
     SourceFormat,
@@ -59,6 +60,22 @@ def schema_enum_values(definition_name: str) -> list[str]:
     with SCHEMA_PATH.open(encoding="utf-8") as schema_file:
         schema = json.load(schema_file)
     return schema["definitions"][definition_name]["enum"]
+
+
+def test_postgres_pair_models_roundtrip_shared_examples(registry_dir: str):
+    registry = CodeUnitRegistry.init(registry_dir)
+    fixture = SCHEMA_PATH.parent.parent / "examples" / "postgres-source-identities.example.json"
+    for row in json.loads(fixture.read_text(encoding="utf-8")):
+        source = row["source"]
+        wire = source["identity"]
+        identity = SourceIdentity.model_validate(wire)
+        assert identity.model_dump(mode="json", by_alias=True, exclude_none=True) == wire
+        row_id = registry.create(CodeUnit.model_validate(row))
+        loaded = registry.get_by_id(row_id)
+        assert loaded.source.model_extra["identity"] == wire
+        loaded.source.model_extra["identity"] = identity
+        registry.upsert(loaded)
+        assert registry.get_by_id(row_id).source.model_extra["identity"] == wire
 
 
 def test_roundtrip_full_document(registry_dir: str):

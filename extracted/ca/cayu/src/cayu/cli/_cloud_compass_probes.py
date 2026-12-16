@@ -2,11 +2,12 @@
 
 An enrollment lets Compass read and prepare, never run the model. A probe forks a session and
 may run the model, so it needs a person twice: a signed-in developer or admin allows model runs
-on the Agent, under a per-fork cap and a total, for a set time (`model-runs allow`, through
-Cloud's `/v1/applications/{agent}/compass/model-runs`); and a signed-in person plans, starts and
-reads each probe (`probe plan|run|show`, through `/v1/compass/agents/{agent}/probes`). Cloud
-names that person to Compass; an API key is refused with `person_required`. The allowance ends
-on its own at its expiry or once its total is spent, or with `model-runs off`.
+on the Agent, for a set time, under a per-fork cap, a total, both or neither as the person
+sets them (`model-runs allow`, through Cloud's `/v1/applications/{agent}/compass/model-runs`);
+and a signed-in person plans, starts and reads each probe (`probe plan|run|show`, through
+`/v1/compass/agents/{agent}/probes`). Cloud names that person to Compass; an API key is
+refused with `person_required`. The allowance ends on its own at its expiry or once its total
+is spent, or with `model-runs off`.
 
 `probe run` takes the options of Compass's own `compass probe run`, as request fields of the
 same names (`--fact` as `facts`, `--host-tool` as `host_tools`); Cloud passes them on to Compass
@@ -25,19 +26,13 @@ from typing import Any
 from urllib.parse import quote
 
 from cayu.cli._cloud_api import CloudApiClient, CloudApiError
-from cayu.cli._cloud_compass_grants import _whole_number
 
 MODEL_RUNS_WRITES = ("allow", "off")
 PROBE_WRITES = ("plan", "run")
-# Compass's limits on a probe request: checkpoints in a plan, a variant's trials in each arm,
-# and the facts and host tools one probe names.
-_MAX_PLAN = 50
-_MAX_TRIALS = 20
-_MAX_NAMED = 20
-# An allowance lasts 1 to 720 hours, a week when left out.
-_MAX_EXPIRY_HOURS = 720
-# A cap in US dollars as Cloud takes it: at most 7 whole digits and 6 decimal places.
-_USD = re.compile(r"\d{1,7}(\.\d{1,6})?")
+# A cap in US dollars: digits, with a decimal point and more digits after it if any. The CLI
+# holds no limits of its own on a probe or an allowance: Cloud and Compass check every value
+# against their own, and the CLI shows their refusal.
+_USD = re.compile(r"\d+(\.\d+)?")
 # The rule fields that say what a variant's trial did; at most one is given.
 _RULES = ("fixed_if", "fixed_unless", "kept_if", "kept_unless")
 # `probe run` options and the request fields they set, beside `source_session_id` and `kind`.
@@ -63,10 +58,20 @@ Write = Callable[[str, str, dict[str, object], dict[str, str] | None], dict[str,
 def _usd(value: str) -> str:
     text = value.strip()
     if _USD.fullmatch(text) is None or Decimal(text) <= 0:
-        raise argparse.ArgumentTypeError(
-            "must be an amount of US dollars above 0, such as 2.50, with at most 6 decimal places"
-        )
+        raise argparse.ArgumentTypeError("must be an amount of US dollars above 0, such as 2.50")
     return text
+
+
+def _positive_whole_number(value: str) -> int:
+    """A whole number above 0; Cloud checks any upper limit."""
+
+    try:
+        number = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError("must be a whole number") from None
+    if number < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return number
 
 
 def _time(value: str) -> str:
@@ -113,29 +118,48 @@ def add_model_runs_parser(
     allow.add_argument(
         "--fork-budget-usd",
         type=_usd,
-        required=True,
         metavar="AMOUNT",
-        help="The most one fork may spend, in US dollars; at most the total.",
+        help=(
+            "The most one fork may spend, in US dollars; at most the total. Optional: "
+            "without it no fork has a cap of its own."
+        ),
     )
     allow.add_argument(
         "--total-budget-usd",
         type=_usd,
-        required=True,
         metavar="AMOUNT",
-        help="The most all of Compass's forks may spend together, in US dollars.",
+        help=(
+            "The most all of Compass's forks may spend together, in US dollars. Optional: "
+            "without it there is no cap on all of them together."
+        ),
     )
+    for side in ("input", "output"):
+        allow.add_argument(
+            f"--reservation-{side}-tokens",
+            type=_positive_whole_number,
+            metavar="TOKENS",
+            help=(
+                f"The most {side} tokens one model step of a fork may use, reserved against "
+                "the caps before each step. Give it, with the other reservation option, when "
+                "Cayu Cloud can't read the Agent's models' limits; otherwise Cloud takes them "
+                "from the models."
+            ),
+        )
     allow.add_argument(
         "--expires-in-hours",
-        type=_whole_number(1, _MAX_EXPIRY_HOURS),
+        type=_positive_whole_number,
         metavar="HOURS",
-        help=f"How long the allowance lasts, 1 to {_MAX_EXPIRY_HOURS} (default 168, a week).",
+        help=(
+            "How long the allowance lasts, in hours. Sent only when given: left out, "
+            "Cayu Cloud decides how long it lasts."
+        ),
     )
 
     off = run_actions.add_parser(
         "off", description="Turn the allowance off now. With none on, nothing changes."
     )
     off.add_argument("application", type=application)
-    off.add_argument("--note", help="Why, kept with the allowance (1 to 1000 characters).")
+    off.add_argument("--note", help="Why, kept with the allowance.")
 
 
 def add_probe_parser(
@@ -171,8 +195,8 @@ def add_probe_parser(
     plan.add_argument("--end", type=_time, required=True, help="The window's end.")
     plan.add_argument(
         "--limit",
-        type=_whole_number(1, _MAX_PLAN),
-        help=f"Rank at most this many steps, 1 to {_MAX_PLAN} (default 10).",
+        type=_positive_whole_number,
+        help="Rank at most this many steps; left out, Compass decides how many.",
     )
     _add_target_arguments(plan, seconds, poll_seconds, wait_seconds)
 
@@ -189,7 +213,7 @@ def add_probe_parser(
     run.add_argument("--kind", choices=("investigation", "variant"), required=True)
     run.add_argument(
         "--cursor",
-        type=_whole_number(1, 2**63 - 1),
+        type=_positive_whole_number,
         help="The checkpoint: the source's transcript position before the model call to rerun.",
     )
     run.add_argument("--question", help="An investigation's question.")
@@ -200,23 +224,22 @@ def add_probe_parser(
         action="append",
         dest="facts",
         metavar="TEXT",
-        help=f"A known fact given as memory; repeat for each (at most {_MAX_NAMED}).",
+        help="A known fact given as memory; repeat for each.",
     )
     run.add_argument(
         "--host-tool",
         action="append",
         dest="host_tools",
         metavar="NAME",
-        help=(
-            f"A host tool the fork may hold; repeat for each (at most {_MAX_NAMED}). By "
-            "default it holds none."
-        ),
+        help="A host tool the fork may hold; repeat for each. Left out, Compass decides.",
     )
     run.add_argument(
         "--trials",
-        type=_whole_number(1, _MAX_TRIALS),
-        help=f"A variant's trials in each arm, the variant and its control (default 3, at "
-        f"most {_MAX_TRIALS}).",
+        type=_positive_whole_number,
+        help=(
+            "A variant's trials in each arm, the variant and its control; left out, "
+            "Compass decides how many."
+        ),
     )
     outcome = run.add_mutually_exclusive_group()
     outcome.add_argument(
@@ -243,16 +266,14 @@ def add_probe_parser(
         "--role",
         choices=("failure", "guard"),
         help=(
-            "A variant's checkpoint: a failure (the default) or a guard, where the step went "
+            "A variant's checkpoint: a failure or a guard, where the step went "
             "fine; --kept-if and --kept-unless make it a guard."
+            " Left out, Compass decides."
         ),
     )
     run.add_argument(
         "--finish",
-        help=(
-            "The sentence a variant's run ends on, in both arms (default: state the next "
-            "action and why)."
-        ),
+        help="The sentence a variant's run ends on, in both arms; left out, Compass decides.",
     )
     run.add_argument(
         "--answer-format",
@@ -327,20 +348,25 @@ def model_runs_command(
     if action == "show":
         return answer(operation, client.request("GET", path))
     if action == "allow":
-        if Decimal(arguments.fork_budget_usd) > Decimal(arguments.total_budget_usd):
+        fork, total = arguments.fork_budget_usd, arguments.total_budget_usd
+        if fork is not None and total is not None and Decimal(fork) > Decimal(total):
             raise ValueError(
                 "--fork-budget-usd is the most one fork may spend, so it can't be above "
                 "--total-budget-usd."
             )
+        # Only what was given is sent: a cap left out is no cap, never zero.
         allowance: dict[str, object] = {
-            "fork_budget_usd": arguments.fork_budget_usd,
-            "total_budget_usd": arguments.total_budget_usd,
+            field: value
+            for field, value in (
+                ("fork_budget_usd", fork),
+                ("total_budget_usd", total),
+                ("reservation_input_tokens", arguments.reservation_input_tokens),
+                ("reservation_output_tokens", arguments.reservation_output_tokens),
+                ("expires_in_hours", arguments.expires_in_hours),
+            )
+            if value is not None
         }
-        if arguments.expires_in_hours is not None:
-            allowance["expires_in_hours"] = arguments.expires_in_hours
         return answer(operation, client.request("PUT", path, payload=allowance))
-    if arguments.note is not None and not 1 <= len(arguments.note) <= 1_000:
-        raise ValueError("--note is 1 to 1000 characters.")
     query = None if arguments.note is None else {"note": arguments.note}
     return answer(operation, client.request("DELETE", path, query=query))
 
@@ -378,9 +404,6 @@ def probe_command(
 def _run_request(arguments: argparse.Namespace) -> dict[str, object]:
     """The probe `run` asks for: only the options given, under Compass's field names."""
 
-    for option, given in (("--fact", arguments.facts), ("--host-tool", arguments.host_tools)):
-        if given is not None and len(given) > _MAX_NAMED:
-            raise ValueError(f"Give {option} at most {_MAX_NAMED} times.")
     if arguments.kind == "investigation" and arguments.question is None:
         raise ValueError("An investigation asks a question: give --question.")
     if arguments.kind == "variant" and arguments.cursor is None:

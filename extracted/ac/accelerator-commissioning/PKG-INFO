@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: accelerator-commissioning
-Version: 1.6.0
+Version: 1.6.1
 Summary: A Python Simulated Commissioning toolkit for synchrotrons (inspired by https://github.com/ThorstenHellert/SC)
 Project-URL: Homepage, https://github.com/kparasch/pySC
 Project-URL: Repository, https://github.com/kparasch/pySC.git

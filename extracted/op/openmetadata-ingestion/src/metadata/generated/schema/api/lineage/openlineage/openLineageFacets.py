@@ -94,10 +94,31 @@ class SymlinksFacet(BaseFacet):
     ] = None
 
 
+class InputFieldTransformation(BaseModel):
+    type: Annotated[
+        str | None,
+        Field(description="The transformation type, such as DIRECT or INDIRECT."),
+    ] = None
+    subtype: Annotated[
+        str | None,
+        Field(description="The transformation subtype, such as AGGREGATION or FILTER."),
+    ] = None
+    description: Annotated[
+        str | None, Field(description="A description of the transformation.")
+    ] = None
+    masking: Annotated[
+        bool | None, Field(description="Whether the transformation masks data.")
+    ] = None
+
+
 class InputField(BaseModel):
     namespace: Annotated[str, Field(description="The namespace of the input dataset.")]
     name: Annotated[str, Field(description="The name of the input dataset.")]
     field: Annotated[str, Field(description="The name of the input field/column.")]
+    transformations: Annotated[
+        list[InputFieldTransformation] | None,
+        Field(description="Transformations applied to this input field."),
+    ] = None
 
 
 class ColumnLineageField(BaseModel):

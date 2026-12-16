@@ -85,7 +85,8 @@ def _sdk_configured():
     shutdown_exporter()
 
 
-def _lm(history: list[Any]) -> Any:
+def _lm() -> Any:
+    """An LM with an empty history."""
     import dspy
 
     lm = mock.MagicMock(spec=dspy.LM)
@@ -94,7 +95,7 @@ def _lm(history: list[Any]) -> Any:
     lm.model_type = "responses"
     lm.cache = False
     lm.kwargs = {}
-    lm.history = history
+    lm.history = []
     return lm
 
 
@@ -111,26 +112,44 @@ def _span_for(usage: Any, response: Any = None) -> Any:
         entry["response"] = response
 
     with mock.patch("cmpnd.exporter.get_exporter", autospec=True, return_value=recorder):
-        callback.on_lm_start(call_id="lm1", instance=_lm([entry]), inputs={})
-        callback.on_lm_end(call_id="lm1", outputs=None, exception=None)
+        lm = _lm()
+        callback.on_lm_start(call_id="lm1", instance=lm, inputs={})
+        # DSPy records the call's history entry before on_lm_end runs.
+        outputs = ["answer"]
+        lm.history.append({**entry, "outputs": outputs})
+        callback.on_lm_end(call_id="lm1", outputs=outputs, exception=None)
 
     assert len(recorder.spans) == 1
     return recorder.spans[0]
 
 
 def _span_for_entry(entry: Any, *, lm_kwargs: dict[str, Any] | None = None) -> Any:
-    """Drive one complete history entry through the callback."""
+    """Drive one complete history entry through the callback.
+
+    A dict entry is a legacy one, which holds the very list its call returned.
+    Any other entry is DSPy 3.3's typed ``LMHistoryEntry``, recorded as is: a
+    ``typed_lm`` LM called for legacy outputs returns
+    ``response.to_legacy_outputs()``, a list built on each call, so the
+    callback sees a list equal to the entry's outputs but not the same object.
+    """
     from cmpnd.callback import CmpndCallback
 
     with mock.patch("cmpnd.exporter.ensure_exporter_started", autospec=True):
         callback = CmpndCallback()
     recorder = _RecordingExporter()
-    lm = _lm([entry])
+    lm = _lm()
     lm.kwargs = lm_kwargs or {}
 
     with mock.patch("cmpnd.exporter.get_exporter", autospec=True, return_value=recorder):
         callback.on_lm_start(call_id="sdk-call-1", instance=lm, inputs={})
-        callback.on_lm_end(call_id="sdk-call-1", outputs=None, exception=None)
+        # DSPy records the call's history entry before on_lm_end runs.
+        if isinstance(entry, dict):
+            outputs: Any = ["answer"]
+            lm.history.append({**entry, "outputs": outputs})
+        else:
+            outputs = entry.response.to_legacy_outputs()
+            lm.history.append(entry)
+        callback.on_lm_end(call_id="sdk-call-1", outputs=outputs, exception=None)
 
     assert len(recorder.spans) == 1
     return recorder.spans[0]
@@ -569,6 +588,42 @@ def test_typed_history_preserves_response_usage_and_request_extensions():
     assert observation["service_tier_requested"] == "priority"
     assert observation["provider_response_id"] == "resp_typed"
     assert observation["provider_cost"] is None
+
+
+@_needs_typed_lm_types
+def test_a_typed_lm_called_for_legacy_outputs_reports_its_usage():
+    """DSPy 3.3's own call path: a ``typed_lm`` LM called without ``experimental``
+    returns ``response.to_legacy_outputs()``, a list its history entry does not
+    hold, so only the entry's content ties it to the call."""
+    import dspy
+    from dspy.core.types import LMResponse, LMUsage
+
+    from cmpnd.callback import CmpndCallback
+
+    class _TypedLM(dspy.BaseLM):
+        forward_contract = "typed_lm"
+
+        def forward(self, request: Any) -> Any:
+            response = LMResponse.from_text("Paris.", model=request.model)
+            return response.model_copy(update={"usage": LMUsage(input_tokens=14, output_tokens=3)})
+
+    lm = _TypedLM(model="openai/typed-echo")
+    with mock.patch("cmpnd.exporter.ensure_exporter_started", autospec=True):
+        callback = CmpndCallback()
+    recorder = _RecordingExporter()
+    with (
+        mock.patch("cmpnd.exporter.get_exporter", autospec=True, return_value=recorder),
+        dspy.context(callbacks=[callback]),
+    ):
+        outputs = lm("What is the capital of France?")
+
+    (entry,) = lm.history
+    assert outputs == entry["outputs"] and outputs is not entry["outputs"], "premise: the call returned a copy"
+    (span,) = recorder.spans
+    observation = span_body(span)["lm_usage"]
+    assert observation["usage_reported"] is True
+    assert observation["prompt_tokens"] == 14
+    assert observation["completion_tokens"] == 3
 
 
 # --- finish_reason ---------------------------------------------------------

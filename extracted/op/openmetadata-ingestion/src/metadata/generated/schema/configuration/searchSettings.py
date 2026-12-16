@@ -418,14 +418,12 @@ class GlobalSettings(BaseModel):
     ] = None
     keywordWeight: Annotated[
         float | None,
-        Field(
-            description="Weight for BM25 keyword search in hybrid RRF pipeline (0.0-1.0)"
-        ),
+        Field(description="Weight for BM25 keyword search in hybrid search (0.0-1.0)"),
     ] = 0.6
     semanticWeight: Annotated[
         float | None,
         Field(
-            description="Weight for semantic vector search in hybrid RRF pipeline (0.0-1.0)"
+            description="Weight for semantic vector search in hybrid search (0.0-1.0)"
         ),
     ] = 0.4
 

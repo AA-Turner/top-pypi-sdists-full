@@ -1,6 +1,9 @@
 import asyncio
 import inspect
+import logging
 import random
+import subprocess
+import sys
 from datetime import datetime
 from unittest.mock import MagicMock, patch
 
@@ -29,6 +32,7 @@ from strands_evals.evaluators._judge_tools import JudgeToolCallError
 from strands_evals.evaluators.skill_selection_accuracy_evaluator import SkillSelectionScore
 from strands_evals.experiment import is_throttling_error
 from strands_evals.providers.trace_provider import TraceProvider
+from strands_evals.tools.evaluation_tools import any_order_match_scorer, exact_match_scorer, in_order_match_scorer
 from strands_evals.types import COULD_NOT_EVALUATE, EvaluationData, EvaluationOutput
 from strands_evals.types.evaluation import NOT_APPLICABLE
 from strands_evals.types.trace import (
@@ -802,9 +806,10 @@ def test_experiment_from_dict_builtin_evaluators_round_trip(evaluator_type):
     assert isinstance(experiment.evaluators[0], cls)
 
 
-def test_experiment_to_file_round_trip_with_evaluator_tools(tmp_path):
-    """OutputEvaluator with tools survives to_file/from_file: string tools round-trip,
-    decorated-function tools are skipped instead of crashing serialization (issue #373)."""
+@pytest.mark.parametrize("evaluator_class", [OutputEvaluator, TrajectoryEvaluator])
+def test_experiment_to_file_round_trip_with_evaluator_tools(tmp_path, evaluator_class):
+    """An evaluator with tools survives to_file/from_file: string tools round-trip,
+    decorated-function tools are skipped instead of crashing serialization (issues #373, #381)."""
 
     @strands_tool
     def verify_claim(claim: str) -> str:
@@ -812,7 +817,7 @@ def test_experiment_to_file_round_trip_with_evaluator_tools(tmp_path):
         return "verified"
 
     cases = [Case(name="test", input="hello")]
-    evaluator = OutputEvaluator(rubric="rubric", tools=[verify_claim, "my_pkg.calculator"])
+    evaluator = evaluator_class(rubric="rubric", tools=[verify_claim, "my_pkg.calculator"])
     experiment = Experiment(cases=cases, evaluators=[evaluator])
     file_path = tmp_path / "experiment.json"
 
@@ -820,8 +825,15 @@ def test_experiment_to_file_round_trip_with_evaluator_tools(tmp_path):
     loaded = Experiment.from_file(str(file_path))
 
     assert len(loaded.evaluators) == 1
-    assert isinstance(loaded.evaluators[0], OutputEvaluator)
+    assert isinstance(loaded.evaluators[0], evaluator_class)
     assert loaded.evaluators[0].tools == ["my_pkg.calculator"]
+    if evaluator_class is TrajectoryEvaluator:  # the judge still gets the built-in scorers
+        assert loaded.evaluators[0]._tools == [
+            exact_match_scorer,
+            in_order_match_scorer,
+            any_order_match_scorer,
+            "my_pkg.calculator",
+        ]
 
 
 def test_experiment_to_file_rejects_nan_without_corrupting_existing_file(tmp_path):
@@ -2605,3 +2617,15 @@ async def test_run_evaluations_async_cancelled_stops_its_workers(mock_evaluator)
     await asyncio.sleep(0.3)
 
     assert finished == []
+
+
+def test_importing_strands_evals_leaves_the_root_logger_level_alone():
+    """Importing the library must not change the application's logging configuration."""
+    code = (
+        "import logging; logging.getLogger().setLevel(logging.ERROR); "
+        "import strands_evals; print(logging.getLogger().level)"
+    )
+
+    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+
+    assert result.stdout.strip() == str(logging.ERROR)
