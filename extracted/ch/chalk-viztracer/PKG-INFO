@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: chalk-viztracer
-Version: 1.1.2
+Version: 1.1.3
 Summary: A debugging and profiling tool that can trace and visualize python code execution (Chalk fork)
 Author-email: Tian Gao <gaogaotiantian@hotmail.com>
 License-Expression: Apache-2.0

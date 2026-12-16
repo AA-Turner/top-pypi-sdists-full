@@ -1,5 +1,5 @@
 """
-    Tests for the Pathfinder method.
+Tests for the Pathfinder method.
 """
 
 import contextlib
@@ -10,13 +10,13 @@ import numpy as np
 import pytest
 
 import cmdstanpy
-from cmdstanpy.stanfit import from_csv
+from cmdstanpy.stanfit import from_output_files
 
 HERE = Path(__file__).parent
 DATAFILES_PATH = HERE / 'data'
 
 
-def test_pathfinder_outputs():
+def test_pathfinder_outputs() -> None:
     stan = DATAFILES_PATH / 'bernoulli.stan'
     bern_model = cmdstanpy.CmdStanModel(stan_file=stan)
     jdata = str(DATAFILES_PATH / 'bernoulli.data.json')
@@ -39,9 +39,9 @@ def test_pathfinder_outputs():
     assert pathfinder.draws().shape == (draws, 4)
 
 
-def test_pathfinder_from_csv():
+def test_pathfinder_from_output_files() -> None:
     pathfinder_outputs = DATAFILES_PATH / 'pathfinder'
-    pathfinder = from_csv(pathfinder_outputs)
+    pathfinder = from_output_files(pathfinder_outputs)
     assert isinstance(pathfinder, cmdstanpy.CmdStanPathfinder)
     assert 'lp__' in pathfinder.column_names
     assert 'lp_approx__' in pathfinder.column_names
@@ -51,7 +51,36 @@ def test_pathfinder_from_csv():
     assert 0.23 < theta.mean() < 0.27
 
 
-def test_single_pathfinder():
+def test_pathfinder_save_output_files(tmp_path: Path) -> None:
+    import shutil
+
+    # stage copies of the fixture outputs so the originals are not moved
+    src_dir = tmp_path / 'src'
+    src_dir.mkdir()
+    for f in (DATAFILES_PATH / 'pathfinder').iterdir():
+        shutil.copy(f, src_dir)
+
+    pathfinder = from_output_files(src_dir)
+    assert isinstance(pathfinder, cmdstanpy.CmdStanPathfinder)
+
+    dest = tmp_path / 'saved'
+    pathfinder.save_output_files(dir=str(dest))
+    assert Path(pathfinder.csv_file).parent == dest
+    assert Path(pathfinder.csv_file).exists()
+    assert pathfinder.config_file is not None
+    assert Path(pathfinder.config_file).parent == dest
+    assert Path(pathfinder.config_file).exists()
+    # draws still readable from the new location
+    assert pathfinder.theta.shape == (1000,)
+
+    # refuses to overwrite existing files
+    pathfinder2 = from_output_files(dest)
+    assert pathfinder2 is not None
+    with pytest.raises(ValueError, match='not overwriting'):
+        pathfinder2.save_output_files(dir=str(dest))
+
+
+def test_single_pathfinder() -> None:
     stan = DATAFILES_PATH / 'bernoulli.stan'
     bern_model = cmdstanpy.CmdStanModel(stan_file=stan)
     jdata = str(DATAFILES_PATH / 'bernoulli.data.json')
@@ -86,7 +115,7 @@ def test_single_pathfinder():
         )
 
 
-def test_pathfinder_create_inits():
+def test_pathfinder_create_inits() -> None:
     stan = DATAFILES_PATH / 'bernoulli.stan'
     bern_model = cmdstanpy.CmdStanModel(stan_file=stan)
     jdata = str(DATAFILES_PATH / 'bernoulli.data.json')
@@ -110,13 +139,15 @@ def test_pathfinder_create_inits():
 
     seeded = pathfinder.create_inits(seed=1234)
     seeded2 = pathfinder.create_inits(seed=1234)
+    assert isinstance(seeded, list)
+    assert isinstance(seeded2, list)
     assert all(
         init1['theta'] == init2['theta']
         for init1, init2 in zip(seeded, seeded2)
     )
 
 
-def test_pathfinder_init_sampling():
+def test_pathfinder_init_sampling() -> None:
     logistic_stan = DATAFILES_PATH / 'logistic.stan'
     logistic_model = cmdstanpy.CmdStanModel(stan_file=logistic_stan)
     logistic_data = str(DATAFILES_PATH / 'logistic.data.R')
@@ -131,7 +162,7 @@ def test_pathfinder_init_sampling():
     assert fit.draws().shape == (1000, 4, 9)
 
 
-def test_inits_for_pathfinder():
+def test_inits_for_pathfinder() -> None:
     stan = DATAFILES_PATH / 'bernoulli.stan'
     bern_model = cmdstanpy.CmdStanModel(stan_file=stan)
     jdata = str(DATAFILES_PATH / 'bernoulli.data.json')
@@ -151,7 +182,7 @@ def test_inits_for_pathfinder():
     assert "Bounded variable is 1.1" in captured.getvalue()
 
 
-def test_pathfinder_no_psis():
+def test_pathfinder_no_psis() -> None:
     stan = DATAFILES_PATH / 'bernoulli.stan'
     bern_model = cmdstanpy.CmdStanModel(stan_file=stan)
     jdata = str(DATAFILES_PATH / 'bernoulli.data.json')
@@ -162,7 +193,7 @@ def test_pathfinder_no_psis():
     assert pathfinder.draws().shape == (4000, 4)
 
 
-def test_pathfinder_no_lp_calc():
+def test_pathfinder_no_lp_calc() -> None:
     stan = DATAFILES_PATH / 'bernoulli.stan'
     bern_model = cmdstanpy.CmdStanModel(stan_file=stan)
     jdata = str(DATAFILES_PATH / 'bernoulli.data.json')
@@ -176,7 +207,7 @@ def test_pathfinder_no_lp_calc():
     assert n_lp_nan > 3000  # but most are not
 
 
-def test_pathfinder_threads():
+def test_pathfinder_threads() -> None:
     stan = DATAFILES_PATH / 'bernoulli.stan'
     bern_model = cmdstanpy.CmdStanModel(stan_file=stan)
     jdata = str(DATAFILES_PATH / 'bernoulli.data.json')

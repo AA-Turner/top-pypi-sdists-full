@@ -62,9 +62,12 @@ def _half_parameter(
         return None
     if value.ndim == 1 and value.size == array.shape[-1] == 1:
         return _single_channel_half_parameter(value)
-    if value.dtype != np.float16 and not np.array_equal(value, value.astype(np.float16).astype(value.dtype)):
-        return None
-    parameter = value.astype(np.float16, copy=False)
+    if value.dtype != np.float16:
+        parameter = value.astype(np.float16)
+        if not np.array_equal(value, parameter.astype(value.dtype)):
+            return None
+    else:
+        parameter = value
     if not parameter.flags.c_contiguous:
         parameter = np.ascontiguousarray(parameter)
     if parameter.ndim == 1 and parameter.size == array.shape[-1]:
@@ -157,19 +160,22 @@ def uint8_to_float_torch(
     if out is not None and any(stride < 0 for stride in out.strides):
         return None
     source = torch.from_numpy(image)
+    target_dtype = torch.float32 if dtype == np.float32 else torch.float16
     if out is None:
-        result = source.to(torch.float32 if dtype == np.float32 else torch.float16)
-        result.div_(divisor)
+        result = source.to(target_dtype)
+        if divisor != 1:
+            result.div_(divisor)
         return cast("NDArray[np.float16] | NDArray[np.float32]", result.numpy())
     destination = torch.from_numpy(out)
-    if dtype == np.float16 and not out.flags.c_contiguous:
+    if divisor != 1 and dtype == np.float16 and not out.flags.c_contiguous:
         # Strided half division can narrow the divisor to float16; divide in float32, then cast.
         working = source.to(torch.float32)
         working.div_(divisor)
         destination.copy_(working)
         return out
     destination.copy_(source)
-    destination.div_(divisor)
+    if divisor != 1:
+        destination.div_(divisor)
     return out
 
 
@@ -193,8 +199,14 @@ def multiply_add_float16_torch(
     if out is not None and all(stride >= 0 for stride in out.strides):
         torch.add(product, bias_tensor, out=torch.from_numpy(out))
         return out
-    result_tensor = product + bias_tensor
-    del product
+    if (
+        not isinstance(bias_tensor, torch.Tensor)
+        or torch.broadcast_shapes(product.shape, bias_tensor.shape) == product.shape
+    ):
+        result_tensor = product.add_(bias_tensor)
+    else:
+        result_tensor = product + bias_tensor
+        del product
     result = result_tensor.numpy()
     if out is not None:
         np.copyto(out, result)
@@ -234,7 +246,7 @@ def quantize_uint8_torch(
         result = tensor.to(torch.float32)
         result.mul_(max_value).round_().clamp_(0.0, 255.0)
     else:
-        result = torch.round(tensor * max_value).clamp_(0.0, 255.0)
+        result = (tensor * max_value).round_().clamp_(0.0, 255.0)
     if out is not None and all(stride >= 0 for stride in out.strides):
         torch.from_numpy(out).copy_(result)
         return out
@@ -243,6 +255,31 @@ def quantize_uint8_torch(
         np.copyto(out, result.numpy())
         return out
     return cast("NDArray[np.uint8]", result.numpy())
+
+
+def _row_parameter_tensor(
+    value: float | np.ndarray,
+    image_shape: tuple[int, ...],
+    width: int,
+    channels: int,
+) -> torch.Tensor | None:
+    """Create a float32 row-tiled (width * channels) or full-field 2D Torch parameter."""
+    if not isinstance(value, np.ndarray):
+        return torch.full((width * channels,), float(value), dtype=torch.float32)
+    value_float32 = value.astype(np.float32, copy=False)
+    if not value_float32.flags.writeable or any(stride < 0 for stride in value_float32.strides):
+        value_float32 = value_float32.copy()
+    if value_float32.ndim == 0:
+        return torch.full((width * channels,), float(value_float32), dtype=torch.float32)
+    if value_float32.shape == (channels,):
+        if not value_float32.flags.c_contiguous:
+            value_float32 = np.ascontiguousarray(value_float32)
+        return torch.from_numpy(value_float32).repeat(width)
+    if value_float32.shape == image_shape:
+        if not value_float32.flags.c_contiguous:
+            value_float32 = np.ascontiguousarray(value_float32)
+        return torch.from_numpy(value_float32).reshape(-1, width * channels)
+    return None
 
 
 def normalize_float16_torch(
@@ -256,13 +293,28 @@ def normalize_float16_torch(
     """Write the rounded fused result into half storage without a Tensor-owned return view."""
     if img.shape[-1] <= 1 or not img.flags.c_contiguous or not _is_half_torch_compatible(img, minimum_elements):
         return None
+    channels = img.shape[-1]
+    width = img.shape[-2]
+    mean_row = _row_parameter_tensor(mean, img.shape, width, channels)
+    denominator_row = _row_parameter_tensor(denominator, img.shape, width, channels)
+    if mean_row is not None and denominator_row is not None:
+        rows = torch.from_numpy(img).reshape(-1, width * channels)
+        result = np.empty_like(img) if out is None else out
+        direct = result.flags.c_contiguous and all(stride >= 0 for stride in result.strides)
+        diff = torch.sub(rows, mean_row)
+        diff.mul_(denominator_row)
+        if direct:
+            torch.from_numpy(result).reshape(rows.shape).copy_(diff)
+        else:
+            np.copyto(result, diff.to(torch.float16).numpy().reshape(img.shape))
+        return result
     # Type promotion narrows 0-D float32 controls to float16 next to a half image, losing or overflowing the bias.
     if not isinstance(mean, np.ndarray):
         mean = np.array([mean], dtype=np.float32)
     if not isinstance(denominator, np.ndarray):
         denominator = np.array([denominator], dtype=np.float32)
-    mean_tensor = _parameter_tensor(mean, img.ndim, img.shape[-1])
-    denominator_tensor = _parameter_tensor(denominator, img.ndim, img.shape[-1])
+    mean_tensor = _parameter_tensor(mean, img.ndim, channels)
+    denominator_tensor = _parameter_tensor(denominator, img.ndim, channels)
     image = torch.from_numpy(img)
     result = np.empty_like(img) if out is None else out
     direct = all(stride >= 0 for stride in result.strides)

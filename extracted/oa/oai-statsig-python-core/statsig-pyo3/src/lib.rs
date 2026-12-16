@@ -26,6 +26,7 @@ use safe_gil::{notify_python_fork, notify_python_shutdown};
 fn statsig_python_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     statsig_metadata_py::update_statsig_metadata(m);
 
+    m.add_class::<statsig_base_py::MmapSpecsPy>()?;
     m.add_class::<statsig_base_py::StatsigBasePy>()?;
     m.add_class::<typed_config_py::NativeTypedConfigContext>()?;
     m.add_class::<typed_config_py::NativeConfigUpdates>()?;

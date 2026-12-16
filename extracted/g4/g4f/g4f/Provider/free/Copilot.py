@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import asyncio
 import base64
+import time
 from urllib.parse import parse_qs, urlparse
 
 from ...requests.cdp import CDPSession
@@ -14,33 +15,35 @@ from ...providers.response import *
 from ...image import is_accepted_format
 from ..helper import get_last_user_message
 from ... import debug
+from typing import Any, Optional, Iterator
 
 
 class Conversation(JsonConversation):
     conversation_id: str
 
-    def __init__(self, conversation_id: str):
+    def __init__(self, conversation_id: str) -> None:
         self.conversation_id = conversation_id
 
 
-def extract_bucket_items(messages: Messages) -> list[dict]:
+def extract_bucket_items(messages: Messages) -> list[dict[str, Any]]:
     """Extract bucket items from messages content."""
-    bucket_items = []
+    bucket_items: list[dict[str, Any]] = []
     for message in messages:
-        if isinstance(message, dict) and isinstance(message.get("content"), list):
-            for content_item in message["content"]:
+        content = message.get("content") if isinstance(message, dict) else None
+        if isinstance(content, list):
+            for content_item in content:
                 if (
                     isinstance(content_item, dict)
                     and "bucket_id" in content_item
                     and "name" not in content_item
                 ):
-                    bucket_items.append(content_item)
+                    bucket_items.append(dict(content_item))
         if message.get("role") == "assistant":
             bucket_items = []
     return bucket_items
 
 
-def iter_stream_events(payload: str, allow_plain_text: bool = False):
+def iter_stream_events(payload: str, allow_plain_text: bool = False) -> Iterator[Any]:
     """Normalize websocket frames into legacy stream events.
 
     The classic copilot.microsoft.com socket emits ``{"event": ...}`` dicts.
@@ -64,7 +67,7 @@ _SKIPPED_MESSAGE_TYPES = {
     "SearchQuery", "GeneratedCode", "TaskComplete", "Disengaged",
 }
 
-def _adaptive_card_text(message: dict) -> str:
+def _adaptive_card_text(message: dict[str, Any]) -> str:
     """Extract the visible text from a bot message's adaptive cards."""
     parts = []
     for card in message.get("adaptiveCards") or []:
@@ -75,7 +78,7 @@ def _adaptive_card_text(message: dict) -> str:
                 parts.append(block["text"])
     return "\n".join(parts)
 
-def _normalize_stream_message(msg):
+def _normalize_stream_message(msg: Any) -> Iterator[Any]:
     if isinstance(msg, list):
         for item in msg:
             yield from _normalize_stream_message(item)
@@ -144,8 +147,27 @@ def _normalize_stream_message(msg):
         yield msg
 
 
-class Copilot(AsyncGeneratorProvider, ProviderModelMixin):
-    label = "Microsoft Copilot"
+# True once copilot.com holds an account access token in localStorage:
+# MSAL "chatai" entries after a Microsoft sign-in, or a body.access_token
+# entry after a Google sign-in (as in CopilotLeagcy).
+SIGNED_IN_JS = """
+(() => {
+    for (let i = 0; i < localStorage.length; i++) {
+        try {
+            const key = localStorage.key(i);
+            const item = JSON.parse(localStorage.getItem(key));
+            if (item?.body?.access_token) return true;
+            if (key.includes("chatai") && item?.secret) return true;
+        } catch (e) {}
+    }
+    return false;
+})()
+"""
+
+
+class _CopilotBrowser(AsyncGeneratorProvider, ProviderModelMixin):
+    """Chat with copilot.com through the shared CDP browser profile."""
+
     url = "https://copilot.com"
 
     working = True
@@ -163,17 +185,21 @@ class Copilot(AsyncGeneratorProvider, ProviderModelMixin):
         "gpt-5": "GPT-5",
         "study": "Study",
     }
-    
+
+    # Prefix of a consumer-chat websocket to track exclusively. Without one,
+    # only the M365 Chathub socket is pinned and other frames pass through.
+    chat_ws_prefix: Optional[str] = None
+
     @classmethod
     async def create_async_generator(
         cls,
         model: str,
         messages: Messages,
-        proxy: str = None,
-        timeout: int = None,
-        prompt: str = None,
-        conversation: BaseConversation = None,
-        **kwargs,
+        proxy: Optional[str] = None,
+        timeout: Optional[int] = None,
+        prompt: Optional[str] = None,
+        conversation: Optional[JsonConversation] = None,
+        **kwargs: Any,
     ) -> AsyncResult:
         if prompt is None:
             prompt = get_last_user_message(messages, False)
@@ -184,7 +210,7 @@ class Copilot(AsyncGeneratorProvider, ProviderModelMixin):
         async with CDPSession(proxy=proxy, headless=False) as session:
             # Listen for websocket events from the chat API. Register before
             # navigating, so the chat socket created during page load is seen.
-            queue: asyncio.Queue = asyncio.Queue()
+            queue: asyncio.Queue[Any] = asyncio.Queue()
             ws_events = (
                 "Network.webSocketCreated",
                 "Network.webSocketFrameReceived",
@@ -222,7 +248,7 @@ class Copilot(AsyncGeneratorProvider, ProviderModelMixin):
             await session.insert_text_and_submit(prompt)
 
             done = False
-            image_prompt: str = None
+            image_prompt: Optional[str] = None
             last_msg = None
             sources = {}
             ws_request_id = None
@@ -234,7 +260,7 @@ class Copilot(AsyncGeneratorProvider, ProviderModelMixin):
             emitted_text = ""
             sent_conversation = False
 
-            def handle_ws_message(event: dict):
+            def handle_ws_message(event: dict[str, Any]) -> Iterator[Any]:
                 """Handle a single CDP event and yield response chunks."""
                 nonlocal done, image_prompt, last_msg, got_response
                 nonlocal ws_request_id, ws_is_chathub, ws_conversation_id, sources
@@ -243,7 +269,9 @@ class Copilot(AsyncGeneratorProvider, ProviderModelMixin):
                 if method == "Network.webSocketCreated":
                     # Track the chat websocket, so only its frames are processed
                     ws_url = event.get("url", "")
-                    if ws_url.startswith("wss://substrate.office.com/m365Copilot/Chathub"):
+                    if cls.chat_ws_prefix and ws_url.startswith(cls.chat_ws_prefix):
+                        ws_request_id = event.get("requestId")
+                    elif ws_url.startswith("wss://substrate.office.com/m365Copilot/Chathub"):
                         # The office web client streams via the M365 Chathub
                         ws_request_id = event.get("requestId")
                         ws_is_chathub = True
@@ -280,7 +308,7 @@ class Copilot(AsyncGeneratorProvider, ProviderModelMixin):
                         image_prompt = msg.get("prompt")
                     elif event_name == "imageGenerated":
                         yield ImageResponse(
-                            msg.get("url"), image_prompt, {"preview": msg.get("thumbnailUrl")}
+                            msg.get("url"), image_prompt or "", {"preview": msg.get("thumbnailUrl")}
                         )
                     elif event_name == "done":
                         yield FinishReason("stop")
@@ -305,14 +333,14 @@ class Copilot(AsyncGeneratorProvider, ProviderModelMixin):
                     elif event_name == "citation":
                         sources[msg.get("url")] = msg
                         yield SourceLink(
-                            list(sources.keys()).index(msg.get("url")), msg.get("url")
+                            str(list(sources.keys()).index(msg.get("url"))), msg.get("url")
                         )
                     elif event_name == "partialImageGenerated":
                         mime_type = is_accepted_format(
                             base64.b64decode(msg.get("content")[:12])
                         )
                         yield ImagePreview(
-                            f"data:{mime_type};base64,{msg.get('content')}", image_prompt
+                            f"data:{mime_type};base64,{msg.get('content')}", image_prompt or ""
                         )
                     elif event_name == "chainOfThought":
                         yield Reasoning(msg.get("text"))
@@ -349,4 +377,35 @@ class Copilot(AsyncGeneratorProvider, ProviderModelMixin):
                 else:
                     raise MissingAuthError(f"Invalid response: {last_msg}")
             if sources:
-                yield Sources(sources.values())
+                yield Sources(list(sources.values()))
+
+
+class Copilot(_CopilotBrowser):
+    label = "Microsoft Copilot"
+
+    @classmethod
+    async def login(cls, proxy: Optional[str] = None, timeout: int = 300) -> dict[str, Any]:
+        """Sign in to Copilot in the visible CDP browser.
+
+        Wired to the chat UI's Login button (backend OAuth endpoint).
+        Copilot chats run in the same shared browser profile, so the
+        Microsoft (or Google) session stays there; this only waits until
+        copilot.com holds an account token.
+        """
+        async with CDPSession(proxy=proxy, headless=False) as session:
+            await session.navigate(cls.url)
+            deadline = time.monotonic() + timeout
+            while True:
+                try:
+                    signed_in = await session.evaluate_js(SIGNED_IN_JS)
+                except Exception:
+                    # The page is navigating (Microsoft login redirects).
+                    signed_in = False
+                if signed_in:
+                    debug.log("Copilot: signed in")
+                    return {"success": True, "message": "Login successful"}
+                if time.monotonic() >= deadline:
+                    raise MissingAuthError(
+                        "Copilot: login was not completed in the browser window in time"
+                    )
+                await asyncio.sleep(2)

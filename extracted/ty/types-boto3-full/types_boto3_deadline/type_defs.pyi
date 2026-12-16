@@ -309,7 +309,9 @@ __all__ = (
     "JobAttachmentDetailsEntityTypeDef",
     "JobAttachmentDetailsErrorTypeDef",
     "JobAttachmentDetailsIdentifiersTypeDef",
+    "JobAttachmentSettingsOutputTypeDef",
     "JobAttachmentSettingsTypeDef",
+    "JobAttachmentSettingsUnionTypeDef",
     "JobDetailsEntityTypeDef",
     "JobDetailsErrorTypeDef",
     "JobDetailsIdentifiersTypeDef",
@@ -424,6 +426,10 @@ __all__ = (
     "MemoryMiBRangeTypeDef",
     "MeteredProductSummaryTypeDef",
     "MonitorSummaryTypeDef",
+    "MultiRegionConfigurationOutputTypeDef",
+    "MultiRegionConfigurationTypeDef",
+    "MultiRegionJobAttachmentSettingsOutputTypeDef",
+    "MultiRegionJobAttachmentSettingsTypeDef",
     "PaginatorConfigTypeDef",
     "ParameterFilterExpressionTypeDef",
     "ParameterSortExpressionTypeDef",
@@ -438,6 +444,10 @@ __all__ = (
     "QueueLimitAssociationSummaryTypeDef",
     "QueueMemberTypeDef",
     "QueueSummaryTypeDef",
+    "RegionConfigurationTypeDef",
+    "RegionSelectionConfigurationOutputTypeDef",
+    "RegionSelectionConfigurationTypeDef",
+    "RegionalJobAttachmentSettingTypeDef",
     "ResponseBudgetActionTypeDef",
     "ResponseMetadataTypeDef",
     "S3LocationTypeDef",
@@ -908,10 +918,6 @@ class CreateQueueLimitAssociationRequestTypeDef(TypedDict):
     farmId: str
     queueId: str
     limitId: str
-
-class JobAttachmentSettingsTypeDef(TypedDict):
-    s3BucketName: str
-    rootPrefix: str
 
 FileSystemLocationTypeDef = TypedDict(
     "FileSystemLocationTypeDef",
@@ -1647,6 +1653,11 @@ class ListWorkersRequestTypeDef(TypedDict):
     nextToken: NotRequired[str]
     maxResults: NotRequired[int]
 
+class RegionalJobAttachmentSettingTypeDef(TypedDict):
+    region: str
+    s3BucketName: str
+    rootPrefix: str
+
 ParameterFilterExpressionTypeDef = TypedDict(
     "ParameterFilterExpressionTypeDef",
     {
@@ -1673,6 +1684,9 @@ class PriorityBalancedSchedulingConfigurationTypeDef(TypedDict):
 class PutMeteredProductRequestTypeDef(TypedDict):
     licenseEndpointId: str
     productId: str
+
+class RegionConfigurationTypeDef(TypedDict):
+    region: str
 
 class SchedulingMaxPriorityOverrideOutputTypeDef(TypedDict):
     alwaysScheduleFirst: NotRequired[dict[str, Any]]
@@ -2568,6 +2582,7 @@ class HostPropertiesResponseTypeDef(TypedDict):
     hostName: NotRequired[str]
     ec2InstanceArn: NotRequired[str]
     ec2InstanceType: NotRequired[str]
+    region: NotRequired[str]
 
 IpAddressesUnionTypeDef = Union[IpAddressesTypeDef, IpAddressesOutputTypeDef]
 
@@ -2685,6 +2700,18 @@ class ListVolumesResponseTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
     nextToken: NotRequired[str]
 
+class MultiRegionJobAttachmentSettingsOutputTypeDef(TypedDict):
+    regions: list[RegionalJobAttachmentSettingTypeDef]
+
+class MultiRegionJobAttachmentSettingsTypeDef(TypedDict):
+    regions: Sequence[RegionalJobAttachmentSettingTypeDef]
+
+class RegionSelectionConfigurationOutputTypeDef(TypedDict):
+    regions: list[RegionConfigurationTypeDef]
+
+class RegionSelectionConfigurationTypeDef(TypedDict):
+    regions: Sequence[RegionConfigurationTypeDef]
+
 class WeightedBalancedSchedulingConfigurationOutputTypeDef(TypedDict):
     priorityWeight: NotRequired[float]
     errorWeight: NotRequired[float]
@@ -2732,6 +2759,7 @@ class StatisticsTypeDef(TypedDict):
     instanceType: NotRequired[str]
     aggregationStartTime: NotRequired[datetime]
     aggregationEndTime: NotRequired[datetime]
+    region: NotRequired[str]
 
 class StepRequiredCapabilitiesTypeDef(TypedDict):
     attributes: list[StepAttributeCapabilityTypeDef]
@@ -3046,6 +3074,22 @@ class ListMembershipsResponseTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
     nextToken: NotRequired[str]
 
+class JobAttachmentSettingsOutputTypeDef(TypedDict):
+    s3BucketName: str
+    rootPrefix: str
+    multiRegionSettings: NotRequired[MultiRegionJobAttachmentSettingsOutputTypeDef]
+
+class JobAttachmentSettingsTypeDef(TypedDict):
+    s3BucketName: str
+    rootPrefix: str
+    multiRegionSettings: NotRequired[MultiRegionJobAttachmentSettingsTypeDef]
+
+class MultiRegionConfigurationOutputTypeDef(TypedDict):
+    regionSelection: NotRequired[RegionSelectionConfigurationOutputTypeDef]
+
+class MultiRegionConfigurationTypeDef(TypedDict):
+    regionSelection: NotRequired[RegionSelectionConfigurationTypeDef]
+
 class SchedulingConfigurationOutputTypeDef(TypedDict):
     priorityFifo: NotRequired[dict[str, Any]]
     priorityBalanced: NotRequired[PriorityBalancedSchedulingConfigurationTypeDef]
@@ -3072,22 +3116,6 @@ class UpdateWorkerScheduleRequestTypeDef(TypedDict):
     fleetId: str
     workerId: str
     updatedSessionActions: NotRequired[Mapping[str, UpdatedSessionActionInfoTypeDef]]
-
-class ServiceManagedEc2FleetConfigurationOutputTypeDef(TypedDict):
-    instanceCapabilities: ServiceManagedEc2InstanceCapabilitiesOutputTypeDef
-    instanceMarketOptions: ServiceManagedEc2InstanceMarketOptionsTypeDef
-    vpcConfiguration: NotRequired[VpcConfigurationOutputTypeDef]
-    storageProfileId: NotRequired[str]
-    persistentVolumeConfiguration: NotRequired[PersistentVolumeConfigurationTypeDef]
-    autoScalingConfiguration: NotRequired[ServiceManagedEc2AutoScalingConfigurationTypeDef]
-
-class ServiceManagedEc2FleetConfigurationTypeDef(TypedDict):
-    instanceCapabilities: ServiceManagedEc2InstanceCapabilitiesTypeDef
-    instanceMarketOptions: ServiceManagedEc2InstanceMarketOptionsTypeDef
-    vpcConfiguration: NotRequired[VpcConfigurationTypeDef]
-    storageProfileId: NotRequired[str]
-    persistentVolumeConfiguration: NotRequired[PersistentVolumeConfigurationTypeDef]
-    autoScalingConfiguration: NotRequired[ServiceManagedEc2AutoScalingConfigurationTypeDef]
 
 class AssignedSessionActionTypeDef(TypedDict):
     sessionActionId: str
@@ -3210,6 +3238,28 @@ class JobEntityTypeDef(TypedDict):
     stepDetails: NotRequired[StepDetailsEntityTypeDef]
     environmentDetails: NotRequired[EnvironmentDetailsEntityTypeDef]
 
+JobAttachmentSettingsUnionTypeDef = Union[
+    JobAttachmentSettingsTypeDef, JobAttachmentSettingsOutputTypeDef
+]
+
+class ServiceManagedEc2FleetConfigurationOutputTypeDef(TypedDict):
+    instanceCapabilities: ServiceManagedEc2InstanceCapabilitiesOutputTypeDef
+    instanceMarketOptions: ServiceManagedEc2InstanceMarketOptionsTypeDef
+    vpcConfiguration: NotRequired[VpcConfigurationOutputTypeDef]
+    storageProfileId: NotRequired[str]
+    persistentVolumeConfiguration: NotRequired[PersistentVolumeConfigurationTypeDef]
+    autoScalingConfiguration: NotRequired[ServiceManagedEc2AutoScalingConfigurationTypeDef]
+    multiRegionConfiguration: NotRequired[MultiRegionConfigurationOutputTypeDef]
+
+class ServiceManagedEc2FleetConfigurationTypeDef(TypedDict):
+    instanceCapabilities: ServiceManagedEc2InstanceCapabilitiesTypeDef
+    instanceMarketOptions: ServiceManagedEc2InstanceMarketOptionsTypeDef
+    vpcConfiguration: NotRequired[VpcConfigurationTypeDef]
+    storageProfileId: NotRequired[str]
+    persistentVolumeConfiguration: NotRequired[PersistentVolumeConfigurationTypeDef]
+    autoScalingConfiguration: NotRequired[ServiceManagedEc2AutoScalingConfigurationTypeDef]
+    multiRegionConfiguration: NotRequired[MultiRegionConfigurationTypeDef]
+
 class GetQueueResponseTypeDef(TypedDict):
     farmId: str
     queueId: str
@@ -3222,7 +3272,7 @@ class GetQueueResponseTypeDef(TypedDict):
     updatedAt: datetime
     updatedBy: str
     description: str
-    jobAttachmentSettings: JobAttachmentSettingsTypeDef
+    jobAttachmentSettings: JobAttachmentSettingsOutputTypeDef
     roleArn: str
     requiredFileSystemLocationNames: list[str]
     allowedStorageProfileIds: list[str]
@@ -3296,14 +3346,6 @@ class StepSearchSummaryTypeDef(TypedDict):
     updatedAt: NotRequired[datetime]
     updatedBy: NotRequired[str]
     parameterSpace: NotRequired[ParameterSpaceTypeDef]
-
-class FleetConfigurationOutputTypeDef(TypedDict):
-    customerManaged: NotRequired[CustomerManagedFleetConfigurationOutputTypeDef]
-    serviceManagedEc2: NotRequired[ServiceManagedEc2FleetConfigurationOutputTypeDef]
-
-class FleetConfigurationTypeDef(TypedDict):
-    customerManaged: NotRequired[CustomerManagedFleetConfigurationTypeDef]
-    serviceManagedEc2: NotRequired[ServiceManagedEc2FleetConfigurationTypeDef]
 
 class AssignedSessionTypeDef(TypedDict):
     queueId: str
@@ -3384,13 +3426,21 @@ class BatchGetJobEntityResponseTypeDef(TypedDict):
     errors: list[GetJobEntityErrorTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
 
+class FleetConfigurationOutputTypeDef(TypedDict):
+    customerManaged: NotRequired[CustomerManagedFleetConfigurationOutputTypeDef]
+    serviceManagedEc2: NotRequired[ServiceManagedEc2FleetConfigurationOutputTypeDef]
+
+class FleetConfigurationTypeDef(TypedDict):
+    customerManaged: NotRequired[CustomerManagedFleetConfigurationTypeDef]
+    serviceManagedEc2: NotRequired[ServiceManagedEc2FleetConfigurationTypeDef]
+
 class CreateQueueRequestTypeDef(TypedDict):
     farmId: str
     displayName: str
     clientToken: NotRequired[str]
     description: NotRequired[str]
     defaultBudgetAction: NotRequired[DefaultQueueBudgetActionType]
-    jobAttachmentSettings: NotRequired[JobAttachmentSettingsTypeDef]
+    jobAttachmentSettings: NotRequired[JobAttachmentSettingsUnionTypeDef]
     roleArn: NotRequired[str]
     jobRunAsUser: NotRequired[JobRunAsUserTypeDef]
     requiredFileSystemLocationNames: NotRequired[Sequence[str]]
@@ -3405,7 +3455,7 @@ class UpdateQueueRequestTypeDef(TypedDict):
     displayName: NotRequired[str]
     description: NotRequired[str]
     defaultBudgetAction: NotRequired[DefaultQueueBudgetActionType]
-    jobAttachmentSettings: NotRequired[JobAttachmentSettingsTypeDef]
+    jobAttachmentSettings: NotRequired[JobAttachmentSettingsUnionTypeDef]
     roleArn: NotRequired[str]
     jobRunAsUser: NotRequired[JobRunAsUserTypeDef]
     requiredFileSystemLocationNamesToAdd: NotRequired[Sequence[str]]
@@ -3423,6 +3473,13 @@ class SearchStepsResponseTypeDef(TypedDict):
     steps: list[StepSearchSummaryTypeDef]
     nextItemOffset: int
     totalResults: int
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class UpdateWorkerScheduleResponseTypeDef(TypedDict):
+    assignedSessions: dict[str, AssignedSessionTypeDef]
+    cancelSessionActions: dict[str, list[str]]
+    desiredWorkerStatus: Literal["STOPPED"]
+    updateIntervalSeconds: int
     ResponseMetadata: ResponseMetadataTypeDef
 
 class FleetSummaryTypeDef(TypedDict):
@@ -3465,13 +3522,6 @@ class GetFleetResponseTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 FleetConfigurationUnionTypeDef = Union[FleetConfigurationTypeDef, FleetConfigurationOutputTypeDef]
-
-class UpdateWorkerScheduleResponseTypeDef(TypedDict):
-    assignedSessions: dict[str, AssignedSessionTypeDef]
-    cancelSessionActions: dict[str, list[str]]
-    desiredWorkerStatus: Literal["STOPPED"]
-    updateIntervalSeconds: int
-    ResponseMetadata: ResponseMetadataTypeDef
 
 class ListFleetsResponseTypeDef(TypedDict):
     fleets: list[FleetSummaryTypeDef]

@@ -209,8 +209,8 @@ class QueueReportIn(BaseModel):
 
 
 class SubmittedJobIn(BaseModel):
-    """`POST /v1/runs/{run_id}/queue-jobs`, by a SkyPilot API server's `runs:submit` key (its plugin's
-    `managed_job_submitted` hook, T4): the queue job id a run's job was given, recorded waiting."""
+    """`POST /v1/runs/{run_ref}/queue-jobs`, by a SkyPilot API server's `runs:submit` key or the run's own token
+    (its plugin's `managed_job_submitted` hook, T4): the queue job id a run's job was given, recorded waiting."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -237,3 +237,52 @@ class QueueReportAck(BaseModel):
     #: Machines this report's `machine_list` page saved, and expected machines it marked gone.
     machines_listed: int = 0
     machines_gone: int = 0
+
+
+class QueueAuthMode(StrEnum):
+    """How people sign in to a cluster's scheduler server (T7, D5)."""
+
+    #: Through the team's OIDC provider (SkyPilot's `auth.oauth`).
+    OIDC = "oidc"
+    #: With a SkyPilot service-account token each person makes in its dashboard.
+    SERVICE_ACCOUNT = "service_account"
+    #: No address for people: only a port-forward or ssh tunnel reaches it, which arrives as the server itself and
+    #: skips its sign-in, so whoever can open one is an admin.
+    TUNNEL = "tunnel"
+
+
+class QueueAccessIn(BaseModel):
+    """`PUT /v1/compute/clusters/queue-access`, by `probe compute connect` once it installed or updated a
+    scheduler's server: where people reach it and how they sign in. Never a credential: `endpoint` is an https URL
+    with no user or password (SkyPilot copies it into every job's env)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    cluster: ClusterEvidence
+    #: None (with no endpoint and no auth_mode): `probe compute disconnect` took the server away; the record clears.
+    scheduler: SchedulerKind | None
+    endpoint: str | None = Field(default=None, max_length=512)
+    auth_mode: QueueAuthMode | None
+
+    @field_validator("endpoint")
+    @classmethod
+    def check_endpoint_carries_no_credential(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        from urllib.parse import urlsplit
+
+        parts = urlsplit(value)
+        if parts.scheme != "https" or not parts.hostname:
+            raise ValueError("endpoint must be an https URL")
+        if parts.username or parts.password or parts.query or parts.fragment or parts.path.strip("/"):
+            raise ValueError("endpoint must be a bare https origin: no user, password, path, query or fragment")
+        return value.rstrip("/")
+
+    @model_validator(mode="after")
+    def check_endpoint_matches_mode(self) -> QueueAccessIn:
+        if self.scheduler is None or self.auth_mode is None:
+            if (self.scheduler, self.auth_mode, self.endpoint) != (None, None, None):
+                raise ValueError("clearing the record (no scheduler) carries no endpoint or auth_mode")
+        elif (self.endpoint is None) != (self.auth_mode is QueueAuthMode.TUNNEL):
+            raise ValueError("an endpoint goes with oidc or service_account sign-in, none with tunnel")
+        return self

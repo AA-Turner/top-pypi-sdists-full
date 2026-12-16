@@ -2,27 +2,16 @@
 
 import io
 import os
-import platform
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import threading
-from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from io import StringIO
 from multiprocessing import cpu_count
-from typing import (
-    Any,
-    Callable,
-    Iterable,
-    Literal,
-    Mapping,
-    Optional,
-    TypeVar,
-    Union,
-)
+from typing import Any, Callable, Mapping, Sequence
 
 import numpy as np
 import pandas as pd
@@ -33,7 +22,6 @@ from cmdstanpy.cmdstan_args import (
     CmdStanArgs,
     GenerateQuantitiesArgs,
     LaplaceArgs,
-    Method,
     OptimizeArgs,
     PathfinderArgs,
     SamplerArgs,
@@ -46,17 +34,15 @@ from cmdstanpy.stanfit import (
     CmdStanMLE,
     CmdStanPathfinder,
     CmdStanVB,
+    PrevFit,
     RunSet,
-    from_csv,
+    from_output_files,
 )
-from cmdstanpy.utils import (
-    cmdstan_path,
-    cmdstan_version_before,
-    do_command,
-    get_logger,
-)
-from cmdstanpy.utils.deprecation import deprecate_positional_args
+from cmdstanpy.stanfit.base import SingleFileFit
+from cmdstanpy.utils import do_command, get_logger
+from cmdstanpy.utils.cmdstan import cmdstan_version_before, windows_tbb_path
 from cmdstanpy.utils.filesystem import (
+    accompanying_json,
     temp_inits,
     temp_metrics,
     temp_single_json,
@@ -65,8 +51,19 @@ from cmdstanpy.utils.stancsv import try_deduce_metric_type
 
 from . import progress as progbar
 
-OptionalPath = Union[str, os.PathLike, None]
-Fit = TypeVar('Fit', CmdStanMCMC, CmdStanMLE, CmdStanVB)
+OptionalPath = str | os.PathLike | None
+
+
+def _output_files_for_generate_quantities(files: list[str]) -> list[str]:
+    """Add corresponding config files for the CSV-only input"""
+    output_files = list(files)
+    if all(os.path.splitext(path)[1] == '.csv' for path in files):
+        output_files.extend(
+            config_file
+            for path in files
+            if os.path.isfile(config_file := accompanying_json(path, 'config'))
+        )
+    return output_files
 
 
 class CmdStanModel:
@@ -77,11 +74,6 @@ class CmdStanModel:
     The constructor method allows model instantiation given either the
     Stan program source file or the compiled executable, or both.
     This will compile the model if provided a Stan file and no executable,
-
-    :param model_name: Model name, used for output file names.
-        Optional, default is the base filename of the Stan program file.
-        Deprecated: In version 2.0.0, model name cannot be
-        specified and will always be taken from executable.
 
     :param stan_file: Path to Stan program file.
 
@@ -104,85 +96,70 @@ class CmdStanModel:
     :param user_header: A path to a header file to include during C++
         compilation.
         Optional.
-
-    :param compile: Whether or not to compile the model.  Default is ``True``.
-        If set to the string ``"force"``, it will always compile even if
-        an existing executable is found.
-        Deprecated: Use ``force_compile`` instead. The ability to instantiate
-        a CmdStanModel without an executable will be removed in version 2.0.0.
-
     """
 
     def __init__(
         self,
-        model_name: Optional[str] = None,
         stan_file: OptionalPath = None,
         exe_file: OptionalPath = None,
         force_compile: bool = False,
-        stanc_options: Optional[dict[str, Any]] = None,
-        cpp_options: Optional[dict[str, Any]] = None,
+        stanc_options: dict[str, Any] | None = None,
+        cpp_options: dict[str, Any] | None = None,
         user_header: OptionalPath = None,
         *,
-        compile: Union[bool, Literal['force'], None] = None,
+        multithreading: bool = False,
+        stanc_optimizations: bool = False,
     ) -> None:
         """
         Initialize object given constructor args.
 
-        :param model_name: Deprecated. Model name, used for output file names.
         :param stan_file: Path to Stan program file.
         :param exe_file: Path to compiled executable file.
         :param force_compile: Whether or not to force recompilation if
             executable file already exists.
-        :param stanc_options: Options for stanc compiler.
-        :param cpp_options: Options for C++ compiler.
+        :param multithreading: Enables multithreading in a Stan model.
+            Equivalent to `cpp_options = {"STAN_THREADS": "TRUE"}`.
+            Defaults to False.
+        :param stanc_optimizations: Enables O1 optimizations in the
+            stanc compiler. Equivalent to `stanc_options = {"O": 1}`.
+            Defaults to False.
+        :param stanc_options: Options for stanc compiler. Note, this
+            will override the `stanc_optimizations` if in conflict.
+        :param cpp_options: Options for C++ compiler. Note, this will
+            override the `multithreading` option if in conflict.
         :param user_header: A path to a header file to include during C++
             compilation.
-        :param compile: Deprecated. Whether or not to compile the model.
         """
         self._name = ''
         self._stan_file = None
-        self._exe_file = None
-        self._compiler_options = compilation.CompilerOptions(
-            stanc_options=stanc_options,
-            cpp_options=cpp_options,
-            user_header=user_header,
+        self._stanc_options = compilation.resolve_stanc_options(
+            stanc_options, stanc_optimizations
         )
-        self._compiler_options.validate()
+        cpp_options = compilation.resolve_cpp_options(
+            cpp_options, multithreading
+        )
 
         self._fixed_param = False
 
-        if compile is None:
-            compile = True
-        else:
-            get_logger().warning(
-                "CmdStanModel(compile=...) is deprecated and will be "
-                "removed in the next major version. The constructor will "
-                "always ensure a model has a compiled executable.\n"
-                "If you wish to force recompilation, use force_compile=True "
-                "instead."
-            )
+        windows_tbb_path()
 
-        if force_compile:
-            compile = 'force'
-
-        if model_name is not None:
-            get_logger().warning(
-                "CmdStanModel(model_name=...) is deprecated and will be "
-                "removed in the next major version."
-            )
-            if not model_name.strip():
-                raise ValueError(
-                    'Invalid value for argument model name, found "{}"'.format(
-                        model_name
-                    )
-                )
-            self._name = model_name.strip()
+        if exe_file is not None:
+            self._exe_file = os.path.realpath(os.path.expanduser(exe_file))
+            if not os.path.exists(self._exe_file):
+                raise ValueError('no such file {}'.format(self._exe_file))
+            _, exename = os.path.split(self._exe_file)
+            self._name, _ = os.path.splitext(exename)
 
         if stan_file is None:
             if exe_file is None:
                 raise ValueError(
                     'Missing model file arguments, you must specify '
                     'either Stan source or executable program file or both.'
+                )
+            if force_compile:
+                raise ValueError(
+                    'Cannot force compilation when no Stan source file '
+                    'is specified.'
                 )
         else:
             self._stan_file = os.path.realpath(os.path.expanduser(stan_file))
@@ -195,79 +172,47 @@ class CmdStanModel:
                 )
             if not self._name:
                 self._name, _ = os.path.splitext(filename)
-
-            # if program has include directives, record path
-            with open(self._stan_file, 'r') as fd:
-                program = fd.read()
-            if '#include' in program:
-                path, _ = os.path.split(self._stan_file)
-                self._compiler_options.add_include_path(path)
-
-            # try to detect models w/out parameters, needed for sampler
-            if (not cmdstan_version_before(2, 27)) and cmdstan_version_before(
-                2, 36
-            ):
-                try:
-                    model_info = self.src_info()
-                    if 'parameters' in model_info:
-                        self._fixed_param |= len(model_info['parameters']) == 0
-                except ValueError as e:
-                    if compile:
-                        raise
-                    get_logger().debug(e)
-
-        if exe_file is not None:
-            self._exe_file = os.path.realpath(os.path.expanduser(exe_file))
-            if not os.path.exists(self._exe_file):
-                raise ValueError('no such file {}'.format(self._exe_file))
-            _, exename = os.path.split(self._exe_file)
-            if not self._name:
-                self._name, _ = os.path.splitext(exename)
             else:
-                if self._name != os.path.splitext(exename)[0]:
+                if self._name != os.path.splitext(filename)[0]:
                     raise ValueError(
                         'Name mismatch between Stan file and compiled'
                         ' executable, expecting basename: {}'
-                        ' found: {}.'.format(self._name, exename)
+                        ' found: {}.'.format(self._name, filename)
                     )
 
-        if platform.system() == 'Windows':
-            try:
-                do_command(['where.exe', 'tbb.dll'], fd_out=None)
-            except RuntimeError:
-                # Add tbb to the $PATH on Windows
-                libtbb = os.environ.get('STAN_TBB')
-                if libtbb is None:
-                    libtbb = os.path.join(
-                        cmdstan_path(), 'stan', 'lib', 'stan_math', 'lib', 'tbb'
-                    )
-                get_logger().debug("Adding TBB (%s) to PATH", libtbb)
-                os.environ['PATH'] = ';'.join(
-                    list(
-                        OrderedDict.fromkeys(
-                            [libtbb] + os.environ.get('PATH', '').split(';')
-                        )
-                    )
-                )
-            else:
-                get_logger().debug("TBB already found in load path")
+            self._exe_file = compilation.compile_stan_file(
+                str(self.stan_file),
+                force=force_compile,
+                stanc_options=self._stanc_options,
+                cpp_options=cpp_options,
+                user_header=user_header,
+            )
 
-        if compile and self._exe_file is None:
-            self.compile(force=str(compile).lower() == 'force', _internal=True)
+        # check CmdStan version compatibility
+        exe_info = None
+        try:
+            exe_info = self.exe_info()
+        except Exception as e:  # pylint: disable=broad-exception-caught
+            get_logger().warning(
+                'Could not get exe info for model %s, error: %s',
+                self._name,
+                str(e),
+            )
+        if cmdstan_version_before(2, 37, exe_info):
+            raise RuntimeError(
+                "This version of CmdStanPy requires CmdStan 2.37 or higher."
+            )
 
     def __repr__(self) -> str:
-        repr = 'CmdStanModel: name={}'.format(self._name)
-        repr = '{}\n\t stan_file={}'.format(repr, self._stan_file)
-        repr = '{}\n\t exe_file={}'.format(repr, self._exe_file)
-        repr = '{}\n\t compiler_options={}'.format(repr, self._compiler_options)
-        return repr
+        return (
+            f"CmdStanModel(stan_file={self.stan_file!r}, "
+            f"exe_file={self.exe_file!r})"
+        )
 
     @property
     def name(self) -> str:
         """
-        Model name used in output filename templates. Default is basename
-        of Stan program or exe file, unless specified in call to constructor
-        via argument ``model_name``.
+        Model name used in output filename templates.
         """
         return self._name
 
@@ -277,7 +222,7 @@ class CmdStanModel:
         return self._stan_file
 
     @property
-    def exe_file(self) -> OptionalPath:
+    def exe_file(self) -> str:
         """Full path to Stan exe file."""
         return self._exe_file
 
@@ -285,25 +230,17 @@ class CmdStanModel:
         """
         Run model with option 'info'. Parse output statements, which all
         have form 'key = value' into a Dict.
-        If exe file compiled with CmdStan < 2.27, option 'info' isn't
-        available and the method returns an empty dictionary.
         """
         result: dict[str, str] = {}
-        if self.exe_file is None:
-            return result
-        try:
-            info = StringIO()
-            do_command(cmd=[str(self.exe_file), 'info'], fd_out=info)
-            lines = info.getvalue().split('\n')
-            for line in lines:
-                kv_pair = [x.strip() for x in line.split('=')]
-                if len(kv_pair) != 2:
-                    continue
-                result[kv_pair[0]] = kv_pair[1]
-            return result
-        except RuntimeError as e:
-            get_logger().debug(e)
-            return result
+        info = StringIO()
+        do_command(cmd=[self.exe_file, 'info'], fd_out=info)
+        lines = info.getvalue().split('\n')
+        for line in lines:
+            kv_pair = [x.strip() for x in line.split('=')]
+            if len(kv_pair) != 2:
+                continue
+            result[kv_pair[0]] = kv_pair[1]
+        return result
 
     def src_info(self) -> dict[str, Any]:
         """
@@ -312,73 +249,11 @@ class CmdStanModel:
         If stanc is older than 2.27 or if the stan
         file cannot be found, returns an empty dictionary.
         """
-        if self.stan_file is None or cmdstan_version_before(2, 27):
-            return {}
-        return compilation.src_info(str(self.stan_file), self._compiler_options)
-
-    # TODO(2.0) remove
-    def format(
-        self,
-        overwrite_file: bool = False,
-        canonicalize: Union[bool, str, Iterable[str]] = False,
-        max_line_length: int = 78,
-        *,
-        backup: bool = True,
-    ) -> None:
-        """
-        Deprecated: Use :func:`cmdstanpy.format_stan_file()` instead.
-
-        Run stanc's auto-formatter on the model code. Either saves directly
-        back to the file or prints for inspection
-
-
-        :param overwrite_file: If True, save the updated code to disk, rather
-            than printing it. By default False
-        :param canonicalize: Whether or not the compiler should 'canonicalize'
-            the Stan model, removing things like deprecated syntax. Default is
-            False. If True, all canonicalizations are run. If it is a list of
-            strings, those options are passed to stanc (new in Stan 2.29)
-        :param max_line_length: Set the wrapping point for the formatter. The
-            default value is 78, which wraps most lines by the 80th character.
-        :param backup: If True, create a stanfile.bak backup before
-            writing to the file. Only disable this if you're sure you have other
-            copies of the file or are using a version control system like Git.
-        """
-
-        get_logger().warning(
-            "CmdStanModel.format() is deprecated and will be "
-            "removed in the next major version.\n"
-            "Use cmdstanpy.format_stan_file() instead."
-        )
-
         if self.stan_file is None:
-            raise ValueError("No Stan file found for this module")
+            return {}
+        return compilation.src_info(str(self.stan_file), self._stanc_options)
 
-        compilation.format_stan_file(
-            self.stan_file,
-            overwrite_file=overwrite_file,
-            max_line_length=max_line_length,
-            canonicalize=canonicalize,
-            backup=backup,
-            stanc_options=self.stanc_options,
-        )
-
-    @property
-    def stanc_options(self) -> dict[str, Union[bool, int, str]]:
-        """Options to stanc compilers."""
-        return self._compiler_options._stanc_options
-
-    @property
-    def cpp_options(self) -> dict[str, Union[bool, int]]:
-        """Options to C++ compilers."""
-        return self._compiler_options._cpp_options
-
-    @property
-    def user_header(self) -> str:
-        """The user header file if it exists, otherwise empty"""
-        return self._compiler_options._user_header
-
-    def code(self) -> Optional[str]:
+    def code(self) -> str | None:
         """Return Stan program as a string."""
         if not self._stan_file:
             raise RuntimeError('Please specify source file')
@@ -393,108 +268,31 @@ class CmdStanModel:
             )
         return code
 
-    # TODO(2.0): remove
-    def compile(
-        self,
-        force: bool = False,
-        stanc_options: Optional[dict[str, Any]] = None,
-        cpp_options: Optional[dict[str, Any]] = None,
-        user_header: OptionalPath = None,
-        override_options: bool = False,
-        *,
-        _internal: bool = False,
-    ) -> None:
-        """
-        Deprecated: To compile a model, use the :class:`~cmdstanpy.CmdStanModel`
-        constructor or :func:`cmdstanpy.compile_stan_file()`.
-
-        Compile the given Stan program file.  Translates the Stan code to
-        C++, then calls the C++ compiler.
-
-        By default, this function compares the timestamps on the source and
-        executable files; if the executable is newer than the source file, it
-        will not recompile the file, unless argument ``force`` is ``True``
-        or unless the compiler options have been changed.
-
-        :param force: When ``True``, always compile, even if the executable file
-            is newer than the source file.  Used for Stan models which have
-            ``#include`` directives in order to force recompilation when changes
-            are made to the included files.
-
-        :param stanc_options: Options for stanc compiler.
-        :param cpp_options: Options for C++ compiler.
-        :param user_header: A path to a header file to include during C++
-            compilation.
-
-        :param override_options: When ``True``, override existing option.
-            When ``False``, add/replace existing options.  Default is ``False``.
-        """
-        if not _internal:
-            get_logger().warning(
-                "CmdStanModel.compile() is deprecated and will be removed in "
-                "the next major version. To compile a model, use the "
-                "CmdStanModel() constructor or cmdstanpy.compile_stan_file()."
-            )
-
-        if not self._stan_file:
-            raise RuntimeError('Please specify source file')
-
-        compiler_options = None
-        if (
-            stanc_options is not None
-            or cpp_options is not None
-            or user_header is not None
-        ):
-            compiler_options = compilation.CompilerOptions(
-                stanc_options=stanc_options,
-                cpp_options=cpp_options,
-                user_header=user_header,
-            )
-            compiler_options.validate()
-
-            if compiler_options != self._compiler_options:
-                force = True
-                if self._compiler_options is None:
-                    self._compiler_options = compiler_options
-                elif override_options:
-                    self._compiler_options = compiler_options
-                else:
-                    self._compiler_options.add(compiler_options)
-
-        self._exe_file = compilation.compile_stan_file(
-            str(self.stan_file),
-            force=force,
-            stanc_options=self._compiler_options.stanc_options,
-            cpp_options=self._compiler_options.cpp_options,
-            user_header=self._compiler_options.user_header,
-        )
-
-    @deprecate_positional_args(last_deprecated="jacobian")
     def optimize(
         self,
-        data: Union[Mapping[str, Any], str, os.PathLike, None] = None,
+        data: Mapping[str, Any] | str | os.PathLike | None = None,
         *,
-        seed: Optional[int] = None,
-        inits: Union[Mapping[str, Any], float, str, os.PathLike, None] = None,
+        jacobian: bool = False,
+        seed: int | None = None,
+        inits: Mapping[str, Any] | float | str | os.PathLike | None = None,
         output_dir: OptionalPath = None,
-        sig_figs: Optional[int] = None,
+        sig_figs: int | None = None,
         save_profile: bool = False,
-        algorithm: Optional[str] = None,
-        init_alpha: Optional[float] = None,
-        tol_obj: Optional[float] = None,
-        tol_rel_obj: Optional[float] = None,
-        tol_grad: Optional[float] = None,
-        tol_rel_grad: Optional[float] = None,
-        tol_param: Optional[float] = None,
-        history_size: Optional[int] = None,
-        iter: Optional[int] = None,
+        algorithm: str | None = None,
+        init_alpha: float | None = None,
+        tol_obj: float | None = None,
+        tol_rel_obj: float | None = None,
+        tol_grad: float | None = None,
+        tol_rel_grad: float | None = None,
+        tol_param: float | None = None,
+        history_size: int | None = None,
+        iter: int | None = None,
         save_iterations: bool = False,
         require_converged: bool = True,
         show_console: bool = False,
-        refresh: Optional[int] = None,
+        refresh: int | None = None,
         time_fmt: str = "%Y%m%d%H%M%S",
-        timeout: Optional[float] = None,
-        jacobian: bool = False,
+        timeout: float | None = None,
     ) -> CmdStanMLE:
         """
         Run the specified CmdStan optimize algorithm to produce a
@@ -512,16 +310,19 @@ class CmdStanModel:
         or to a temporary directory which is deleted upon session exit.
 
         Output files are either written to a temporary directory or to the
-        specified output directory.  Output filenames correspond to the template
-        '<model_name>-<YYYYMMDDHHMM>-<chain_id>' plus the file suffix which is
-        either '.csv' for the CmdStan output or '.txt' for
-        the console messages, e.g. 'bernoulli-201912081451-1.csv'.
-        Output files written to the temporary directory contain an additional
-        8-character random string, e.g. 'bernoulli-201912081451-1-5nm6as7u.csv'.
+        specified output directory. Optimize output filenames correspond to
+        the template '<model_name>-<YYYYMMDDHHMM>' plus the file suffix which is
+        either '.csv' for the CmdStan output or '_stdout.txt' for
+        the console messages, e.g. 'bernoulli-20251107142835.csv'.
 
         :param data: Values for all data variables in the model, specified
             either as a dictionary with entries matching the data variables,
             or as the path of a data file in JSON or Rdump format.
+
+        :param jacobian: Whether or not to use the Jacobian adjustment for
+            constrained variables in optimization. By default this is false,
+            meaning optimization yields the Maximum Likelihood Estimate (MLE).
+            Setting it to true yields the Maximum A Posteriori Estimate (MAP).
 
         :param seed: The seed for random number generator. Must be an integer
             between 0 and 2^32 - 1. If unspecified,
@@ -552,7 +353,7 @@ class CmdStanModel:
 
         :param save_profile: Whether or not to profile auto-diff operations in
             labelled blocks of code.  If ``True``, CSV outputs are written to
-            file '<model_name>-<YYYYMMDDHHMM>-profile-<chain_id>'.
+            file '<model_name>-<YYYYMMDDHHMM>_profile.csv'.
             Introduced in CmdStan-2.26.
 
         :param algorithm: Algorithm to use. One of: 'BFGS', 'LBFGS', 'Newton'
@@ -581,8 +382,10 @@ class CmdStanModel:
         :param save_iterations: When ``True``, save intermediate approximations
             to the output CSV file.  Default is ``False``.
 
-        :param require_converged: Whether or not to raise an error if Stan
-            reports that "The algorithm may not have converged".
+        :param require_converged: Whether or not to raise an error if the
+            optimizer fails to meet a convergence criterion. With CmdStan
+            2.39 and newer this is determined from the ``converged__`` output
+            column; older versions use the process return code.
 
         :param show_console: If ``True``, stream CmdStan messages sent to
             stdout and stderr to the console.  Default is ``False``.
@@ -595,11 +398,6 @@ class CmdStanModel:
             output CSVs. Defaults to "%Y%m%d%H%M%S"
 
         :param timeout: Duration at which optimization times out in seconds.
-
-        :param jacobian: Whether or not to use the Jacobian adjustment for
-            constrained variables in optimization. By default this is false,
-            meaning optimization yields the Maximum Likehood Estimate (MLE).
-            Setting it to true yields the Maximum A Posteriori Estimate (MAP).
 
         :return: CmdStanMLE object
         """
@@ -616,12 +414,6 @@ class CmdStanModel:
             save_iterations=save_iterations,
             jacobian=jacobian,
         )
-
-        if jacobian and cmdstan_version_before(2, 32, self.exe_info()):
-            raise ValueError(
-                "Jacobian adjustment for optimization is only supported "
-                "in CmdStan 2.32 and above."
-            )
 
         with (
             temp_single_json(data) as _data,
@@ -650,7 +442,8 @@ class CmdStanModel:
             )
         runset.raise_for_timeouts()
 
-        if not runset._check_retcodes():
+        process_succeeded = runset._check_retcodes()
+        if not process_succeeded:
             msg = "Error during optimization! Command '{}' failed: {}".format(
                 ' '.join(runset.cmd(0)), runset.get_err_msgs()
             )
@@ -658,61 +451,66 @@ class CmdStanModel:
                 get_logger().warning(msg)
             else:
                 raise RuntimeError(msg)
-        mle = CmdStanMLE(runset)
+        mle = CmdStanMLE.from_files(
+            csv_file=runset.csv_files[0],
+            config_file=runset.config_files[0],
+            stdout_file=runset.stdout_files[0],
+            converged=process_succeeded,
+        )
+        if process_succeeded and not mle.converged:
+            msg = 'Error during optimization! The algorithm did not converge.'
+            if require_converged:
+                raise RuntimeError(msg)
+            get_logger().warning(msg)
         return mle
 
     # pylint: disable=too-many-arguments
-    @deprecate_positional_args(last_deprecated="timeout")
     def sample(
         self,
-        data: Union[Mapping[str, Any], str, os.PathLike, None] = None,
+        data: Mapping[str, Any] | str | os.PathLike | None = None,
         *,
-        chains: Optional[int] = None,
-        parallel_chains: Optional[int] = None,
-        threads_per_chain: Optional[int] = None,
-        seed: Union[int, list[int], None] = None,
-        chain_ids: Union[int, list[int], None] = None,
-        inits: Union[
-            Mapping[str, Any],
-            float,
-            str,
-            list[str],
-            list[Mapping[str, Any]],
-            None,
-        ] = None,
-        iter_warmup: Optional[int] = None,
-        iter_sampling: Optional[int] = None,
+        chains: int | None = None,
+        parallel_chains: int | None = None,
+        threads_per_chain: int | None = None,
+        seed: int | list[int] | None = None,
+        chain_ids: int | list[int] | None = None,
+        inits: (
+            Mapping[str, Any]
+            | float
+            | str
+            | Sequence[str | Mapping[str, Any]]
+            | None
+        ) = None,
+        iter_warmup: int | None = None,
+        iter_sampling: int | None = None,
         save_warmup: bool = False,
-        thin: Optional[int] = None,
-        max_treedepth: Optional[int] = None,
-        metric: Union[
-            str, dict[str, Any], list[str], list[dict[str, Any]], None
-        ] = None,
-        step_size: Union[float, list[float], None] = None,
+        thin: int | None = None,
+        max_treedepth: int | None = None,
+        metric: str | None = None,
+        inv_metric: (
+            str
+            | np.ndarray
+            | Mapping[str, Any]
+            | Sequence[str | np.ndarray | Mapping[str, Any]]
+            | None
+        ) = None,
+        step_size: float | list[float] | None = None,
         adapt_engaged: bool = True,
-        adapt_delta: Optional[float] = None,
-        adapt_init_phase: Optional[int] = None,
-        adapt_metric_window: Optional[int] = None,
-        adapt_step_size: Optional[int] = None,
+        adapt_delta: float | None = None,
+        adapt_init_phase: int | None = None,
+        adapt_metric_window: int | None = None,
+        adapt_step_size: int | None = None,
         fixed_param: bool = False,
-        output_dir: OptionalPath = None,
-        sig_figs: Optional[int] = None,
+        output_dir: OptionalPath = None,  # Update OptionalPath if needed
+        sig_figs: int | None = None,
         save_diagnostics: bool = False,
         save_profile: bool = False,
         show_progress: bool = True,
         show_console: bool = False,
-        refresh: Optional[int] = None,
+        refresh: int | None = None,
         time_fmt: str = "%Y%m%d%H%M%S",
-        timeout: Optional[float] = None,
-        force_one_process_per_chain: Optional[bool] = None,
-        inv_metric: Union[
-            str,
-            np.ndarray,
-            Mapping[str, Any],
-            list[Union[str, np.ndarray, Mapping[str, Any]]],
-            None,
-        ] = None,
-        save_latent_dynamics: Optional[bool] = None,
+        timeout: float | None = None,
+        force_one_process_per_chain: bool | None = None,
     ) -> CmdStanMCMC:
         """
         Run or more chains of the NUTS-HMC sampler to produce a set of draws
@@ -731,12 +529,16 @@ class CmdStanModel:
         upon session exit.
 
         Output files are either written to a temporary directory or to the
-        specified output directory.  Ouput filenames correspond to the template
-        '<model_name>-<YYYYMMDDHHMM>-<chain_id>' plus the file suffix which is
-        either '.csv' for the CmdStan output or '.txt' for
-        the console messages, e.g. 'bernoulli-201912081451-1.csv'.
-        Output files written to the temporary directory contain an additional
-        8-character random string, e.g. 'bernoulli-201912081451-1-5nm6as7u.csv'.
+        specified output directory.  Output filenames correspond to the template
+        '<model_name>-<YYYYMMDDHHMM>' plus additional bits to identify which
+        output file it corresponds to. CmdStan output will suffix with
+        '_<chain_id>.csv' if there is more than one chain, and simply'.csv'
+        in the single-chain case. For example, 'bernoulli-20251107144515_1.csv'.
+        Console message output is written to a text file suffixed
+        `_stdout_<chain_id>.txt` if each chain executes in a separate process
+        (default behavior) or simply `_stdout.txt` if done so in a single
+        process, such as when STAN_THREADS is enabled and you are sampling
+        more than one chain.
 
         :param data: Values for all data variables in the model, specified
             either as a dictionary with entries matching the data variables,
@@ -747,16 +549,16 @@ class CmdStanModel:
         :param parallel_chains: Number of processes to run in parallel. Must be
             a positive integer.  Defaults to :func:`multiprocessing.cpu_count`,
             i.e., it will only run as many chains in parallel as there are
-            cores on the machine.   Note that CmdStan 2.28 and higher can run
-            all chains in parallel providing that the model was compiled with
-            threading support.
+            cores on the machine.   Note that CmdStan can run all chains in
+            parallel providing that the model was compiled with threading
+            support.
 
         :param threads_per_chain: The number of threads to use in parallelized
             sections within an MCMC chain (e.g., when using the Stan functions
             ``reduce_sum()``  or ``map_rect()``).  This will only have an effect
             if the model was compiled with threading support.  For such models,
-            CmdStan version 2.28 and higher will run all chains in parallel
-            from within a single process.  The total number of threads used
+            CmdStan will run all chains in parallel from within a single
+            process.  The total number of threads used
             will be ``parallel_chains * threads_per_chain``, where the default
             value for parallel_chains is the number of cpus, not chains.
 
@@ -866,17 +668,20 @@ class CmdStanModel:
             precision for the system file I/O is used; the usual value is 6.
             Introduced in CmdStan-2.25.
 
-        :param save_latent_dynamics: Whether or not to output the position and
+        :param save_diagnostics: Whether or not to output the position and
             momentum information for the model parameters (unconstrained).
             If ``True``, CSV outputs are written to an output file
-            '<model_name>-<YYYYMMDDHHMM>-diagnostic-<chain_id>',
-            e.g. 'bernoulli-201912081451-diagnostic-1.csv', see
+            '<model_name>-<YYYYMMDDHHMM>_diagnostic_<chain_id>',
+            e.g. 'bernoulli-201912081451_diagnostic_1.csv', see
             https://mc-stan.org/docs/cmdstan-guide/stan_csv.html,
             section "Diagnostic CSV output file" for details.
 
         :param save_profile: Whether or not to profile auto-diff operations in
             labelled blocks of code.  If ``True``, CSV outputs are written to
-            file '<model_name>-<YYYYMMDDHHMM>-profile-<chain_id>'.
+            file '<model_name>-<YYYYMMDDHHMM>_profile_<chain_id>.csv' if each
+            chain runs in its own process, otherwise
+            '<model_name>-<YYYYMMDDHHMM>_profile.csv' if all chains run in a
+            single process.
             Introduced in CmdStan-2.26, see
             https://mc-stan.org/docs/cmdstan-guide/stan_csv.html,
             section "Profiling CSV output file" for details.
@@ -897,12 +702,12 @@ class CmdStanModel:
 
         :param force_one_process_per_chain: If ``True``, run multiple chains in
             distinct processes regardless of model ability to run parallel
-            chains (CmdStan 2.28+ feature). If ``False``, always run multiple
-            chains in one process (does not check that this is valid).
+            chains. If ``False``, always run multiple chains in one process
+            (does not check that this is valid).
 
-            If None (Default): Check that CmdStan version is >=2.28, and that
-            model was compiled with STAN_THREADS=True, and utilize the
-            parallel chain functionality if those conditions are met.
+            If None (Default): Check that the model was compiled with
+            STAN_THREADS=True, and utilize the parallel chain functionality
+            if so.
 
         :param timeout: Duration at which sampling times out in seconds.
 
@@ -910,13 +715,6 @@ class CmdStanModel:
         """
         if fixed_param is None:
             fixed_param = self._fixed_param
-
-        if save_latent_dynamics is not None:
-            get_logger().warning(
-                "Argument name `save_latent_dynamics` is deprecated, please "
-                "rename to `save_diagnostics`."
-            )
-            save_diagnostics = save_latent_dynamics  # type: ignore
 
         if chains is None:
             chains = 4
@@ -959,34 +757,23 @@ class CmdStanModel:
         if chains == 1:
             force_one_process_per_chain = True
 
-        if (
-            force_one_process_per_chain is None
-            and not cmdstan_version_before(2, 28, info_dict)
-            and stan_threads == 'true'
-        ):
+        if force_one_process_per_chain is None and stan_threads == 'true':
             one_process_per_chain = False
             num_threads = parallel_chains * num_threads
             parallel_procs = 1
         if force_one_process_per_chain is False:
-            if not cmdstan_version_before(2, 28, info_dict):
-                one_process_per_chain = False
-                num_threads = parallel_chains * num_threads
-                parallel_procs = 1
-                if stan_threads == 'false':
-                    get_logger().warning(
-                        'Stan program not compiled for threading, '
-                        'process will run chains sequentially. '
-                        'For multi-chain parallelization, recompile '
-                        'the model with argument '
-                        '"cpp_options={\'STAN_THREADS\':\'TRUE\'}.'
-                    )
-            else:
+            one_process_per_chain = False
+            num_threads = parallel_chains * num_threads
+            parallel_procs = 1
+            if stan_threads == 'false':
                 get_logger().warning(
-                    'Installed version of CmdStan cannot multi-process '
-                    'chains, will run %d processes. '
-                    'Run "install_cmdstan" to upgrade to latest version.',
-                    chains,
+                    'Stan program not compiled for threading, '
+                    'process will run chains sequentially. '
+                    'For multi-chain parallelization, recompile '
+                    'the model with argument '
+                    '"cpp_options={\'STAN_THREADS\':\'TRUE\'}.'
                 )
+
         os.environ['STAN_NUM_THREADS'] = str(num_threads)
 
         if chain_ids is None:
@@ -1020,27 +807,6 @@ class CmdStanModel:
                             'Chain_id must be a non-negative integer value,'
                             ' found {}.'.format(chain_id)
                         )
-        if metric is not None and metric not in (
-            'diag',
-            'dense',
-            'unit_e',
-            'diag_e',
-            'dense_e',
-        ):
-            get_logger().warning(
-                "Providing anything other than metric type for"
-                " 'metric' is deprecated and will be removed"
-                " in the next major release."
-                " Please provide such information via"
-                " 'inv_metric' argument."
-            )
-            if inv_metric is not None:
-                raise ValueError(
-                    "Cannot provide both (deprecated) non-metric-type 'metric'"
-                    " argument and 'inv_metric' argument."
-                )
-            inv_metric = metric  # type: ignore # for backwards compatibility
-            metric = None
 
         if metric is None and inv_metric is not None:
             metric = try_deduce_metric_type(inv_metric)
@@ -1059,8 +825,8 @@ class CmdStanModel:
             temp_inits(inits, id=chain_ids[0]) as _inits,
             temp_metrics(inv_metric, id=chain_ids[0]) as _inv_metric,
         ):
-            cmdstan_inits: Union[str, list[str], int, float, None]
-            cmdstan_metrics: Union[str, list[str], None]
+            cmdstan_inits: str | list[str] | int | float | None
+            cmdstan_metrics: str | list[str] | None
 
             if one_process_per_chain and isinstance(inits, list):  # legacy
                 cmdstan_inits = [
@@ -1083,7 +849,7 @@ class CmdStanModel:
                 save_warmup=save_warmup,
                 thin=thin,
                 max_treedepth=max_treedepth,
-                metric_type=metric,  # type: ignore
+                metric_type=metric,
                 metric_file=cmdstan_metrics,
                 step_size=step_size,
                 adapt_engaged=adapt_engaged,
@@ -1103,7 +869,7 @@ class CmdStanModel:
                 inits=cmdstan_inits,
                 output_dir=output_dir,
                 sig_figs=sig_figs,
-                save_latent_dynamics=save_diagnostics,
+                save_diagnostics=save_diagnostics,
                 save_profile=save_profile,
                 method_args=sampler_args,
                 refresh=refresh,
@@ -1115,7 +881,7 @@ class CmdStanModel:
                 show_progress = show_progress and progbar.allow_show_progress()
                 get_logger().info('CmdStan start processing')
 
-            progress_hook: Optional[Callable[[str, int], None]] = None
+            progress_hook: Callable[[str, int], None] | None = None
             if show_progress:
                 iter_total = 0
                 if iter_warmup is None:
@@ -1198,24 +964,31 @@ class CmdStanModel:
                     )
                 get_logger().warning(msg)
 
-            mcmc = CmdStanMCMC(runset)
+            mcmc = CmdStanMCMC.from_files(
+                csv_files=runset.csv_files,
+                config_files=runset.config_files,
+                metric_files=runset.metric_files or None,
+                stdout_files=runset.stdout_files,
+                diagnostic_files=runset.diagnostic_files or None,
+                profile_files=runset.profile_files or None,
+                chain_ids=runset.chain_ids,
+                sig_figs=runset._args.sig_figs,
+            )
         return mcmc
 
-    @deprecate_positional_args(last_deprecated="timeout")
     def generate_quantities(
         self,
-        data: Union[Mapping[str, Any], str, os.PathLike, None] = None,
-        previous_fit: Union[Fit, list[str], None] = None,
+        data: Mapping[str, Any] | str | os.PathLike | None = None,
+        previous_fit: PrevFit | list[str] | None = None,
         *,
-        seed: Optional[int] = None,
+        seed: int | None = None,
         gq_output_dir: OptionalPath = None,
-        sig_figs: Optional[int] = None,
+        sig_figs: int | None = None,
         show_console: bool = False,
-        refresh: Optional[int] = None,
+        refresh: int | None = None,
         time_fmt: str = "%Y%m%d%H%M%S",
-        timeout: Optional[float] = None,
-        mcmc_sample: Union[CmdStanMCMC, list[str], None] = None,
-    ) -> CmdStanGQ[Fit]:
+        timeout: float | None = None,
+    ) -> CmdStanGQ[PrevFit]:
         """
         Run CmdStan's generate_quantities method which runs the generated
         quantities block of a model given an existing sample.
@@ -1233,20 +1006,23 @@ class CmdStanModel:
 
         Output files are either written to a temporary directory or to the
         specified output directory.  Output filenames correspond to the template
-        '<model_name>-<YYYYMMDDHHMM>-<chain_id>' plus the file suffix which is
-        either '.csv' for the CmdStan output or '.txt' for
-        the console messages, e.g. 'bernoulli-201912081451-1.csv'.
-        Output files written to the temporary directory contain an additional
-        8-character random string, e.g. 'bernoulli-201912081451-1-5nm6as7u.csv'.
+        '<model_name>-<YYYYMMDDHHMM>' plus additional bits to identify which
+        output file it corresponds to. CmdStan output will suffix with
+        '_<chain_id>.csv' if there is more than one chain, and simply'.csv'
+        in the single-chain case. For example, 'bernoulli-20251107144515_1.csv'.
+        Console message output is written to a text file suffixed
+        `_stdout_<chain_id>.txt` if each chain executes in a separate process
+        (default behavior) or simply `_stdout.txt` if done so in a single
+        process, such as when STAN_THREADS is enabled and you are sampling
+        more than one chain.
 
         :param data: Values for all data variables in the model, specified
             either as a dictionary with entries matching the data variables,
             or as the path of a data file in JSON or Rdump format.
 
         :param previous_fit: Can be either a :class:`CmdStanMCMC`,
-            :class:`CmdStanMLE`, or :class:`CmdStanVB` or a list of
-            stan-csv files generated by fitting the model to the data
-            using any Stan interface.
+            :class:`CmdStanMLE`, or :class:`CmdStanVB`, or a list of Stan CSV
+            files.
 
         :param seed: The seed for random number generator. Must be an integer
             between 0 and 2^32 - 1. If unspecified,
@@ -1280,31 +1056,30 @@ class CmdStanModel:
 
         :return: CmdStanGQ object
         """
-        # TODO(2.0): remove
-        if mcmc_sample is not None:
-            if previous_fit:
-                raise ValueError(
-                    "Cannot supply both 'previous_fit' and "
-                    "deprecated argument 'mcmc_sample'"
-                )
-            get_logger().warning(
-                "Argument name `mcmc_sample` is deprecated, please "
-                "rename to `previous_fit`."
-            )
 
-            previous_fit = mcmc_sample  # type: ignore
-
-        if isinstance(previous_fit, (CmdStanMCMC, CmdStanMLE, CmdStanVB)):
+        if isinstance(
+            previous_fit,
+            (
+                CmdStanMCMC,
+                CmdStanMLE,
+                CmdStanVB,
+                CmdStanLaplace,
+                CmdStanPathfinder,
+            ),
+        ):
             fit_object = previous_fit
-            fit_csv_files = previous_fit.runset.csv_files
         elif isinstance(previous_fit, list):
             if len(previous_fit) < 1:
                 raise ValueError(
-                    'Expecting list of Stan CSV files, found empty list'
+                    'Expecting list of output files, found empty list'
                 )
             try:
-                fit_csv_files = previous_fit
-                fit_object = from_csv(fit_csv_files)  # type: ignore
+                output_files = _output_files_for_generate_quantities(
+                    previous_fit
+                )
+                fit_object: PrevFit = from_output_files(  # type: ignore
+                    output_files
+                )
             except ValueError as e:
                 raise ValueError(
                     'Invalid sample from Stan CSV files, error:\n\t{}\n\t'
@@ -1315,8 +1090,12 @@ class CmdStanModel:
         else:
             raise ValueError(
                 'Previous fit must be either CmdStanPy fit object'
-                ' or list of paths to Stan CSV files.'
+                ' or list of paths to the output files of a fit.'
             )
+        if isinstance(fit_object, SingleFileFit):
+            fit_csv_files = [fit_object.csv_file]
+        else:
+            fit_csv_files = fit_object.csv_files
         if isinstance(fit_object, CmdStanMCMC):
             chains = fit_object.chains
             chain_ids = fit_object.chain_ids
@@ -1326,24 +1105,14 @@ class CmdStanModel:
                     'to generate additional quantities of interest.'
                 )
         elif isinstance(fit_object, CmdStanMLE):
-            if cmdstan_version_before(2, 31):
-                raise RuntimeError(
-                    "Method generate_quantities was not "
-                    "available for non-HMC until CmdStan 2.31"
-                )
             chains = 1
             chain_ids = [1]
-            if fit_object._save_iterations:
+            if fit_object.config.method_config.save_iterations:
                 get_logger().warning(
                     'MLE contains saved iterations which will be used '
                     'to generate additional quantities of interest.'
                 )
         else:  # isinstance(fit_object, CmdStanVB)
-            if cmdstan_version_before(2, 31):
-                raise RuntimeError(
-                    "Method generate_quantities was not "
-                    "available for non-HMC until CmdStan 2.31"
-                )
             chains = 1
             chain_ids = [1]
 
@@ -1392,37 +1161,40 @@ class CmdStanModel:
                         ' above output is unclear!'
                     )
                 raise RuntimeError(msg)
-            quantities = CmdStanGQ(runset=runset, previous_fit=fit_object)
+            quantities = CmdStanGQ.from_files(
+                csv_files=runset.csv_files,
+                config_files=runset.config_files,
+                previous_fit=fit_object,
+                stdout_files=runset.stdout_files,
+                chain_ids=runset.chain_ids,
+            )
         return quantities
 
-    @deprecate_positional_args(last_deprecated="timeout")
     def variational(
         self,
-        data: Union[Mapping[str, Any], str, os.PathLike, None] = None,
+        data: Mapping[str, Any] | str | os.PathLike | None = None,
         *,
-        seed: Optional[int] = None,
-        inits: Optional[float] = None,
+        seed: int | None = None,
+        inits: float | None = None,
         output_dir: OptionalPath = None,
-        sig_figs: Optional[int] = None,
+        sig_figs: int | None = None,
         save_diagnostics: bool = False,
         save_profile: bool = False,
-        algorithm: Optional[str] = None,
-        iter: Optional[int] = None,
-        grad_samples: Optional[int] = None,
-        elbo_samples: Optional[int] = None,
-        eta: Optional[float] = None,
+        algorithm: str | None = None,
+        iter: int | None = None,
+        grad_samples: int | None = None,
+        elbo_samples: int | None = None,
+        eta: float | None = None,
         adapt_engaged: bool = True,
-        adapt_iter: Optional[int] = None,
-        tol_rel_obj: Optional[float] = None,
-        eval_elbo: Optional[int] = None,
-        draws: Optional[int] = None,
+        adapt_iter: int | None = None,
+        tol_rel_obj: float | None = None,
+        eval_elbo: int | None = None,
+        draws: int | None = None,
         require_converged: bool = True,
         show_console: bool = False,
-        refresh: Optional[int] = None,
+        refresh: int | None = None,
         time_fmt: str = "%Y%m%d%H%M%S",
-        timeout: Optional[float] = None,
-        output_samples: Optional[int] = None,
-        save_latent_dynamics: Optional[bool] = None,
+        timeout: float | None = None,
     ) -> CmdStanVB:
         """
         Run CmdStan's variational inference algorithm to approximate
@@ -1441,11 +1213,9 @@ class CmdStanModel:
 
         Output files are either written to a temporary directory or to the
         specified output directory.  Output filenames correspond to the template
-        '<model_name>-<YYYYMMDDHHMM>-<chain_id>' plus the file suffix which is
-        either '.csv' for the CmdStan output or '.txt' for
-        the console messages, e.g. 'bernoulli-201912081451-1.csv'.
-        Output files written to the temporary directory contain an additional
-        8-character random string, e.g. 'bernoulli-201912081451-1-5nm6as7u.csv'.
+        '<model_name>-<YYYYMMDDHHMM>' plus the file suffix which is
+        either '.csv' for the CmdStan output or '_stdout.txt' for
+        the console messages, e.g. 'bernoulli-201912081451.csv'.
 
         :param data: Values for all data variables in the model, specified
             either as a dictionary with entries matching the data variables,
@@ -1470,7 +1240,7 @@ class CmdStanModel:
             precision for the system file I/O is used; the usual value is 6.
             Introduced in CmdStan-2.25.
 
-        :param save_latent_dynamics: Whether or not to save diagnostics.
+        :param save_diagnostics: Whether or not to save diagnostics.
             If ``True``, CSV outputs are written to output file
             '<model_name>-<YYYYMMDDHHMM>-diagnostic-<chain_id>',
             e.g. 'bernoulli-201912081451-diagnostic-1.csv'.
@@ -1520,26 +1290,6 @@ class CmdStanModel:
 
         :return: CmdStanVB object
         """
-        # TODO(2.0): remove
-        if output_samples is not None:
-            if draws is not None:
-                raise ValueError(
-                    "Cannot supply both 'draws' and deprecated argument "
-                    "'output_samples'"
-                )
-            get_logger().warning(
-                "Argument name `output_samples` is deprecated, please "
-                "rename to `draws`."
-            )
-
-            draws = output_samples
-
-        if save_latent_dynamics is not None:
-            get_logger().warning(
-                "Argument name `save_latent_dynamics` is deprecated, please "
-                "rename to `save_diagnostics`."
-            )
-            save_diagnostics = save_latent_dynamics  # type: ignore
 
         variational_args = VariationalArgs(
             algorithm=algorithm,
@@ -1567,7 +1317,7 @@ class CmdStanModel:
                 inits=_inits,
                 output_dir=output_dir,
                 sig_figs=sig_figs,
-                save_latent_dynamics=save_diagnostics,
+                save_diagnostics=save_diagnostics,
                 save_profile=save_profile,
                 method_args=variational_args,
                 refresh=refresh,
@@ -1621,39 +1371,47 @@ class CmdStanModel:
                     runset.get_err_msgs()
                 )
             raise RuntimeError(msg)
-        # pylint: disable=invalid-name
-        vb = CmdStanVB(runset)
-        return vb
+        return CmdStanVB.from_files(
+            csv_file=runset.csv_files[0],
+            config_file=runset.config_files[0],
+            stdout_file=runset.stdout_files[0],
+        )
 
     def pathfinder(
         self,
-        data: Union[Mapping[str, Any], str, os.PathLike, None] = None,
+        data: Mapping[str, Any] | str | os.PathLike | None = None,
         *,
-        init_alpha: Optional[float] = None,
-        tol_obj: Optional[float] = None,
-        tol_rel_obj: Optional[float] = None,
-        tol_grad: Optional[float] = None,
-        tol_rel_grad: Optional[float] = None,
-        tol_param: Optional[float] = None,
-        history_size: Optional[int] = None,
-        num_paths: Optional[int] = None,
-        max_lbfgs_iters: Optional[int] = None,
-        draws: Optional[int] = None,
-        num_single_draws: Optional[int] = None,
-        num_elbo_draws: Optional[int] = None,
+        init_alpha: float | None = None,
+        tol_obj: float | None = None,
+        tol_rel_obj: float | None = None,
+        tol_grad: float | None = None,
+        tol_rel_grad: float | None = None,
+        tol_param: float | None = None,
+        history_size: int | None = None,
+        num_paths: int | None = None,
+        max_lbfgs_iters: int | None = None,
+        draws: int | None = None,
+        num_single_draws: int | None = None,
+        num_elbo_draws: int | None = None,
         psis_resample: bool = True,
         calculate_lp: bool = True,
         # arguments standard to all methods
-        seed: Optional[int] = None,
-        inits: Union[dict[str, float], float, str, os.PathLike, None] = None,
+        seed: int | None = None,
+        inits: (
+            Mapping[str, Any]
+            | float
+            | str
+            | Sequence[str | Mapping[str, Any]]
+            | None
+        ) = None,
         output_dir: OptionalPath = None,
-        sig_figs: Optional[int] = None,
+        sig_figs: int | None = None,
         save_profile: bool = False,
         show_console: bool = False,
-        refresh: Optional[int] = None,
+        refresh: int | None = None,
         time_fmt: str = "%Y%m%d%H%M%S",
-        timeout: Optional[float] = None,
-        num_threads: Optional[int] = None,
+        timeout: float | None = None,
+        num_threads: int | None = None,
     ) -> CmdStanPathfinder:
         """
         Run CmdStan's Pathfinder variational inference algorithm.
@@ -1738,7 +1496,7 @@ class CmdStanModel:
 
         :param save_profile: Whether or not to profile auto-diff operations in
             labelled blocks of code.  If ``True``, CSV outputs are written to
-            file '<model_name>-<YYYYMMDDHHMM>-profile-<path_id>'.
+            file '<model_name>-<YYYYMMDDHHMM>_profile.csv'.
             Introduced in CmdStan-2.26, see
             https://mc-stan.org/docs/cmdstan-guide/stan_csv.html,
             section "Profiling CSV output file" for details.
@@ -1772,19 +1530,6 @@ class CmdStanModel:
         """
 
         exe_info = self.exe_info()
-        if cmdstan_version_before(2, 33, exe_info):
-            raise ValueError(
-                "Method 'pathfinder' not available for CmdStan versions "
-                "before 2.33"
-            )
-
-        if (not psis_resample or not calculate_lp) and cmdstan_version_before(
-            2, 34, exe_info
-        ):
-            raise ValueError(
-                "Arguments 'psis_resample' and 'calculate_lp' are only "
-                "available for CmdStan versions 2.34 and later"
-            )
 
         if num_threads is not None:
             if (
@@ -1852,15 +1597,19 @@ class CmdStanModel:
                 ' '.join(runset.cmd(0)), runset.get_err_msgs()
             )
             raise RuntimeError(msg)
-        return CmdStanPathfinder(runset)
+        return CmdStanPathfinder.from_files(
+            csv_file=runset.csv_files[0],
+            config_file=runset.config_files[0],
+            stdout_file=runset.stdout_files[0],
+        )
 
     def log_prob(
         self,
-        params: Union[dict[str, Any], str, os.PathLike],
-        data: Union[Mapping[str, Any], str, os.PathLike, None] = None,
+        params: dict[str, Any] | str | os.PathLike,
+        data: Mapping[str, Any] | str | os.PathLike | None = None,
         *,
         jacobian: bool = True,
-        sig_figs: Optional[int] = None,
+        sig_figs: int | None = None,
     ) -> pd.DataFrame:
         """
         Calculate the log probability and gradient at the given parameter
@@ -1893,14 +1642,13 @@ class CmdStanModel:
             unconstrained parameters of the model.
         """
 
-        if cmdstan_version_before(2, 31, self.exe_info()):
-            raise ValueError(
-                "Method 'log_prob' not available for CmdStan versions "
-                "before 2.31"
-            )
         with (
             temp_single_json(data) as _data,
             temp_single_json(params) as _params,
+            # the output is read below and is not needed after this call.
+            tempfile.TemporaryDirectory(
+                prefix=self.name, dir=_TMPDIR
+            ) as output_dir,
         ):
             cmd = [
                 str(self.exe_file),
@@ -1910,8 +1658,6 @@ class CmdStanModel:
             ]
             if _data is not None:
                 cmd += ["data", f"file={_data}"]
-
-            output_dir = tempfile.mkdtemp(prefix=self.name, dir=_TMPDIR)
 
             output = os.path.join(output_dir, "output.csv")
             cmd += ["output", f"file={output}"]
@@ -1939,20 +1685,21 @@ class CmdStanModel:
 
     def laplace_sample(
         self,
-        data: Union[Mapping[str, Any], str, os.PathLike, None] = None,
-        mode: Union[CmdStanMLE, str, os.PathLike, None] = None,
-        draws: Optional[int] = None,
+        data: Mapping[str, Any] | str | os.PathLike | None = None,
+        mode: CmdStanMLE | str | os.PathLike | None = None,
+        draws: int | None = None,
         *,
         jacobian: bool = True,  # NB: Different than optimize!
-        seed: Optional[int] = None,
+        seed: int | None = None,
         output_dir: OptionalPath = None,
-        sig_figs: Optional[int] = None,
+        sig_figs: int | None = None,
+        save_diagnostics: bool = False,
         save_profile: bool = False,
         show_console: bool = False,
-        refresh: Optional[int] = None,
+        refresh: int | None = None,
         time_fmt: str = "%Y%m%d%H%M%S",
-        timeout: Optional[float] = None,
-        opt_args: Optional[dict[str, Any]] = None,
+        timeout: float | None = None,
+        opt_args: dict[str, Any] | None = None,
     ) -> CmdStanLaplace:
         """
         Run a Laplace approximation around the posterior mode.
@@ -1964,7 +1711,9 @@ class CmdStanModel:
         :param mode: The mode around which to place the approximation, either
 
             * A :class:`CmdStanMLE` object
-            * A path to a CSV file containing the output of an optimization run.
+            * A path to a CSV file containing the output of an
+              optimization run, with the config JSON file written by
+              CmdStan alongside it.
             * ``None`` - use default optimizer settings and/or any ``opt_args``.
 
         :param draws: Number of approximate draws to return.
@@ -1984,9 +1733,16 @@ class CmdStanModel:
             precision for the system file I/O is used; the usual value is 6.
             Introduced in CmdStan-2.25.
 
+        :param save_diagnostics: Whether or not to save CmdStan's diagnostic
+            file.  If ``True``, a JSON file is written to
+            '<model_name>-<YYYYMMDDHHMM>_diagnostic.json'.  It holds the
+            Hessian of the log density at the mode, on the unconstrained
+            scale, which is available as :attr:`CmdStanLaplace.hessian`.
+            Default is ``False``.
+
         :param save_profile: Whether or not to profile auto-diff operations in
             labelled blocks of code.  If ``True``, CSV outputs are written to
-            file '<model_name>-<YYYYMMDDHHMM>-profile-<path_id>'.
+            file '<model_name>-<YYYYMMDDHHMM>_profile.csv'.
             Introduced in CmdStan-2.26, see
             https://mc-stan.org/docs/cmdstan-guide/stan_csv.html,
             section "Profiling CSV output file" for details.
@@ -2009,11 +1765,7 @@ class CmdStanModel:
 
         :return: A :class:`CmdStanLaplace` object.
         """
-        if cmdstan_version_before(2, 32, self.exe_info()):
-            raise ValueError(
-                "Method 'laplace_sample' not available for CmdStan versions "
-                "before 2.32"
-            )
+
         if opt_args is not None and mode is not None:
             raise ValueError(
                 "Cannot specify both 'opt_args' and 'mode' arguments"
@@ -2043,18 +1795,17 @@ class CmdStanModel:
                     "Consider supplying a mode or additional optimizer args"
                 ) from e
         elif not isinstance(mode, CmdStanMLE):
-            cmdstan_mode = from_csv(mode)  # type: ignore  # we check below
+            # we check the type below
+            cmdstan_mode = from_output_files(mode)  # type: ignore
         else:
             cmdstan_mode = mode
 
-        if cmdstan_mode.runset.method != Method.OPTIMIZE:
+        if not isinstance(cmdstan_mode, CmdStanMLE):
             raise ValueError(
                 "Mode must be a CmdStanMLE or a path to an optimize CSV"
             )
 
-        mode_jacobian = (
-            cmdstan_mode.runset._args.method_args.jacobian  # type: ignore
-        )
+        mode_jacobian = cmdstan_mode.config.method_config.jacobian
         if mode_jacobian != jacobian:
             raise ValueError(
                 "Jacobian argument to optimize and laplace must match!\n"
@@ -2062,9 +1813,7 @@ class CmdStanModel:
                 f"but optimize was run with jacobian={mode_jacobian}"
             )
 
-        laplace_args = LaplaceArgs(
-            cmdstan_mode.runset.csv_files[0], draws, jacobian
-        )
+        laplace_args = LaplaceArgs(cmdstan_mode.csv_file, draws, jacobian)
 
         with temp_single_json(data) as _data:
             args = CmdStanArgs(
@@ -2075,6 +1824,7 @@ class CmdStanModel:
                 seed=seed,
                 output_dir=output_dir,
                 sig_figs=sig_figs,
+                save_diagnostics=save_diagnostics,
                 save_profile=save_profile,
                 method_args=laplace_args,
                 refresh=refresh,
@@ -2088,7 +1838,15 @@ class CmdStanModel:
                 timeout=timeout,
             )
         runset.raise_for_timeouts()
-        return CmdStanLaplace(runset, cmdstan_mode)
+        return CmdStanLaplace.from_files(
+            csv_file=runset.csv_files[0],
+            config_file=runset.config_files[0],
+            stdout_file=runset.stdout_files[0],
+            mode=cmdstan_mode,
+            diagnostic_file=(
+                runset.diagnostic_files[0] if save_diagnostics else None
+            ),
+        )
 
     def _run_cmdstan(
         self,
@@ -2096,8 +1854,8 @@ class CmdStanModel:
         idx: int,
         show_progress: bool = False,
         show_console: bool = False,
-        progress_hook: Optional[Callable[[str, int], None]] = None,
-        timeout: Optional[float] = None,
+        progress_hook: Callable[[str, int], None] | None = None,
+        timeout: float | None = None,
     ) -> None:
         """
         Helper function which encapsulates call to CmdStan.
@@ -2134,7 +1892,7 @@ class CmdStanModel:
                 env=os.environ,
                 universal_newlines=True,
             )
-            timer: Optional[threading.Timer]
+            timer: threading.Timer | None
             if timeout:
 
                 def _timer_target() -> None:
@@ -2196,7 +1954,7 @@ class CmdStanModel:
     def _wrap_sampler_progress_hook(
         chain_ids: list[int],
         total: int,
-    ) -> Optional[Callable[[str, int], None]]:
+    ) -> Callable[[str, int], None] | None:
         """
         Sets up tqdm callback for CmdStan sampler console msgs.
         CmdStan progress messages start with "Iteration", for single chain
@@ -2235,13 +1993,13 @@ class CmdStanModel:
 
     def diagnose(
         self,
-        inits: Union[dict[str, Any], str, os.PathLike, None] = None,
-        data: Union[Mapping[str, Any], str, os.PathLike, None] = None,
+        inits: dict[str, Any] | str | os.PathLike | None = None,
+        data: Mapping[str, Any] | str | os.PathLike | None = None,
         *,
-        epsilon: Optional[float] = None,
-        error: Optional[float] = None,
+        epsilon: float | None = None,
+        error: float | None = None,
         require_gradients_ok: bool = True,
-        sig_figs: Optional[int] = None,
+        sig_figs: int | None = None,
     ) -> pd.DataFrame:
         """
         Run diagnostics to calculate the gradients at the specified parameter
@@ -2285,7 +2043,14 @@ class CmdStanModel:
             Gradients are evaluated in the unconstrained space.
         """
 
-        with temp_single_json(data) as _data, temp_single_json(inits) as _inits:
+        with (
+            temp_single_json(data) as _data,
+            temp_single_json(inits) as _inits,
+            # the output is read below and is not needed after this call.
+            tempfile.TemporaryDirectory(
+                prefix=self.name, dir=_TMPDIR
+            ) as output_dir,
+        ):
             cmd = [
                 str(self.exe_file),
                 "diagnose",
@@ -2294,13 +2059,11 @@ class CmdStanModel:
             if epsilon is not None:
                 cmd.append(f"epsilon={epsilon}")
             if error is not None:
-                cmd.append(f"epsilon={error}")
+                cmd.append(f"error={error}")
             if _data is not None:
                 cmd += ["data", f"file={_data}"]
             if _inits is not None:
                 cmd.append(f"init={_inits}")
-
-            output_dir = tempfile.mkdtemp(prefix=self.name, dir=_TMPDIR)
 
             output = os.path.join(output_dir, "output.csv")
             cmd += ["output", f"file={output}"]

@@ -39,6 +39,9 @@ INHERIT_FROM_WORKBOOK = SeeqNames.LocalDatasources.SeeqMetadataItemStorage.datas
 DEFAULT_WORKBOOK_PATH = 'Data Lab >> Data Lab Analysis'
 DEFAULT_WORKBOOK_NAME = DEFAULT_WORKBOOK_PATH.split('>>')[-1].strip()
 DEFAULT_WORKBOOK_STATE = '{"version":1, "state":{"stores":{}}}'
+# Skips Workbench upgraders <= 50 that rewrite SPy's display items; 55 adds metric rows SPy doesn't write
+WORKSTEP_SCHEMA_VERSION = 55
+DEFAULT_WORKSTEP_STATE = '{"version":%d, "state":{"stores":{}}}' % WORKSTEP_SCHEMA_VERSION
 DEFAULT_WORKSHEET_NAME = 'From Data Lab'
 
 # Specifically use protocol 4 so that pickle files are portable back to Python 3.4

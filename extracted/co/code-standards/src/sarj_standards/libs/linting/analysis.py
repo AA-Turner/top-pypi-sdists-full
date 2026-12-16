@@ -9,7 +9,7 @@ from pathlib import Path
 import re
 import subprocess  # ruff: ignore[suspicious-subprocess-import] -- report bounded immutable Git provenance failures.
 import time
-from typing import TYPE_CHECKING, ClassVar, Literal, NamedTuple, Protocol, final, override, runtime_checkable
+from typing import TYPE_CHECKING, ClassVar, Final, Literal, NamedTuple, Protocol, final, override, runtime_checkable
 
 from sarj_rule_contracts import SourceCatalog, SourceSnapshot
 
@@ -70,9 +70,11 @@ _EXCEPTION_PROPAGATION_FINGERPRINT_ANCHOR = (
     "exception propagate while preserving intentional boundary contracts."
 )
 _AGENT_INSTRUCTION_BUDGET_FINGERPRINT_ANCHOR = "Keep agent instructions within 1,000 words."
-_LINE_REFERENCE = re.compile(r"(?<=\bline )\d+|(?<=\.py:)\d+")
+_LINE_REFERENCE = re.compile(r"(\bline |\.(?:py|[cm]?tsx?):)\d+")
 _LINE_REFERENCE_RULES = frozenset(
     {
+        ("oxlint", "@sarj/no-duplicate-type-declaration"),
+        ("oxlint", "@sarj/no-redeclared-zod-brand"),
         ("sarj-python-lint", "duplicate-module-helper"),
         ("sarj-python-lint", "duplicate-pytest-fixture-params"),
         ("sarj-python-lint", "no-duplicate-dunder-all-entry"),
@@ -85,11 +87,25 @@ _LINE_REFERENCE_RULES = frozenset(
         ("sarj-sql-lint", "mixed-migration-phases"),
     }
 )
+_RULE_MEASURES: Final[Mapping[str, re.Pattern[str]]] = {
+    "oxlint:complexity": re.compile(r"has a complexity of (\d+)\."),
+    "oxlint:max-classes-per-file": re.compile(r"has too many classes \((\d+)\)"),
+    "oxlint:max-depth": re.compile(r"nested too deeply \((\d+)\)"),
+    "oxlint:max-lines": re.compile(r"has too many lines \((\d+)\)"),
+    "oxlint:max-lines-per-function": re.compile(r"has too many lines \((\d+)\)"),
+    "oxlint:max-nested-callbacks": re.compile(r"nested callbacks \((\d+)\)"),
+    "oxlint:max-params": re.compile(r"has too many parameters \((\d+)\)"),
+    "oxlint:max-statements": re.compile(r"has too many statements \((\d+)\)"),
+    "oxlint:oxc/no-barrel-file": re.compile(r"^Barrel file detected, (\d+) modules are loaded"),
+    "sarj-iac-lint:expression-complexity": re.compile(r" complexity (\d+) exceeds "),
+    "sarj-python-lint:pytest-test-size-budget": re.compile(r"` has (\d+) statements;"),
+}
+_RATCHET_SEARCH_SPAN = 10_000
 _IAC_PROJECT_RULES = frozenset({"no-unused-module-outputs", "no-unused-module-inputs", "no-dead-environment-input"})
 
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Sequence
+    from collections.abc import Callable, Iterable, Iterator, Sequence
     from typing import Self
 
     from sarj_iac_lint.guard_contracts import GuardContracts
@@ -351,6 +367,14 @@ def _normalized_tool_report(report: ToolReport) -> ToolReport:
 
 
 def _fingerprint_anchor(diagnostic: Diagnostic) -> str:
+    if diagnostic.source == "sarj-iac-lint" and diagnostic.rule_id == "prefer-write-only-secret":
+        from sarj_iac_lint.rules.prefer_write_only_secret import (  # ruff: ignore[import-outside-top-level] -- Load the IaC registry only for IaC findings.
+            ITERATED_COMPUTED_PREFIX,
+            WRITE_ONLY_REMEDIATION,
+        )
+
+        if diagnostic.message.startswith(ITERATED_COMPUTED_PREFIX):
+            return WRITE_ONLY_REMEDIATION
     if diagnostic.source == "sarj-python-lint" and diagnostic.rule_id == "no-create-verb-in-post-path":
         return _POST_CREATE_FINGERPRINT_ANCHOR
     if diagnostic.source == "sarj-python-lint" and diagnostic.rule_id == "prefer-exception-propagation":
@@ -360,14 +384,35 @@ def _fingerprint_anchor(diagnostic: Diagnostic) -> str:
     if diagnostic.source == "sarj-python-lint" and diagnostic.rule_id == "no-empty-string-absence-default":
         return diagnostic.message.partition(" and is checked for absence at ")[0]
     if (diagnostic.source, diagnostic.rule_id) in _LINE_REFERENCE_RULES:
-        return _LINE_REFERENCE.sub("N", diagnostic.message)
+        return _LINE_REFERENCE.sub(r"\1N", diagnostic.message)
     return diagnostic.message
 
 
-def legacy_fingerprint(diagnostic: Diagnostic) -> str | None:
-    if (diagnostic.source, diagnostic.rule_id) not in _LINE_REFERENCE_RULES:
-        return None
-    return diagnostic_fingerprint(diagnostic, anchor=diagnostic.message)
+def baseline_alternates(diagnostic: Diagnostic) -> Iterator[str]:
+    if (diagnostic.source, diagnostic.rule_id) in _LINE_REFERENCE_RULES:
+        yield from _legacy_line_reference_fingerprints(diagnostic)
+    pattern = _RULE_MEASURES.get(f"{diagnostic.source}:{diagnostic.rule_id or diagnostic.code}")
+    found = None if pattern is None else pattern.search(diagnostic.message)
+    if found is None:
+        return
+    start, end = found.span(1)
+    measured = int(found[1])
+    for value in range(measured + 1, measured + _RATCHET_SEARCH_SPAN):
+        anchor = f"{diagnostic.message[:start]}{value}{diagnostic.message[end:]}"
+        yield diagnostic_fingerprint(diagnostic, anchor=anchor)
+
+
+def _legacy_line_reference_fingerprints(diagnostic: Diagnostic) -> Iterator[str]:
+    yield diagnostic_fingerprint(diagnostic, anchor=diagnostic.message)
+    references = list(_LINE_REFERENCE.finditer(diagnostic.message))
+    if len(references) != 1:
+        return
+    head, tail = diagnostic.message[: references[0].end(1)], diagnostic.message[references[0].end() :]
+    line = int(diagnostic.message[references[0].end(1) : references[0].end()])
+    for distance in range(1, _RATCHET_SEARCH_SPAN):
+        for value in (line - distance, line + distance):
+            if value > 0:
+                yield diagnostic_fingerprint(diagnostic, anchor=f"{head}{value}{tail}")
 
 
 def _diagnostic_key(diagnostic: Diagnostic) -> _DiagnosticKey:

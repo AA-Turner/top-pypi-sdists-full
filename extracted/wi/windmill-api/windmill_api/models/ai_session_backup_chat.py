@@ -1,7 +1,9 @@
-from typing import TYPE_CHECKING, Any, Dict, List, Type, TypeVar
+from typing import TYPE_CHECKING, Any, Dict, List, Type, TypeVar, Union
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
+
+from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.ai_session_backup_chat_record import AISessionBackupChatRecord
@@ -16,15 +18,20 @@ class AISessionBackupChat:
     Attributes:
         id (str):
         record (AISessionBackupChatRecord):
+        older_cipher (Union[Unset, bool]): the record was opened with the cipher from before the instance-derived one;
+            the browser carries none of its approvals over
     """
 
     id: str
     record: "AISessionBackupChatRecord"
+    older_cipher: Union[Unset, bool] = UNSET
     additional_properties: Dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
         id = self.id
         record = self.record.to_dict()
+
+        older_cipher = self.older_cipher
 
         field_dict: Dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -34,6 +41,8 @@ class AISessionBackupChat:
                 "record": record,
             }
         )
+        if older_cipher is not UNSET:
+            field_dict["older_cipher"] = older_cipher
 
         return field_dict
 
@@ -46,9 +55,12 @@ class AISessionBackupChat:
 
         record = AISessionBackupChatRecord.from_dict(d.pop("record"))
 
+        older_cipher = d.pop("older_cipher", UNSET)
+
         ai_session_backup_chat = cls(
             id=id,
             record=record,
+            older_cipher=older_cipher,
         )
 
         ai_session_backup_chat.additional_properties = d

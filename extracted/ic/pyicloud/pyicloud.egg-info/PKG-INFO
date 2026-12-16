@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pyicloud
-Version: 2026.12.2
+Version: 2026.12.3
 Summary: PyiCloud is a module which allows pythonistas to interact with iCloud webservices.
 Author: The PyiCloud Authors
 License-Expression: MIT
@@ -39,8 +39,9 @@ Requires-Dist: typing-extensions<5,>=4.16.0
 Requires-Dist: tzlocal==5.4.5
 Provides-Extra: dev
 Requires-Dist: bbpb; extra == "dev"
+Requires-Dist: grpcio-tools>=1.76.0; extra == "dev"
 Requires-Dist: mypy; extra == "dev"
-Requires-Dist: prek; extra == "dev"
+Requires-Dist: prek>=0.6.1; extra == "dev"
 Requires-Dist: pylint<4.1,>=4.0.8; extra == "dev"
 Requires-Dist: pylint-strict-informational; extra == "dev"
 Requires-Dist: pytest<9.3; extra == "dev"
@@ -48,8 +49,9 @@ Requires-Dist: pytest-asyncio; extra == "dev"
 Requires-Dist: pytest-cov; extra == "dev"
 Requires-Dist: pytest-socket; extra == "dev"
 Requires-Dist: pytest-timeout; extra == "dev"
-Requires-Dist: ruff; extra == "dev"
+Requires-Dist: ruff==0.16.5; extra == "dev"
 Requires-Dist: types-requests; extra == "dev"
+Requires-Dist: yamllint==1.38.0; extra == "dev"
 Requires-Dist: click>=8.4.1; extra == "dev"
 Requires-Dist: rich>=15.0.0; extra == "dev"
 Requires-Dist: typer>=0.16.1; extra == "dev"

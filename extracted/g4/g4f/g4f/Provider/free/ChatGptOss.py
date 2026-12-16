@@ -9,6 +9,7 @@ from aiohttp import ClientSession
 
 from ...typing import AsyncResult, Messages
 from ..base_provider import AsyncGeneratorProvider, ProviderModelMixin
+from typing import Any, Optional
 
 
 class ChatGptOss(AsyncGeneratorProvider, ProviderModelMixin):
@@ -43,7 +44,7 @@ class ChatGptOss(AsyncGeneratorProvider, ProviderModelMixin):
 
     @classmethod
     async def create_async_generator(
-        cls, model: str, messages: Messages, proxy: str = None, **kwargs
+        cls, model: str, messages: Messages, proxy: Optional[str] = None, **kwargs: Any
     ) -> AsyncResult:
         model = cls.get_model(model)
 
@@ -64,7 +65,7 @@ class ChatGptOss(AsyncGeneratorProvider, ProviderModelMixin):
             elif role == "assistant":
                 prompt_parts.append(f"Assistant: {content}")
             else:
-                prompt_parts.append(content)
+                prompt_parts.append(content or "")
 
         # Use only the last user message if there's no history context
         if len(messages) == 1:

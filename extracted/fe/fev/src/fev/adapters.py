@@ -62,8 +62,7 @@ class PandasAdapter(DatasetAdapter):
         import pyarrow as pa
         import pyarrow.compute as pc
 
-        if getattr(dataset, "_indices", None) is not None:
-            dataset = dataset.flatten_indices()
+        dataset = utils._flatten_indices(dataset)
         table = dataset.data.table
         seq_cols = [col for col in table.column_names if col != id_column]
         lengths = pc.list_value_length(table.column(seq_cols[0])).to_numpy()
@@ -400,6 +399,10 @@ def convert_input_data(
 
         Setting `as_univariate=True` makes it easy to evaluate a univariate model on a multivariate task.
 
+        For multivariate tasks, the new IDs have the form `"{position}_{item_id}_{target_column}"`, where `position`
+        is the zero-padded index of the item. The prefix ensures that sorting the IDs (as many forecasting libraries do)
+        preserves the original order of items and target columns.
+
         Use [`fev.combine_univariate_predictions_to_multivariate`][fev.combine_univariate_predictions_to_multivariate] to combine univariate predictions back to the
         multivariate format.
     univariate_target_column
@@ -417,7 +420,10 @@ def convert_input_data(
             )
         target_columns = [univariate_target_column]
         if len(window.target_columns) > 1:
-            # For multiple targets, we split each item into multiple instances (one per target column)
+            # Split each item into one instance per target column. The position prefix keeps item order under ID sorting.
+            width = len(str(len(past) - 1))
+            prefixed_ids = [f"{i:0{width}d}_{item_id}" for i, item_id in enumerate(past[window.id_column])]
+            past = past.remove_columns(window.id_column).add_column(name=window.id_column, column=prefixed_ids)
             past = utils.generate_univariate_targets_from_multivariate(
                 past,
                 id_column=window.id_column,

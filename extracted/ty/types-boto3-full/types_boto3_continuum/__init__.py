@@ -23,8 +23,18 @@ Usage::
         ListEnvironmentsPaginator,
         ListIntegrationsPaginator,
         ListPackageDecisionsPaginator,
+        ListPentestActorMessagesPaginator,
+        ListPentestDiscoveredEndpointsPaginator,
+        ListPentestFindingsPaginator,
+        ListPentestIntegratedResourcesPaginator,
+        ListPentestJobTasksPaginator,
+        ListPentestJobsPaginator,
+        ListPentestThreatModelRunsPaginator,
+        ListPentestThreatsPaginator,
+        ListPentestsPaginator,
         ListSupplyChainPoliciesPaginator,
         ListSupplyChainPolicyExceptionsPaginator,
+        ListTargetDomainsPaginator,
     )
 
     session = Session()
@@ -42,8 +52,18 @@ Usage::
     list_environments_paginator: ListEnvironmentsPaginator = client.get_paginator("list_environments")
     list_integrations_paginator: ListIntegrationsPaginator = client.get_paginator("list_integrations")
     list_package_decisions_paginator: ListPackageDecisionsPaginator = client.get_paginator("list_package_decisions")
+    list_pentest_actor_messages_paginator: ListPentestActorMessagesPaginator = client.get_paginator("list_pentest_actor_messages")
+    list_pentest_discovered_endpoints_paginator: ListPentestDiscoveredEndpointsPaginator = client.get_paginator("list_pentest_discovered_endpoints")
+    list_pentest_findings_paginator: ListPentestFindingsPaginator = client.get_paginator("list_pentest_findings")
+    list_pentest_integrated_resources_paginator: ListPentestIntegratedResourcesPaginator = client.get_paginator("list_pentest_integrated_resources")
+    list_pentest_job_tasks_paginator: ListPentestJobTasksPaginator = client.get_paginator("list_pentest_job_tasks")
+    list_pentest_jobs_paginator: ListPentestJobsPaginator = client.get_paginator("list_pentest_jobs")
+    list_pentest_threat_model_runs_paginator: ListPentestThreatModelRunsPaginator = client.get_paginator("list_pentest_threat_model_runs")
+    list_pentest_threats_paginator: ListPentestThreatsPaginator = client.get_paginator("list_pentest_threats")
+    list_pentests_paginator: ListPentestsPaginator = client.get_paginator("list_pentests")
     list_supply_chain_policies_paginator: ListSupplyChainPoliciesPaginator = client.get_paginator("list_supply_chain_policies")
     list_supply_chain_policy_exceptions_paginator: ListSupplyChainPolicyExceptionsPaginator = client.get_paginator("list_supply_chain_policy_exceptions")
+    list_target_domains_paginator: ListTargetDomainsPaginator = client.get_paginator("list_target_domains")
     ```
 """
 
@@ -59,8 +79,18 @@ from .paginator import (
     ListEnvironmentsPaginator,
     ListIntegrationsPaginator,
     ListPackageDecisionsPaginator,
+    ListPentestActorMessagesPaginator,
+    ListPentestDiscoveredEndpointsPaginator,
+    ListPentestFindingsPaginator,
+    ListPentestIntegratedResourcesPaginator,
+    ListPentestJobsPaginator,
+    ListPentestJobTasksPaginator,
+    ListPentestsPaginator,
+    ListPentestThreatModelRunsPaginator,
+    ListPentestThreatsPaginator,
     ListSupplyChainPoliciesPaginator,
     ListSupplyChainPolicyExceptionsPaginator,
+    ListTargetDomainsPaginator,
 )
 from .waiter import CodeScanSucceededWaiter
 
@@ -81,6 +111,16 @@ __all__ = (
     "ListEnvironmentsPaginator",
     "ListIntegrationsPaginator",
     "ListPackageDecisionsPaginator",
+    "ListPentestActorMessagesPaginator",
+    "ListPentestDiscoveredEndpointsPaginator",
+    "ListPentestFindingsPaginator",
+    "ListPentestIntegratedResourcesPaginator",
+    "ListPentestJobTasksPaginator",
+    "ListPentestJobsPaginator",
+    "ListPentestThreatModelRunsPaginator",
+    "ListPentestThreatsPaginator",
+    "ListPentestsPaginator",
     "ListSupplyChainPoliciesPaginator",
     "ListSupplyChainPolicyExceptionsPaginator",
+    "ListTargetDomainsPaginator",
 )

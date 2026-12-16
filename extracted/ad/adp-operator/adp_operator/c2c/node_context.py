@@ -22,7 +22,6 @@ from adp_operator.c2c.probe import (
     propagate_probe_many,
 )
 from adp_operator.c2c.routing import discover_route, discover_route_group
-from adp_operator.c2c.capabilities import executor_has_capability
 
 
 
@@ -103,9 +102,6 @@ class C2CNodeTransport:
                     "medium",
                 ),
             }
-        topology_routes = self._topology_route_group(operator_name)
-        if topology_routes:
-            return topology_routes
         routes = discover_route_group(
             self.client.node_id,
             self.client.instance_id,
@@ -116,126 +112,6 @@ class C2CNodeTransport:
             expires_at=time.time() + timeout,
         )
         return routes
-
-    def discover_topology_provider(self, timeout: float = 3) -> dict | None:
-        """探测并缓存拓扑中心的完整 C2C route。"""
-        if executor_has_capability(
-            self.client.operator_registry, "topology_route_lookup"
-        ):
-            return None
-        responses = self.probe(
-            {"capability": "topology_route_lookup"},
-            uuid.uuid4().hex,
-            timeout,
-            multiple=True,
-        )
-        candidates = []
-        for response in responses:
-            if not isinstance(response, dict):
-                continue
-            route = response.get("route")
-            result = response.get("result") or {}
-            if (
-                not isinstance(route, list)
-                or len(route) < 2
-                or route[0] != self.client.instance_id
-                or len(route) != len(set(route))
-                or not all(isinstance(item, str) and item for item in route)
-                or result.get("capability") != "topology_route_lookup"
-                or not isinstance(result.get("operator_name"), str)
-                or not result["operator_name"]
-            ):
-                continue
-            candidates.append((response, result, route))
-        if not candidates:
-            return None
-        response, result, route = min(
-            candidates, key=lambda item: (len(item[2]), tuple(item[2]))
-        )
-        provider = {
-            "route": list(route),
-            "operator_name": result["operator_name"],
-            "instance_id": response.get("instance_id"),
-            "discovered_at": time.time(),
-        }
-        self.client.topology_provider = provider
-        logging.info(
-            "[路由] 已发现拓扑中心: operator=%s route=%s",
-            provider["operator_name"],
-            " -> ".join(provider["route"]),
-        )
-        return provider
-
-    def _topology_route_group(self, operator_name: str) -> list[dict] | None:
-        capability_executor = getattr(
-            self.client.operator_registry, "find_capability", lambda value: None
-        )("topology_route_lookup")
-        lookup = getattr(capability_executor, "topology_route_lookup", None)
-        source_instance_id = self.client.state.network_identity()[1]
-        if callable(lookup):
-            result = lookup(source_instance_id, operator_name)
-        elif self.client.state.parent_instance_id is not None:
-            try:
-                response = self.client.state.request_parent({
-                    "command": "topology_route_lookup",
-                    "target_identifier": operator_name,
-                })
-            except (ConnectionError, OSError, RuntimeError, TimeoutError):
-                return None
-            if response.get("status") != "ok":
-                return None
-            result = response
-        else:
-            if time.time() - self.client.state.started_at < 10:
-                return None
-            provider = getattr(self.client, "topology_provider", None)
-            if not isinstance(provider, dict):
-                provider = self.discover_topology_provider()
-            if not isinstance(provider, dict):
-                return None
-            try:
-                responses = self.request(
-                    provider["operator_name"],
-                    {
-                        "type": "topology_route_lookup",
-                        "operator_name": provider["operator_name"],
-                        "source_instance_id": source_instance_id,
-                        "target_identifier": operator_name,
-                        "route": provider["route"],
-                    },
-                    uuid.uuid4().hex,
-                    {"topology_route_lookup_ack"},
-                )
-                result = next(responses, None)
-                responses.close()
-            except (
-                OSError, TypeError, ValueError, ConnectionError,
-                RuntimeError, TimeoutError,
-            ):
-                self.client.topology_provider = None
-                return None
-        if (
-            not isinstance(result, dict)
-            or result.get("status", "ok") != "ok"
-            or not isinstance(result.get("routes"), list)
-        ):
-            return None
-        routes = []
-        for item in result["routes"]:
-            route = item.get("route") if isinstance(item, dict) else None
-            if (
-                not isinstance(route, list)
-                or not route
-                or route[0] != source_instance_id
-                or len(route) != len(set(route))
-            ):
-                continue
-            if self.client.instance_id != source_instance_id:
-                route = [self.client.instance_id, *route]
-            routes.append({**item, "route": route})
-        if routes or result.get("complete") is True:
-            return routes
-        return None
 
     def request(
         self,
@@ -386,9 +262,6 @@ class C2CNodeTransport:
     def _route(self, operator_name: str) -> list[str] | None:
         if self._local_executor(operator_name) is not None:
             return [self.client.instance_id]
-        topology_routes = self._topology_route_group(operator_name)
-        if topology_routes:
-            return topology_routes[0]["route"]
         peer_id = self.client.registry.find_operator(operator_name) or operator_name
         return discover_route(
             self.client.node_id,

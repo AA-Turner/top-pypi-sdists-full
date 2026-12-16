@@ -1,12 +1,13 @@
 from __future__ import annotations
 
-import types, importlib, threading
+import types, importlib, importlib.util, sys, threading
 
-from ..providers.types import BaseProvider, ProviderType
-from ..providers.retry_provider import RetryProvider, IterListProvider, RotatedProvider, ProviderCircuitBreaker
+from ..providers.types import BaseProvider, ProviderType as ProviderType
+from ..providers.retry_provider import RetryProvider, IterListProvider as IterListProvider, RotatedProvider, ProviderCircuitBreaker
 from ..providers.base_provider import AsyncProvider, AsyncGeneratorProvider
 from ..providers.create_images import CreateImagesProvider
 from .. import debug
+from typing import Any, Optional, cast
 
 __others__ = [
     "AnyProvider",
@@ -62,19 +63,21 @@ class ProviderLoader:
         "HuggingSpace",
         "Arena",
         "Local",
+        "LlamaCpp",
         "MarkItDown",
         "MetaAI",
         "MetaAIAccount",
         "Nvidia",
         "RelayRouter",
         "KiloCode",
-        "LLM7",
         "Ollama",
         "OmniRoute",
         "PiFreeflow",
         "OpenaiAccount",
         "OpenAIFM",
+        "OpenCodeFree",
         "OpenRouterFree",
+        "OVHcloud",
         "ChatGPT",
         "OperaAria",
         "Perplexity",
@@ -95,6 +98,8 @@ class ProviderLoader:
     ]
     extra = [
         "APIRoute",
+        "LLM7",
+        "OpenCode",
         "OpenaiTemplate",
         "OrcaRouter",
         "AIBadgr",
@@ -113,19 +118,19 @@ class ProviderLoader:
         "Together",
         "xAI",
     ]
-    loaded = {}
-    ignored = []
+    loaded: dict[str, ProviderType] = {}
+    ignored: list[str] = []
     # Importing provider modules is expensive (dozens of imports and several
     # seconds on a cold interpreter).  The GUI issues provider/model requests
     # concurrently, so serialize cache misses instead of loading the same
     # module several times in parallel.
     _load_lock = threading.RLock()
-    _providers_cache = None
-    _providers_cache_key = None
-    _lower_names = None
+    _providers_cache: Optional[list[Any]] = None
+    _providers_cache_key: Optional[tuple[Any, ...]] = None
+    _lower_names: Optional[dict[str, str]] = None
 
     @classmethod
-    def _name_map(cls) -> dict:
+    def _name_map(cls) -> dict[str, Any]:
         """Return a cached ``normalized name -> canonical name`` mapping."""
         if cls._lower_names is None:
             cls._lower_names = {
@@ -135,14 +140,14 @@ class ProviderLoader:
         return cls._lower_names
 
     @classmethod
-    def _get_loaded(cls, name: str, norm_name: str) -> ProviderType:
+    def _get_loaded(cls, name: str, norm_name: str) -> Optional[ProviderType]:
         provider = cls.loaded.get(name)
         if provider is None:
             provider = cls.loaded.get(norm_name)
         return provider
 
     @classmethod
-    def from_name(cls, name: str) -> ProviderType:
+    def from_name(cls, name: str) -> Optional[ProviderType]:
         if not name or not isinstance(name, str):
             return None
         norm_name = name.lower().replace("-", "").replace("_", "")
@@ -160,6 +165,7 @@ class ProviderLoader:
                 cls.loaded[norm_name] = provider
                 return provider
             except ImportError:
+                actual_name: Optional[str]
                 if norm_name in ("agent", "agenttools", "agent_tools"):
                     actual_name = "AgentTools"
                 elif norm_name == "freeflow":
@@ -174,7 +180,7 @@ class ProviderLoader:
                 raise ImportError(f"Provider not found: {name}")
 
     @classmethod
-    def all(cls) -> list:
+    def all(cls) -> list[Any]:
         """Return every non-ignored provider, loading the list only once.
 
         ``g4f.Provider.__providers__`` is used by the GUI and the API on every
@@ -209,13 +215,15 @@ class ProviderLoader:
             return AnyProvider
         elif name == "G4FSpace":
             from ..client.factory import AbstractClientFactory
-            cls.loaded[name] = AbstractClientFactory.create_provider(
+            provider_cls = AbstractClientFactory.create_provider(
                 None, "default"
             )
-            cls.loaded[name].__name__ = name
-            cls.loaded[name].url = "https://g4f.dev"
-            cls.loaded[name].active_by_default = True
-            return cls.loaded[name]
+            assert provider_cls is not None
+            provider_cls.__name__ = name
+            provider_cls.url = "https://g4f.dev"
+            provider_cls.active_by_default = True
+            cls.loaded[name] = provider_cls
+            return provider_cls
         try:
             if name in ["HuggingFace", "HuggingFaceMedia", "HuggingChat"]:
                 module = "needs_auth.hf"
@@ -232,16 +240,16 @@ class ProviderLoader:
                 module = "ChatGPT"
             else:
                 module = name
-            module = importlib.import_module(f"g4f.Provider.{module}")
-            if hasattr(module, name):
-                return getattr(module, name)
+            module_obj = importlib.import_module(f"g4f.Provider.{module}")
+            if hasattr(module_obj, name):
+                return cast(ProviderType, getattr(module_obj, name))
         except ImportError:
             pass
         for submodule in ["free", "needs_auth", "search", "local", "audio", "extra", "hf_space"]:
             try:
-                module = importlib.import_module(f"g4f.Provider.{submodule}.{name}")
-                if hasattr(module, name):
-                    return getattr(module, name)
+                module_obj = importlib.import_module(f"g4f.Provider.{submodule}.{name}")
+                if hasattr(module_obj, name):
+                    return cast(ProviderType, getattr(module_obj, name))
             except ImportError:
                 pass
         if name == "GLM":
@@ -250,35 +258,41 @@ class ProviderLoader:
             return GLM
         elif name == "RelayRouter":
             from ..client.factory import AbstractClientFactory
-            cls.loaded[name] = AbstractClientFactory.create_provider(
+            provider_cls = AbstractClientFactory.create_provider(
                 None, "custom:srv_mt1wbaxgf9c946af0c58", 
             )
-            cls.loaded[name].__name__ = name
-            cls.loaded[name].url = "https://relayrouter.org"
-            cls.loaded[name].active_by_default = True
-            return cls.loaded[name]
+            assert provider_cls is not None
+            provider_cls.__name__ = name
+            provider_cls.url = "https://relayrouter.org"
+            provider_cls.active_by_default = True
+            cls.loaded[name] = provider_cls
+            return provider_cls
         elif name == "LLM7":
             from ..client.factory import AbstractClientFactory
-            cls.loaded[name] = AbstractClientFactory.create_provider(
+            provider_cls = AbstractClientFactory.create_provider(
                 None, "https://api.llm7.io/v1"
             )
-            cls.loaded[name].__name__ = name
-            cls.loaded[name].url = "https://llm7.io"
+            assert provider_cls is not None
+            provider_cls.__name__ = name
+            provider_cls.url = "https://llm7.io"
             # Disabled: hidden from provider lists and skipped by AnyProvider.
-            cls.loaded[name].working = False
-            cls.loaded[name].active_by_default = False
-            cls.loaded[name].default_model = "default"
-            cls.loaded[name].models = ["default"]
-            cls.loaded[name].add_user = False
-            return cls.loaded[name]
+            provider_cls.working = False
+            provider_cls.active_by_default = False
+            setattr(provider_cls, "default_model", "default")
+            setattr(provider_cls, "models", ["default"])
+            setattr(provider_cls, "add_user", False)
+            cls.loaded[name] = provider_cls
+            return provider_cls
         elif name == "OrcaRouter":
             from ..client.factory import AbstractClientFactory
-            cls.loaded[name] = AbstractClientFactory.create_provider(
+            provider_cls = AbstractClientFactory.create_provider(
                 name, "https://api.orcarouter.ai/v1"
             )
-            cls.loaded[name].__name__ = name
-            cls.loaded[name].url = "https://orcarouter.ai"
-            return cls.loaded[name]
+            assert provider_cls is not None
+            provider_cls.__name__ = name
+            provider_cls.url = "https://orcarouter.ai"
+            cls.loaded[name] = provider_cls
+            return provider_cls
         elif name in ("AgentTools", "agent-tools", "agent_tools", "agent"):
             from g4f.Provider.free.AgentTools import AgentTools
 
@@ -290,15 +304,15 @@ class ProviderLoader:
         else:
             norm_name = name.lower().replace("-", "").replace("_", "")
             if norm_name == "agent":
-                return cls.from_name("AgentTools")
+                return cast(ProviderType, cls.from_name("AgentTools"))
             lower_map = cls._name_map()
             if norm_name in lower_map and lower_map[norm_name] != name:
-                return cls.from_name(lower_map[norm_name])
+                return cast(ProviderType, cls.from_name(lower_map[norm_name]))
             raise ImportError(f"Provider '{name}' not found")
 
 __all__ = __others__ + ProviderLoader.names + ProviderLoader.extra
 
-def __getattr__(name: str):
+def __getattr__(name: str) -> Any:
     if name == "__providers__":
         # Load all providers if specifically requested (cached afterwards).
         return ProviderLoader.all()
@@ -309,6 +323,24 @@ def __getattr__(name: str):
     # get a provider, and fall back to the module only if it is not a provider.
     if value is not None and not isinstance(value, types.ModuleType):
         return value
+    if name not in ProviderLoader.names and name not in ProviderLoader.extra:
+        # A submodule name wins over a case-insensitive provider match:
+        # g4f.Provider.local is the subpackage, g4f.Provider.Local the
+        # provider (same for glm/GLM and qwen/Qwen).  Returning the class
+        # here breaks dotted traversal such as
+        # mock.patch("g4f.Provider.local.Ollama.get_cookies_dir") on
+        # Python 3.10, whose mock resolves each component with getattr.
+        submodule = sys.modules.get(f"{__name__}.{name}")
+        if submodule is not None:
+            return submodule
+        if value is not None:
+            return value
+        try:
+            spec = importlib.util.find_spec(f"{__name__}.{name}")
+        except (ImportError, AttributeError, ValueError):
+            spec = None
+        if spec is not None:
+            return importlib.import_module(f"{__name__}.{name}")
     try:
         return ProviderLoader.from_name(name)
     except ImportError as e:
@@ -317,15 +349,15 @@ def __getattr__(name: str):
         raise AttributeError(f"module '{__name__}' has no attribute '{name}'") from e
 
 
-def __dir__():
+def __dir__() -> list[str]:
     return __all__
 
 
-class _ConvertDict(dict):
+class _ConvertDict(dict):  # type: ignore[type-arg]
     def _normalize(self, name: str) -> str:
         return name.lower().replace("-", "").replace("_", "")
 
-    def __contains__(self, item):
+    def __contains__(self, item: object) -> bool:
         if not isinstance(item, str):
             return False
         try:
@@ -333,19 +365,19 @@ class _ConvertDict(dict):
         except Exception:
             return False
 
-    def __getitem__(self, item):
+    def __getitem__(self, item: str) -> Any:
         try:
             return ProviderLoader.from_name(item)
         except Exception as e:
             raise KeyError(f"Provider '{item}' not found") from e
 
-    def keys(self):
+    def keys(self) -> Any:
         return ProviderLoader.names
 
-    def items(self):
+    def items(self) -> Any:
         return [(k, self[k]) for k in ProviderLoader.names]
 
-    def get(self, item, default=None):
+    def get(self, item: str, default: Any = None) -> Any:
         try:
             return self[item]
         except KeyError:
@@ -365,7 +397,9 @@ class ProviderUtils:
 
         # Check explicit map
         try:
-            return ProviderLoader.from_name(label)
+            provider = ProviderLoader.from_name(label)
+            if provider is not None:
+                return provider
         except ImportError:
             pass
 
@@ -374,7 +408,7 @@ class ProviderUtils:
             if provider_name.lower().startswith(label.lower()):
                 try:
                     provider = ProviderLoader.from_name(provider_name)
-                    if provider.working:
+                    if provider is not None and provider.working:
                         return provider
                 except ImportError:
                     pass
@@ -387,7 +421,7 @@ import types
 
 
 class LazyProviderModule(types.ModuleType):
-    def __getattribute__(self, name):
+    def __getattribute__(self, name: str) -> Any:
         if name.startswith("__"):
             return super().__getattribute__(name)
 

@@ -19,18 +19,20 @@ import json
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr
 from typing import Any, ClassVar, Dict, List, Optional
+from arthur_client.api_bindings.models.trace_source import TraceSource
 from typing import Optional, Set
 from typing_extensions import Self
 
 class PostOnboardingAnalysis(BaseModel):
     """
-    Starts an analysis of a discovered agent's traces.
+    Starts an analysis of a discovered agent's traces, or of traces in another tool. Set agent_id and connector_id, or trace_source.
     """ # noqa: E501
-    agent_id: StrictStr = Field(description="The discovered agent to analyse. It must be unregistered, in this workspace, and have spans.")
+    agent_id: Optional[StrictStr] = None
     project_id: StrictStr = Field(description="The project the application will be created in. The analysis job runs under it.")
-    connector_id: StrictStr = Field(description="The engine-internal connector to read the agent's traces through: in the project, and on the agent's engine.")
+    connector_id: Optional[StrictStr] = None
+    trace_source: Optional[TraceSource] = None
     rerun: Optional[StrictBool] = Field(default=False, description="Start a new analysis even when one of the same agent and connector finished within the last hour. An analysis still queued or running is returned either way: two in parallel would pay for the same analysis twice.")
-    __properties: ClassVar[List[str]] = ["agent_id", "project_id", "connector_id", "rerun"]
+    __properties: ClassVar[List[str]] = ["agent_id", "project_id", "connector_id", "trace_source", "rerun"]
 
     model_config = ConfigDict(
         populate_by_name=True,
@@ -71,6 +73,24 @@ class PostOnboardingAnalysis(BaseModel):
             exclude=excluded_fields,
             exclude_none=True,
         )
+        # override the default output from pydantic by calling `to_dict()` of trace_source
+        if self.trace_source:
+            _dict['trace_source'] = self.trace_source.to_dict()
+        # set to None if agent_id (nullable) is None
+        # and model_fields_set contains the field
+        if self.agent_id is None and "agent_id" in self.model_fields_set:
+            _dict['agent_id'] = None
+
+        # set to None if connector_id (nullable) is None
+        # and model_fields_set contains the field
+        if self.connector_id is None and "connector_id" in self.model_fields_set:
+            _dict['connector_id'] = None
+
+        # set to None if trace_source (nullable) is None
+        # and model_fields_set contains the field
+        if self.trace_source is None and "trace_source" in self.model_fields_set:
+            _dict['trace_source'] = None
+
         return _dict
 
     @classmethod
@@ -86,6 +106,7 @@ class PostOnboardingAnalysis(BaseModel):
             "agent_id": obj.get("agent_id"),
             "project_id": obj.get("project_id"),
             "connector_id": obj.get("connector_id"),
+            "trace_source": TraceSource.from_dict(obj["trace_source"]) if obj.get("trace_source") is not None else None,
             "rerun": obj.get("rerun") if obj.get("rerun") is not None else False
         })
         return _obj

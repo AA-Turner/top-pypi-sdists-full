@@ -88,6 +88,47 @@ async fn uncertain_higher_priority_rule_returns_the_requested_specs_own_default(
     sdk.shutdown().await.unwrap();
 }
 
+#[tokio::test]
+async fn async_dynamic_configs_preserve_required_and_ruled_out_missing_list_behavior() {
+    for uncertain in [true, false] {
+        let sdk = setup_with_options(
+            |specs| {
+                if !uncertain {
+                    specs["dynamic_configs"]["limits"]["rules"][0]["conditions"] =
+                        json!(["listed", "not_listed"]);
+                }
+            },
+            StatsigOptions {
+                enable_lazy_load_dc_to_lazy_load: Some(true),
+                disable_network: Some(true),
+                ..Default::default()
+            },
+        )
+        .await;
+        let user = StatsigUser::with_user_id("alice");
+        let sync = sdk.get_dynamic_config(&user, "limits");
+        let asynchronous = sdk.get_dynamic_config_async(&user, "limits").await;
+        assert_eq!(asynchronous.value, sync.value);
+        assert_eq!(asynchronous.rule_id, sync.rule_id);
+        assert_eq!(asynchronous.details.reason, sync.details.reason);
+        assert_eq!(
+            asynchronous.get_opt::<i64>("limit"),
+            Some(if uncertain { 5 } else { 100 })
+        );
+        assert_eq!(asynchronous.details.reason.ends_with(REASON), uncertain);
+        #[cfg(feature = "ffi-support")]
+        sdk.use_raw_dynamic_config_with_options_async(&user, "limits", Default::default(), |raw| {
+            assert_eq!(
+                json!(raw.value.unwrap().get_json().unwrap()),
+                json!(asynchronous.value)
+            );
+            assert_eq!(raw.details.reason, asynchronous.details.reason);
+        })
+        .await;
+        sdk.shutdown().await.unwrap();
+    }
+}
+
 fn user_in(country: &str) -> StatsigUser {
     StatsigUserBuilder::new_with_user_id("alice")
         .country(Some(country.into()))
@@ -150,6 +191,50 @@ async fn a_known_false_condition_rules_out_a_missing_list_in_either_order() {
         assert!(us.details.reason.ends_with(REASON));
     }
     sdk.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn failed_rule_skip_preserves_missing_list_recovery() {
+    for switches in [
+        vec![],
+        vec!["skip_pure_failed_rule_conditions"],
+        vec!["stop_after_rule_failure"],
+    ] {
+        let sdk = setup_with_options(
+            |specs| {
+                specs["condition_map"]["us"] = country_is("US");
+                for (name, conditions) in [
+                    ("miss_before", ["fails_exclude", "us", "us", "us"]),
+                    ("miss_after", ["us", "us", "us", "fails_exclude"]),
+                    ("direct", ["us", "us", "listed", "us"]),
+                ] {
+                    let mut config = specs["dynamic_configs"]["limits"].clone();
+                    config["name"] = json!(name);
+                    config["rules"][0]["conditions"] = json!(conditions);
+                    specs["dynamic_configs"][name] = config;
+                }
+            },
+            StatsigOptions {
+                experimental_flags: Some(switches.iter().map(|s| (*s).to_owned()).collect()),
+                disable_network: Some(true),
+                ..Default::default()
+            },
+        )
+        .await;
+        for name in ["miss_before", "miss_after", "direct"] {
+            // A definite failure must still permit the fallback. An unknown
+            // membership followed by true comparisons must keep the default.
+            let ca = sdk.get_dynamic_config(&user_in("CA"), name);
+            assert_eq!(ca.get_opt::<i64>("limit"), Some(100), "{name} {switches:?}");
+            assert_eq!(ca.rule_id, "allow");
+            assert!(ca.details.reason.ends_with(":Recognized"));
+            let us = sdk.get_dynamic_config(&user_in("US"), name);
+            assert_eq!(us.get_opt::<i64>("limit"), Some(5), "{name} {switches:?}");
+            assert_eq!(us.rule_id, "default");
+            assert!(us.details.reason.ends_with(REASON));
+        }
+        sdk.shutdown().await.unwrap();
+    }
 }
 
 fn add_segment(specs: &mut Value, name: &str, rules: Vec<Value>) {
@@ -314,7 +399,6 @@ async fn serve_segment_lists() -> wiremock::MockServer {
 
 async fn segment_sdk(percent: u8, list: &str, manifest_url: &str) -> Statsig {
     let options = StatsigOptions {
-        enable_id_lists: Some(true),
         id_lists_url: Some(manifest_url.into()),
         ..Default::default()
     };
@@ -735,4 +819,84 @@ async fn replay_must_agree_with_reported_cmab_group() {
         assert_eq!(gate.value, actual == "A");
     }
     sdk.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn only_redundant_invalid_conditions_can_be_skipped() {
+    let conditions = [
+        json!({"type": "unit_id", "idType": "userID"}),
+        json!({"type": "unit_id", "operator": "unknown", "idType": "userID"}),
+        json!({"type": "unknown", "operator": "eq", "idType": "userID"}),
+        json!({"type": "current_time", "operator": "in_cron_window", "targetValue": "invalid", "idType": "userID"}),
+        json!({"type": "unit_id", "operator": "in_cron_window", "targetValue": "0 22 * * *|43200", "idType": "userID"}),
+    ];
+    for flag in [
+        None,
+        Some("skip_pure_failed_rule_conditions"),
+        Some("stop_after_rule_failure"),
+    ] {
+        let sdk = setup_with_options(
+            |specs| {
+                specs["condition_map"]["never"] = json!({
+                    "type": "unit_id", "operator": "eq", "targetValue": "bob", "idType": "userID"
+                });
+                // A missing reference cannot be classified as a comparison.
+                let mut first = rule("first", "never", 100, json!(true));
+                first["conditions"] = json!(["never", "absent"]);
+                specs["feature_gates"]["missing_ref"] = gate("missing_ref", false, vec![first]);
+                for (i, cond) in conditions.iter().enumerate() {
+                    let key = format!("invalid_{i}");
+                    specs["condition_map"][&key] = cond.clone();
+                    for (prefix, checks) in [
+                        ("live", json!([key])),
+                        ("dead", json!(["never", key])),
+                        ("recover", json!(["listed", "never", key])),
+                    ] {
+                        let name = format!("{prefix}_{i}");
+                        let mut first = rule("first", &key, 100, json!(true));
+                        first["conditions"] = checks;
+                        let later = rule("later", "everyone", 100, json!(true));
+                        specs["feature_gates"][&name] = gate(&name, false, vec![first, later]);
+                    }
+                }
+            },
+            StatsigOptions {
+                disable_network: Some(true),
+                experimental_flags: flag.map(|f| [f.to_owned()].into()),
+                ..Default::default()
+            },
+        )
+        .await;
+        let user = StatsigUser::with_user_id("alice");
+        let missing = sdk.get_feature_gate(&user, "missing_ref");
+        assert!(!missing.value);
+        let missing_reason = if flag == Some("stop_after_rule_failure") {
+            ":Recognized"
+        } else {
+            ":Unsupported"
+        };
+        assert!(missing.details.reason.ends_with(missing_reason));
+        for i in 0..conditions.len() {
+            for prefix in ["live", "dead", "recover"] {
+                let name = format!("{prefix}_{i}");
+                let result = sdk.get_feature_gate(&user, &name);
+                let skipped = flag.is_some() && prefix != "live";
+                let reason = if skipped {
+                    ":Recognized"
+                } else {
+                    ":Unsupported"
+                };
+                assert!(
+                    result.details.reason.ends_with(reason),
+                    "{name}: {}",
+                    result.details.reason
+                );
+                assert_eq!(result.value, skipped, "{name}");
+                if skipped {
+                    assert_eq!(result.rule_id, "later", "{name}");
+                }
+            }
+        }
+        sdk.shutdown().await.unwrap();
+    }
 }

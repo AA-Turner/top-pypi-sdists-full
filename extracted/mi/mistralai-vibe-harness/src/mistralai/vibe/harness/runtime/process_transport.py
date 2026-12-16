@@ -41,6 +41,7 @@ _RETRYABLE_ERRORS = {
     "process_server_connect_timeout",
     "process_server_response_timeout",
     "process_server_shutdown_unconfirmed",
+    "process_server_shutting_down",
     "process_server_start_failed",
     "process_server_startup_lock_timeout",
 }

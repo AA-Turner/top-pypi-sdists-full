@@ -1,6 +1,7 @@
 """Client and concurrency-safe startup for the Session process server."""
 
 import errno
+import math
 import os
 import secrets
 import socket
@@ -9,12 +10,13 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import cast
+from typing import Protocol, cast
 
+from ..process_tree import PROCESS_SERVER_PARENT_ENV
 from .backend import ProcessBackend, helper_python_command
 
 if os.name == "nt":
-    from .windows import WindowsProcessBackend
+    from .windows import WindowsProcessBackend, start_under_parent
 
     _PROCESS_BACKEND: ProcessBackend = WindowsProcessBackend()
 else:
@@ -54,6 +56,21 @@ from .store import ProcessStore, read_json, resolve_state_directory
 _PACKAGE_ROOT = Path(__file__).absolute().parents[__name__.count(".")]
 
 
+class _ServerProcess(Protocol):
+    """What the client reads of the process server it starts: a `Popen`, or on Windows, a
+    process started as a child of the host's worker."""
+
+    pid: int
+
+    def poll(self) -> int | None: ...
+
+    def wait(self, timeout: float | None = None) -> int: ...
+
+    def terminate(self) -> None: ...
+
+    def kill(self) -> None: ...
+
+
 class ProcessServerError(ProcessProtocolError):
     """A typed failure returned by the process server."""
 
@@ -76,9 +93,14 @@ class ProcessClient:
         connect_timeout_seconds: float = PROCESS_CLIENT_CONNECT_TIMEOUT_SECONDS,
         response_timeout_seconds: float = PROCESS_CLIENT_RESPONSE_TIMEOUT_SECONDS,
         process_limit: int = 8,
+        idle_timeout_seconds: float | None = None,
     ) -> None:
         if process_limit < 1:
             raise ValueError("process_limit must be positive")
+        if idle_timeout_seconds is not None and (
+            not math.isfinite(idle_timeout_seconds) or idle_timeout_seconds <= 0
+        ):
+            raise ValueError("idle_timeout_seconds must be positive and finite")
         self.session_id = session_id
         self.bundle_digest = bundle_digest
         self.state_root = Path(state_root) if state_root is not None else None
@@ -87,6 +109,7 @@ class ProcessClient:
         self.connect_timeout_seconds = connect_timeout_seconds
         self.response_timeout_seconds = response_timeout_seconds
         self.process_limit = process_limit
+        self.idle_timeout_seconds = idle_timeout_seconds
         self.state_directory = resolve_state_directory(session_id, state_root)
         self.endpoint_path = self.state_directory.path / "endpoint.json"
 
@@ -147,6 +170,10 @@ class ProcessClient:
                 if not can_retry:
                     raise
                 can_retry = False
+            except (OSError, ProcessProtocolError) as error:
+                if not can_retry or not self._is_server_exiting_error(endpoint, error):
+                    raise
+                can_retry = False
 
     def shutdown(self, start_nonce: str | None = None) -> JsonObject:
         with self._startup_lock():
@@ -157,7 +184,7 @@ class ProcessClient:
                     raise
                 return self._shutdown_without_live_server(start_nonce)
             if endpoint is None:
-                return self._shutdown_without_live_server(start_nonce)
+                return self._wait_for_shutdown_exit(None, start_nonce)
             try:
                 handshake = self._frozen_handshake_endpoint(endpoint)
                 expected_nonce = start_nonce or handshake.start_nonce
@@ -178,9 +205,11 @@ class ProcessClient:
                 response = require_object(result, "shutdown response")
             except _ConnectionRefusedDuringConnectError:
                 self._remove_endpoint_if_matches(endpoint)
-                return self._shutdown_without_live_server(start_nonce)
-            except ProcessProtocolError as error:
-                if isinstance(error, ProcessServerError):
+                return self._wait_for_shutdown_exit(endpoint, start_nonce)
+            except (OSError, ProcessProtocolError) as error:
+                if self._is_server_exiting_error(endpoint, error):
+                    return self._wait_for_shutdown_exit(endpoint, start_nonce)
+                if isinstance(error, (OSError, ProcessServerError)):
                     raise
                 raise ProcessServerError(
                     "process_server_shutdown_unconfirmed",
@@ -222,6 +251,11 @@ class ProcessClient:
                         raise
                     if not self._remove_endpoint_if_server_absent(endpoint, error):
                         raise
+            if not self._wait_for_server_exit(endpoint):
+                raise ProcessServerError(
+                    "process_server_shutting_down",
+                    "previous process server did not finish shutting down",
+                )
             process = self._spawn_server()
             try:
                 deadline = time.monotonic() + self.startup_timeout_seconds
@@ -315,11 +349,46 @@ class ProcessClient:
         endpoint: Endpoint,
         error: OSError | ProcessProtocolError,
     ) -> bool:
+        if self._is_server_exiting_error(endpoint, error):
+            return True
         if isinstance(error, _ConnectionRefusedDuringConnectError):
             self._remove_endpoint_if_matches(endpoint)
             return True
 
         return self._remove_endpoint_if_server_unowned(endpoint)
+
+    def _is_server_exiting_error(self, endpoint: Endpoint, error: BaseException) -> bool:
+        if isinstance(error, ProcessProtocolError) and error.code == "process_server_shutting_down":
+            return True
+        is_disconnect = isinstance(error, (ConnectionResetError, BrokenPipeError)) or (
+            isinstance(error, ProcessProtocolError)
+            and not isinstance(error, ProcessServerError)
+            and error.code == "invalid_process_server_response"
+        )
+        if not is_disconnect:
+            return False
+        try:
+            return self._read_endpoint() != endpoint
+        except ProcessProtocolError:
+            return True
+
+    def _wait_for_shutdown_exit(
+        self, endpoint: Endpoint | None, start_nonce: str | None
+    ) -> JsonObject:
+        if not self._wait_for_server_exit(endpoint):
+            raise ProcessServerError(
+                "process_server_shutdown_unconfirmed", "process server did not finish shutting down"
+            )
+        return self._shutdown_without_live_server(start_nonce)
+
+    def _wait_for_server_exit(self, endpoint: Endpoint | None) -> bool:
+        deadline = time.monotonic() + self.startup_timeout_seconds
+        while not self._remove_endpoint_if_server_unowned(endpoint):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return False
+            time.sleep(min(0.01, remaining))
+        return True
 
     def _remove_endpoint_if_server_unowned(self, endpoint: Endpoint | None) -> bool:
         lifetime_lock = self.state_directory.path / "server.lock"
@@ -340,7 +409,7 @@ class ProcessClient:
         finally:
             os.close(descriptor)
 
-    def _spawn_server(self) -> subprocess.Popen[bytes]:
+    def _spawn_server(self) -> _ServerProcess:
         token = secrets.token_urlsafe(32)
         server_arguments = [
             PROCESS_SERVER_MARKER,
@@ -353,6 +422,8 @@ class ProcessClient:
         ]
         if self.state_root is not None:
             server_arguments.extend(("--state-root", str(self.state_root)))
+        if self.idle_timeout_seconds is not None:
+            server_arguments.extend(("--idle-timeout-seconds", str(self.idle_timeout_seconds)))
         # The server imports the same helper copy as this client: an isolated interpreter
         # (`-I`) does not see the directory a sandbox installed the helper in. Where the root is
         # already on the path, as site-packages is for an installed wheel, it keeps its place
@@ -368,6 +439,8 @@ class ProcessClient:
         command = helper_python_command("-c", bootstrap, *server_arguments)
         environment = os.environ.copy()
         environment[PROCESS_SERVER_TOKEN_ENV] = token
+        # The worker named here is this command's: the server's processes must not inherit it.
+        parent = environment.pop(PROCESS_SERVER_PARENT_ENV, None)
         log_path = self.state_directory.path / "server.log"
         descriptor = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
         creation_flags = 0
@@ -376,6 +449,19 @@ class ProcessClient:
                 subprocess, "DETACHED_PROCESS", 0
             )
         try:
+            if os.name == "nt" and parent is not None:
+                try:
+                    return start_under_parent(
+                        int(parent), command, env=environment, output_descriptor=descriptor
+                    )
+                except (OSError, ValueError) as error:
+                    # Started below instead, the server stays in the job of the command that
+                    # starts it, and a stop of that command ends it.
+                    os.write(
+                        descriptor,
+                        f"could not start the process server under process {parent} "
+                        f"({error!r}); starting it in the command's job\n".encode(),
+                    )
             process = subprocess.Popen(
                 command,
                 stdin=subprocess.DEVNULL,
@@ -504,7 +590,7 @@ class ProcessClient:
             )
         return self.response_timeout_seconds
 
-    def _terminate_startup_candidate(self, process: subprocess.Popen[bytes]) -> None:
+    def _terminate_startup_candidate(self, process: _ServerProcess) -> None:
         if process.poll() is None:
             process.terminate()
         try:

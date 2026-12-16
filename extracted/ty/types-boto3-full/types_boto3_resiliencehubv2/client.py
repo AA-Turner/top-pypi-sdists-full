@@ -52,6 +52,7 @@ from .paginator import (
     ListTestSourcesPaginator,
     ListTestsPaginator,
     ListTestTemplatesPaginator,
+    ListTestTemplateVersionsPaginator,
     ListUserJourneysPaginator,
 )
 from .type_defs import (
@@ -73,6 +74,10 @@ from .type_defs import (
     CreateSystemResponseTypeDef,
     CreateTestRequestTypeDef,
     CreateTestResponseTypeDef,
+    CreateTestTemplateRequestTypeDef,
+    CreateTestTemplateResponseTypeDef,
+    CreateTestTemplateVersionRequestTypeDef,
+    CreateTestTemplateVersionResponseTypeDef,
     CreateUserJourneyRequestTypeDef,
     CreateUserJourneyResponseTypeDef,
     DeleteAssertionRequestTypeDef,
@@ -92,6 +97,8 @@ from .type_defs import (
     DeleteTestRequestTypeDef,
     DeleteTestResponseTypeDef,
     DeleteTestSourcesRequestTypeDef,
+    DeleteTestTemplateRequestTypeDef,
+    DeleteTestTemplateResponseTypeDef,
     DeleteUserJourneyRequestTypeDef,
     DeleteUserJourneyResponseTypeDef,
     GetDependencyInsightsRequestTypeDef,
@@ -171,6 +178,8 @@ from .type_defs import (
     ListTestsResponseTypeDef,
     ListTestTemplatesRequestTypeDef,
     ListTestTemplatesResponseTypeDef,
+    ListTestTemplateVersionsRequestTypeDef,
+    ListTestTemplateVersionsResponseTypeDef,
     ListUserJourneysRequestTypeDef,
     ListUserJourneysResponseTypeDef,
     PutScoringConfigurationRequestTypeDef,
@@ -202,6 +211,8 @@ from .type_defs import (
     UpdateSystemResponseTypeDef,
     UpdateTestRequestTypeDef,
     UpdateTestResponseTypeDef,
+    UpdateTestTemplateRequestTypeDef,
+    UpdateTestTemplateResponseTypeDef,
     UpdateUserJourneyRequestTypeDef,
     UpdateUserJourneyResponseTypeDef,
 )
@@ -356,6 +367,27 @@ class ResilienceHubV2Client(BaseClient):
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_resiliencehubv2/client/#create_test)
         """
 
+    def create_test_template(
+        self, **kwargs: Unpack[CreateTestTemplateRequestTypeDef]
+    ) -> CreateTestTemplateResponseTypeDef:
+        """
+        The <code>CreateTestTemplate</code> operation creates a custom test template in
+        AWS Resilience Hub.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/resiliencehubv2/client/create_test_template.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_resiliencehubv2/client/#create_test_template)
+        """
+
+    def create_test_template_version(
+        self, **kwargs: Unpack[CreateTestTemplateVersionRequestTypeDef]
+    ) -> CreateTestTemplateVersionResponseTypeDef:
+        """
+        Creates a new version of a custom test template.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/resiliencehubv2/client/create_test_template_version.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_resiliencehubv2/client/#create_test_template_version)
+        """
+
     def create_user_journey(
         self, **kwargs: Unpack[CreateUserJourneyRequestTypeDef]
     ) -> CreateUserJourneyResponseTypeDef:
@@ -452,6 +484,16 @@ class ResilienceHubV2Client(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/resiliencehubv2/client/delete_test_sources.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_resiliencehubv2/client/#delete_test_sources)
+        """
+
+    def delete_test_template(
+        self, **kwargs: Unpack[DeleteTestTemplateRequestTypeDef]
+    ) -> DeleteTestTemplateResponseTypeDef:
+        """
+        Deletes a custom test template and all of its versions.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/resiliencehubv2/client/delete_test_template.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_resiliencehubv2/client/#delete_test_template)
         """
 
     def delete_user_journey(
@@ -828,6 +870,16 @@ class ResilienceHubV2Client(BaseClient):
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_resiliencehubv2/client/#list_test_sources)
         """
 
+    def list_test_template_versions(
+        self, **kwargs: Unpack[ListTestTemplateVersionsRequestTypeDef]
+    ) -> ListTestTemplateVersionsResponseTypeDef:
+        """
+        Lists the versions of a test template.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/resiliencehubv2/client/list_test_template_versions.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_resiliencehubv2/client/#list_test_template_versions)
+        """
+
     def list_test_templates(
         self, **kwargs: Unpack[ListTestTemplatesRequestTypeDef]
     ) -> ListTestTemplatesResponseTypeDef:
@@ -1006,6 +1058,16 @@ class ResilienceHubV2Client(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/resiliencehubv2/client/update_test.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_resiliencehubv2/client/#update_test)
+        """
+
+    def update_test_template(
+        self, **kwargs: Unpack[UpdateTestTemplateRequestTypeDef]
+    ) -> UpdateTestTemplateResponseTypeDef:
+        """
+        Updates the description and organization sharing of a custom test template.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/resiliencehubv2/client/update_test_template.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_resiliencehubv2/client/#update_test_template)
         """
 
     def update_user_journey(
@@ -1264,6 +1326,17 @@ class ResilienceHubV2Client(BaseClient):
     def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["list_test_sources"]
     ) -> ListTestSourcesPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/resiliencehubv2/client/get_paginator.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_resiliencehubv2/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_test_template_versions"]
+    ) -> ListTestTemplateVersionsPaginator:
         """
         Create a paginator for an operation.
 

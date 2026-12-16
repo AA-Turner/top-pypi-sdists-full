@@ -273,6 +273,7 @@ DAEMON_REASON_FIXES = {
     "unauthorized": DAEMON_HINT,
     "error": "see probe doctor",
     "disk_full": "free some disk space",
+    DAEMON_SERVICE_DOWN: "run probe service start",
 }
 
 

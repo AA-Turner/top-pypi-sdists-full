@@ -5,9 +5,10 @@ import requests
 import json
 
 from ..requests.raise_for_status import raise_for_status
+from typing import Any
 
 
-def load_models():
+def load_models() -> dict[str, Any]:
     response = requests.get("https://gpt4all.io/models/models3.json")
     raise_for_status(response)
     return format_models(response.json())
@@ -29,7 +30,7 @@ def get_model_name(filename: str) -> str:
     return name
 
 
-def format_models(models: list) -> dict:
+def format_models(models: list[Any]) -> dict[str, Any]:
     return {
         get_model_name(model["filename"]): {
             "path": model["filename"],
@@ -41,12 +42,13 @@ def format_models(models: list) -> dict:
     }
 
 
-def read_models(file_path: str):
+def read_models(file_path: str) -> dict[str, Any]:
     with open(file_path, "rb") as f:
-        return json.load(f)
+        data: dict[str, Any] = json.load(f)
+        return data
 
 
-def save_models(file_path: str, data):
+def save_models(file_path: str, data: Any) -> None:
     with open(file_path, "w") as f:
         json.dump(data, f, indent=4)
 
@@ -60,7 +62,7 @@ def get_model_dir() -> str:
     return model_dir
 
 
-def get_models() -> dict[str, dict]:
+def get_models() -> dict[str, dict[str, Any]]:
     model_dir = get_model_dir()
     file_path = os.path.join(model_dir, "models.json")
     if os.path.isfile(file_path):

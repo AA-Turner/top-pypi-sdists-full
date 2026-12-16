@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
@@ -9,6 +9,12 @@ from attrs import field as _attrs_field
 from ..models.seo_autopilot_sale_offer_interval import SeoAutopilotSaleOfferInterval
 from ..models.seo_autopilot_sale_offer_kind import SeoAutopilotSaleOfferKind
 from ..models.seo_autopilot_sale_offer_niche import SeoAutopilotSaleOfferNiche
+from ..types import UNSET, Unset
+
+if TYPE_CHECKING:
+    from ..models.seo_autopilot_sale_offer_guest_post_schedule_type_0 import SeoAutopilotSaleOfferGuestPostScheduleType0
+    from ..models.seo_autopilot_sale_offer_includes_type_0 import SeoAutopilotSaleOfferIncludesType0
+
 
 T = TypeVar("T", bound="SeoAutopilotSaleOffer")
 
@@ -32,6 +38,22 @@ class SeoAutopilotSaleOffer:
         custom_amount (bool): True for the custom budget row, whose amount the customer chooses at checkout.
         on_sale (bool): Always true; a row that is not on sale is not listed.
         checkout_url (str): The Zinn Digital® checkout for this row, with `source=zinnhub`.
+        includes (None | SeoAutopilotSaleOfferIncludesType0 | Unset): What the plan includes each month, read from the
+            tables that fulfil it (`engine/seo_autopilot/plan_includes.py`): item -> units a month (e.g. `directory`,
+            `ai_listing`, `keywords`, `guest_post`, `premium_guest_post`, `niche_edit`, `pbn_homepage_10`, `pbn_tf30_pack`,
+            `pbn_dr30_70` (high-authority DA/DR network links), `web2_tier2_*`, `web2_contextual_tier2_*` (tier 2, pointing
+            at our guest posts only), `press_release_quarterly`, `web2_articles`, `new_listings`; AI tiers:
+            `ai_questions_weekly`, `ai_engines`, `competitors`, `press_release_every_months`, `brands`) or `true` for a
+            service in the plan (`ai_mention_tracking`, `rank_tracking`, `monthly_report`, `anchor_safety`,
+            `competitor_gap`, `indexnow`, `redo_90_days`, `listings_mailbox`, `action_list`). Null for a row with no fixed
+            monthly contents (an add-on, an older plan). Readers show the items they know and skip the rest.
+        featured (bool | Unset): True for the main ladder (the 4 managed bundles in every niche and term, the 4 AI
+            Visibility tiers and Monitor). An older plan is false - still sold and renewed, not listed as a headline plan.
+        guest_post_schedule (None | SeoAutopilotSaleOfferGuestPostScheduleType0 | Unset): The guest-post ramp of a
+            managed bundle (blaze packs front-load the first months; `engine/seo_autopilot/plan_includes.py`
+            `guest_post_ramp`), premium guest posts excluded (they have their own include). Read as "{total} guest posts on
+            real sites in your first {months} months, then {then} a month". Null when there is no ramp (not a bundle, an
+            adult bundle's flat schedule, or a one-month `_once` order): show `includes.guest_post` instead.
     """
 
     code: str
@@ -45,9 +67,17 @@ class SeoAutopilotSaleOffer:
     custom_amount: bool
     on_sale: bool
     checkout_url: str
+    includes: None | SeoAutopilotSaleOfferIncludesType0 | Unset = UNSET
+    featured: bool | Unset = UNSET
+    guest_post_schedule: None | SeoAutopilotSaleOfferGuestPostScheduleType0 | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.seo_autopilot_sale_offer_guest_post_schedule_type_0 import (
+            SeoAutopilotSaleOfferGuestPostScheduleType0,  # noqa: PLC0415
+        )
+        from ..models.seo_autopilot_sale_offer_includes_type_0 import SeoAutopilotSaleOfferIncludesType0  # noqa: PLC0415
+
         code = self.code
 
         name = self.name
@@ -70,6 +100,24 @@ class SeoAutopilotSaleOffer:
 
         checkout_url = self.checkout_url
 
+        includes: dict[str, Any] | None | Unset
+        if isinstance(self.includes, Unset):
+            includes = UNSET
+        elif isinstance(self.includes, SeoAutopilotSaleOfferIncludesType0):
+            includes = self.includes.to_dict()
+        else:
+            includes = self.includes
+
+        featured = self.featured
+
+        guest_post_schedule: dict[str, Any] | None | Unset
+        if isinstance(self.guest_post_schedule, Unset):
+            guest_post_schedule = UNSET
+        elif isinstance(self.guest_post_schedule, SeoAutopilotSaleOfferGuestPostScheduleType0):
+            guest_post_schedule = self.guest_post_schedule.to_dict()
+        else:
+            guest_post_schedule = self.guest_post_schedule
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -87,11 +135,22 @@ class SeoAutopilotSaleOffer:
                 "checkout_url": checkout_url,
             }
         )
+        if includes is not UNSET:
+            field_dict["includes"] = includes
+        if featured is not UNSET:
+            field_dict["featured"] = featured
+        if guest_post_schedule is not UNSET:
+            field_dict["guest_post_schedule"] = guest_post_schedule
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.seo_autopilot_sale_offer_guest_post_schedule_type_0 import (
+            SeoAutopilotSaleOfferGuestPostScheduleType0,  # noqa: PLC0415
+        )
+        from ..models.seo_autopilot_sale_offer_includes_type_0 import SeoAutopilotSaleOfferIncludesType0  # noqa: PLC0415
+
         d = dict(src_dict)
         code = d.pop("code")
 
@@ -115,6 +174,42 @@ class SeoAutopilotSaleOffer:
 
         checkout_url = d.pop("checkout_url")
 
+        def _parse_includes(data: object) -> None | SeoAutopilotSaleOfferIncludesType0 | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                includes_type_0 = SeoAutopilotSaleOfferIncludesType0.from_dict(data)
+
+                return includes_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | SeoAutopilotSaleOfferIncludesType0 | Unset, data)
+
+        includes = _parse_includes(d.pop("includes", UNSET))
+
+        featured = d.pop("featured", UNSET)
+
+        def _parse_guest_post_schedule(data: object) -> None | SeoAutopilotSaleOfferGuestPostScheduleType0 | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                guest_post_schedule_type_0 = SeoAutopilotSaleOfferGuestPostScheduleType0.from_dict(data)
+
+                return guest_post_schedule_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | SeoAutopilotSaleOfferGuestPostScheduleType0 | Unset, data)
+
+        guest_post_schedule = _parse_guest_post_schedule(d.pop("guest_post_schedule", UNSET))
+
         seo_autopilot_sale_offer = cls(
             code=code,
             name=name,
@@ -127,6 +222,9 @@ class SeoAutopilotSaleOffer:
             custom_amount=custom_amount,
             on_sale=on_sale,
             checkout_url=checkout_url,
+            includes=includes,
+            featured=featured,
+            guest_post_schedule=guest_post_schedule,
         )
 
         seo_autopilot_sale_offer.additional_properties = d

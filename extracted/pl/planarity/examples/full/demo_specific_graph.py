@@ -19,7 +19,6 @@ __all__ = ["specific_graph"]
 import argparse
 from pathlib import Path
 import re
-from typing import Optional
 
 # THIRD PARTY IMPORTS
 from planarity import (
@@ -31,6 +30,7 @@ from planarity import (
     WRITE_ADJLIST,
     WRITE_ADJMATRIX,
     WRITE_G6,
+    WRITE_GRAPHML,
     Graph,
 )
 
@@ -47,16 +47,16 @@ from planarity_app_utils import (
 
 
 def specific_graph(
-        infile: Path,
-        outdir: Optional[Path],
-        command: str,
-        output_mode: int,
+    infile: Path,
+    outdir: Path | None,
+    command: str,
+    output_mode: int,
 ) -> int:
     """Run gp_Embed() for the specified algorithm and output the result to file
-    
+
     When the embed result is OK, writes the embedding (po), planar drawing (d),
     or an empty graph (234).
-    
+
     When the embed_result is NONEMBEDDABLE, writes the obstruction (pdo) or
     the target homeomorph (234).
 
@@ -65,11 +65,11 @@ def specific_graph(
         outdir: parent directory under which to make output directory
         command: algorithm command specifier
         output_mode: the desired output format, i.e., WRITE_ADJLIST,
-            WRITE_ADJMATRIX, or WRITE_G6
-    
+            WRITE_ADJMATRIX, WRITE_G6, or WRITE_GRAPHML
+
     Returns:
         OK, NONEMBEDDABLE, or NOTOK based on the embed_result
-    
+
     Raises:
         ValueError: If invalid command specifier provided, if the output_mode is
             invalid, or if the outdir is invalid
@@ -78,20 +78,16 @@ def specific_graph(
     """
     gp_SetQuietMode(QUIETMODE_NONE)
 
-    if output_mode not in (WRITE_ADJLIST, WRITE_ADJMATRIX, WRITE_G6):
-        raise ValueError(
-            f"Invalid output_mode = {output_mode}"
-        )
+    if output_mode not in (WRITE_ADJLIST, WRITE_ADJMATRIX, WRITE_G6, WRITE_GRAPHML):
+        raise ValueError(f"Invalid output_mode = {output_mode}")
 
     embed_flags = get_embed_flags(command)
 
     if outdir is None:
         outdir = infile.parent
     if outdir.is_file():
-        raise ValueError(
-            f"Output directory '{outdir}' corresponds to a file."
-        )
-    
+        raise ValueError(f"Output directory '{outdir}' corresponds to a file.")
+
     outdir = Path.joinpath(outdir, f"{infile.stem}")
 
     Path.mkdir(outdir, parents=True, exist_ok=True)
@@ -121,19 +117,22 @@ def specific_graph(
             f"'{infile}'."
         )
 
-    if (
-        (embed_result == OK and command in ("p", "d", "o")) or
-        (embed_result == NONEMBEDDABLE and command in ("2", "3", "4"))
+    if (embed_result == OK and command in ("p", "d", "o")) or (
+        embed_result == NONEMBEDDABLE and command in ("2", "3", "4")
     ):
         graph_for_embedding.gp_Write(str(outfile), output_mode)
 
     if embed_result == OK and command == "d":
+        # gp_Embed() leaves the vertices sorted by DFI; restore the original
+        # vertex order so the rendition is labelled with the input graph's
+        # vertex indexes.
+        graph_for_embedding.gp_SortVertices()
         choice = input(
             "Do you wish to render the drawing to screen (s) "
             "or file (f)? (Select any other input to dismiss.)\n\t"
         )
         if choice.lower() == "s":
-            _, rendition_string = graph_for_embedding.gp_DrawPlanar_RenderToString()
+            rendition_string = graph_for_embedding.gp_DrawPlanar_RenderToString()
             print(rendition_string)
         elif choice.lower() == "f":
             render_outfile = Path.joinpath(
@@ -143,6 +142,7 @@ def specific_graph(
 
     return embed_result
 
+
 def print_embed_result(command: str, embed_result: int) -> None:
     """Renders the embed result for the given algorithm extension
 
@@ -150,7 +150,7 @@ def print_embed_result(command: str, embed_result: int) -> None:
         command: algorithm command specifier
         embed_result: OK, NONEMBEDDABLE, or NOTOK based on the embed_result from
             specific_graph()
-    
+
     Raises:
         ValueError: If the command is not a valid algorithm extension specifier,
             or if the embed_result does not correspond to a valid return code.
@@ -166,7 +166,7 @@ def print_embed_result(command: str, embed_result: int) -> None:
             f"Embed result '{embed_result}' does not correspond to OK ({OK}), "
             f"NONEMBEDDABLE ({NONEMBEDDABLE}), or NOTOK ({NOTOK})."
         )
-    
+
     print(
         f"{ALGORITHM_SPECIFIER_NAME_CORRESPONDENCE().get(command)} "
         "embed result was "
@@ -175,10 +175,10 @@ def print_embed_result(command: str, embed_result: int) -> None:
 
     if embed_result == NOTOK:
         return
-    
+
     print(
-            f"\tThe graph is {'not ' if embed_result == NONEMBEDDABLE else ''}"
-            f"{ALGORITHM_SPECIFIER_OUTPUT_CORRESPONDENCE().get(command)}"
+        f"\tThe graph is {'not ' if embed_result == NONEMBEDDABLE else ''}"
+        f"{ALGORITHM_SPECIFIER_OUTPUT_CORRESPONDENCE().get(command)}"
     )
 
 
@@ -232,34 +232,45 @@ if __name__ == "__main__":
         type=str,
         required=False,
         default="a",
-        help="Desired graph output format: .g6 (g), Adjacency List (a), or "
-            "Adjacency Matrix (m). Defaults to 'a'\n",
+        help="Desired graph output format: .g6 (g), .graphml (x), "
+        "Adjacency List (a), or Adjacency Matrix (m). Defaults to 'a'\n",
     )
 
     args = parser.parse_args()
 
     print(PLANARITY_PACKAGE_INFO())
-    
-    commands = [
-        command.strip() for command in re.split(r'[ ,.;]', args.commands)
-    ] if args.commands else PLANARITY_ALGORITHM_SPECIFIERS()
 
-    output_mode = (WRITE_ADJLIST if args.mode == "a"
-                         else (WRITE_ADJMATRIX if args.mode == "m" 
-                               else (WRITE_G6 if args.mode == "g"
-                                     else None)))
+    commands = (
+        [command.strip() for command in re.split(r"[ ,.;]", args.commands)]
+        if args.commands
+        else PLANARITY_ALGORITHM_SPECIFIERS()
+    )
+
+    output_mode = (
+        WRITE_ADJLIST
+        if args.mode == "a"
+        else (
+            WRITE_ADJMATRIX
+            if args.mode == "m"
+            else (
+                WRITE_G6
+                if args.mode == "g"
+                else (WRITE_GRAPHML if args.mode == "x" else None)
+            )
+        )
+    )
 
     if not output_mode:
         raise ValueError(
-            f"Invalid argument for mode = {args.mode}; only accepted values "
-            "are g (.g6), a (Adjacency List), or m (Adjacency Matrix)"
+            f"Invalid argument for mode = {args.mode}; only accepted values are "
+            "g (.g6), x (.graphml), a (Adjacency List), or m (Adjacency Matrix)"
         )
 
     for command in commands:
         embed_result = specific_graph(
-                                        infile=args.infile,
-                                        outdir=args.outdir,
-                                        command=command,
-                                        output_mode=output_mode,
-                                    )
+            infile=args.infile,
+            outdir=args.outdir,
+            command=command,
+            output_mode=output_mode,
+        )
         print_embed_result(command=command, embed_result=embed_result)

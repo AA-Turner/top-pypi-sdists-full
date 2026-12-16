@@ -240,11 +240,15 @@ def through_symlink(path: str | Path) -> Path:
 
 
 @contextmanager
-def file_lock(path: str | Path, *, timeout: float | None = None) -> Iterator[None]:
+def file_lock(
+    path: str | Path, *, timeout: float | None = None, should_make_parent: bool = True
+) -> Iterator[None]:
     """Serialize a narrow cross-process critical section via an advisory ``flock``.
 
     A sidecar file; a missing parent is created at the umask, NOT 0o700 (make a private
-    one first). NEVER hold it across network I/O: a hung holder blocks every writer.
+    one first), unless ``should_make_parent`` is False: then FileNotFoundError, for a caller that
+    owns making it (the outbox's append lock, `Journal._ensure_again`). NEVER hold it across
+    network I/O: a hung holder blocks every writer.
 
     ``timeout``: raise `AppendLockBusy` after that many seconds instead of waiting forever. It
     polls a non-blocking lock: on NFS the kernel retries a blocked ``flock`` with a backoff of up
@@ -252,7 +256,8 @@ def file_lock(path: str | Path, *, timeout: float | None = None) -> Iterator[Non
     the ``open`` before it still blocks on a hard-mounted NFS server that stopped answering.
     """
     path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
+    if should_make_parent:
+        path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a+", encoding="utf-8") as handle:
         if timeout is None:
             oscompat.flock(handle.fileno(), oscompat.LOCK_EX)

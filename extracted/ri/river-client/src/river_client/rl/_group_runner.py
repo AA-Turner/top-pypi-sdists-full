@@ -120,7 +120,17 @@ class _GroupRunnerEngine:
 
     def _open(self):
         self._completed = asyncio.Queue()
-        self._outbox, self._heap, self._heap_counter = [], [], 0
+        if not self._groups and not self._outbox:
+            self._outbox, self._heap, self._heap_counter = [], [], 0
+            return
+        # Preserve outbox results and queued groups restored by load_state_dict()
+        # before __aenter__ (matching RolloutEngine's restore-before-enter contract).
+        for result in self._outbox:
+            self._completed.put_nowait(result)
+        self._heap, self._heap_counter = [], 0
+        for group in self._groups.values():
+            if not group.final and group.runner is None:
+                self._push(group)
 
     # -- hooks ----------------------------------------------------------------
 
@@ -225,7 +235,8 @@ class _GroupRunnerEngine:
 
     def _emit(self, result):
         self._outbox.append(result)
-        self._completed.put_nowait(result)
+        if self._completed is not None:
+            self._completed.put_nowait(result)
 
     def accept(self, result):
         """Mark a delivered result as consumed by the caller."""

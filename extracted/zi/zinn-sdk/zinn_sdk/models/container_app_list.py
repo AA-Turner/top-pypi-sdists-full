@@ -22,12 +22,17 @@ class ContainerAppList:
         open_ (bool):
         builds_open (bool): True when this organisation may build images from a git repository (`POST
             /v1/containers/{app_id}/builds`).
+        needs_plan (bool): True when creating an app needs a free paid plan of its size (every customer organisation);
+            buy one at checkout with `line=product_line` and `plan=<code>`.
+        product_line (str): The catalogue line the plans are sold on.
         plans (list[ContainerAppListPlansItem]):
     """
 
     results: list[ContainerApp]
     open_: bool
     builds_open: bool
+    needs_plan: bool
+    product_line: str
     plans: list[ContainerAppListPlansItem]
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -41,6 +46,10 @@ class ContainerAppList:
 
         builds_open = self.builds_open
 
+        needs_plan = self.needs_plan
+
+        product_line = self.product_line
+
         plans = []
         for plans_item_data in self.plans:
             plans_item = plans_item_data.to_dict()
@@ -53,6 +62,8 @@ class ContainerAppList:
                 "results": results,
                 "open": open_,
                 "builds_open": builds_open,
+                "needs_plan": needs_plan,
+                "product_line": product_line,
                 "plans": plans,
             }
         )
@@ -76,6 +87,10 @@ class ContainerAppList:
 
         builds_open = d.pop("builds_open")
 
+        needs_plan = d.pop("needs_plan")
+
+        product_line = d.pop("product_line")
+
         plans = []
         _plans = d.pop("plans")
         for plans_item_data in _plans:
@@ -87,6 +102,8 @@ class ContainerAppList:
             results=results,
             open_=open_,
             builds_open=builds_open,
+            needs_plan=needs_plan,
+            product_line=product_line,
             plans=plans,
         )
 

@@ -2,8 +2,11 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import inspect
 from asyncio import AbstractEventLoop, runners
-from typing import Optional, Callable, AsyncIterator, Iterator
+from typing import Any, AsyncIterator, Awaitable, Callable, Coroutine, Iterator, Optional, TypeVar
+
+T = TypeVar("T")
 
 from ..errors import NestAsyncioError
 
@@ -27,7 +30,7 @@ def get_running_loop(check_nested: bool) -> Optional[AbstractEventLoop]:
         # Do not patch uvloop loop because its incompatible.
         if has_uvloop:
             if isinstance(loop, uvloop.Loop):
-                return loop
+                return asyncio.get_running_loop()
         if not hasattr(loop.__class__, "_nest_patched"):
             if has_nest_asyncio:
                 # run_close_loop=True: otherwise nest_asyncio2 patches
@@ -40,11 +43,24 @@ def get_running_loop(check_nested: bool) -> Optional[AbstractEventLoop]:
                 )
         return loop
     except RuntimeError:
-        pass
+        return None
+
+
+def is_coroutine(obj: object) -> bool:
+    """True only for a real coroutine object that can be awaited.
+
+    ``asyncio.iscoroutine`` also returns True for plain generators on
+    Python 3.10 (legacy generator-based coroutines), so a sync generator
+    took the ``await`` branch and raised ``TypeError: object generator
+    can't be used in 'await' expression``. ``inspect.iscoroutine`` only
+    matches ``async def`` coroutines; the explicit generator exclusion
+    also covers ``types.coroutine``-wrapped generators.
+    """
+    return inspect.iscoroutine(obj) and not inspect.isgenerator(obj)
 
 
 # Fix for RuntimeError: async generator ignored GeneratorExit
-def run_async(coro):
+def run_async(coro: Coroutine[Any, Any, T]) -> T:
     """Run a coroutine from synchronous code and return its result.
 
     The one sync/async bridge for library code: with no running loop it
@@ -60,7 +76,7 @@ def run_async(coro):
     try:
         return loop.run_until_complete(coro)
     except RuntimeError as e:
-        if asyncio.iscoroutine(coro):
+        if is_coroutine(coro):
             try:
                 coro.close()
             except Exception:
@@ -70,7 +86,7 @@ def run_async(coro):
         ) from e
 
 
-async def await_callback(callback: Callable, timeout: Optional[int] = None) -> any:
+async def await_callback(callback: Callable[[], Awaitable[T]], timeout: Optional[float] = None) -> T:
     try:
         return (
             await asyncio.wait_for(callback(), timeout)
@@ -83,16 +99,21 @@ async def await_callback(callback: Callable, timeout: Optional[int] = None) -> a
         ) from e
 
 
-async def async_generator_to_list(generator: AsyncIterator) -> list:
+async def async_generator_to_list(generator: AsyncIterator[T]) -> list[T]:
     return [item async for item in generator]
 
 
 def to_sync_generator(
-    generator: AsyncIterator, stream: bool = True, timeout: int = None
-) -> Iterator:
+    generator: Any, stream: bool = True, timeout: Optional[float] = None
+) -> Iterator[Any]:
     loop = get_running_loop(check_nested=False)
-    if asyncio.iscoroutine(generator):
+    if is_coroutine(generator):
         yield run_async(generator)
+        return
+    if not hasattr(generator, "__aiter__"):
+        # Plain sync generator/iterator: pass through unchanged. On
+        # Python 3.10 asyncio.iscoroutine() claimed these were coroutines.
+        yield from generator
         return
     if not stream:
         yield from run_async(async_generator_to_list(generator))
@@ -108,10 +129,16 @@ def to_sync_generator(
             yield loop.run_until_complete(await_callback(gen.__anext__, timeout))
     except StopAsyncIteration:
         pass
+    except GeneratorExit:
+        # A borrowed loop stays alive and will not run shutdown_asyncgens
+        # here. Close only the iterator that this bridge owns.
+        if not new_loop and hasattr(gen, "aclose"):
+            loop.run_until_complete(gen.aclose())
+        raise
     finally:
         if new_loop:
             try:
-                runners._cancel_all_tasks(loop)
+                getattr(runners, "_cancel_all_tasks")(loop)
                 loop.run_until_complete(loop.shutdown_asyncgens())
                 if hasattr(loop, "shutdown_default_executor"):
                     loop.run_until_complete(loop.shutdown_default_executor())
@@ -121,21 +148,21 @@ def to_sync_generator(
 
 
 # Helper function to convert a synchronous iterator to an async iterator
-async def to_async_iterator(iterator) -> AsyncIterator:
+async def to_async_iterator(iterator: Any) -> AsyncIterator[Any]:
     if isinstance(iterator, (str, bytes)):
         yield iterator
         return
     if hasattr(iterator, "__aiter__"):
         async for item in iterator:
             yield item
-    elif asyncio.iscoroutine(iterator):
+    elif is_coroutine(iterator):
         yield await iterator
     else:
         for item in iterator:
             yield item
 
 
-async def to_thread(func: Callable, /, *args, **kwargs):
+async def to_thread(func: Callable[..., T], /, *args: Any, **kwargs: Any) -> T:
     """Run a synchronous callable in a separate thread (Python 3.8+ compatible)."""
     if hasattr(asyncio, "to_thread"):
         return await asyncio.to_thread(func, *args, **kwargs)

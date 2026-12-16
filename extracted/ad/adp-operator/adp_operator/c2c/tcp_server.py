@@ -127,7 +127,6 @@ OPERATOR_NAME_ROUTED_TYPES = {
     "operator_environment_install",
     "operator_environment_check",
     "generation_restart",
-    "topology_route_lookup",
 }
 
 BUSINESS_ENDPOINT_TYPES = {
@@ -292,6 +291,25 @@ def handle_tcp_client(
                 })
                 session = True
                 continue
+            if message.get("type") == "observe_end":
+                if (
+                    liveness_monitor is None
+                    or observed_instance_id != peer["instance_id"]
+                    or message.get("reason") != "planned_trim"
+                ):
+                    raise ValueError("observe_end 缺少有效观察会话")
+                if not liveness_monitor.close_observer_if_obsolete(
+                    observed_instance_id, connection
+                ):
+                    send_json(connection, {
+                        "type": "observe_end_ack", "status": "rejected",
+                    })
+                    continue
+                observed_instance_id = None
+                send_json(connection, {
+                    "type": "observe_end_ack", "status": "ok",
+                })
+                return
             if message.get("type") == "generation_attach":
                 if state.parent_instance_id is None:
                     raise ValueError("只有业务 Generation 接受父层挂载")
@@ -472,11 +490,16 @@ def _handle_tcp_message(
         resolve_channel = getattr(executor, "resolve_channel", None)
         if callable(resolve_channel):
             target_executor = resolve_channel(message.get("channel"))
+    parent_terminal_route = (
+        isinstance(route, list)
+        and route in ([node_id], [instance_id])
+    )
     if (
         getattr(target_executor, "remote_endpoint", False)
         and message_type in BUSINESS_ENDPOINT_TYPES
         and (
             not route_supplied
+            or parent_terminal_route
             or (
                 isinstance(route, list)
                 and len(route) == 2
@@ -503,7 +526,7 @@ def _handle_tcp_message(
                 f"业务 Generation 暂不可用: status={business_status}",
             )
             return
-        if route_supplied:
+        if route_supplied and not parent_terminal_route:
             generation_instance_id = route[-1]
             if route not in (
                 [node_id, generation_instance_id],
@@ -1115,35 +1138,30 @@ def _handle_tcp_message(
             lambda response: send_json(connection, response),
             connection,
         )
-    elif message_type == "topology_route_lookup":
-        lookup = getattr(target_executor, "topology_route_lookup", None)
-        if not callable(lookup):
-            send_json(connection, {
-                "type": "topology_route_lookup_ack",
-                "status": "unavailable",
-                "request_id": message.get("request_id"),
-                "routes": [],
-                "complete": False,
-                "error": "目标节点未开放全局拓扑查询",
-            })
-            return
-        result = lookup(
-            message.get("source_instance_id"),
-            message.get("target_identifier"),
-        )
-        send_json(connection, {
-            "type": "topology_route_lookup_ack",
-            "status": "ok",
-            "request_id": message.get("request_id"),
-            **result,
-        })
-    elif message_type == "event":
-        status = event_bus.receive(message)
+    elif message_type in {"event", "event_bridge"}:
+        if message_type == "event_bridge":
+            if (
+                state.parent_instance_id is not None
+                or message.get("identifier") != instance_id
+            ):
+                send_routing_error(
+                    connection, message, node_id,
+                    "EventBus 封装未到达目标父层",
+                )
+                return
+            envelope = message.get("envelope")
+            if not isinstance(envelope, dict) or envelope.get("type") != "event":
+                raise ValueError("EventBus 封装缺少有效事件")
+            if message.get("event_id") != envelope.get("event_id"):
+                raise ValueError("EventBus 封装 event_id 不一致")
+        else:
+            envelope = message
+        status = event_bus.receive(envelope)
         send_json(
             connection,
             {
                 "type": "event_ack",
-                "event_id": message.get("event_id"),
+                "event_id": envelope.get("event_id"),
                 "status": status,
             },
         )

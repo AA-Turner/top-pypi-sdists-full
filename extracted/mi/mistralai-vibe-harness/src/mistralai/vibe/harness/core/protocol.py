@@ -21,6 +21,7 @@ from pydantic.json_schema import SkipJsonSchema
 from mistralai.vibe.harness.session_values import (
     INSTRUCTIONS_KEY_MAX_LENGTH,
     INSTRUCTIONS_KEY_PATTERN,
+    UnknownValue,
     reject_core_instructions_key,
     require_absolute_skill_path,
 )
@@ -144,7 +145,7 @@ class AgentTypeDefinition(ProtocolModel):
 
 
 class HarnessHookToolKey(ProtocolModel):
-    target: Literal["self", "filesystem", "process", "provided", "skill", "subagent"]
+    target: Literal["self", "filesystem", "process", "provided", "skill", "subagent", "session"]
     qualified_name: Annotated[str, Field(min_length=1)]
 
 
@@ -194,6 +195,22 @@ def catalog_skills(
 ) -> list[SkillDefinition]:
     """Every skill Core gets and the fingerprint covers: the agent's, then each plugin's."""
     return [*skills, *(skill for plugin in plugins for skill in plugin.capabilities.skills)]
+
+
+def catalog_hook_bindings(
+    hook_bindings: list[HarnessHookBinding], plugins: list[PluginContextDefinition]
+) -> list[HarnessHookBinding]:
+    """Every Hook binding Core dispatches: the agent's, then each plugin context's.
+
+    `HookBindingIndex::from_config` reads the bindings of every capability set Core is given,
+    plugin contexts included (`core/capabilities.rs:104`, `:140`), so a reader that takes the
+    agent's set alone selects fewer Hooks than Core does. Order is not decided here: Core orders
+    every binding by `order`, which it refuses to let two bindings share.
+    """
+    return [
+        *hook_bindings,
+        *(binding for plugin in plugins for binding in plugin.capabilities.hook_bindings),
+    ]
 
 
 class DisabledRuntimeToolFeature(ProtocolModel):
@@ -459,6 +476,11 @@ class ModelFacts(ProtocolModel):
     # The kinds of input the model reads: text always, at most once each.
     input_modalities: list[InputModality]
     image_cost: ImageCostRule
+    # The most images one request holds; Core sends the newest and a note for each older one.
+    # Omitted means no limit.
+    max_images: Annotated[int | None, Field(gt=0)] = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     def accepts_images(self) -> bool:
         """Whether the model reads images."""
@@ -517,6 +539,11 @@ class ContextSettings(ProtocolModel):
     compaction_model_window: CompactionModelWindow | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
+    # The most images one request of a separate compaction model holds; omitted means the
+    # agent model's `model_facts.max_images`.
+    compaction_model_max_images: Annotated[int | None, Field(gt=0)] = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     # The bound on the live instructions; omitted means Core's defaults.
     instructions: InstructionsSettings | None = Field(
         default=None, exclude_if=lambda value: value is None
@@ -547,6 +574,9 @@ class ProgrammaticToolSettings(ProtocolModel):
     max_operations: Annotated[int, Field(gt=0)]
     max_elapsed_ms: Annotated[int, Field(gt=0)]
     max_sleep_ms: Annotated[int, Field(gt=0)]
+    max_round_ms: int | None = Field(
+        default=None, gt=0, le=2000, exclude_if=lambda value: value is None
+    )
 
     @model_validator(mode="after")
     def validate_limits(self) -> Self:
@@ -593,6 +623,11 @@ class ToolSettings(ProtocolModel):
         exclude_if=lambda value: value == BashSettings(),
     )
     permissions: PermissionPolicy | None = None
+    # Experimental `tools.sessions`; omitted while disabled.
+    sessions: RuntimeToolFeature = Field(
+        default_factory=DisabledRuntimeToolFeature,
+        exclude_if=lambda value: value.mode == "disabled",
+    )
 
 
 class HarnessSettings(ProtocolModel):
@@ -981,6 +1016,7 @@ ToolResult = Annotated[
     ToolSuccessResult | ToolFailureResult,
     Field(discriminator="type"),
 ]
+ToolResultAdapter: TypeAdapter[ToolResult] = TypeAdapter(ToolResult)
 
 
 class TokenUsage(ProtocolModel):
@@ -1144,13 +1180,16 @@ RuntimeBuiltinToolName = Literal[
     "file_system.search_replace",
     "builtin.auth.request_sign_in",
     "builtin.auth.list_unauthenticated_sources",
+    "sessions.list",
+    "sessions.read",
 ]
 
 FILE_SYSTEM_BASH_TOOL_NAME: RuntimeBuiltinToolName = "file_system.bash"
+SELF_WAIT_TOOL_NAME: RuntimeBuiltinToolName = "self.wait"
 SKILL_READ_TOOL_NAME: RuntimeBuiltinToolName = "skill.read"
 
 RUNTIME_BUILTIN_TOOL_NAMES: tuple[RuntimeBuiltinToolName, ...] = (
-    "self.wait",
+    SELF_WAIT_TOOL_NAME,
     "self.sleep",
     "file_system.read_file",
     "file_system.write_file",
@@ -1176,6 +1215,36 @@ RUNTIME_BUILTIN_TOOL_NAMES: tuple[RuntimeBuiltinToolName, ...] = (
     "file_system.search_replace",
     "builtin.auth.request_sign_in",
     "builtin.auth.list_unauthenticated_sources",
+    "sessions.list",
+    "sessions.read",
+)
+
+# Built-ins excluded from ALWAYS_RESERVED_RUNTIME_BUILTIN_TOOL_NAMES so static
+# permission and hook-matcher checks leave the `sessions` namespace open, while
+# Runtime hook binding resolves them from Core's catalog when enabled.
+_CONDITIONALLY_RESERVED_RUNTIME_BUILTIN_TOOL_NAMES: frozenset[RuntimeBuiltinToolName] = frozenset(
+    {
+        "sessions.list",
+        "sessions.read",
+    }
+)
+
+ALWAYS_RESERVED_RUNTIME_BUILTIN_TOOL_NAMES: tuple[RuntimeBuiltinToolName, ...] = tuple(
+    name
+    for name in RUNTIME_BUILTIN_TOOL_NAMES
+    if name not in _CONDITIONALLY_RESERVED_RUNTIME_BUILTIN_TOOL_NAMES
+)
+
+# Namespaces that Core always reserves for built-in tools; callers can never own them.
+ALWAYS_RESERVED_TOOL_NAMESPACES: frozenset[str] = frozenset(
+    {
+        "self",
+        "builtin",
+        "file_system",
+        "skill",
+        "process",
+        "agents",
+    }
 )
 
 # Deprecated: persisted Action identities only, never aliases for the current
@@ -1386,8 +1455,49 @@ class PreAgentTurnHookInput(ProtocolModel):
     )
 
 
+# What fills the model's context, in the order Core lists it. The Core this package carries
+# names no other.
+type HookContextCategoryId = Literal[
+    "system", "tools", "skills", "tool_results", "compaction_summary", "conversation"
+]
+
+
+class HookContextCategory(ProtocolModel):
+    """One part of what fills the model's context, and its share of ``HookContextUsage.tokens``."""
+
+    # A hook invocation crosses to a worker that may predate the Core that measured it, so a
+    # category a newer Core adds reads as an ``UnknownValue`` and the invocation is still read.
+    id: HookContextCategoryId | UnknownValue
+    tokens: Annotated[int, Field(ge=0)]
+
+
+class HookContextUsage(ProtocolModel):
+    """How full the agent model's context is after a model call, from the usage its reply reports.
+
+    ``tokens`` is the reply's total tokens, as ``SessionState.context_tokens`` counts them, and
+    ``None`` when the reply has no usage or reports no input tokens.
+    """
+
+    tokens: Annotated[int, Field(ge=0)] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    # Core requires a window and a threshold of at least one token, so a share of either is
+    # always defined.
+    context_window: Annotated[int, Field(ge=1)]
+    # None when automatic compaction is off.
+    compaction_threshold: Annotated[int, Field(ge=1)] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    # What fills ``tokens``, by category; their tokens sum to it. Empty without ``tokens``.
+    categories: list[HookContextCategory] = Field(
+        default_factory=list, exclude_if=lambda value: not value
+    )
+
+
 class CompletionHookInput(ProtocolModel):
     candidate: CompletionCandidate
+    # Core always sets it; a pending action in Session state saved by an earlier release has none.
+    context: HookContextUsage | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class PreToolCallHookInput(ProtocolModel):
@@ -2637,6 +2747,7 @@ def json_schema_object(schema: JsonSchema) -> JsonObject:
 
 __all__ = [
     "FILE_SYSTEM_BASH_TOOL_NAME",
+    "SELF_WAIT_TOOL_NAME",
     "SKILL_READ_TOOL_NAME",
     "AgentResultContext",
     "AgentResultError",
@@ -2649,6 +2760,8 @@ __all__ = [
     "JsonObject",
     "JsonSchema",
     "RUNTIME_BUILTIN_TOOL_NAMES",
+    "ALWAYS_RESERVED_RUNTIME_BUILTIN_TOOL_NAMES",
+    "ALWAYS_RESERVED_TOOL_NAMESPACES",
     "AcceptCandidate",
     "AcceptedApplyResult",
     "Action",
@@ -2750,6 +2863,9 @@ __all__ = [
     "HarnessHookSelector",
     "HarnessHookToolKey",
     "HookCallAction",
+    "HookContextCategory",
+    "HookContextCategoryId",
+    "HookContextUsage",
     "HookCompletedEvent",
     "HookContinue",
     "HookFailedEvent",
@@ -2883,6 +2999,7 @@ __all__ = [
     "ToolKeysHookSelector",
     "ToolMessage",
     "ToolResult",
+    "ToolResultAdapter",
     "ToolResultCommittedObservation",
     "ToolResultEvent",
     "RuntimeBuiltinToolCall",

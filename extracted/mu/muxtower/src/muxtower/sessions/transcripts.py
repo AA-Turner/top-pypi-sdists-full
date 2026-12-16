@@ -27,7 +27,7 @@ from muxtower.errors import NotFound
 from muxtower.infra.bus import EventBus
 from muxtower.sessions.inline import Inline
 from muxtower.sessions.models import Conversation, ConversationItem, ConversationNews, MediaSource
-from muxtower.sessions.transcript_formats import kind_of
+from muxtower.sessions.transcript_formats import TRANSCRIPT_FORMATS, kind_of
 
 logger = logging.getLogger("muxtower.transcripts")
 WARN_EVERY = 3600.0  # seconds: a transcript that stays unreadable is told of once an hour, not each read
@@ -58,7 +58,10 @@ class TranscriptFormat(Protocol):
 
 
 def thread_of(path: str) -> str:
-    """Which conversation of the agent a transcript holds (`Conversation.thread`): its file's name."""
+    """A stable conversation key even for agents that reuse the same file name in each folder."""
+    for kind in TRANSCRIPT_FORMATS.values():
+        if kind.thread and (thread := kind.thread(path)):
+            return thread
     return os.path.splitext(os.path.basename(path))[0]
 
 
@@ -156,6 +159,10 @@ class Transcripts:
         return self._feed(followed, chunk)
 
     def _first(self, followed: _Followed, size: int) -> list[ConversationItem]:
+        # A tail can start after the metadata that identifies a helper.
+        kind = kind_of(followed.key, followed.path)
+        if kind.parent and kind.parent(followed.path) is not None:
+            return []  # stay at offset zero so later appends are checked too
         for tail in (*TAILS, size):
             followed.builder = builder_for(followed.path, followed.key)
             with open(followed.path, "rb") as f:

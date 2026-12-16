@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: AMQPStorm
-Version: 3.1.5
+Version: 3.2.0
 Summary: Thread-safe Python3 RabbitMQ Client & Management library.
 Author-email: Erik Olof Gunnar Andersson <amqpstorm@eandersson.net>
 License: MIT License
@@ -18,6 +18,7 @@ Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Programming Language :: Python :: Implementation :: CPython
 Classifier: Topic :: Communications
 Classifier: Topic :: Internet

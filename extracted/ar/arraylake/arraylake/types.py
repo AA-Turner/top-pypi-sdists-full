@@ -44,7 +44,7 @@ VALID_NAME = r"(\w[\w\.\-_]+)"
 MAX_REPO_NAME_LENGTH = 128
 # /{org}/{repo} URLs lose to these app routes: static children of app/src/app/(pages)/[org]/
 # (route groups flattened) plus the /:org/<x> redirect sources in app/next.config.js.
-# `bucket`, `repo` and `table` are the type segments of Arraylake URIs
+# `bucket`, `query`, `repo` and `table` are the type segments of Arraylake URIs
 # (arraylake://{org}/{type}/...), which a repo of that name would shadow.
 RESERVED_REPO_NAMES = frozenset(
     {
@@ -1209,7 +1209,9 @@ class VirtualChunkAccessPolicyResponse(BaseModel):
     use_case: str
     bucket_id: str
     subprefix: str | None = None
+    # True for both "authenticated public" and "anonymous public"
     public: bool
+    visibility: OpenEnum[RepoVisibility]
     url_prefix: str
     created: datetime
     created_by: str
@@ -1221,6 +1223,7 @@ class ExplicitVirtualChunkAccessPolicyResponse(BaseModel):
     bucket_id: str
     subprefix: str
     public: bool
+    visibility: OpenEnum[RepoVisibility]
     url_prefix: str
     created: datetime
     created_by: str

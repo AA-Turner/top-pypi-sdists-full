@@ -81,9 +81,18 @@ async def get_or_refresh(
 
     my_future: concurrent.futures.Future[TempCredentials] = concurrent.futures.Future()
     existing = _INFLIGHT.setdefault(key, my_future)
+    # Shielded both ways: a cancelled waiter would cancel the shared future, and a cancelled
+    # leader would hand every waiter its CancelledError.
     if existing is not my_future:
-        return await asyncio.wrap_future(existing)
+        return await asyncio.shield(asyncio.wrap_future(existing))
+    return await asyncio.shield(asyncio.ensure_future(_fetch_into(key, fetcher, my_future)))
 
+
+async def _fetch_into(
+    key: CredentialCacheKey,
+    fetcher: Callable[[], Awaitable[TempCredentials]],
+    my_future: concurrent.futures.Future[TempCredentials],
+) -> TempCredentials:
     try:
         cached = _fresh(_CACHE.get(key), datetime.now(UTC))
         if cached is not None:

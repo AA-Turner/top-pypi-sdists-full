@@ -29,7 +29,7 @@ pub(super) struct RemoteConfigValueMetadataWire {
 }
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
-pub(super) struct RemoteConfigValueMetadata {
+pub(crate) struct RemoteConfigValueMetadata {
     pub(super) sha256: Sha256Digest,
     pub(super) byte_length: u64,
     pub(super) content_type: RemoteContentType,
@@ -79,6 +79,16 @@ pub(super) enum RemoteCompression {
     None,
     Gzip,
     Zstd,
+}
+
+impl RemoteCompression {
+    pub(super) const fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Gzip => "gzip",
+            Self::Zstd => "zstd",
+        }
+    }
 }
 
 impl RemoteContentType {

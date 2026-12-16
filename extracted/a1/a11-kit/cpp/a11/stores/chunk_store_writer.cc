@@ -32,6 +32,7 @@
 #include <absl/status/statusor.h>
 
 #include "a11/concurrency/callback_scheduler.h"
+#include "a11/concurrency/executor.h"
 #include "a11/concurrency/future.h"
 #include "a11/concurrency/inline_pump.h"
 #include "a11/data/types.h"
@@ -236,7 +237,7 @@ struct ChunkStoreWriter::State
         requested_close_status = absl::OkStatus();
         start_close = true;
       } else if (!status.has_value() && !stop_status.has_value() &&
-                 !queue.empty()) {
+                 tees_in_flight == 0 && !queue.empty()) {
         const bool implicit = !queue.front().seq.has_value();
         std::vector<Element> elements;
         elements.reserve(options.max_chunks_to_write_at_once);
@@ -248,6 +249,7 @@ struct ChunkStoreWriter::State
         }
         in_flight_batch.emplace(Batch{
             .elements = std::move(elements),
+            .wire_payloads = {},
             .store_id = {},
             .streams = attached_streams,
         });
@@ -287,6 +289,13 @@ struct ChunkStoreWriter::State
     Batch& batch = *in_flight_batch;
     batch.store_id = std::move(*id);
 
+    if (!batch.streams.empty()) {
+      batch.wire_payloads.reserve(batch.elements.size());
+      for (const Element& element : batch.elements) {
+        auto payload = element.payload;
+        batch.wire_payloads.push_back(std::move(payload));
+      }
+    }
     if (!store->HoldsObjects()) {
       for (Element& element : batch.elements) {
         auto* chunk = std::get_if<data::Chunk>(&element.payload);
@@ -302,22 +311,6 @@ struct ChunkStoreWriter::State
               generation);
           return;
         }
-      }
-    }
-    if (!batch.streams.empty()) {
-      batch.wire_payloads.reserve(batch.elements.size());
-      for (const Element& element : batch.elements) {
-        auto payload = element.payload;
-        if (auto* chunk = std::get_if<data::Chunk>(&payload)) {
-          if (const absl::Status materialised = chunk->Materialize();
-              !materialised.ok()) {
-            InstallWrite(
-                a11::FailedFuture<std::vector<std::uint32_t>>(materialised),
-                generation);
-            return;
-          }
-        }
-        batch.wire_payloads.push_back(std::move(payload));
       }
     }
     fragments.reserve(batch.elements.size());
@@ -387,7 +380,7 @@ struct ChunkStoreWriter::State
     }
 
     // Assemble the message while this operation owns the batch. Stream handover
-    // follows operation release because WireStream::Send may block.
+    // follows operation release so codec and reference extensions can yield.
     data::WireMessage message;
     std::vector<Tee> tee_streams;
     if (operation_status.ok() && !active_batch.streams.empty()) {
@@ -480,11 +473,23 @@ struct ChunkStoreWriter::State
       CompleteTask(waiter, remaining_status);
     }
     CompleteTask(failed_lifecycle, remaining_status);
-    // The shared scheduler runs each tee as a bounded stackless pump turn.
     if (teeing) {
-      Scheduler().Schedule([self = shared_from_this(),
-                            message = std::move(message),
-                            streams = std::move(tee_streams)]() mutable {
+      const bool has_objects =
+          std::ranges::any_of(message.node_fragments, [](const auto& fragment) {
+            const auto* chunk = std::get_if<data::Chunk>(&fragment.data);
+            return chunk != nullptr && chunk->object != nullptr;
+          });
+      const bool has_references =
+          std::ranges::any_of(message.node_fragments, [](const auto& fragment) {
+            return std::holds_alternative<data::NodeRef>(fragment.data);
+          });
+      const bool needs_fiber =
+          std::ranges::any_of(tee_streams, [&](const Tee& tee) {
+            return (has_references && tee.rewrite != nullptr) ||
+                   (has_objects && !tee.stream->PreservesObjects());
+          });
+      auto send = [message = std::move(message),
+                   streams = std::move(tee_streams)]() mutable {
         absl::Status tee_status;
         for (const Tee& tee : streams) {
           data::WireMessage outgoing = message;
@@ -504,13 +509,39 @@ struct ChunkStoreWriter::State
           if (!tee_status.ok()) {
             break;
           }
-          tee_status = tee.stream->Send(std::move(outgoing));
+          if (!tee.stream->PreservesObjects()) {
+            for (auto& fragment : outgoing.node_fragments) {
+              if (auto* chunk = std::get_if<data::Chunk>(&fragment.data)) {
+                tee_status = chunk->Materialize();
+                if (!tee_status.ok()) {
+                  break;
+                }
+              }
+            }
+          }
+          if (tee_status.ok()) {
+            tee_status = tee.stream->Send(std::move(outgoing));
+          }
           if (!tee_status.ok()) {
             break;
           }
         }
-        self->FinishTee(std::move(tee_status));
-      });
+        return tee_status;
+      };
+      if (needs_fiber) {
+        // Only serialization and host rewriting may wait on extensions.
+        // Ordinary byte/reference forwarding keeps its stackless hot path.
+        auto sent = a11::SubmitTask(std::move(send));
+        sent.OnReady([self = shared_from_this()](
+                         const absl::StatusOr<a11::Unit>& sent_result) {
+          self->FinishTee(sent_result.status());
+        });
+      } else {
+        Scheduler().Schedule(
+            [self = shared_from_this(), send = std::move(send)]() mutable {
+              self->FinishTee(send());
+            });
+      }
     }
     // Another pass, for anything queued behind this batch.
     RedrivePump();
@@ -533,7 +564,7 @@ struct ChunkStoreWriter::State
 
   // Retires one in-flight data tee. A failure records the writer status and
   // rejects queued elements and a pending graceful close.
-  void FinishTee(absl::Status tee_status) {
+  void FinishTee(const absl::Status& tee_status) {
     std::vector<Element> rejected;
     std::vector<Element> pending_rejected;
     std::vector<std::shared_ptr<a11::Promise<a11::Unit>>> completed_waiters;
@@ -663,6 +694,8 @@ struct ChunkStoreWriter::State
     }
 
     std::shared_ptr<a11::Promise<a11::Unit>> promise;
+    std::vector<std::shared_ptr<a11::Promise<a11::Unit>>> completed_waiters;
+    absl::Status drain_status;
     {
       thread::MutexLock lock(&mu);
       if (operation != Operation::kClose ||
@@ -679,6 +712,12 @@ struct ChunkStoreWriter::State
       closing = false;
       lifecycle_completed = true;
       promise = lifecycle_promise;
+      completed_waiters = std::move(drain_waiters);
+      drain_waiters.clear();
+      drain_status = status.value_or(operation_status);
+    }
+    for (const auto& waiter : completed_waiters) {
+      CompleteTask(waiter, drain_status);
     }
     CompleteTask(promise, operation_status);
   }

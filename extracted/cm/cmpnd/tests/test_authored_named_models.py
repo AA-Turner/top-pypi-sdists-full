@@ -17,6 +17,7 @@ import pytest
 
 from cmpnd import authored, configuration, optimization
 from cmpnd.cli.commands import top
+from cmpnd_ingest.endpoints import Endpoints
 from tests._deployment_signature_helpers import available_signature
 
 _AUTHORED_JUDGE = """import dspy
@@ -107,7 +108,14 @@ def test_real_cli_request_carries_file_bound_models_for_a_deployment_id(tmp_path
     monkeypatch.setattr(optimization, "_deployment_signature_facts", lambda *_args: None)
     monkeypatch.setattr(configuration, "_config", None)
 
-    top.cmd_optimize(SimpleNamespace(_api_key="ct_test", _endpoint="https://cmpnd.test"), args)
+    top.cmd_optimize(
+        SimpleNamespace(
+            _api_key="ct_test",
+            _endpoint="https://cmpnd.test",
+            endpoints=Endpoints("https://cmpnd.test"),
+        ),
+        args,
+    )
 
     assert received == [
         {

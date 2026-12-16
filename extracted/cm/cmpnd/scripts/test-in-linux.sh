@@ -12,7 +12,8 @@
 # editable fake-provider package comes along because uv resolves it from the SDK
 # lock. Worker pins, truncation vectors and the kernel's module inventory
 # (`worker-wasm/docs/guest-modules.md`, which the skill's package list is checked
-# against) keep their cross-component checks live.
+# against) keep their cross-component checks live, as do serve's route goldens,
+# which the SDK's list of ingest routes is checked against.
 # Read-only Git metadata lets the size report compare a committed revision.
 #
 # It deliberately does NOT mount the host `.venv`: those wheels are macOS
@@ -67,6 +68,8 @@ cp /repo/worker-wasm/kernels/lines.toml /work/worker-wasm/kernels/
 cp /repo/worker-wasm/guest/pins/lines/*.env /work/worker-wasm/guest/pins/lines/
 cp /repo/worker-wasm/tests/fixtures/truncation-envelopes.json /work/worker-wasm/tests/fixtures/
 cp /repo/worker-wasm/docs/guest-modules.md /work/worker-wasm/docs/
+mkdir -p /work/serve/cmd/cmpnd-serve/testdata
+cp /repo/serve/cmd/cmpnd-serve/testdata/ingest_role_routes.txt /repo/serve/cmd/cmpnd-serve/testdata/route_table.txt /work/serve/cmd/cmpnd-serve/testdata/
 printf "gitdir: %s\n" "$SDK_TEST_GIT_DIR" > /work/.git
 rm -rf /work/python-sdk/.venv
 find /work/python-sdk -name "*.pyc" -delete

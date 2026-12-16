@@ -1,23 +1,35 @@
-//! Self-contained post-hydration evaluator archive. Each SDK handle resolves
-//! data in this mapping, even when another project has the same entity name.
+//! Store resolved evaluator data and restore the indexes used to read it.
+//! In a split snapshot, each config stays in one archive with its rules,
+//! values and verification records. Offsets stay local to each file.
+//!
+//! Loading builds one config lookup for this SDK key across all parts.
+//! Each entry points into one of this key's mappings. Loading also restores
+//! settings and other metadata that need owned Rust values.
+
 mod condition;
 mod metadata;
 mod remote;
 mod spec;
 
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 
 use crate::{
-    StatsigErr,
+    StatsigErr, hashing,
+    interned_string::InternedString,
     specs_response::{
         proto_specs::{SpecsFieldChecksums, VerifiedRemoteConfigValues},
         spec_types::SpecsResponseFull,
-        specs_hash_map::SpecsHashMap,
+        specs_hash_map::{SpecPointer, SpecsHashMap},
     },
 };
+pub(crate) use condition::ArchivedDirectTarget;
 use condition::DirectCondition;
-use metadata::{DirectCMAB, DirectJson, DirectParameterStore};
+use metadata::{ArchivedDirectJson, DirectCMAB, DirectJson, DirectParameterStore};
 use rkyv::{Archive, Serialize};
+pub(crate) use spec::{
+    ArchivedDirectReturnable, ArchivedDirectRule, ArchivedDirectSpec, ArchivedDirectString,
+    intern_strings,
+};
 use spec::{DirectRule, DirectSpec};
 
 #[derive(Archive, Serialize)]
@@ -97,7 +109,7 @@ impl MmapDataV3 {
         entries
     }
 
-    pub(crate) const FORMAT_VERSION: u32 = 6;
+    pub(crate) const FORMAT_VERSION: u32 = 7;
     pub(crate) const MAGIC: [u8; 8] = *b"STGEVAL3";
 
     pub(crate) fn supports_response_format(format: Option<&str>) -> bool {
@@ -168,7 +180,7 @@ impl MmapDataV3 {
             app_id: s.app_id.as_ref().map(|v| v.json_value.clone().into()),
             default_environment: s.default_environment.clone(),
             diagnostics: s.diagnostics.clone(),
-            experiment_to_layer: s.experiment_to_layer.clone(),
+            experiment_to_layer: s.experiment_to_layer.as_ref().clone(),
             id_lists: s.id_lists.clone(),
             sdk_flags: s.sdk_flags.clone(),
             hashed_sdk_keys_to_app_ids: s
@@ -197,3 +209,207 @@ impl MmapDataV3 {
         })
     }
 }
+fn intern_key(s: &'static rkyv::string::ArchivedString) -> InternedString {
+    InternedString::from_static(hashing::hash_one(s.as_bytes()), s.as_str())
+}
+
+type ArchivedNamed<T> =
+    rkyv::collections::swiss_table::ArchivedHashMap<rkyv::string::ArchivedString, T>;
+
+impl ArchivedConfigPart<'_> {
+    pub(crate) fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub(crate) fn validate<'a>(&'a self, previous: &mut Option<&'a str>) -> bool {
+        if self.magic != ConfigPart::MAGIC
+            || self.version.to_native() != MmapDataV3::FORMAT_VERSION
+            || self.entries.is_empty()
+        {
+            return false;
+        }
+        for config in self.entries.iter() {
+            let name = config.name.as_str();
+            if previous.is_some_and(|p| p >= name) {
+                return false;
+            }
+            *previous = Some(name);
+        }
+        true
+    }
+
+    pub(crate) fn attach(
+        &'static self,
+        configs: &mut SpecsHashMap,
+        verified: &mut VerifiedRemoteConfigValues,
+    ) -> Result<(), StatsigErr> {
+        for entry in self.entries.iter() {
+            let key = intern_key(&entry.name);
+            remote::restore_config(verified, &entry.name, &entry.spec, &entry.proofs)?;
+            if configs
+                .0
+                .insert(key, SpecPointer::from_direct_mmap(&entry.spec))
+                .is_some()
+            {
+                return Err(StatsigErr::SerializationError(
+                    "Duplicate config in evaluator snapshot".into(),
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+impl ArchivedMmapDataV3 {
+    pub(crate) fn valid_main(&self, split: bool) -> bool {
+        let valid = if split {
+            self.magic == MmapDataV3::SPLIT_MAGIC
+                && self.dynamic_configs.is_empty()
+                && self.remote_proofs.0.is_empty()
+        } else {
+            self.magic == MmapDataV3::MAGIC
+        };
+        valid
+            && self.format_version.to_native() == MmapDataV3::FORMAT_VERSION
+            && self.has_updates
+            && self.time.to_native() != 0
+            && MmapDataV3::supports_response_format(
+                self.response_format.as_ref().map(|format| format.as_str()),
+            )
+    }
+
+    pub(crate) fn materialize(
+        &'static self,
+    ) -> Result<
+        (
+            SpecsResponseFull,
+            SpecsFieldChecksums,
+            VerifiedRemoteConfigValues,
+        ),
+        StatsigErr,
+    > {
+        let attach_specs = |m: &'static ArchivedNamed<ArchivedDirectSpec>| {
+            SpecsHashMap(
+                m.iter()
+                    .map(|(k, v)| (intern_key(k), SpecPointer::from_direct_mmap(v)))
+                    .collect(),
+            )
+        };
+        let restore_dynamic_map = |m: &ArchivedNamed<ArchivedDirectJson>| {
+            m.iter()
+                .map(|(k, v)| Ok((k.to_string(), crate::DynamicValue::from(v.value()?))))
+                .collect::<Result<_, StatsigErr>>()
+        };
+        let s = SpecsResponseFull {
+            time: self.time.to_native(),
+            checksum: self.checksum.as_ref().map(ToString::to_string),
+            has_updates: self.has_updates,
+            company_id: self.company_id.as_ref().map(ToString::to_string),
+            response_format: self.response_format.as_ref().map(ToString::to_string),
+            feature_gates: attach_specs(&self.feature_gates),
+            dynamic_configs: attach_specs(&self.dynamic_configs),
+            layer_configs: attach_specs(&self.layer_configs),
+            condition_map: {
+                let mut targets = HashMap::new();
+                self.condition_map
+                    .iter()
+                    .map(|(k, v)| (intern_key(k), v.restore(&mut targets)))
+                    .collect()
+            },
+            param_stores: self
+                .param_stores
+                .as_ref()
+                .map(|m| {
+                    m.iter()
+                        .map(|(k, v)| Ok((intern_key(k), v.restore()?)))
+                        .collect::<Result<_, StatsigErr>>()
+                })
+                .transpose()?,
+            cmab_configs: self
+                .cmab_configs
+                .as_ref()
+                .map(|m| {
+                    m.iter()
+                        .map(|(k, v)| Ok((k.to_string(), v.restore()?)))
+                        .collect::<Result<_, StatsigErr>>()
+                })
+                .transpose()?,
+            override_rules: self.override_rules.as_ref().map(|m| {
+                m.iter()
+                    .map(|(k, v)| (k.to_string(), v.to_rule()))
+                    .collect()
+            }),
+            app_id: self
+                .app_id
+                .as_ref()
+                .map(|v| v.value().map(crate::DynamicValue::from))
+                .transpose()?,
+            default_environment: self.default_environment.as_ref().map(ToString::to_string),
+            diagnostics: self.diagnostics.as_ref().map(|m| {
+                m.iter()
+                    .map(|(k, v)| (k.to_string(), v.to_native()))
+                    .collect()
+            }),
+            experiment_to_layer: Arc::new(
+                self.experiment_to_layer
+                    .iter()
+                    .map(|(k, v)| (k.to_string(), v.to_string()))
+                    .collect(),
+            ),
+            id_lists: self
+                .id_lists
+                .as_ref()
+                .map(|m| m.iter().map(|(k, v)| (k.to_string(), *v)).collect()),
+            sdk_flags: self
+                .sdk_flags
+                .as_ref()
+                .map(|m| m.iter().map(|(k, v)| (k.to_string(), *v)).collect()),
+            hashed_sdk_keys_to_app_ids: self
+                .hashed_sdk_keys_to_app_ids
+                .as_ref()
+                .map(restore_dynamic_map)
+                .transpose()?,
+            sdk_configs: self
+                .sdk_configs
+                .as_ref()
+                .map(restore_dynamic_map)
+                .transpose()?,
+            sdk_keys_to_app_ids: self
+                .sdk_keys_to_app_ids
+                .as_ref()
+                .map(restore_dynamic_map)
+                .transpose()?,
+            overrides: self
+                .overrides
+                .as_ref()
+                .map(ArchivedDirectJson::restore)
+                .transpose()?,
+            session_replay_info: self
+                .session_replay_info
+                .as_ref()
+                .map(ArchivedDirectJson::restore)
+                .transpose()?,
+            auto_capture_settings: self
+                .auto_capture_settings
+                .as_ref()
+                .map(ArchivedDirectJson::restore)
+                .transpose()?,
+            gcir_config: self
+                .gcir_config
+                .as_ref()
+                .map(ArchivedDirectJson::restore)
+                .transpose()?,
+        };
+        let checksums =
+            rkyv::deserialize::<SpecsFieldChecksums, rkyv::rancor::Error>(&self.field_checksums)
+                .map_err(|error| StatsigErr::SerializationError(error.to_string()))?;
+        Ok((
+            s,
+            checksums,
+            self.remote_proofs.restore(&self.dynamic_configs)?,
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests;

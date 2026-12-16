@@ -675,14 +675,19 @@ def _count_failed_records(
 def _record_failed(record: EvaluationRunRecord, num_generations: int | None, num_scores: Mapping[str, int]) -> bool:
     if num_generations is not None and len(record.generations) != num_generations:
         return True
-    for generation in record.generations:
-        if generation.status == "error":
-            return True
-        if any(score.status == "error" for scores in generation.scores.values() for score in scores):
-            return True
-        if any(len(generation.scores.get(name, [])) != count for name, count in num_scores.items()):
-            return True
-    return False
+    return any(_generation_failed(generation, num_scores) for generation in record.generations)
+
+
+def _generation_failed(generation: Generation, num_scores: Mapping[str, int]) -> bool:
+    """The task failed, a score is in error, or an evaluator has another number of scores than ``num_scores``."""
+    return generation.status == "error" or bool(_failed_evaluators(generation, num_scores))
+
+
+def _failed_evaluators(generation: Generation, num_scores: Mapping[str, int]) -> set[str]:
+    """The evaluators of ``generation`` with a score in error or another number of scores than ``num_scores``."""
+    in_error = {name for name, scores in generation.scores.items() if any(score.status == "error" for score in scores)}
+    miscounted = {name for name, count in num_scores.items() if len(generation.scores.get(name, [])) != count}
+    return in_error | miscounted
 
 
 class _EvaluationRunConfig(BaseModel):

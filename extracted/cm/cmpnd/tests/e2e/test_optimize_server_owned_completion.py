@@ -109,7 +109,7 @@ def _initiate_and_abandon(deployment_id: str, trainset, valset, metric) -> str:
 
     with httpx.Client(timeout=30.0) as client:
         resp = client.post(
-            f"{cfg.endpoint}/api/v1/deployments/{deployment_id}/optimize/{OPTIMIZER}",
+            cfg.endpoints.url("POST", f"/api/v1/deployments/{deployment_id}/optimize/{OPTIMIZER}"),
             json={
                 "data": "upload",
                 "config": {"reflection_model": REFLECTION_MODEL, "max_metric_calls": BUDGET_METRIC_CALLS},

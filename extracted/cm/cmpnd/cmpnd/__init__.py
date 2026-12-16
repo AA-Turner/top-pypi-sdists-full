@@ -281,57 +281,17 @@ def _mcp_tool(declaration):  # pyright: ignore[reportUnusedFunction] -- generate
     return declaration
 
 
-# Former top-level functions, each with the call that replaces it. A deployment runs a
-# named program, and a client says which account owns it, so these work only through a
-# client or the CLI.
-_REPLACED_NAMES = {
-    "deploy": "deploy a cmpnd.Program with cmpnd.Client().deploy_program(program)",
-    "deploy_bundle": (
-        "deploy a source file with `cmpnd deploy SOURCE PROGRAM_NAME`, "
-        "or a cmpnd.Program with cmpnd.Client().deploy_program(program)"
-    ),
-    "execute": (
-        "run a deployment with cmpnd.Client().run_deployment(deployment, **inputs), "
-        "where entrypoint= replaces program_name="
-    ),
-    "deployment_run_id": "read a run id with cmpnd.Client().deployment_run_id(result)",
-    "submit_deployment_run": "use cmpnd.Client().submit_deployment_run(deployment, inputs)",
-    "list_deployment_runs": "use cmpnd.Client().list_deployment_runs(deployment)",
-    "get_deployment_run": "use cmpnd.Client().get_deployment_run(run_id)",
-    "get_deployment_run_result": "use cmpnd.Client().get_deployment_run_result(run_id)",
-    "wait_deployment_run": "use cmpnd.Client().wait_deployment_run(run_id)",
-    "optimize": (
-        "deploy the program with cmpnd.Client().deploy_program(program), then optimize the deployment with "
-        "cmpnd.Client().optimize_deployment(deployment, ...)"
-    ),
-}
-
-
-def _replaced_name(name: str):  # noqa: ANN202 — returns a stand-in for the replaced function
-    """A stand-in for ``cmpnd.<name>`` that raises a ``TypeError`` naming its replacement when called."""
-
-    def replaced(*_args: object, **_kwargs: object) -> None:
-        raise TypeError(f"cmpnd.{name}() is no longer available: {_REPLACED_NAMES[name]}.")
-
-    replaced.__name__ = replaced.__qualname__ = name
-    replaced.__doc__ = f"No longer available: {_REPLACED_NAMES[name]}."
-    return replaced
-
-
 def __getattr__(name: str):  # noqa: ANN202 — PEP 562 module attribute hook
     """Load ``Program`` and ``program`` on first use, because their module imports dspy.
 
-    ``import cmpnd`` stays free of dspy until a caller asks for one of them. A name in
-    ``_REPLACED_NAMES`` gives a stand-in that raises when called, so code that still
-    calls it reads which call replaces it. ``Credential`` and ``CredentialNotFound``
-    return ``Provider`` and ``ProviderNotFound`` with a deprecation warning.
+    ``import cmpnd`` stays free of dspy until a caller asks for one of them. ``Credential``
+    and ``CredentialNotFound`` return ``Provider`` and ``ProviderNotFound`` with a
+    deprecation warning.
     """
     if name in ("Program", "program"):
         from . import named_programs
 
         return getattr(named_programs, name)
-    if name in _REPLACED_NAMES:
-        return _replaced_name(name)
     if name in credentials._DEPRECATED_TYPES:
         return credentials._deprecated_type("cmpnd", name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

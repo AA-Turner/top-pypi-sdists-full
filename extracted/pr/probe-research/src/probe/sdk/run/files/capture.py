@@ -171,12 +171,24 @@ class CaptureMixin:
         ``budget`` seconds. Before the barrier drain, so the close makes one
         attempt at delivering them -- but they are non-blocking ops, and an
         undeliverable one never holds the close: it stays queued for the
-        detached drainer."""
+        detached drainer. The console tee is handed back here (this machine's own); the rest on the home's helper
+        (`sink.run_on_home`): a home that stopped answering skips it after one hand-back, never holding the close
+        for ``budget``; an output folder that does not answer still gets its log queued, its outputs said
+        uncaptured (S6b)."""
         capture = self._capture
         if capture is None:
             return None
         try:
-            return capture.finalize(budget=budget)
+            from ...capture import outputs as _outputs
+            from ...delivery.sink import get_state_folder, is_answering, run_on_home
+
+            capture.release_console()
+            root = getattr(capture, "root", None) if getattr(capture, "sweeps", None) else None
+            # An output folder that does not answer would hold the close in its sweep: the log goes, the sweep is skipped.
+            should_sweep = root is None or run_on_home(lambda: is_answering(root), False, root)
+            bound = _outputs.close_budget() if budget is None else budget
+            return run_on_home(lambda: capture.finalize(budget=budget, should_sweep=should_sweep), None,
+                               get_state_folder(), bound=bound)
         except Exception:  # noqa: BLE001 -- finalize warns itself; never block a close
             return None
 

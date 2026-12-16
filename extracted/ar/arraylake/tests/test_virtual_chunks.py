@@ -1,6 +1,6 @@
 import json
 import warnings
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -23,6 +23,7 @@ from arraylake.types import (
     ExplicitVirtualChunkAccessPolicyResponse,
     GSCredentials,
     NodeFilter,
+    RepoVisibility,
     S3Credentials,
     SubscriptionType,
     VirtualChunkCredentials,
@@ -33,11 +34,12 @@ from tests.test_subscriptions import create_exchange_listing
 @asynccontextmanager
 async def vcap_for_bucket(client: AsyncClient, org_name, bucket, subprefix="", public=False):
     """Create a VCAP covering the given bucket, clean up after."""
+    visibility = RepoVisibility.AUTHENTICATED_PUBLIC if public else RepoVisibility.PRIVATE
     vcap = await client.set_virtual_chunk_access_policy(
         org_name,
         bucket_nickname=bucket.nickname,
         subprefix=subprefix,
-        public=public,
+        visibility=visibility,
     )
     try:
         yield vcap
@@ -46,7 +48,7 @@ async def vcap_for_bucket(client: AsyncClient, org_name, bucket, subprefix="", p
             org_name,
             bucket_nickname=bucket.nickname,
             subprefix=subprefix,
-            public=public,
+            visibility=visibility,
         )
 
 
@@ -747,7 +749,6 @@ class TestVcapValidation:
                     org_name,
                     bucket_nickname=hmac_bucket.nickname,
                     subprefix="",
-                    public=False,
                 )
 
 
@@ -941,50 +942,52 @@ class TestRejectUnresolvableVccs:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("public", [False, True])
+@pytest.mark.parametrize(
+    ("level", "visibility"),
+    [
+        ({"visibility": RepoVisibility.PRIVATE}, RepoVisibility.PRIVATE),
+        ({"visibility": RepoVisibility.AUTHENTICATED_PUBLIC}, RepoVisibility.AUTHENTICATED_PUBLIC),
+        ({"public": False}, RepoVisibility.PRIVATE),
+        ({"public": True}, RepoVisibility.AUTHENTICATED_PUBLIC),
+    ],
+)
 class TestVcapCrud:
     """Test the client's VCAP create/list/delete plumbing."""
 
-    async def test_vcap_lifecycle(self, isolated_org, minio_anon_bucket, token, public):
+    async def test_vcap_lifecycle(self, isolated_org, minio_anon_bucket, token, level, visibility):
         virtual_bucket = minio_anon_bucket()
         expected_url_prefix = f"s3://{virtual_bucket.name}/my/data/"
+        kwargs = {"bucket_nickname": virtual_bucket.nickname, "subprefix": "my/data/", **level}
+
+        def deprecation():
+            return pytest.warns(DeprecationWarning, match="`public` is deprecated") if "public" in level else nullcontext()
 
         client = Client(token=token)
         async with isolated_org(virtual_bucket) as (org_name, buckets):
-            # Create a VCAP
-            vcap = client.set_virtual_chunk_access_policy(
-                org_name,
-                bucket_nickname=virtual_bucket.nickname,
-                subprefix="my/data/",
-                public=public,
-            )
+            with deprecation():
+                vcap = client.set_virtual_chunk_access_policy(org_name, **kwargs)
             assert isinstance(vcap, ExplicitVirtualChunkAccessPolicyResponse)
             assert vcap.subprefix == "my/data"
-            assert vcap.public == public
+            assert vcap.visibility == visibility
             assert vcap.url_prefix == expected_url_prefix
 
-            # List VCAPs and verify it's there
             vcaps = client.list_virtual_chunk_access_policies(org_name)
-            assert len(vcaps) == 1
-            assert vcaps[0].url_prefix == expected_url_prefix
-            assert vcaps[0].public == public
+            assert [(v.url_prefix, v.visibility) for v in vcaps] == [(expected_url_prefix, visibility)]
 
-            # Delete it
-            client.delete_virtual_chunk_access_policy(
-                org_name,
-                bucket_nickname=virtual_bucket.nickname,
-                subprefix="my/data/",
-                public=public,
-            )
+            with deprecation():
+                client.delete_virtual_chunk_access_policy(org_name, **kwargs)
             assert len(client.list_virtual_chunk_access_policies(org_name)) == 0
 
             # Deleting again should be idempotent
-            client.delete_virtual_chunk_access_policy(
-                org_name,
-                bucket_nickname=virtual_bucket.nickname,
-                subprefix="my/data/",
-                public=public,
-            )
+            with deprecation():
+                client.delete_virtual_chunk_access_policy(org_name, **kwargs)
+
+
+def test_vcap_public_and_visibility_together_is_refused(token):
+    with pytest.raises(ValueError, match="not both"):
+        Client(token=token).set_virtual_chunk_access_policy(
+            "any-org", bucket_nickname="any", subprefix="", public=True, visibility=RepoVisibility.PRIVATE
+        )
 
 
 def assert_subscription_vcap_resolution(client: Client, sub_repo_name: str, vcc_url_prefixes: set[str], public: bool):
@@ -1441,27 +1444,27 @@ def _patched_metastore(client, vcc_credentials):
 class TestVirtualChunkCredentialRefresh:
     def test_refresh_func_built_for_delegated_s3(self, test_token):
         client = AsyncClient(token=test_token)
-        func = client._maybe_get_vcc_credential_refresh_func(_delegated_s3_vcc(), "myorg", "myrepo", REFRESH_PREFIX)
+        func = client._maybe_get_vcc_credential_refresh_func(_delegated_s3_vcc(), "myorg", "myrepo", REFRESH_PREFIX, anonymous=False)
         assert func is not None
         assert func.func == client._get_icechunk_s3_vcc_credentials_refresh_function
-        assert func.args == ("myorg", "myrepo", REFRESH_PREFIX, "s3")
+        assert (func.args, func.keywords) == (("myorg", "myrepo", REFRESH_PREFIX, "s3"), {"anonymous": False})
 
     def test_refresh_func_built_for_delegated_gs(self, test_token):
         client = AsyncClient(token=test_token)
-        func = client._maybe_get_vcc_credential_refresh_func(_delegated_gs_vcc(), "myorg", "myrepo", REFRESH_PREFIX)
+        func = client._maybe_get_vcc_credential_refresh_func(_delegated_gs_vcc(), "myorg", "myrepo", REFRESH_PREFIX, anonymous=False)
         assert func is not None
         assert func.func == client._get_icechunk_gcs_vcc_credentials_refresh_function
-        assert func.args == ("myorg", "myrepo", REFRESH_PREFIX, "gs")
+        assert (func.args, func.keywords) == (("myorg", "myrepo", REFRESH_PREFIX, "gs"), {"anonymous": False})
 
     def test_no_refresh_func_for_anonymous_creds(self, test_token):
         client = AsyncClient(token=test_token)
         vcc = VirtualChunkCredentials(credentials=None, org="myorg", bucket_nickname="mybucket", platform="s3")
-        assert client._maybe_get_vcc_credential_refresh_func(vcc, "myorg", "myrepo", REFRESH_PREFIX) is None
+        assert client._maybe_get_vcc_credential_refresh_func(vcc, "myorg", "myrepo", REFRESH_PREFIX, anonymous=False) is None
 
     def test_no_refresh_func_for_non_expiring_creds(self, test_token):
         client = AsyncClient(token=test_token)
         vcc = _delegated_s3_vcc(expiration=None)
-        assert client._maybe_get_vcc_credential_refresh_func(vcc, "myorg", "myrepo", REFRESH_PREFIX) is None
+        assert client._maybe_get_vcc_credential_refresh_func(vcc, "myorg", "myrepo", REFRESH_PREFIX, anonymous=False) is None
 
     def test_no_refresh_func_for_azure(self, test_token):
         client = AsyncClient(token=test_token)
@@ -1471,13 +1474,13 @@ class TestVirtualChunkCredentialRefresh:
             bucket_nickname="mybucket",
             platform="azure",
         )
-        assert client._maybe_get_vcc_credential_refresh_func(vcc, "myorg", "myrepo", REFRESH_PREFIX) is None
+        assert client._maybe_get_vcc_credential_refresh_func(vcc, "myorg", "myrepo", REFRESH_PREFIX, anonymous=False) is None
 
     def test_s3_refresh_function_reopens_repo(self, test_token):
         client = AsyncClient(token=test_token)
         patcher, mstore = _patched_metastore(client, {REFRESH_PREFIX: _delegated_s3_vcc()})
         with patcher:
-            result = client._get_icechunk_s3_vcc_credentials_refresh_function("myorg", "myrepo", REFRESH_PREFIX, "s3")
+            result = client._get_icechunk_s3_vcc_credentials_refresh_function("myorg", "myrepo", REFRESH_PREFIX, "s3", anonymous=False)
         assert isinstance(result, icechunk.S3StaticCredentials)
         assert result.access_key_id == "key"
         assert result.session_token == "token"
@@ -1487,7 +1490,7 @@ class TestVirtualChunkCredentialRefresh:
         client = AsyncClient(token=test_token)
         patcher, mstore = _patched_metastore(client, {REFRESH_PREFIX: _delegated_gs_vcc()})
         with patcher:
-            result = client._get_icechunk_gcs_vcc_credentials_refresh_function("myorg", "myrepo", REFRESH_PREFIX, "gs")
+            result = client._get_icechunk_gcs_vcc_credentials_refresh_function("myorg", "myrepo", REFRESH_PREFIX, "gs", anonymous=False)
         assert isinstance(result, icechunk.GcsBearerCredential)
         assert result.bearer == "atoken"
         mstore.open_repo.assert_awaited_once_with("myrepo")
@@ -1497,4 +1500,4 @@ class TestVirtualChunkCredentialRefresh:
         client = AsyncClient(token=test_token)
         patcher, _ = _patched_metastore(client, {})
         with patcher, pytest.raises(ValueError, match="Could not refresh credentials"):
-            await client._get_vcc_credentials_from_repo("myorg", "myrepo", REFRESH_PREFIX, "s3")
+            await client._get_vcc_credentials_from_repo("myorg", "myrepo", REFRESH_PREFIX, "s3", anonymous=False)

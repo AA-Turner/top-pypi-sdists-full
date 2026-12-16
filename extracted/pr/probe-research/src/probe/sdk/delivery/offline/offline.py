@@ -17,18 +17,20 @@ from ... import errors
 from ....foundation.safe_warn import safe_warn as _diagnostics
 from ...client.client import Client
 from ...client.resources.runs.home import (
-    FROM_ENV,
     RunHome,
+    ask_filer_for_home,
     build_missing_home_error,
+    get_filer_session,
     mark_home_source,
     print_notice,
     resolve_run_home,
 )
 from ...settings.settings import Settings
+from ..ops.ops import HOME_OF_SESSION_KEY, RUN_CREATE_KINDS, WAITING_CREATE_KIND
 from ...settings.settings import resolve as resolve_settings
 from ....foundation.durable.durable import file_lock, now_iso, write_text_atomic
 from ..journal.journal import Journal
-from ..journal.paths import default_root
+from ....foundation.outbox_root import get_shared_outbox_root
 from ...run.run import Run, guard_run
 from ...run.metrics.values import _now
 from ...run.summary import _one_summary, _summary_wire
@@ -42,8 +44,9 @@ LOCAL_PREFIX = "local:"
 #: The journal op kind that opens a `local:` run: an offline run's (`probe sync` drains it) or a deferred one's
 #: (T9.8, the outbox's drain; an older worker that knows the kind delivers it too, single by its creation key).
 CREATE_KIND = "create_run"
-#: Every kind that opens a `local:` run: `CREATE_KIND`, and a deferred child's, which older drains hold (`ops.py`).
-CREATE_KINDS = frozenset({CREATE_KIND, "create_child_run"})
+#: Every kind that opens a `local:` run: `CREATE_KIND`, a deferred child's and a run waiting for its chat's project,
+#: which older drains hold (`ops.py`).
+CREATE_KINDS = RUN_CREATE_KINDS
 #: The manifest field noting the last close queued for the run: status, summary and the handle
 #: (`session_id`) that queued it (`OfflineRun._close_by_another`).
 CLOSE_NOTE_FIELD = "close"
@@ -90,7 +93,7 @@ def offline_root(base: str | os.PathLike | None = None) -> Path:
     """Where this machine's offline runs queue: ``<outbox>/offline``. At the outbox ROOT,
     never under a torchrun/SLURM rank's ``rank-N/`` (`journal.default_root`): `probe sync`
     usually runs where no RANK is set and each run has its own directory."""
-    return (Path(base).expanduser() if base is not None else default_root()) / OFFLINE_DIRNAME
+    return (Path(base).expanduser() if base is not None else get_shared_outbox_root()) / OFFLINE_DIRNAME
 
 
 def local_ref(key: str) -> str:
@@ -394,10 +397,14 @@ def open_offline_run(
     # Who recorded it. "unknown" when this machine never reached the API under its
     # credential (nothing cached): said so again at sync.
     owner = identity.get("user_id") or UNKNOWN_OWNER
-    run_home = resolve_run_home(kw.get("project"), kw.get("experiment"), settings)
-    if kw.get("project") is FROM_ENV:
-        # Resolved now, never queued (D32): `probe sync` files it where it would have gone today.
+    run_home = resolve_run_home(kw.get("project"), kw.get("experiment"), settings, question=kw.get("question"))
+    if run_home.is_from_env:
+        # No project named (or FROM_ENV): resolved now, never queued (D32): `probe sync` files it where it would
+        # have gone today.
         kw["project"], kw["experiment"] = run_home.project, run_home.experiment
+    # None set yet, in a chat with a filer: the create waits in this queue for the chat's project, which `probe sync`
+    # reads when it delivers (B4, as online's `create_waiting_run`); a resolved one is frozen now (D32, U7).
+    waiting_session = get_filer_session(settings) if run_home.source is None and sent is None else None
 
     def make_body(body: dict) -> dict:
         return _offline_body(body, started_at=started_at, owner=owner)
@@ -405,14 +412,17 @@ def open_offline_run(
     if sent is not None:
         key, body, create, home, skipped = _create_from_sent(kw, sent, sent_body, on_conflict, make_body)
     else:
-        key, body, create, home, skipped = _create_from_init(kw, on_conflict, make_body, run_home)
+        key, body, create, home, skipped = _create_from_init(kw, on_conflict, make_body, run_home,
+                                                             home_of_session=waiting_session)
+    if not create.get(HOME_OF_SESSION_KEY):
+        waiting_session = None  # it names its own project or experiment after all
     ref = local_ref(key)
     directory = offline_root(base) / key
     with refuse_unwritable_queue(directory):
         journal = _start_offline_queue(directory, settings, identity, key, ref, started_at, body, home, bool(fallback))
-        op = journal._base_op(CREATE_KIND, ref)
+        op = journal._base_op(WAITING_CREATE_KIND if waiting_session else CREATE_KIND, ref)
         op["create"] = create
-        journal._append(op, admitted=True)
+        op_id = journal._append(op, admitted=True)
     run = _open_offline_handle(settings, journal, ref, key, body, started_at)
     from probe.sdk.diagnostics import mark_run_opened_during
 
@@ -426,6 +436,23 @@ def open_offline_run(
         flush=True,
     )
     print_notice(run_home, None)
+    if waiting_session:
+        # On the chat's waiting list, marked offline: the hooks name it while the chat has no project, and `probe
+        # session home set` fixes that project into its create as an online run's first send would (D19), sending
+        # nothing: only `probe sync` sends it (P25). It lives exactly as long as its queued create.
+        from ... import session_marker
+        from .deferred import _find_op_file, say_waiting
+
+        op_name = _find_op_file(journal, op_id)
+        if op_name is not None:
+            session_marker.add_waiting_run(str(waiting_session), ref, body.get("name"), str(journal.dir), op_name,
+                                           is_offline=True)
+            # A project set since the create was queued found nothing listed to bind: bind it now.
+            from .queue import bind_offline_waiting_runs
+
+            bind_offline_waiting_runs(str(waiting_session))
+        ask_filer_for_home(waiting_session)
+        say_waiting(waiting_session, ref, body.get("name"), directory, sent_when="`probe sync` runs")
     if skipped or not fallback:
         _diagnostics.warn(
             "probe: an offline run records metrics, spans, artifacts, config updates, what "
@@ -524,13 +551,14 @@ def _create_from_sent(
 
 def _create_from_init(
     kw: dict, on_conflict: str | None, make_body: Callable[[dict], dict], run_home: RunHome,
-    home_of_run: str | None = None,
+    home_of_run: str | None = None, home_of_session: str | None = None,
 ) -> tuple[str, dict, dict, dict, list[str]]:
     """The create built from ``probe.init()``'s keywords, refusing ones an offline run cannot take.
-    With no project or experiment named it takes ``run_home`` (`resolve_run_home`, as online;
-    a `FROM_ENV` default), else refuses with the fix. ``make_body`` makes the queued body (offline, or deferred).
+    With no project or experiment named it takes ``run_home`` (`resolve_run_home`, as online:
+    the defaults), else refuses with the fix. ``make_body`` makes the queued body (offline, or deferred).
     ``home_of_run``: a run id (or `local:<key>`) whose home the run takes when its create is delivered (a deferred
-    `run child`/`run fork`, T9.8: the parent's row is not readable while Probe is down)."""
+    `run child`/`run fork`, T9.8: the parent's row is not readable while Probe is down). ``home_of_session``: the
+    chat whose project the run takes when its create is delivered (a waiting run, B4: none is set yet)."""
     intent = kw.pop("intent", None)
     skipped = sorted(k for k in _SKIPPED_FIELDS if kw.pop(k, None) is not None)
     home = {k: kw.pop(k, None) for k in _HOME_FIELDS}
@@ -539,17 +567,26 @@ def _create_from_init(
         raise errors.ValidationError(
             f"probe.init(mode='offline') does not take {', '.join(sorted(kw))}"
         )
-    if home["question"] is not None and not (home["experiment"] and home["project"]):
-        raise errors.BadArgument("question= creates an experiment, so it needs experiment= and project=",
-                                 argument="question")
     if home["experiment_name"] is not None and home["question"] is None:
         raise errors.BadArgument("experiment_name only titles an experiment question= creates",
                                  argument="experiment_name")
-    if not home["experiment"] and not home["project"] and home_of_run is None:
+    if home["question"] is not None and not str(home["question"]).strip():
+        # As online (`runs._check_run_arguments`): queued, `probe sync` would create the project, then fail on the
+        # experiment, leaving the run undeliverable.
+        raise errors.BadArgument("question= is empty. Creating an experiment needs one that says something; "
+                                 "drop it to open an existing experiment", argument="question")
+    if not home["project"] and home_of_run is None and (not home["experiment"] or home["question"] is not None):
         home["project"], home["experiment"] = run_home.project, run_home.experiment
-    if not home["experiment"] and not home["project"] and home_of_run is None:
+    is_homed_later = home_of_run is not None or home_of_session is not None
+    if not home["experiment"] and not home["project"] and not is_homed_later:
         # Offline: no daemon pick to wait for and no projects to list; the fix for this case.
-        raise build_missing_home_error(is_from_env=run_home.is_from_env)
+        raise build_missing_home_error()
+    # After the fill (D1): `question=` with no project takes the defaults' project (a waiting run's, at delivery).
+    if home["question"] is not None and not (home["experiment"] and (home["project"] or home_of_session)):
+        if home["experiment"] and home_of_run is None:
+            raise build_missing_home_error()
+        raise errors.BadArgument("question= creates an experiment, so it needs experiment= and a project",
+                                 argument="question")
     # After the home, as online: a session home is only a project, so a group needs the run to name its experiment.
     if create_kw.get("group_id") is not None and not home["experiment"]:
         raise errors.BadArgument("a group needs an experiment: name the experiment or drop the group",
@@ -594,6 +631,8 @@ def _create_from_init(
     }
     if home_of_run is not None:
         create["home_of_run"] = home_of_run
+    elif home_of_session is not None and not home["project"]:
+        create[HOME_OF_SESSION_KEY] = home_of_session
     return key, body, create, home, skipped
 
 

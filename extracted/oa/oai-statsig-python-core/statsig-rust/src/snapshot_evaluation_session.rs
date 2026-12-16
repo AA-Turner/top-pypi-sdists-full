@@ -601,11 +601,12 @@ impl SnapshotEvaluator<'_> {
         if options.include_local_overrides != Some(true) {
             self.context.override_adapter = None;
         }
+        let response_lcut = self.data.bootstrap_lcut();
         let response = GCIRFormatter::generate_v1_format_with_plan(self.context, options, plan);
         self.context.override_adapter = override_adapter;
         let mut response = response?;
         if response.has_updates {
-            response.time = self.data.evaluation_lcut();
+            response.time = response_lcut;
         }
         Ok(response)
     }
@@ -777,7 +778,7 @@ fn hash_live_evaluations<T: GCIRHashable>(values: &HashMap<InternedString, T>) -
     hashing::hash_unordered(
         values
             .iter()
-            .map(|(name, evaluation)| evaluation.create_hash(name))
+            .map(|(name, evaluation)| evaluation.create_hash(name, false))
             .collect(),
     )
 }

@@ -53,7 +53,7 @@ class Decisions(BaseSDK):
     ) -> components.DecisionsV1Response:
         r"""Submit a Decisions request
 
-        Asks a Decisions model typed questions about the content in `state` and returns one typed answer per question. Every `/api/alpha/decisions` body works here unchanged; the [Decisions v1 guide](/docs/guides/features/decisions-v1) walks through each question type.
+        Asks a Decisions model typed questions about the content in `state` and returns one typed answer per question. Every `/api/alpha/decisions` body works here unchanged; the [Decisions guide](/docs/guides/features/decisions) walks through each question type.
 
         ### Question types
 
@@ -80,11 +80,11 @@ class Decisions(BaseSDK):
 
         ### Mixed requests
 
-        A request that mixes value questions with `noul`, `predicate`, `choice`, `score` or `box` runs as one generation on an endpoint that serves both. The answers are merged, usage is summed, and the request succeeds or fails as a whole. See [Mixed requests](/docs/guides/features/decisions-v1#mixed-requests).
+        A request that mixes value questions with `noul`, `predicate`, `choice`, `score` or `box` runs as one generation on an endpoint that serves both. The answers are merged, usage is summed, and the request succeeds or fails as a whole. See [Mixed requests](/docs/guides/features/decisions#mixed-requests).
 
         ### Errors
 
-        A question type, setting or asset the endpoint cannot serve fails with `400` before anything is sent upstream. A failed request is not billed. See [Capability errors](/docs/guides/features/decisions-v1#capability-errors).
+        A question type, setting or asset the endpoint cannot serve fails with `400` before anything is sent upstream. A failed request is not billed. See [Capability errors](/docs/guides/features/decisions#capability-errors).
 
         :param model:
         :param questions: Questions keyed by name; each answer is returned under the same key.
@@ -95,9 +95,9 @@ class Decisions(BaseSDK):
 
         :param x_open_router_categories: Comma-separated list of app categories (e.g. \"cli-agent,cloud-agent\"). Used for marketplace rankings.
 
-        :param assets: Assets keyed by reference string. Value questions read images and PDFs from here. Write a reference wherever the asset belongs in `state` or a question `instructions`; every asset must be referenced at least once. A value-only request with an empty or omitted `state` is the exception: its assets are read without a reference, as on `/api/alpha/extractions`. Requests with `noul`, `choice`, `score` or `box` questions follow `/api/alpha/decisions`, which takes PNG and JPEG assets only and always requires a reference. When value questions carry two or more assets, an object or array `state` cannot name an asset as a whole value (for example `{\"receipt\": \"receipt_a\"}`), because the extractor reads images by position and cannot map the key; that returns 400. Name it inside a string `state` or a question `instructions` instead.
+        :param assets: Assets keyed by reference string. Value questions read images and PDFs from here. Write a reference wherever the asset belongs in `state` or a question `instructions`; every asset must be referenced at least once. A value-only request with an empty or omitted `state` is the exception: its assets are read without a reference. `noul`, `choice`, `score` and `box` questions also receive the assets referenced in `state` or in their own `instructions` or `criteria`, and those assets must be PNG or JPEG; an asset referenced only by value questions can be a PDF. When value questions carry two or more assets, an object or array `state` cannot name an asset as a whole value (for example `{\"receipt\": \"receipt_a\"}`), because the extractor reads images by position and cannot map the key; that returns 400. Name it inside a string `state` or a question `instructions` instead.
         :param provider:
-        :param reference_date: ISO date that anchors dates written without a year in `extract_date`, `extract_datetime` and `multi_extract_date` answers, as on `/api/alpha/extractions`. Other question types do not read it.
+        :param reference_date: ISO date that anchors dates written without a year in `extract_date`, `extract_datetime` and `multi_extract_date` answers. Other question types do not read it.
         :param session_id: A unique identifier for grouping related requests (e.g., a conversation or agent workflow). Used for observability grouping in Broadcast and private logging; never sent to the provider. If provided in both the request body and the x-session-id header, the body value takes precedence. Maximum of 256 characters.
         :param state: The content to evaluate: a plain string, or a JSON object or array of related context. Required when any question is `noul`, `choice`, `score` or `box`: omitting it then returns 400. A request whose questions are all value questions may omit it when it carries assets. Value questions read an object or array `state` as its JSON serialization, so their span offsets index that string, not the original field values; inline `image_url`, `input_audio` and `video_url` parts are not read by value questions and are rejected with 400.
         :param trace: Metadata for observability and tracing. Known keys (trace_id, trace_name, span_name, generation_name, parent_span_id) have special handling. Additional keys are passed through as custom metadata to configured broadcast destinations.
@@ -317,7 +317,7 @@ class Decisions(BaseSDK):
     ) -> components.DecisionsV1Response:
         r"""Submit a Decisions request
 
-        Asks a Decisions model typed questions about the content in `state` and returns one typed answer per question. Every `/api/alpha/decisions` body works here unchanged; the [Decisions v1 guide](/docs/guides/features/decisions-v1) walks through each question type.
+        Asks a Decisions model typed questions about the content in `state` and returns one typed answer per question. Every `/api/alpha/decisions` body works here unchanged; the [Decisions guide](/docs/guides/features/decisions) walks through each question type.
 
         ### Question types
 
@@ -344,11 +344,11 @@ class Decisions(BaseSDK):
 
         ### Mixed requests
 
-        A request that mixes value questions with `noul`, `predicate`, `choice`, `score` or `box` runs as one generation on an endpoint that serves both. The answers are merged, usage is summed, and the request succeeds or fails as a whole. See [Mixed requests](/docs/guides/features/decisions-v1#mixed-requests).
+        A request that mixes value questions with `noul`, `predicate`, `choice`, `score` or `box` runs as one generation on an endpoint that serves both. The answers are merged, usage is summed, and the request succeeds or fails as a whole. See [Mixed requests](/docs/guides/features/decisions#mixed-requests).
 
         ### Errors
 
-        A question type, setting or asset the endpoint cannot serve fails with `400` before anything is sent upstream. A failed request is not billed. See [Capability errors](/docs/guides/features/decisions-v1#capability-errors).
+        A question type, setting or asset the endpoint cannot serve fails with `400` before anything is sent upstream. A failed request is not billed. See [Capability errors](/docs/guides/features/decisions#capability-errors).
 
         :param model:
         :param questions: Questions keyed by name; each answer is returned under the same key.
@@ -359,9 +359,9 @@ class Decisions(BaseSDK):
 
         :param x_open_router_categories: Comma-separated list of app categories (e.g. \"cli-agent,cloud-agent\"). Used for marketplace rankings.
 
-        :param assets: Assets keyed by reference string. Value questions read images and PDFs from here. Write a reference wherever the asset belongs in `state` or a question `instructions`; every asset must be referenced at least once. A value-only request with an empty or omitted `state` is the exception: its assets are read without a reference, as on `/api/alpha/extractions`. Requests with `noul`, `choice`, `score` or `box` questions follow `/api/alpha/decisions`, which takes PNG and JPEG assets only and always requires a reference. When value questions carry two or more assets, an object or array `state` cannot name an asset as a whole value (for example `{\"receipt\": \"receipt_a\"}`), because the extractor reads images by position and cannot map the key; that returns 400. Name it inside a string `state` or a question `instructions` instead.
+        :param assets: Assets keyed by reference string. Value questions read images and PDFs from here. Write a reference wherever the asset belongs in `state` or a question `instructions`; every asset must be referenced at least once. A value-only request with an empty or omitted `state` is the exception: its assets are read without a reference. `noul`, `choice`, `score` and `box` questions also receive the assets referenced in `state` or in their own `instructions` or `criteria`, and those assets must be PNG or JPEG; an asset referenced only by value questions can be a PDF. When value questions carry two or more assets, an object or array `state` cannot name an asset as a whole value (for example `{\"receipt\": \"receipt_a\"}`), because the extractor reads images by position and cannot map the key; that returns 400. Name it inside a string `state` or a question `instructions` instead.
         :param provider:
-        :param reference_date: ISO date that anchors dates written without a year in `extract_date`, `extract_datetime` and `multi_extract_date` answers, as on `/api/alpha/extractions`. Other question types do not read it.
+        :param reference_date: ISO date that anchors dates written without a year in `extract_date`, `extract_datetime` and `multi_extract_date` answers. Other question types do not read it.
         :param session_id: A unique identifier for grouping related requests (e.g., a conversation or agent workflow). Used for observability grouping in Broadcast and private logging; never sent to the provider. If provided in both the request body and the x-session-id header, the body value takes precedence. Maximum of 256 characters.
         :param state: The content to evaluate: a plain string, or a JSON object or array of related context. Required when any question is `noul`, `choice`, `score` or `box`: omitting it then returns 400. A request whose questions are all value questions may omit it when it carries assets. Value questions read an object or array `state` as its JSON serialization, so their span offsets index that string, not the original field values; inline `image_url`, `input_audio` and `video_url` parts are not read by value questions and are rejected with 400.
         :param trace: Metadata for observability and tracing. Known keys (trace_id, trace_name, span_name, generation_name, parent_span_id) have special handling. Additional keys are passed through as custom metadata to configured broadcast destinations.

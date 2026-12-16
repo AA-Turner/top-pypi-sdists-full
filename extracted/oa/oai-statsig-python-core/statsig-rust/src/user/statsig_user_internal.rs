@@ -12,6 +12,7 @@ use super::{
 };
 use crate::evaluation::{dynamic_value::DynamicValue, evaluation_data::DynamicStringRef};
 use crate::hashing::djb2_number;
+use crate::specs_response::spec_types::SpecsResponseFull;
 use crate::{Statsig, evaluation::dynamic_string::DynamicString};
 use crate::{StatsigUser, log_w, statsig_metadata};
 
@@ -37,6 +38,7 @@ pub struct StatsigUserInternal<'statsig, 'user> {
     pub(crate) user_ref: InternalUserRef<'user>,
     pub statsig_instance: Option<&'statsig Statsig>,
     pub(crate) membership_deadline: Option<std::time::Instant>,
+    evaluation_snapshot: Option<&'statsig SpecsResponseFull>,
 }
 
 #[derive(Clone, Copy)]
@@ -56,6 +58,7 @@ impl<'statsig, 'user> StatsigUserInternal<'statsig, 'user> {
             user_ref: InternalUserRef::Public(user),
             statsig_instance,
             membership_deadline: None,
+            evaluation_snapshot: None,
         }
     }
 
@@ -69,6 +72,7 @@ impl<'statsig, 'user> StatsigUserInternal<'statsig, 'user> {
             user_ref: InternalUserRef::Fast(user),
             statsig_instance,
             membership_deadline: None,
+            evaluation_snapshot: None,
         }
     }
 
@@ -80,6 +84,7 @@ impl<'statsig, 'user> StatsigUserInternal<'statsig, 'user> {
             user_ref: InternalUserRef::Prepared(user),
             statsig_instance,
             membership_deadline: None,
+            evaluation_snapshot: None,
         }
     }
 
@@ -146,6 +151,14 @@ impl<'statsig, 'user> StatsigUserInternal<'statsig, 'user> {
         &self,
         field: &Option<DynamicString>,
     ) -> Option<DynamicValue> {
+        self.get_environment_field(field, self.evaluation_snapshot)
+    }
+
+    pub(crate) fn get_environment_field(
+        &self,
+        field: &Option<DynamicString>,
+        snapshot: Option<&SpecsResponseFull>,
+    ) -> Option<DynamicValue> {
         let field = field.as_ref()?;
 
         if let Some(statsig_environment) = self.statsig_environment() {
@@ -154,12 +167,20 @@ impl<'statsig, 'user> StatsigUserInternal<'statsig, 'user> {
             }
         }
 
-        if let Some(result) = self.statsig_instance?.get_from_statsig_env(&field.value) {
-            return Some(result);
-        }
+        let instance = self.statsig_instance?;
+        instance
+            .get_from_statsig_env(&field.value, snapshot)
+            .or_else(|| instance.get_from_statsig_env(&field.lowercased_value, snapshot))
+    }
 
-        self.statsig_instance?
-            .get_from_statsig_env(&field.lowercased_value)
+    pub(crate) fn with_snapshot<'a>(
+        &'a self,
+        snapshot: &'a SpecsResponseFull,
+    ) -> StatsigUserInternal<'a, 'user> {
+        StatsigUserInternal {
+            evaluation_snapshot: Some(snapshot),
+            ..self.clone()
+        }
     }
 
     pub fn to_loggable(&self) -> StatsigUserLoggable {
@@ -168,7 +189,14 @@ impl<'statsig, 'user> StatsigUserInternal<'statsig, 'user> {
 
         if let Some(statsig_instance) = &self.statsig_instance {
             if environment.is_none() {
-                environment = statsig_instance.use_statsig_env(hashmap_to_user_data_map);
+                environment = match self.evaluation_snapshot {
+                    Some(snapshot) if statsig_instance.uses_snapshot_default_environment() => {
+                        snapshot.default_environment.as_deref().map(|tier| {
+                            UserDataMap::from_iter([("tier".to_owned(), DynamicValue::from(tier))])
+                        })
+                    }
+                    _ => statsig_instance.use_statsig_env(hashmap_to_user_data_map),
+                };
             }
             global_custom = statsig_instance.use_global_custom_fields(|gc| gc.cloned());
         }

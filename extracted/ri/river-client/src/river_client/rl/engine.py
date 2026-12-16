@@ -43,7 +43,14 @@ from river_client.types import (
 )
 
 from .checkpoint import _capturing_group
-from .config import Budget, GroupCompletion, KVCache, Schedule, _integer
+from .config import (
+    Budget,
+    GroupCompletion,
+    KVCache,
+    Schedule,
+    _budget_state,
+    _integer,
+)
 from .env import (
     Env,
     ErrorAction,
@@ -60,7 +67,7 @@ from .env import (
 )
 from .progress import Activities
 from .requirements import _validate_top_logprobs
-from .rendering import continuation_chunks, prompt_chunks, sample_stop
+from .rendering import continuation_chunks, prompt_chunks, sample_stop, sampler_stops
 from .trajectory import (
     _FrozenDict,
     Span,
@@ -205,6 +212,10 @@ class _Member:
     # Per-turn state of a live rollout, dropped when its run of turns ends.
     prompt: _Prompt | None = None
     history: _History | None = None
+    budget: Budget | None = None
+    # Persist ``budget`` in checkpoints whenever Env overrides ``budget_for``
+    # (even if the resolved cap equals engine.budget) or when restored with one.
+    save_budget: bool = False
 
 
 @dataclass
@@ -433,6 +444,47 @@ def _stamp(sample, offset):
     return version.step + offset
 
 
+def _env_overrides_budget_for(env_spec) -> bool:
+    """Statically detect an ``Env`` (instance, class, partial, or annotated factory) overriding ``budget_for``."""
+    target = env_spec.func if isinstance(env_spec, partial) else env_spec
+    if isinstance(target, Env):
+        return type(target).budget_for is not Env.budget_for
+    if isinstance(target, type) and issubclass(target, Env):
+        return target.budget_for is not Env.budget_for
+    env_cls = getattr(target, "env_cls", None)
+    if isinstance(env_cls, type) and issubclass(env_cls, Env):
+        return env_cls.budget_for is not Env.budget_for
+    return False
+
+
+def _recovery_barrier_seconds(state) -> float:
+    """Return the recovery barrier wait (seconds) required by ``state``, or 0."""
+    if state.get("clean_shutdown", False):
+        return 0.0
+    raw = state.get("recovery_barrier_seconds")
+    if raw is None:
+        return 0.0
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        raise ValueError("recovery_barrier_seconds must be a finite number")
+    seconds = float(raw)
+    if not math.isfinite(seconds) or seconds < 0:
+        raise ValueError("recovery_barrier_seconds must be non-negative and finite")
+    return seconds
+
+
+def _state_uses_per_row_budget(state) -> bool:
+    """Whether a saved engine state uses per-row ``Env.budget_for`` overrides."""
+    if state.get("per_row_budget"):
+        return True
+    if any(
+        "budget" in member
+        for group in state.get("groups", ())
+        for member in group.get("members", ())
+    ):
+        return True
+    return state.get("version", 1) >= 2 and "recovery_barrier_seconds" not in state
+
+
 class RolloutEngine:
     """Generate multi-turn trajectories from an environment and sampling model.
 
@@ -470,6 +522,7 @@ class RolloutEngine:
         top_logprobs: int | None = None,
         core: str = "python",
         routing_chunks: bool | None = None,
+        per_row_budget: bool | None = None,
     ):
         """Configure rollout generation.
 
@@ -512,6 +565,13 @@ class RolloutEngine:
                 ``routing_chunks_v1`` feature and whole-sequence captures
                 otherwise. ``False`` always captures the whole sequence.
                 ``True`` requires the feature and raises without it.
+            per_row_budget: Whether environments override ``Env.budget_for``.
+                ``None`` (the default) detects overrides statically for ``Env``
+                instances, ``Env`` subclasses, ``functools.partial`` wrappers,
+                and callables with an ``env_cls`` attribute. Pass ``True`` when
+                wrapping an overriding ``Env`` in an opaque callable factory
+                (such as a ``lambda``) so startup checkpoints and trainer
+                fingerprints record the compatibility gate before rollouts begin.
         """
         if core not in ("python", "rust"):
             raise ValueError('core must be "python" or "rust"')
@@ -639,6 +699,20 @@ class RolloutEngine:
             "kv_generations_restarted": 0,
             "trajectories_dropped_on_resume": 0,
         }
+        if per_row_budget is not None and type(per_row_budget) is not bool:
+            raise TypeError("per_row_budget must be a boolean or None")
+        detected_row_budget = _env_overrides_budget_for(env)
+        if per_row_budget is False and detected_row_budget:
+            raise ValueError(
+                "per_row_budget=False conflicts with an Env overriding budget_for()"
+            )
+        self.per_row_budget = per_row_budget
+        self._seen_per_row_budget = (
+            per_row_budget if per_row_budget is not None else detected_row_budget
+        )
+        # Monotonic deadline until which all rollout admissions wait when
+        # resuming a checkpoint that recorded an active recovery barrier.
+        self._recovery_barrier_until = 0.0
 
     def _policy_step(self, sample):
         return _stamp(sample, self.policy_step_offset)
@@ -780,6 +854,7 @@ class RolloutEngine:
             self._pool.shutdown(wait=False, cancel_futures=True)
             self._dispatcher = None
             self._groups.clear()
+            self._recovery_barrier_until = 0.0
             self._stopped_at = time.monotonic()
 
     @property
@@ -997,6 +1072,12 @@ class RolloutEngine:
         names = [t.spec["name"] for t in env.tools]
         if len(names) != len(set(names)):
             raise ValueError("environment tool names must be unique")
+        if type(env).budget_for is not Env.budget_for and not self._uses_per_row_budget:
+            raise ValueError(
+                "callable env factory returned an Env overriding budget_for(); "
+                "pass per_row_budget=True to RolloutEngine or attach .env_cls on "
+                "the factory so startup checkpoints enforce compatibility"
+            )
         return env
 
     def progress(self):
@@ -1229,7 +1310,7 @@ class RolloutEngine:
                 "temperature": self.temperature,
                 "top_p": self.top_p,
                 "top_k": self.top_k,
-                "stop": self.renderer.get_stop_strings(),
+                "stop": sampler_stops(self.renderer),
                 "seeds": [r.seed for r in requests],
                 "return_prompt_token_ids": any(r.images for r in requests),
                 "timeout": self.sample_timeout,
@@ -1496,13 +1577,61 @@ class RolloutEngine:
             for chunk in chunks
         )
 
+    @property
+    def _uses_per_row_budget(self) -> bool:
+        """True when the configured Env overrides ``budget_for`` (static or observed)."""
+        return self._seen_per_row_budget or _env_overrides_budget_for(self.env)
+
+    def _validate_budget(self, override: Budget) -> Budget:
+        """Validate a per-row ``Budget`` against this engine's ceilings."""
+        if not isinstance(override, Budget):
+            raise TypeError(
+                "Env.budget_for must return a Budget or None, "
+                f"got {type(override).__name__}"
+            )
+        ceiling = self.budget
+        for field_name in (
+            "max_context_tokens",
+            "max_generated_tokens",
+            "segment_tokens",
+        ):
+            value = getattr(override, field_name)
+            limit = getattr(ceiling, field_name)
+            if value > limit:
+                raise ValueError(
+                    f"Env.budget_for {field_name}={value} exceeds engine budget "
+                    f"ceiling {limit}"
+                )
+        if ceiling.max_images is not None and (
+            override.max_images is None or override.max_images > ceiling.max_images
+        ):
+            raise ValueError(
+                f"Env.budget_for max_images={override.max_images} exceeds engine "
+                f"budget ceiling {ceiling.max_images}"
+            )
+        return override
+
+    def _resolve_budget(self, env: Env, row) -> Budget:
+        """Resolve and validate the effective ``Budget`` for one rollout."""
+        if type(env).budget_for is not Env.budget_for and not self._uses_per_row_budget:
+            raise ValueError(
+                "callable env factory returned an Env overriding budget_for(); "
+                "pass per_row_budget=True to RolloutEngine or attach .env_cls on "
+                "the factory so startup checkpoints enforce compatibility"
+            )
+        override = env.budget_for(row)
+        if override is None:
+            return self.budget
+        return self._validate_budget(override)
+
     def _truncate_cause(self, member):
+        budget = member.budget or self.budget
         traj = member.traj
         if member.cause:
             return member.cause
-        if traj.generated_tokens >= self.budget.max_generated_tokens:
+        if traj.generated_tokens >= budget.max_generated_tokens:
             return "generated_tokens"
-        if traj.context_tokens >= self.budget.max_context_tokens:
+        if traj.context_tokens >= budget.max_context_tokens:
             return "context"
         return None
 
@@ -1643,11 +1772,20 @@ class RolloutEngine:
     async def _run_member(self, group, member):
         if member.traj is not None and member.traj.done:
             return
+        while (remaining := self._recovery_barrier_until - time.monotonic()) > 0:
+            await asyncio.sleep(remaining)
         async with self._slots.hold((group.priority, group.admission_order)):
             started = time.monotonic()
             member.started = started
             member.env = self._env_instance()
             try:
+                if member.budget is not None:
+                    budget = member.budget = self._validate_budget(member.budget)
+                else:
+                    budget = member.budget = self._resolve_budget(member.env, group.row)
+                    member.save_budget = (
+                        type(member.env).budget_for is not Env.budget_for
+                    )
                 if member.traj is not None and unloaded(member.traj) is not None:
                     # A restored rollout reads its records off the event loop:
                     # in a rollout worker its spans only, its messages read
@@ -1718,9 +1856,9 @@ class RolloutEngine:
                         ):
                             self.server_capabilities.require("session_image_handles_v1")
                         if (
-                            self.budget.max_images is not None
+                            budget.max_images is not None
                             and sum(c["type"] == "image" for c in prompt)
-                            > self.budget.max_images
+                            > budget.max_images
                         ):
                             raise ValueError(
                                 "image budget exceeded; call traj.rewrite explicitly to evict images (cache miss and datum split)"
@@ -1731,7 +1869,7 @@ class RolloutEngine:
                             self.server_capabilities.require_model(
                                 self.model.base_model, "prompt_token_echo_v1"
                             )
-                        cap = self.budget.next_segment(traj)
+                        cap = budget.next_segment(traj)
                         future = asyncio.get_running_loop().create_future()
                         key = hashlib.sha256(repr(group.row).encode()).hexdigest()
                         priority = (
@@ -1793,7 +1931,7 @@ class RolloutEngine:
                                 sample_stop(self.renderer, traj.pending_tokens)
                                 is not None
                             )
-                            turn_cap = self.budget.turn_cap(traj)
+                            turn_cap = budget.turn_cap(traj)
                             turn_limit = (
                                 turn_cap is not None
                                 and len(traj.pending_tokens) >= turn_cap
@@ -1804,15 +1942,13 @@ class RolloutEngine:
                                 and not turn_limit
                             ):
                                 remaining = min(
-                                    self.budget.max_generated_tokens
-                                    - traj.generated_tokens,
-                                    self.budget.max_context_tokens
-                                    - traj.context_tokens,
+                                    budget.max_generated_tokens - traj.generated_tokens,
+                                    budget.max_context_tokens - traj.context_tokens,
                                 )
                                 if (
-                                    self.budget.final_answer_reserve
+                                    budget.final_answer_reserve
                                     and not traj.wrap_up
-                                    and remaining <= self.budget.final_answer_reserve
+                                    and remaining <= budget.final_answer_reserve
                                 ):
                                     text = self.renderer.tokenizer.decode(
                                         traj.pending_tokens
@@ -1824,7 +1960,7 @@ class RolloutEngine:
                                     traj.pending_tokens.clear()
                                     traj.turns += 1
                                     traj.active_turn_max_tokens = None
-                                    if traj.turns >= self.budget.max_turns:
+                                    if traj.turns >= budget.max_turns:
                                         await self._finish(member, group.row, "turns")
                                         break
                                     messages = [
@@ -1844,7 +1980,7 @@ class RolloutEngine:
                                     )
                                     if (
                                         traj.context_tokens + length
-                                        >= self.budget.max_context_tokens
+                                        >= budget.max_context_tokens
                                     ):
                                         await self._finish(member, group.row, "context")
                                         break
@@ -1883,7 +2019,7 @@ class RolloutEngine:
                                 await self._finish(member, group.row, member.cause)
                                 break
                             if traj.messages[-1].get("tool_calls") and (
-                                traj.turns >= self.budget.max_turns or traj.wrap_up
+                                traj.turns >= budget.max_turns or traj.wrap_up
                             ):
                                 await self._finish(
                                     member,
@@ -1920,7 +2056,7 @@ class RolloutEngine:
                             if messages is None:
                                 await self._finish(member, group.row)
                                 break
-                            if traj.turns >= self.budget.max_turns or traj.wrap_up:
+                            if traj.turns >= budget.max_turns or traj.wrap_up:
                                 await self._finish(
                                     member,
                                     group.row,
@@ -1951,7 +2087,7 @@ class RolloutEngine:
                                     message["content"], elided = elide_middle(
                                         message["content"],
                                         self.renderer.tokenizer,
-                                        self.budget.tool_output_tokens,
+                                        budget.tool_output_tokens,
                                     )
                                     traj.metrics["tool_elisions"] = traj.metrics.get(
                                         "tool_elisions", 0
@@ -1961,16 +2097,14 @@ class RolloutEngine:
                                     member, group.row, "prompt_image_placeholder"
                                 )
                                 break
-                            reserve = self.budget.final_answer_reserve
+                            reserve = budget.final_answer_reserve
                             if (
                                 reserve
                                 and min(
-                                    self.budget.max_context_tokens
-                                    - traj.context_tokens,
-                                    self.budget.max_generated_tokens
-                                    - traj.generated_tokens,
+                                    budget.max_context_tokens - traj.context_tokens,
+                                    budget.max_generated_tokens - traj.generated_tokens,
                                 )
-                                <= reserve + self.budget.segment_tokens
+                                <= reserve + budget.segment_tokens
                             ):
                                 messages.append(
                                     {
@@ -1993,7 +2127,7 @@ class RolloutEngine:
                             )
                             if (
                                 traj.context_tokens + length
-                                >= self.budget.max_context_tokens
+                                >= budget.max_context_tokens
                             ):
                                 await self._finish(member, group.row, "context")
                                 break
@@ -2008,7 +2142,8 @@ class RolloutEngine:
                 # trajectory alone.
                 if self._core_module is not None and self._ready is not None:
                     self._ready.forget(member)
-                member.prompt = member.history = None
+                member.prompt = member.history = member.budget = None
+                member.save_budget = False
                 if member.traj is not None:
                     member.traj.elapsed += time.monotonic() - started
                 member.started = None
@@ -2147,13 +2282,26 @@ class RolloutEngine:
                     "finished": group.finished,
                 }
             )
-        return {
-            "version": 1,
+        has_row_budget = self._uses_per_row_budget or any(
+            "budget" in member for group in groups for member in group["members"]
+        )
+        remaining_barrier = max(0.0, self._recovery_barrier_until - time.monotonic())
+        state = {
+            # Bump state version to 2 whenever per-row budgets or an active
+            # recovery barrier are persisted so older readers fail closed;
+            # default runs keep version 1 unchanged.
+            "version": 2 if (has_row_budget or remaining_barrier > 0) else 1,
             "counter": self._counter,
             "length_history": self.length_history.copy(),
             "groups": groups,
             "outbox": [group_state(g, trajectory_state) for g in self._outbox],
         }
+        if has_row_budget:
+            state["per_row_budget"] = True
+        if remaining_barrier > 0:
+            state["recovery_barrier_seconds"] = remaining_barrier
+            state["clean_shutdown"] = False
+        return state
 
     async def _member_states(self, group, trajectory_state):
         """Each member's saved state, trajectory captured (see state_dict)."""
@@ -2198,6 +2346,11 @@ class RolloutEngine:
                     "recoverable": recoverable,
                     "env_state": encode_state(env_state),
                     "cause": member.cause,
+                    **(
+                        {"budget": _budget_state(member.budget)}
+                        if member.budget is not None and member.save_budget
+                        else {}
+                    ),
                     # Without content, the ID still matches a result the
                     # outbox captured after this member finished.
                     **({"omitted": omitted} if omitted else {}),
@@ -2228,9 +2381,16 @@ class RolloutEngine:
         priority to it; a group that kept older samples keeps its priority.
         """
         trajectories = {} if trajectories is None else trajectories
-        if state["version"] != 1 or self._groups:
+        if state["version"] not in (1, 2) or self._groups:
             raise ValueError(
                 "restore requires a fresh engine and supported state version"
+            )
+        if _state_uses_per_row_budget(state):
+            self._seen_per_row_budget = True
+        barrier_seconds = _recovery_barrier_seconds(state)
+        if barrier_seconds > 0:
+            self._recovery_barrier_until = max(
+                self._recovery_barrier_until, time.monotonic() + barrier_seconds
             )
         self._counter, self.length_history = (
             state["counter"],
@@ -2317,12 +2477,24 @@ class RolloutEngine:
                 elif traj is None and not item["recoverable"] and not finished:
                     # Saved without content because it could not resume.
                     self.recovery_metrics["trajectories_dropped_on_resume"] += 1
+                saved_budget = item.get("budget")
+                member_budget = (
+                    None
+                    if saved_budget is None
+                    else self._validate_budget(
+                        saved_budget
+                        if isinstance(saved_budget, Budget)
+                        else Budget(**saved_budget)
+                    )
+                )
                 member = _Member(
                     item["seed"],
                     traj=traj,
                     cause=item["cause"],
                     recovery_state=decode_state(item["env_state"]),
                     restore_pending=traj is not None and not traj.done and not finished,
+                    budget=member_budget,
+                    save_budget=member_budget is not None,
                 )
                 if member.cause:
                     member.stop.set()

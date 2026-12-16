@@ -480,6 +480,27 @@ def _check_resolution(resolution_wh: tuple[int, int]) -> tuple[int, int]:
     return int(width), int(height)
 
 
+def _scaled_index(coordinate: float, map_size: int, target_size: int) -> int:
+    """Scale a point from the target size to a map pixel without rounding.
+
+    Examples:
+        ```pycon
+        >>> from supervision.depth.core import _scaled_index
+        >>> _scaled_index(24.5, map_size=2, target_size=49)
+        1
+
+        ```
+    """
+    if isinstance(coordinate, np.ndarray) and coordinate.ndim == 0:
+        coordinate = coordinate.item()
+    # Object arrays can still yield NumPy scalars. item() converts integers
+    # and floats to Python numbers without narrowing extended precision.
+    if isinstance(coordinate, np.generic):
+        coordinate = coordinate.item()
+    numerator, denominator = coordinate.as_integer_ratio()
+    return numerator * map_size // (denominator * target_size)
+
+
 class DepthMap:
     """A per-pixel depth, disparity or relative depth map for one frame.
 
@@ -1069,10 +1090,12 @@ class DepthMap:
                 image's, when the map is stretched over an image of another size.
                 Without it the point is in map pixels. The point is a continuous
                 coordinate, where pixel `i` spans `[i, i + 1)`: for a pixel index,
-                pass its centre, `x + 0.5` and `y + 0.5`, to read the value that
-                :meth:`~supervision.depth.core.DepthMap.resize` and
-                :class:`~supervision.depth.annotators.DepthAnnotator`
-                show at that pixel.
+                pass its centre, `x + 0.5` and `y + 0.5`. Point lookup uses exact
+                coordinate scaling. The nearest mode of
+                :meth:`~supervision.depth.core.DepthMap.resize` uses floating-point
+                scaling, which can select a neighboring pixel at a boundary in
+                very large maps. Point lookup returns disparity in original-map
+                pixels. Resizing rescales disparity to the new map's pixel units.
 
         Returns:
             The value, or `None` where the map has no depth or the point is outside
@@ -1101,15 +1124,20 @@ class DepthMap:
             ```
         """
         width, height = self.resolution_wh
-        scale_x = scale_y = 1.0
-        if resolution_wh is not None:
-            target_width, target_height = _check_resolution(resolution_wh)
-            scale_x, scale_y = width / target_width, height / target_height
-        column, row = x * scale_x, y * scale_y
-        if not (math.isfinite(column) and math.isfinite(row)):
+        target_width, target_height = (
+            (width, height)
+            if resolution_wh is None
+            else _check_resolution(resolution_wh)
+        )
+        if not (0 <= x < math.inf and 0 <= y < math.inf):
             return None
-        column_index, row_index = math.floor(column), math.floor(row)
-        if not (0 <= column_index < width and 0 <= row_index < height):
+        if (target_width, target_height) == (width, height):
+            column_index, row_index = int(x), int(y)
+        else:
+            column_index = _scaled_index(x, width, target_width)
+            row_index = _scaled_index(y, height, target_height)
+        # A mixed NumPy comparison can round an integer resolution edge.
+        if column_index >= width or row_index >= height:
             return None
         # Only this pixel is checked; `valid_mask` would test the whole frame.
         value = self.values[row_index, column_index]

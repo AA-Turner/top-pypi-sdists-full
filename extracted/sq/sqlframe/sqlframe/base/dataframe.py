@@ -27,7 +27,11 @@ from sqlglot.optimizer.qualify import qualify
 
 from sqlframe.base.catalog import Column as CatalogColumn
 from sqlframe.base.operations import Operation, operation
-from sqlframe.base.transforms import ContainerTypeAnnotator, replace_id_value
+from sqlframe.base.transforms import (
+    ContainerTypeAnnotator,
+    parenthesize_bitwise_not,
+    replace_id_value,
+)
 from sqlframe.base.util import (
     build_drop,
     get_func_from_session,
@@ -734,7 +738,13 @@ class BaseDataFrame(t.Generic[SESSION, WRITER, NA, STAT, GROUP_DATA]):
     def _create_hash_from_expression(self, expression: exp.Expression) -> str:
         from sqlframe.base.session import _BaseSession
 
-        value = expression.sql(dialect=_BaseSession().input_dialect).encode("utf-8")
+        sql = expression.sql(dialect=_BaseSession().input_dialect)
+        bracket_offsets = tuple(
+            bracket.args.get("offset") or 0 for bracket in expression.find_all(exp.Bracket)
+        )
+        if any(bracket_offsets):
+            sql = f"{sql}\0{bracket_offsets!r}"
+        value = sql.encode("utf-8")
         hash = f"t{zlib.crc32(value)}"[:9]
         return self.session._normalize_string(hash)
 
@@ -865,15 +875,26 @@ class BaseDataFrame(t.Generic[SESSION, WRITER, NA, STAT, GROUP_DATA]):
                     pushdown_kwargs["schema"] = self.session.catalog._schema
                 pushdown_projections(select_expression, **pushdown_kwargs)
 
-            if select_expression.find(exp.Bracket):
+            if select_expression.find(exp.BitwiseNot):
+                parenthesize_bitwise_not(select_expression)
+
+            if select_expression.find(exp.Bracket) or select_expression.find(exp.DPipe):
                 # Bracket generation needs container types to distinguish map keys
                 # from array positions, even when query optimization is disabled.
+                # Array DPipe also needs ARRAY types so dialects like Trino do not
+                # coerce array `||` to VARCHAR CONCAT.
                 typed_expression = select_expression.copy()
-                # Adding projection aliases can change the bracket traversal order.
+                # Adding projection aliases can change traversal order.
                 bracket_pairs = list(
                     zip(
                         select_expression.find_all(exp.Bracket),
                         typed_expression.find_all(exp.Bracket),
+                    )
+                )
+                dpipe_pairs = list(
+                    zip(
+                        select_expression.find_all(exp.DPipe),
+                        typed_expression.find_all(exp.DPipe),
                     )
                 )
                 if not optimize:
@@ -892,7 +913,25 @@ class BaseDataFrame(t.Generic[SESSION, WRITER, NA, STAT, GROUP_DATA]):
                 )
                 # Keep index expressions and the original query structure unchanged.
                 for bracket, typed_bracket in bracket_pairs:
-                    bracket.this.type = typed_bracket.this.type
+                    container_type = typed_bracket.this.type
+                    if isinstance(
+                        bracket.this,
+                        (
+                            exp.Binary,
+                            exp.Between,
+                            exp.In,
+                            exp.Exists,
+                            exp.Not,
+                            exp.BitwiseNot,
+                            exp.Case,
+                            exp.Cast,
+                        ),
+                    ):
+                        bracket.set("this", exp.Paren(this=bracket.this))
+                    bracket.this.type = container_type
+                for dpipe, typed_dpipe in dpipe_pairs:
+                    if typed_dpipe.type and typed_dpipe.type.is_type(exp.DataType.Type.ARRAY):
+                        dpipe.set("safe", False)
 
             select_expression = df._replace_cte_names_with_hashes(select_expression)
 
@@ -1541,7 +1580,7 @@ class BaseDataFrame(t.Generic[SESSION, WRITER, NA, STAT, GROUP_DATA]):
 
     drop_duplicates = dropDuplicates
 
-    @operation(Operation.FROM)
+    @operation(Operation.WHERE)
     def dropna(
         self,
         how: str = "any",
@@ -1550,13 +1589,13 @@ class BaseDataFrame(t.Generic[SESSION, WRITER, NA, STAT, GROUP_DATA]):
     ) -> Self:
         from sqlframe.base import functions as F
 
+        # `_BaseSession.__copy__` activates `self.session` as the singleton before parsing/building columns.
+        copy(self.session)
         minimum_non_null = thresh or 0  # will be determined later if thresh is null
-        new_df = self.copy()
-        all_columns = self._get_outer_select_columns(new_df.expression)
         if subset:
             null_check_columns = self._ensure_and_normalize_cols(subset)
         else:
-            null_check_columns = all_columns
+            null_check_columns = self._get_outer_select_columns(self.expression)
         if thresh is None:
             minimum_num_nulls = 1 if how == "any" else len(null_check_columns)
         else:
@@ -1570,11 +1609,7 @@ class BaseDataFrame(t.Generic[SESSION, WRITER, NA, STAT, GROUP_DATA]):
             F.when(column.isNull(), F.lit(1)).otherwise(F.lit(0)) for column in null_check_columns
         ]
         nulls_added_together = functools.reduce(lambda x, y: x + y, if_null_checks)
-        num_nulls = nulls_added_together.alias("num_nulls")
-        new_df = new_df.select(num_nulls, append=True)
-        filtered_df = new_df.where(F.col("num_nulls") < F.lit(minimum_num_nulls))
-        final_df = filtered_df.select(*all_columns)
-        return final_df
+        return self.where.__wrapped__(self, nulls_added_together < F.lit(minimum_num_nulls))  # type: ignore
 
     def _get_explain_plan_rows(self) -> t.List[Row]:
         sql_queries = self.sql(

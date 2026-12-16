@@ -83,12 +83,12 @@ impl RemoteValue {
 fn network_options(server: &MockServer) -> StatsigOptions {
     StatsigOptions {
         specs_url: Some(format!("{}/v2/download_config_specs", server.uri())),
+        id_lists_url: Some(format!("{}/v1/get_id_lists", server.uri())),
         remote_config_value_source_url: Some(server.uri()),
         event_logging_adapter: Some(Arc::new(
             MockEventLoggingAdapter::new_with_background_flush(false),
         )),
         specs_sync_interval_ms: Some(50),
-        enable_id_lists: Some(false),
         disable_country_lookup: Some(true),
         fallback_to_statsig_api: Some(false),
         disable_all_logging: Some(true),

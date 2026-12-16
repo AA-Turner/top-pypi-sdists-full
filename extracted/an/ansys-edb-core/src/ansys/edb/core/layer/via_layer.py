@@ -1,4 +1,27 @@
+# Copyright (C) 2022 - 2026 Synopsys, Inc. and ANSYS, Inc. All rights reserved.
+# SPDX-License-Identifier: MIT
+#
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
 """Via layer."""
+
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
@@ -8,7 +31,9 @@ if TYPE_CHECKING:
 
 import ansys.api.edb.v1.via_layer_pb2 as via_layer_pb2
 
-from ansys.edb.core.inner.messages import bool_property_message, int_property_message, value_message
+from ansys.edb.core.inner.messages import bool_property_message
+from ansys.edb.core.inner.messages import int_property_message
+from ansys.edb.core.inner.messages import value_message
 from ansys.edb.core.layer.stackup_layer import StackupLayer
 from ansys.edb.core.session import get_via_layer_stub
 from ansys.edb.core.utility.value import Value
@@ -45,9 +70,7 @@ class ViaLayer(StackupLayer):
             "upper_ref_layer_name": ur_layer,
             "material_name": material,
         }
-        via_layer = ViaLayer(
-            get_via_layer_stub().Create(via_layer_pb2.ViaLayerCreationMessage(**params))
-        )
+        via_layer = ViaLayer(get_via_layer_stub().Create(via_layer_pb2.ViaLayerCreationMessage(**params)))
         return via_layer
 
     def get_ref_layer_name(self, upper_ref):
@@ -106,9 +129,7 @@ class ViaLayer(StackupLayer):
         oxide_layer_msgs = []
         for oxide_layer in _oxide_layers:
             oxide_layer_msgs.append(
-                via_layer_pb2.OxideLayerMessage(
-                    thickness=value_message(oxide_layer[0]), material=oxide_layer[1]
-                )
+                via_layer_pb2.OxideLayerMessage(thickness=value_message(oxide_layer[0]), material=oxide_layer[1])
             )
         get_via_layer_stub().AddOxideLayers(
             via_layer_pb2.OxideLayersPropertyMessage(target=self.msg, oxide_layers=oxide_layer_msgs)
@@ -147,9 +168,7 @@ class ViaLayer(StackupLayer):
         This property is read-only.
         """
         response = get_via_layer_stub().GetOxideLayers(int_property_message(self, -1))
-        return [
-            self._msg_to_oxide_layer(oxide_layer_msg) for oxide_layer_msg in response.oxide_layers
-        ]
+        return [self._msg_to_oxide_layer(oxide_layer_msg) for oxide_layer_msg in response.oxide_layers]
 
     def get_oxide_layer(self, oxide_lyr_idx: int):
         """Get the oxide layer at the specified index.
@@ -164,14 +183,10 @@ class ViaLayer(StackupLayer):
         tuple of (:term:`ValueLike`, str)
         """
         return self._msg_to_oxide_layer(
-            get_via_layer_stub()
-            .GetOxideLayers(int_property_message(self, oxide_lyr_idx))
-            .oxide_layers[0]
+            get_via_layer_stub().GetOxideLayers(int_property_message(self, oxide_lyr_idx)).oxide_layers[0]
         )
 
-    def set_oxide_layer_data(
-        self, oxide_lyr_idx: int, thickness: ValueLike | None = None, material: str | None = None
-    ):
+    def set_oxide_layer_data(self, oxide_lyr_idx: int, thickness: ValueLike | None = None, material: str | None = None):
         """Set the thickness or material of the oxide layer at the specified index.
 
         Parameters

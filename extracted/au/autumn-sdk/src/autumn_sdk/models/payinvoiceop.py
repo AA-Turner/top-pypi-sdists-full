@@ -25,7 +25,7 @@ class PayInvoiceGlobals(BaseModel):
         Optional[str],
         pydantic.Field(alias="x-api-version"),
         FieldMetadata(header=HeaderMetadata(style="simple", explode=False)),
-    ] = "2.6.0"
+    ] = "2.7.0"
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
@@ -44,14 +44,47 @@ class PayInvoiceGlobals(BaseModel):
         return m
 
 
+Mode = Literal[
+    "out_of_band",
+    "charge",
+]
+r"""How the invoice is paid. 'out_of_band' marks it paid without charging, for money collected elsewhere. 'charge' charges the customer's default payment method, or payment_method_id when given, off-session. Defaults to 'out_of_band', or to 'charge' when payment_method_id is given."""
+
+
 class PayInvoiceParamsTypedDict(TypedDict):
     invoice_id: str
-    r"""The Autumn invoice ID to mark as paid."""
+    r"""The Autumn invoice ID to pay."""
+    mode: NotRequired[Mode]
+    r"""How the invoice is paid. 'out_of_band' marks it paid without charging, for money collected elsewhere. 'charge' charges the customer's default payment method, or payment_method_id when given, off-session. Defaults to 'out_of_band', or to 'charge' when payment_method_id is given."""
+    payment_method_id: NotRequired[str]
+    r"""The ID of a payment method saved to the customer to charge instead of their default. The customer's default payment method is not changed. Only valid with mode 'charge'."""
 
 
 class PayInvoiceParams(BaseModel):
     invoice_id: str
-    r"""The Autumn invoice ID to mark as paid."""
+    r"""The Autumn invoice ID to pay."""
+
+    mode: Optional[Mode] = None
+    r"""How the invoice is paid. 'out_of_band' marks it paid without charging, for money collected elsewhere. 'charge' charges the customer's default payment method, or payment_method_id when given, off-session. Defaults to 'out_of_band', or to 'charge' when payment_method_id is given."""
+
+    payment_method_id: Optional[str] = None
+    r"""The ID of a payment method saved to the customer to charge instead of their default. The customer's default payment method is not changed. Only valid with mode 'charge'."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["mode", "payment_method_id"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
 
 
 PayInvoiceProcessorType = Union[
@@ -984,16 +1017,177 @@ class PayInvoiceInvoice(BaseModel):
         return m
 
 
+PayInvoicePaymentStatus = Union[
+    Literal[
+        "paid",
+        "requires_action",
+        "processing",
+        "failed",
+    ],
+    UnrecognizedStr,
+]
+r"""'paid' means the charge succeeded, 'requires_action' means the customer must complete an action such as 3D Secure at payment_url, 'processing' means the payment was started and is still settling, 'failed' means the charge was declined or there was no payment method to charge."""
+
+
+PayInvoiceCode = Union[
+    Literal[
+        "3ds_required",
+        "payment_method_required",
+        "payment_failed",
+        "payment_processing",
+    ],
+    UnrecognizedStr,
+]
+r"""The type of action required to complete the payment."""
+
+
+class PayInvoiceRequiredActionTypedDict(TypedDict):
+    r"""What is needed to complete the payment. Present unless the payment succeeded."""
+
+    code: PayInvoiceCode
+    r"""The type of action required to complete the payment."""
+    reason: str
+    r"""A human-readable explanation of why this action is required."""
+
+
+class PayInvoiceRequiredAction(BaseModel):
+    r"""What is needed to complete the payment. Present unless the payment succeeded."""
+
+    code: PayInvoiceCode
+    r"""The type of action required to complete the payment."""
+
+    reason: str
+    r"""A human-readable explanation of why this action is required."""
+
+
+class PayInvoiceErrorTypedDict(TypedDict):
+    r"""Stripe's error for the charge attempt, such as a card decline. Present when Stripe refused the charge."""
+
+    code: Nullable[str]
+    r"""Stripe's error code, e.g. card_declined."""
+    decline_code: Nullable[str]
+    r"""The card issuer's decline code, e.g. insufficient_funds. Null when the failure was not a card decline."""
+    message: Nullable[str]
+    r"""A human-readable description of the failure."""
+    type: Nullable[str]
+    r"""Stripe's error type, e.g. card_error."""
+
+
+class PayInvoiceError(BaseModel):
+    r"""Stripe's error for the charge attempt, such as a card decline. Present when Stripe refused the charge."""
+
+    code: Nullable[str]
+    r"""Stripe's error code, e.g. card_declined."""
+
+    decline_code: Nullable[str]
+    r"""The card issuer's decline code, e.g. insufficient_funds. Null when the failure was not a card decline."""
+
+    message: Nullable[str]
+    r"""A human-readable description of the failure."""
+
+    type: Nullable[str]
+    r"""Stripe's error type, e.g. card_error."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                m[k] = val
+
+        return m
+
+
+class PaymentTypedDict(TypedDict):
+    r"""The outcome of the charge attempt. Only returned with mode 'charge'."""
+
+    status: PayInvoicePaymentStatus
+    r"""'paid' means the charge succeeded, 'requires_action' means the customer must complete an action such as 3D Secure at payment_url, 'processing' means the payment was started and is still settling, 'failed' means the charge was declined or there was no payment method to charge."""
+    payment_url: Nullable[str]
+    r"""URL of the hosted invoice page where the customer can complete or retry the payment. Null when the invoice is paid or still processing."""
+    required_action: NotRequired[PayInvoiceRequiredActionTypedDict]
+    r"""What is needed to complete the payment. Present unless the payment succeeded."""
+    error: NotRequired[PayInvoiceErrorTypedDict]
+    r"""Stripe's error for the charge attempt, such as a card decline. Present when Stripe refused the charge."""
+
+
+class Payment(BaseModel):
+    r"""The outcome of the charge attempt. Only returned with mode 'charge'."""
+
+    status: PayInvoicePaymentStatus
+    r"""'paid' means the charge succeeded, 'requires_action' means the customer must complete an action such as 3D Secure at payment_url, 'processing' means the payment was started and is still settling, 'failed' means the charge was declined or there was no payment method to charge."""
+
+    payment_url: Nullable[str]
+    r"""URL of the hosted invoice page where the customer can complete or retry the payment. Null when the invoice is paid or still processing."""
+
+    required_action: Optional[PayInvoiceRequiredAction] = None
+    r"""What is needed to complete the payment. Present unless the payment succeeded."""
+
+    error: Optional[PayInvoiceError] = None
+    r"""Stripe's error for the charge attempt, such as a card decline. Present when Stripe refused the charge."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["required_action", "error"])
+        nullable_fields = set(["payment_url"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+            is_nullable_and_explicitly_set = (
+                k in nullable_fields
+                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
+            )
+
+            if val != UNSET_SENTINEL:
+                if (
+                    val is not None
+                    or k not in optional_fields
+                    or is_nullable_and_explicitly_set
+                ):
+                    m[k] = val
+
+        return m
+
+
 class PayInvoiceResponseTypedDict(TypedDict):
     r"""OK"""
 
     invoice: PayInvoiceInvoiceTypedDict
+    payment: NotRequired[PaymentTypedDict]
+    r"""The outcome of the charge attempt. Only returned with mode 'charge'."""
 
 
 class PayInvoiceResponse(BaseModel):
     r"""OK"""
 
     invoice: PayInvoiceInvoice
+
+    payment: Optional[Payment] = None
+    r"""The outcome of the charge attempt. Only returned with mode 'charge'."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["payment"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
 
 
 try:

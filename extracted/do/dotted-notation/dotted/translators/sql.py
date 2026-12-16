@@ -27,7 +27,6 @@ import json
 import re
 import string as _string
 
-from ..api import parse
 from . import core
 from .core import TranslationError
 
@@ -50,14 +49,29 @@ def _marker(name):
     return '{' + name + '}'
 
 
+# the marker of a literal `%`, which no binding has: under a paramstyle
+# whose placeholders start with `%` it is written `%%`
+_PERCENT = '%'
+
+_PERCENT_PARAMSTYLES = ('pyformat', 'format')
+
+
 def _escape_braces(s):
     """
-    Escape literal `{` and `}` in a string for inclusion in an SQL
-    fragment's text. Needed wherever emitted SQL contains literal
-    brace constructs (e.g. Postgres JSONB path arrays `'{a,b,c}'`)
-    that would otherwise be mistaken for format placeholders.
+    Double the braces of SQL for a fragment's text, so they aren't a
+    marker's.
     """
     return s.replace('{', '{{').replace('}', '}}')
+
+
+def _escape_text(s):
+    """
+    Escape a name or literal for a fragment's text: its braces, and a
+    `%` as a marker of its own, so it is written as the paramstyle
+    needs. A caller's own SQL keeps its `%`, which may start a
+    placeholder.
+    """
+    return _escape_braces(s).replace('%', _marker(_PERCENT))
 
 
 def _with_cast_spec(marker):
@@ -347,12 +361,13 @@ class SQLFragment:
 
     def markers(self):
         """
-        Yield marker names in occurrence order (duplicates included).
+        Yield marker names in occurrence order (duplicates included),
+        a literal `%`'s left out.
         """
         return [name for _, name, _, _ in _FORMATTER.parse(self.text)
-                if name is not None]
+                if name is not None and name != _PERCENT]
 
-    def substitute(self, replacer):
+    def substitute(self, replacer, percent='%'):
         """
         Return self.text with every `{marker}` replaced by the return
         value of `replacer(marker_name, spec)` where `spec` is the
@@ -362,7 +377,8 @@ class SQLFragment:
         is responsible for tracking per-marker values externally.
         Literal braces in the fragment (doubled as `{{` / `}}`) are
         unescaped to single braces in the output, per Python format-
-        string rules.
+        string rules. A literal `%`, marked `{%}`, is written as
+        `percent`.
 
         `replacer(name, spec)` is called **once per occurrence**, in
         source order. Callers that want back-referencing semantics
@@ -372,8 +388,12 @@ class SQLFragment:
         parts = []
         for literal, name, spec, _ in _FORMATTER.parse(self.text):
             parts.append(literal)
-            if name is not None:
-                parts.append(replacer(name, spec or None))
+            if name is None:
+                continue
+            if name == _PERCENT:
+                parts.append(percent)
+                continue
+            parts.append(replacer(name, spec or None))
         return ''.join(parts)
 
 
@@ -395,6 +415,9 @@ class Resolver(collections.abc.Mapping):
     Instance attributes — populated by `translate()`:
 
         select  : SQLFragment | None  — extraction expression
+        value   : SQLFragment | None  — the same read as its JSON
+                                        value, where `select` is its
+                                        text; else `select`
         where   : SQLFragment | None  — predicate (WHERE-style filter)
         from_   : SQLFragment | None  — a table search's FROM: the
                                         table, or the rows a group
@@ -416,12 +439,12 @@ class Resolver(collections.abc.Mapping):
     attributes:
 
         r['where']                 # same as r.where
-        list(r.keys())             # ['select', 'where', 'lateral']
+        list(r.keys())             # ['select', 'value', 'where', 'lateral']
         'lateral' in r             # True if the path produced a lateral
         dict(r)                    # {name: fragment} for present ones
 
-    Only fragment attributes (`select`, `where`, `from_`, `lateral`)
-    are exposed via the Mapping; classvar knobs (`driver`, `paramstyle`,
+    Only fragment attributes (`select`, `value`, `where`, `from_`,
+    `lateral`) are exposed via the Mapping; classvar knobs (`driver`, `paramstyle`,
     `cast`), `unbound` and the table search's `table`, `offset`,
     `limit` are reached as plain attributes.
 
@@ -440,16 +463,17 @@ class Resolver(collections.abc.Mapping):
     paramstyle = None     # set by driver subclass
     cast       = False    # set by driver subclass
 
-    _FRAGMENT_KEYS = ('select', 'where', 'from_', 'lateral')
+    _FRAGMENT_KEYS = ('select', 'value', 'where', 'from_', 'lateral')
 
     _PLAIN_KEYS = ('table', 'offset', 'limit')
 
-    __slots__ = ('select', 'where', 'from_', 'lateral', 'unbound',
+    __slots__ = ('select', 'value', 'where', 'from_', 'lateral', 'unbound',
                  'table', 'offset', 'limit', '_state')
 
     def __init__(self, select=None, where=None, from_=None, lateral=None,
-                 unbound=None, table=None, offset=None, limit=None):
+                 unbound=None, table=None, offset=None, limit=None, value=None):
         self.select = select
+        self.value = value
         self.where = where
         self.from_ = from_
         self.lateral = lateral
@@ -545,6 +569,10 @@ class Resolver(collections.abc.Mapping):
           - paramstyle='named' / 'pyformat' → (text, dict)
           - paramstyle='dollar-numeric' / 'numeric' → (text, list)
           - paramstyle='qmark' / 'format' → (text, list)
+
+        Under 'pyformat' / 'format' a `%` in a path's own names is
+        written `%%`, which the driver undoes only when it is passed
+        the params, so pass them even when empty.
 
         A binding named for a parameter, `sql` or `paramstyle`, is
         spelled with a trailing `_`: `sql_=1` binds `$(sql)`, and
@@ -696,7 +724,8 @@ def _render(sql, paramstyle, cast_fn, bindings):
 
         out_values = out_args
 
-    final = sql.substitute(replacer)
+    percent = '%%' if paramstyle in _PERCENT_PARAMSTYLES else '%'
+    final = sql.substitute(replacer, percent)
 
     if missing:
         raise TranslationError(
@@ -798,21 +827,9 @@ class ParamPool:
         return f'_pat{self._pat_counter}'
 
 
-# ---- Shared identifier helper ---------------------------------------
-
-def _quote_ident(name):
-    """
-    Quote a SQL identifier only when needed. Uses the SQL standard
-    double-quoted form (Postgres, SQLite, and most others).
-    """
-    if _IDENT_RE.fullmatch(name):
-        return name
-    return '"' + name.replace('"', '""') + '"'
-
-
 # ---- sqlize entry point ---------------------------------------------
 
-def sqlize(path, *, driver, bindings=None, pool=None, root='column'):
+def sqlize(path, *, driver, bindings=None, pool=None, root='column', resolver=None):
     """
     Translate a dotted path into a driver-specific `Resolver` instance
     carrying paramstyle-neutral SQL fragments.
@@ -842,6 +859,14 @@ def sqlize(path, *, driver, bindings=None, pool=None, root='column'):
                    `r.limit` carry the plain values. A
                    path that starts with a row step searches an
                    unnamed table under either root.
+        resolver — optional `dotted.ReferenceResolver`, the process
+                   default when omitted. It answers here what it
+                   answers for `get`: references, the tokens its
+                   `literals` ask for, `lex` and `fold`. There is no
+                   data yet, so one that reads the root, a node or its
+                   parents raises `TranslationError`; a reference it
+                   leaves to `super().resolve()` translates as
+                   dotted's own.
 
     The driver picks both the SQL flavor (via the class's flavor
     mixin, e.g. `PostgresMixin`) and the build-time rendering behavior
@@ -865,7 +890,7 @@ def sqlize(path, *, driver, bindings=None, pool=None, root='column'):
             f'unknown driver: {driver!r}. '
             f'registered: {sorted(_DRIVERS)}'
         )
-    parsed = parse(path, bindings=bindings, partial=True)
+    parsed = core.resolved_path(path, bindings, resolver)
     r = cls()
     r.translate(parsed.ops, pool=pool, root=root)
     return r

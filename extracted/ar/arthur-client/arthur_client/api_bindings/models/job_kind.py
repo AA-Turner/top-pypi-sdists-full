@@ -45,6 +45,7 @@ class JobKind(str, Enum):
     FETCH_DISCOVERED_AGENTS = 'fetch_discovered_agents'
     TEST_DISCOVERY_SOURCE = 'test_discovery_source'
     ONBOARDING_ANALYSIS = 'onboarding_analysis'
+    APPLY_TASK_EVALS = 'apply_task_evals'
 
     @classmethod
     def from_json(cls, json_str: str) -> Self:

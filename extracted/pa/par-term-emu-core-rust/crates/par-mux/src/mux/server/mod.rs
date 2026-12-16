@@ -22,7 +22,7 @@ use crate::mux::ipc::{
     LocalStream,
 };
 use crate::mux::pane::{OutputSink, ShellPaneFactory};
-use crate::mux::persist::{write_job, PersistState, SaveOrigin};
+use crate::mux::persist::{save_owned_state, PersistState, SaveOrigin};
 use crate::mux::tree::MuxTree;
 use par_term_emu_core::tmux_control::TmuxNotification;
 // The Windows LocalListener wrapper exposes accept/set_nonblocking as
@@ -246,9 +246,9 @@ pub(crate) use broadcast::{
     window_add_notification, OutputEpoch,
 };
 use client::*;
-pub use endpoint::sweep_pane_endpoint_remnants;
 pub(crate) use endpoint::PaneEndpoint;
 use endpoint::*;
+pub use endpoint::{sweep_pane_endpoint_remnants, sweep_pane_endpoints_at_shutdown};
 use protocol::*;
 // The attach client's reader reuses the daemon's bounded-line helper
 // (ENH-058): one definition, two sides of the socket.
@@ -326,6 +326,11 @@ pub struct MuxServer {
     /// The cadence worker's scrape backstop ([`SCRAPE_BACKSTOP`]; tests
     /// lengthen it).
     scrape_backstop: Duration,
+    /// The in-flight dispatch counter (PM-013): every command execution
+    /// raises it, so the shutdown save can order itself after every
+    /// acknowledged command and mutating commands are fenced once the
+    /// shutdown is requested.
+    in_flight: Arc<std::sync::atomic::AtomicUsize>,
     /// Test seam: how many times each idle loop was ended by its backstop
     /// rather than by a wake, and the passes the cadence worker ran.
     #[cfg(test)]
@@ -382,6 +387,9 @@ impl MuxServer {
         raise_nofile_soft_limit();
         prepare_socket_path(path)?;
         let listener = Arc::new(bind_local_listener(path)?);
+        // PM-018: a save-failed marker left by a previous daemon on this
+        // socket describes THAT daemon's exit, not this one's — drop it.
+        let _ = std::fs::remove_file(save_failed_marker(path));
 
         let clients: Clients = Arc::new(Mutex::new(Vec::new()));
         let tree = Arc::new(Mutex::new(tree));
@@ -401,6 +409,7 @@ impl MuxServer {
             output_epoch,
             reap_interval: REAP_INTERVAL,
             scrape_backstop: SCRAPE_BACKSTOP,
+            in_flight: Arc::default(),
             #[cfg(test)]
             idle: Arc::default(),
             #[cfg(all(test, windows))]
@@ -508,8 +517,24 @@ impl MuxServer {
             LoopExit::Empty => SaveOrigin::ShutdownEmpty,
             LoopExit::Fault | LoopExit::Requested => SaveOrigin::Shutdown,
         };
+        // PM-013: the save must snapshot everything the daemon ever
+        // acknowledged — wait (bounded) for every in-flight dispatch to
+        // finish before capturing. Mutating commands are fenced once the
+        // shutdown is requested, so this window only drains work that
+        // started before it.
+        let drain_deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while self.in_flight.load(Ordering::Relaxed) > 0
+            && std::time::Instant::now() < drain_deadline
+        {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
         if let Err(err) = crate::mux::persist::save_off_lock(&self.tree, &state_path, origin) {
             log::error!("par-mux: final state save failed: {err}");
+            // PM-018: carry the failure to the stopping client — the
+            // reply was already sent before this save ran, so a marker
+            // next to the socket is what `--stop`/`--restart` reads when
+            // the daemon is gone.
+            let _ = std::fs::write(save_failed_marker(&self.path), err.to_string());
         }
         // The socket path is released only AFTER the final save is on disk.
         // `par-mux --stop`/`--restart` waits for the socket to stop
@@ -894,6 +919,16 @@ impl MuxServer {
         let shutdown = Some(self.shutdown.clone());
         let config = self.config.clone();
         let output_epoch = Arc::clone(&self.output_epoch);
+        let in_flight = Some(Arc::clone(&self.in_flight));
+        // PM-029: at capacity the daemon used to close the new connection
+        // silently (the documented shape); the client then saw a raw EPIPE
+        // and agents read rc 2 as a reply-budget timeout. One unframed JSON
+        // line names the configured limit before the close.
+        if let Some(limit) = self.reader_admission.refused_at_limit() {
+            let mut refused = stream;
+            admission::write_capacity_refusal(&mut refused, limit);
+            return;
+        }
         let Some(serve) = self.reader_admission.wrap(move || {
             handle_client(
                 stream,
@@ -905,6 +940,7 @@ impl MuxServer {
                 config,
                 output_epoch,
                 layouts_dir,
+                in_flight,
             );
         }) else {
             return;
@@ -1004,6 +1040,15 @@ pub(crate) fn idle_empty(tree: &Arc<Mutex<MuxTree>>, clients: &Clients) -> bool 
 /// this; the next bind reclaims the stale remnant (`prepare_socket_path`).
 fn release_socket_path(path: &std::path::Path) {
     let _ = std::fs::remove_file(path);
+}
+
+/// PM-018: the final save's failure marker, next to the socket: the
+/// daemon writes the save error there when the last save before exit
+/// fails, `--stop`/`--restart` reads it once the socket stops accepting
+/// and reports the reason with a non-zero exit. The next daemon on this
+/// socket removes it at bind (a failed save must not haunt the next run).
+pub fn save_failed_marker(socket: &std::path::Path) -> std::path::PathBuf {
+    socket.with_extension("save-failed")
 }
 
 /// Join `handle` if it finishes within `bound`, else drop it (detaching the
@@ -1312,7 +1357,7 @@ fn spawn_persist_worker(
     let join = std::thread::Builder::new()
         .name("par-mux-persist".into())
         .spawn(move || {
-            persist_worker_loop(rx, exit_rx, &path, write_job, || {
+            persist_worker_loop(rx, exit_rx, &path, save_owned_state, || {
                 crate::mux::allocator::trim_memory();
             });
         })
@@ -1335,7 +1380,7 @@ fn persist_worker_loop<W, R>(
     mut write: W,
     mut release: R,
 ) where
-    W: FnMut(SaveOrigin, &PersistState, &Path) -> Result<(), crate::mux::persist::PersistError>,
+    W: FnMut(SaveOrigin, PersistState, &Path) -> Result<(), crate::mux::persist::PersistError>,
     R: FnMut(),
 {
     let mut write_newest = |mut newest: (SaveOrigin, PersistState)| {
@@ -1344,10 +1389,9 @@ fn persist_worker_loop<W, R>(
         while let Ok(later) = rx.try_recv() {
             newest = later;
         }
-        if let Err(err) = write(newest.0, &newest.1, path) {
+        if let Err(err) = write(newest.0, newest.1, path) {
             log::error!("par-mux: state save to {} failed: {err}", path.display());
         }
-        drop(newest);
         release();
     };
     loop {
@@ -1545,6 +1589,8 @@ fn dispatch_issued(
                 client_id: None,
                 layouts_dir: None,
                 output_epoch: &output_epoch,
+                in_flight: None,
+                client_fd: None,
             };
             dispatch_command(command, &ctx, persist, issuer)
         }

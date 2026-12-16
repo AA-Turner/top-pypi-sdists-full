@@ -78,6 +78,10 @@ impl UserAgentParser {
                     None
                 }
             }
+        } else if let Some(sdk) = user.statsig_instance {
+            sdk.user_agent_cache
+                .get_or_init(Default::default)
+                .get_or_load(field_lowered, user_agent)
         } else {
             FirstPartyUserAgentParser::get_value_from_user_agent(field_lowered, user_agent)
         }

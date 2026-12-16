@@ -44,6 +44,7 @@ from bitfab import (
     subtree,
 )
 from bitfab.baml import run_function_with_baml
+from bitfab.cache_write_tokens import openai_cache_write_tokens
 from bitfab.categories import CategoriesClient
 from bitfab.client_patching import node_owns_next_call, node_stream_slot
 from bitfab.commit_ref import CommitRef, current_commit_ref, start_commit_ref_resolution
@@ -135,13 +136,18 @@ from bitfab.serialize import (
     to_json_safe,
     too_large_reason,
 )
+from bitfab.shared_span_content import (
+    InputContent,
+    OutputContent,
+    SharedSpanContent,
+)
 from bitfab.simulation_plan import (
     CONTENT_OFF_KEY,
     DECLARED_IN_CODE_FIELD,
     ROOT_TRACE_FUNCTION_KEY_FIELD,
     SimulationPlan,
 )
-from bitfab.span_meta import build_input_meta, build_output_meta, restore_output
+from bitfab.span_meta import InputMeta, build_output_meta, restore_output
 from bitfab.span_origin import (
     FRAMEWORK_INSTRUMENTATIONS,
     SpanInstrumentation,
@@ -579,8 +585,52 @@ _TOKEN_USAGE_KEYS = (
     "inputTokens",
     "outputTokens",
     "cachedInputTokens",
+    "cacheWriteInputTokens",
+    "cacheWriteExtendedInputTokens",
     "reasoningTokens",
 )
+
+
+_PROVIDERS_LEAVING_CACHE_OUT_OF_INPUT = frozenset({"anthropic", "aws-bedrock"})
+_PROVIDERS_CHARGING_FOR_CACHE_WRITES = _PROVIDERS_LEAVING_CACHE_OUT_OF_INPUT | {
+    "openai",
+    "openai-responses",
+    "azure-openai",
+}
+
+
+def _cache_writes_unread(response: Any, call: Any, context: dict[str, Any]) -> bool:
+    return (
+        not isinstance(response, dict)
+        and getattr(call, "provider", None) in _PROVIDERS_CHARGING_FOR_CACHE_WRITES
+        and any(key in context for key in _TOKEN_USAGE_KEYS)
+    )
+
+
+def _streamed_response(call: Any) -> Any:
+    sse_responses = getattr(call, "sse_responses", None)
+    if not callable(sse_responses):
+        return None
+    try:
+        parsed = [_body_or_none(event.text) for event in sse_responses() or []]
+        events = [event for event in parsed if event is not None]
+        return provider_calls.anthropic_stream_summary(
+            events
+        ) or provider_calls.openai_stream_usage(events)
+    except Exception:
+        return None
+
+
+def _baml_input_tokens(usage: Any, call: Any, cached: Any) -> Any:
+    input_tokens = getattr(usage, "input_tokens", None) or getattr(
+        getattr(call, "usage", None), "input_tokens", None
+    )
+    if (
+        input_tokens is None
+        or getattr(call, "provider", None) not in _PROVIDERS_LEAVING_CACHE_OUT_OF_INPUT
+    ):
+        return input_tokens
+    return input_tokens + (cached or 0)
 
 
 def _first_present(*values: Any) -> Any:
@@ -609,27 +659,34 @@ def _extract_context_from_collector(collector: Any) -> dict[str, Any] | None:
                 context["model"] = model
 
         call_usage = getattr(selected_call, "usage", None) if selected_call else None
+        cached_input_tokens = _first_present(
+            getattr(usage, "cached_input_tokens", None),
+            getattr(call_usage, "cached_input_tokens", None),
+        )
         baml_tokens = {
-            "inputTokens": getattr(usage, "input_tokens", None)
-            or getattr(call_usage, "input_tokens", None),
+            "inputTokens": _baml_input_tokens(
+                usage, selected_call, cached_input_tokens
+            ),
             "outputTokens": getattr(usage, "output_tokens", None)
             or getattr(call_usage, "output_tokens", None),
-            "cachedInputTokens": _first_present(
-                getattr(usage, "cached_input_tokens", None),
-                getattr(call_usage, "cached_input_tokens", None),
-            ),
+            "cachedInputTokens": cached_input_tokens,
         }
         http_response = getattr(selected_call, "http_response", None)
-        gemini_tokens = (
-            provider_calls.gemini_token_usage(
-                _body_or_none(getattr(http_response, "body", None))
-            )
-            or {}
+        response = _body_or_none(
+            getattr(http_response, "body", None)
+        ) or _streamed_response(selected_call)
+        reported_tokens = (
+            provider_calls.gemini_token_usage(response)
+            or provider_calls.anthropic_token_usage(response)
+            or provider_calls.bedrock_token_usage(response)
+            or openai_cache_write_tokens((response or {}).get("usage"))
         )
         for key in _TOKEN_USAGE_KEYS:
-            value = _first_present(gemini_tokens.get(key), baml_tokens.get(key))
+            value = _first_present(reported_tokens.get(key), baml_tokens.get(key))
             if value is not None:
                 context[key] = value
+        if _cache_writes_unread(response, selected_call, context):
+            context["cacheWritesUnknown"] = True
         cost_usd = _reported_cost_of(selected_call)
         if cost_usd is not None:
             context["costUsd"] = cost_usd
@@ -669,6 +726,7 @@ class SpanContext(TypedDict, total=False):
     metadata: dict[str, str | int | float | bool]
     sandboxAccess: dict[str, Any]
     ownsTraceFunctionKey: bool
+    sharedContent: SharedSpanContent
 
 
 class MixedTracingError(RuntimeError):
@@ -2788,7 +2846,7 @@ class Bitfab:
             "input": readable,
             "sdkLanguage": "python",
         }
-        input_meta = self._input_meta(call_args, call_kwargs, readable)
+        input_meta = self._input_meta(call_args, call_kwargs, readable).meta
         if input_meta is not None:
             body["inputMeta"] = input_meta
         if sandboxes:
@@ -3345,6 +3403,7 @@ class Bitfab:
         owns_trace_function_key: bool = False,
         offers_root_to_integration: bool = False,
         placeholder_when_unrecorded: Callable[[], Any] | None = None,
+        waits_for_simulation_plan: bool = True,
     ) -> Callable[[Callable[P, T]], Callable[P, T]]:
         span_type = type
         explicit_name = name
@@ -3352,6 +3411,9 @@ class Bitfab:
             instrumentation
             if instrumentation is not None
             else ("trace" if surface == "opt-out" else "span")
+        )
+        may_wait_for_simulation_plan = (
+            waits_for_simulation_plan and capture_when != "nested"
         )
         self._simulation_plan.refresh()
 
@@ -3485,6 +3547,8 @@ class Bitfab:
                 }
                 if owns_trace_function_key:
                     new_context["ownsTraceFunctionKey"] = True
+                if mirror_in_enclosing_traces:
+                    new_context["sharedContent"] = SharedSpanContent()
                 if (
                     is_root_span
                     and replay_ctx is None
@@ -3612,6 +3676,9 @@ class Bitfab:
                     sandbox_access = span_context.get("sandboxAccess")
                     if sandbox_access is not None:
                         send_kwargs["sandbox_access"] = sandbox_access
+                    shared_content = span_context.pop("sharedContent", None)
+                    if shared_content is not None:
+                        send_kwargs["shared_content"] = shared_content
                     self._send_span(
                         **send_kwargs, declared_node=mirror_in_enclosing_traces
                     )
@@ -4295,7 +4362,7 @@ class Bitfab:
                         yield from fn(*args, **kwargs)
                         return
                     if (
-                        capture_when != "nested"
+                        may_wait_for_simulation_plan
                         and self._awaits_first_simulation_plan_read()
                     ):
                         with contextlib.suppress(RuntimeError):
@@ -4397,7 +4464,7 @@ class Bitfab:
                             yield value
                         return
                     if (
-                        capture_when != "nested"
+                        may_wait_for_simulation_plan
                         and self._awaits_first_simulation_plan_read()
                     ):
                         with contextlib.suppress(RuntimeError):
@@ -4530,7 +4597,7 @@ class Bitfab:
                     if not self._should_record():
                         return await fn(*args, **kwargs)
                     if (
-                        capture_when != "nested"
+                        may_wait_for_simulation_plan
                         and self._awaits_first_simulation_plan_read()
                     ):
                         with contextlib.suppress(RuntimeError):
@@ -4676,7 +4743,7 @@ class Bitfab:
                     if not self._should_record():
                         return fn(*args, **kwargs)
                     if (
-                        capture_when != "nested"
+                        may_wait_for_simulation_plan
                         and not _on_event_loop_thread()
                         and self._awaits_first_simulation_plan_read()
                     ):
@@ -5044,6 +5111,7 @@ class Bitfab:
         keeps_own_key: bool = False,
         placeholder_when_unrecorded: Callable[[], Any] | None = None,
         nests_as_own_trace: bool = False,
+        waits_for_simulation_plan: bool = True,
     ) -> Callable[[Callable[P, T]], Callable[P, T]]:
         span_type = type
 
@@ -5060,6 +5128,7 @@ class Bitfab:
                     instrumentation=instrumentation,
                     framework_parent_span_id=framework_parent_span_id,
                     placeholder_when_unrecorded=placeholder_when_unrecorded,
+                    waits_for_simulation_plan=waits_for_simulation_plan,
                 )(fn)
                 for surface in ("opt-in", "opt-out")
             }
@@ -5098,6 +5167,7 @@ class Bitfab:
                 mock_on_replay=bool(mock_on_replay),
                 finalize=finalize,
                 instrumentation=instrumentation,
+                waits_for_simulation_plan=waits_for_simulation_plan,
             )
             nested._bitfab_wrapped = True  # type: ignore[attr-defined]
             nested._bitfab_options = spanned._bitfab_options  # type: ignore[attr-defined]
@@ -5162,6 +5232,7 @@ class Bitfab:
         mock_on_replay: bool,
         finalize: Callable[[Any], Any] | None,
         instrumentation: SpanInstrumentation | None,
+        waits_for_simulation_plan: bool,
     ) -> Callable[P, T]:
         def own_session() -> subtree.Session | None:
             current = get_current_span()
@@ -5196,6 +5267,7 @@ class Bitfab:
             surface="opt-out",
             mirror_in_enclosing_traces=True,
             instrumentation=instrumentation,
+            waits_for_simulation_plan=waits_for_simulation_plan,
         )(body)
 
         def scope() -> Any:
@@ -5460,6 +5532,7 @@ class Bitfab:
         prompt: str | None = None,
         metadata: dict[str, Any] | None = None,
         on_payload_bytes: Callable[[int], None] | None = None,
+        shared_content: SharedSpanContent | None = None,
     ) -> None:
         try:
             self._send_span(
@@ -5489,6 +5562,7 @@ class Bitfab:
                 prompt=prompt,
                 metadata=metadata,
                 on_payload_bytes=on_payload_bytes,
+                shared_content=shared_content,
             )
         except Exception as error:
             warn_once(
@@ -5809,7 +5883,11 @@ class Bitfab:
 
         Creates a BAML Collector, calls the method through a tracked client,
         and automatically calls ``set_prompt()`` and ``add_context()`` on the
-        current span with the rendered prompt and LLM metadata.
+        current span with the rendered prompt and LLM metadata. When the
+        provider charges for cache writes but its response could not be read
+        (a stream from Amazon Bedrock, for example), the context entry also
+        holds ``cacheWritesUnknown: True``, and Bitfab shows that call's cost
+        as incomplete.
 
         Must be used inside a ``@span`` context so that ``get_current_span()``
         returns a real span handle.
@@ -6071,8 +6149,10 @@ class Bitfab:
         ``messages`` become the span's prompt, and one context entry holds
         ``provider`` (``"anthropic"``), ``model``, ``inputTokens`` (every
         prompt token, cache reads and cache writes included),
-        ``cachedInputTokens`` (cache reads), ``outputTokens``, and
-        ``durationMs``. Fields the response omits are left out.
+        ``cachedInputTokens`` (cache reads), ``cacheWriteInputTokens``
+        (cache writes), ``cacheWriteExtendedInputTokens`` (the part of those kept
+        for one hour), ``outputTokens``, and ``durationMs``. Fields the
+        response omits are left out.
 
         Beneath a ``trace`` root, ``messages.create`` calls on an
         ``anthropic`` client are already recorded without this wrapper as
@@ -6132,7 +6212,8 @@ class Bitfab:
         returns the response unchanged. The request's ``instructions`` and
         ``input`` become the span's prompt, and one context entry holds
         ``provider`` (``"openai"``), ``model``, ``inputTokens``,
-        ``outputTokens``, ``cachedInputTokens``, ``reasoningTokens``,
+        ``outputTokens``, ``cachedInputTokens``, ``cacheWriteInputTokens``,
+        ``cacheWriteExtendedInputTokens``, ``reasoningTokens``,
         ``costUsd`` (only when the response reports one), and ``durationMs``.
         Fields the response omits are left out.
 
@@ -6189,7 +6270,8 @@ class Bitfab:
         returns the completion unchanged. The request's ``messages`` become
         the span's prompt, and one context entry holds ``provider``
         (``"openai"``), ``model``, ``inputTokens``, ``outputTokens``,
-        ``cachedInputTokens``, ``reasoningTokens``, ``costUsd`` (only when the
+        ``cachedInputTokens``, ``cacheWriteInputTokens``,
+        ``reasoningTokens``, ``costUsd`` (only when the
         response reports one), and ``durationMs``. Fields the response omits
         are left out. When ``fn`` is the client's own bound method, a client
         pointed at OpenRouter is recorded with ``provider`` ``"openrouter"``
@@ -6427,8 +6509,10 @@ class Bitfab:
         span's prompt, and one context entry holds ``provider``
         (``"gemini"``), ``model``, ``inputTokens`` (the sum of each
         embedding's ``statistics.token_count``), ``outputTokens`` (always 0),
-        and ``durationMs``. Only Vertex AI returns ``statistics``, so a call
-        to the Gemini Developer API records no token counts and no cost.
+        and ``durationMs``. Only Vertex AI returns ``statistics``; for
+        the Gemini Developer API it is the response's
+        ``usage_metadata.prompt_token_count``. A response with neither
+        records no token counts and no cost.
 
         Beneath a ``trace`` root, ``models.embed_content`` calls on a
         ``google-genai`` client are already recorded without this wrapper as
@@ -6880,7 +6964,7 @@ class Bitfab:
 
     def _input_meta(
         self, args: tuple[Any, ...], kwargs: dict[str, Any], readable: Any
-    ) -> dict[str, Any] | None:
+    ) -> InputMeta:
         converted: dict[int, Any] = {}
         prepared_args = [
             self._prepare_for_serialization(arg, _converted=converted) for arg in args
@@ -6889,7 +6973,41 @@ class Bitfab:
             k: self._prepare_for_serialization(v, _converted=converted)
             for k, v in kwargs.items()
         }
-        return build_input_meta(prepared_args, prepared_kwargs, readable)
+        return InputMeta.build(prepared_args, prepared_kwargs, readable)
+
+    def _input_content(
+        self,
+        args: tuple[Any, ...],
+        kwargs: dict[str, Any],
+        shared: SharedSpanContent | None,
+    ) -> InputContent:
+        if shared is not None:
+            prepared = shared.input_for(args, kwargs, _MAX_HUMAN_PAYLOAD_BYTES)
+            if prepared is not None:
+                return prepared
+        readable, too_large, size = self._readable_inputs(args, kwargs)
+        meta = None if too_large else self._input_meta(args, kwargs, readable)
+        content = InputContent(readable, size, meta, too_large)
+        if shared is not None:
+            shared.keep_input(args, kwargs, content)
+        return content
+
+    def _output_content(
+        self, result: Any, shared: SharedSpanContent | None
+    ) -> OutputContent:
+        prepared = shared.output_for(result) if shared is not None else None
+        if prepared is not None:
+            return prepared
+        readable, too_large, size = self._readable_output(result)
+        meta = (
+            None
+            if too_large
+            else build_output_meta(self._prepare_for_serialization(result), readable)
+        )
+        content = OutputContent(readable, size, meta)
+        if shared is not None:
+            shared.keep_output(result, content)
+        return content
 
     def _span_content(
         self,
@@ -6897,31 +7015,13 @@ class Bitfab:
         raw_kwargs: dict[str, Any],
         result: Any,
         on_payload_bytes: Callable[[int], None] | None = None,
+        shared_content: SharedSpanContent | None = None,
     ) -> dict[str, Any]:
-        readable_input, input_too_large, input_size = self._readable_inputs(
-            raw_args, raw_kwargs
-        )
-        readable_output, output_too_large, output_size = self._readable_output(result)
+        input_content = self._input_content(raw_args, raw_kwargs, shared_content)
+        output_content = self._output_content(result, shared_content)
         if on_payload_bytes is not None:
-            on_payload_bytes(input_size + output_size)
-        content: dict[str, Any] = {"input": readable_input, "output": readable_output}
-        input_meta = (
-            None
-            if input_too_large
-            else self._input_meta(raw_args, raw_kwargs, readable_input)
-        )
-        output_meta = (
-            None
-            if output_too_large
-            else build_output_meta(
-                self._prepare_for_serialization(result), readable_output
-            )
-        )
-        if input_meta is not None:
-            content["input_meta"] = input_meta
-        if output_meta is not None:
-            content["output_meta"] = output_meta
-        return content
+            on_payload_bytes(input_content.size + output_content.size)
+        return {**input_content.fields(), **output_content.fields()}
 
     def _send_span(
         self,
@@ -6962,6 +7062,7 @@ class Bitfab:
         replay_reusable: bool = False,
         replay_json_safe: bool = False,
         on_payload_bytes: Callable[[int], None] | None = None,
+        shared_content: SharedSpanContent | None = None,
     ) -> None:
         """Send span data to the server.
 
@@ -7015,7 +7116,11 @@ class Bitfab:
         else:
             span_data.update(
                 self._span_content(
-                    raw_args, raw_kwargs, result, on_payload_bytes=on_payload_bytes
+                    raw_args,
+                    raw_kwargs,
+                    result,
+                    on_payload_bytes=on_payload_bytes,
+                    shared_content=shared_content,
                 )
             )
 

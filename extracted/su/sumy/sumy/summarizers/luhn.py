@@ -1,5 +1,3 @@
-
-
 from ..models import TfDocumentModel
 from ._summarizer import AbstractSummarizer
 
@@ -8,16 +6,6 @@ class LuhnSummarizer(AbstractSummarizer):
     max_gap_size = 4
     # TODO: better recognition of significant words (automatic)
     significant_percentage = 1
-    _stop_words = frozenset()
-
-    @property
-    def stop_words(self):
-        return self._stop_words
-
-    @stop_words.setter
-    def stop_words(self, words):
-        self._stop_words = frozenset(map(self.normalize_word, words))
-
     def __call__(self, document, sentences_count):
         words = self._get_significant_words(document.words)
         return self._get_best_sentences(document.sentences,
@@ -45,7 +33,7 @@ class LuhnSummarizer(AbstractSummarizer):
         NONSIGNIFICANT_CHUNK = [0]*self.max_gap_size
 
         in_chunk = False
-        for order, word in enumerate(sentence.words):
+        for word in sentence.words:
             stem = self.stem_word(word)
             # new chunk
             if stem in significant_stems and not in_chunk:

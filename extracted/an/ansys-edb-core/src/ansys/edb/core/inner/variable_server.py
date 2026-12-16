@@ -1,3 +1,25 @@
+# Copyright (C) 2022 - 2026 Synopsys, Inc. and ANSYS, Inc. All rights reserved.
+# SPDX-License-Identifier: MIT
+#
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
 """Variable server class."""
 
 import ansys.api.edb.v1.variable_server_pb2 as variable_server_msgs
@@ -21,7 +43,8 @@ class VariableServer:
         variable_owner : :class:`.Database`, :class:`.Cell`, :class:`.Layout`
             The :class:`.ObjBase` that owns the variables.
         """
-        assert variable_owner.id > 0, "Invalid variable owner ID,"
+        if variable_owner.id <= 0:
+            raise ValueError(f"Invalid variable owner ID: {variable_owner.id}.")
         self.variable_owner = variable_owner
 
     @property
@@ -106,9 +129,7 @@ class VariableServer:
         name : str
             Variable name.
         """
-        temp = variable_server_msgs.VariableNameMessage(
-            variable_owner=self._variable_owner_msg, name=name
-        )
+        temp = variable_server_msgs.VariableNameMessage(variable_owner=self._variable_owner_msg, name=name)
         get_variable_server_stub().DeleteVariable(temp)
 
     def set_variable_value(self, name, new_value):
@@ -139,9 +160,7 @@ class VariableServer:
         :class:`.Value`
             Variable value.
         """
-        temp = variable_server_msgs.VariableNameMessage(
-            variable_owner=self._variable_owner_msg, name=name
-        )
+        temp = variable_server_msgs.VariableNameMessage(variable_owner=self._variable_owner_msg, name=name)
         return Value(get_variable_server_stub().GetVariableValue(temp))
 
     def is_parameter(self, name):
@@ -157,9 +176,7 @@ class VariableServer:
         bool
             ``True`` if the variable is a parameter, ``False`` otherwise.
         """
-        temp = variable_server_msgs.VariableNameMessage(
-            variable_owner=self._variable_owner_msg, name=name
-        )
+        temp = variable_server_msgs.VariableNameMessage(variable_owner=self._variable_owner_msg, name=name)
         return get_variable_server_stub().IsParameter(temp).value
 
     def get_all_variable_names(self):
@@ -185,9 +202,7 @@ class VariableServer:
         str
             Description of the variable.
         """
-        temp = variable_server_msgs.VariableNameMessage(
-            variable_owner=self._variable_owner_msg, name=name
-        )
+        temp = variable_server_msgs.VariableNameMessage(variable_owner=self._variable_owner_msg, name=name)
         return get_variable_server_stub().GetVariableDesc(temp).value
 
     def set_variable_desc(self, name, desc):
@@ -200,9 +215,7 @@ class VariableServer:
         desc : str
              New variable description.
         """
-        temp = variable_server_msgs.SetDescriptionMessage(
-            variable_owner=self._variable_owner_msg, name=name, desc=desc
-        )
+        temp = variable_server_msgs.SetDescriptionMessage(variable_owner=self._variable_owner_msg, name=name, desc=desc)
         get_variable_server_stub().SetVariableDesc(temp)
 
     def create_value(self, val):

@@ -75,12 +75,14 @@ impl RequestArgs {
             .is_some_and(|value| value == "true")
     }
 
-    // SFP caches negotiated polls by raw query. Keep sinceTime first, as on SFP's own polls.
+    // SFP caches negotiated polls and direct deltas by raw query. Keep sinceTime first, as on SFP's own polls.
     pub(crate) fn ordered_poll_params(&self) -> Option<Vec<(&String, &String)>> {
-        if !self.accepts_no_update_204() {
+        let params = self.query_params.as_ref()?;
+        let direct_delta = self.deltas_enabled && !params.contains_key("accept_deltas");
+        if !self.accepts_no_update_204() && !direct_delta {
             return None;
         }
-        let mut params: Vec<_> = self.query_params.as_ref()?.iter().collect();
+        let mut params: Vec<_> = params.iter().collect();
         params.sort_unstable_by_key(|(key, _)| (key.as_str() != "sinceTime", *key));
         Some(params)
     }
@@ -251,8 +253,43 @@ pub trait ResponseDataStream:
 
 impl<T: std::io::Read + std::io::Seek + std::fmt::Debug + Send + Sync> ResponseDataStream for T {}
 
+#[cfg(not(feature = "custom_network_provider"))]
+struct BufferedSnapshot {
+    cursor: Cursor<Vec<u8>>,
+    digest: Option<[u8; 32]>,
+    _reservation: tokio::sync::SemaphorePermit<'static>,
+}
+
+#[cfg(not(feature = "custom_network_provider"))]
+struct SpilledSnapshot {
+    file: std::fs::File,
+    length: usize,
+    digest: Option<[u8; 32]>,
+}
+
+#[cfg(not(feature = "custom_network_provider"))]
+fn read_snapshot_file(file: &mut std::fs::File, length: usize) -> std::io::Result<Vec<u8>> {
+    use std::io::{Read, Seek};
+    file.rewind()?;
+    let mut bytes = Vec::new();
+    bytes.try_reserve_exact(length)?;
+    file.take(length as u64).read_to_end(&mut bytes)?;
+    if bytes.len() != length {
+        return Err(std::io::ErrorKind::UnexpectedEof.into());
+    }
+    Ok(bytes)
+}
+
+enum ResponseBody {
+    Stream(Box<dyn ResponseDataStream>),
+    #[cfg(not(feature = "custom_network_provider"))]
+    BufferedSnapshot(Box<BufferedSnapshot>),
+    #[cfg(not(feature = "custom_network_provider"))]
+    SpilledSnapshot(Box<SpilledSnapshot>),
+}
+
 pub struct ResponseData {
-    stream: Box<dyn ResponseDataStream>,
+    stream: ResponseBody,
     is_buffered: bool,
     pub(crate) confirmed_no_update: bool,
     headers: Option<HashMap<String, String>>,
@@ -275,15 +312,52 @@ impl ResponseData {
         bytes: Vec<u8>,
         headers: Option<HashMap<String, String>>,
     ) -> Self {
-        Self {
-            stream: Box::new(Cursor::new(bytes)),
-            is_buffered: true,
-            confirmed_no_update: false,
+        Self::from_body(
+            ResponseBody::Stream(Box::new(Cursor::new(bytes))),
             headers,
-            repeated_headers: Vec::new(),
-            shared_bytes: None,
-            prepared_protobuf_stream: None,
-            data_store_protobuf_bytes: None,
+            true,
+        )
+    }
+
+    #[cfg(not(feature = "custom_network_provider"))]
+    pub(super) fn buffered_snapshot(
+        bytes: Vec<u8>,
+        digest: [u8; 32],
+        reservation: tokio::sync::SemaphorePermit<'static>,
+    ) -> Self {
+        let body = ResponseBody::BufferedSnapshot(Box::new(BufferedSnapshot {
+            cursor: Cursor::new(bytes),
+            digest: Some(digest),
+            _reservation: reservation,
+        }));
+        Self::from_body(body, None, true)
+    }
+
+    #[cfg(not(feature = "custom_network_provider"))]
+    pub(super) fn spilled_snapshot(file: std::fs::File, length: usize, digest: [u8; 32]) -> Self {
+        let body = ResponseBody::SpilledSnapshot(Box::new(SpilledSnapshot {
+            file,
+            length,
+            digest: Some(digest),
+        }));
+        Self::from_body(body, None, false)
+    }
+
+    #[cfg(not(feature = "custom_network_provider"))]
+    pub(crate) fn take_verified_snapshot(
+        &mut self,
+        check_digest: impl FnOnce([u8; 32]) -> std::io::Result<()>,
+    ) -> Option<std::io::Result<Vec<u8>>> {
+        match &mut self.stream {
+            ResponseBody::Stream(_) => None,
+            ResponseBody::BufferedSnapshot(snapshot) => {
+                let checked = check_digest(snapshot.digest.take()?);
+                Some(checked.map(|()| std::mem::take(&mut snapshot.cursor).into_inner()))
+            }
+            ResponseBody::SpilledSnapshot(snapshot) => {
+                let checked = check_digest(snapshot.digest.take()?);
+                Some(checked.and_then(|()| read_snapshot_file(&mut snapshot.file, snapshot.length)))
+            }
         }
     }
 
@@ -291,15 +365,10 @@ impl ResponseData {
         bytes: Arc<[u8]>,
         headers: Option<HashMap<String, String>>,
     ) -> Self {
+        let stream = ResponseBody::Stream(Box::new(Cursor::new(Arc::clone(&bytes))));
         Self {
-            stream: Box::new(Cursor::new(Arc::clone(&bytes))),
-            is_buffered: true,
-            confirmed_no_update: false,
-            headers,
-            repeated_headers: Vec::new(),
             shared_bytes: Some(bytes),
-            prepared_protobuf_stream: None,
-            data_store_protobuf_bytes: None,
+            ..Self::from_body(stream, headers, true)
         }
     }
 
@@ -311,9 +380,17 @@ impl ResponseData {
         stream: Box<dyn ResponseDataStream>,
         headers: Option<HashMap<String, String>>,
     ) -> Self {
+        Self::from_body(ResponseBody::Stream(stream), headers, false)
+    }
+
+    fn from_body(
+        stream: ResponseBody,
+        headers: Option<HashMap<String, String>>,
+        is_buffered: bool,
+    ) -> Self {
         Self {
             stream,
-            is_buffered: false,
+            is_buffered,
             confirmed_no_update: false,
             headers,
             repeated_headers: Vec::new(),
@@ -324,11 +401,23 @@ impl ResponseData {
     }
 
     pub fn get_stream_ref(&self) -> &dyn ResponseDataStream {
-        &self.stream
+        match &self.stream {
+            ResponseBody::Stream(stream) => stream.as_ref(),
+            #[cfg(not(feature = "custom_network_provider"))]
+            ResponseBody::BufferedSnapshot(snapshot) => &snapshot.cursor,
+            #[cfg(not(feature = "custom_network_provider"))]
+            ResponseBody::SpilledSnapshot(snapshot) => &snapshot.file,
+        }
     }
 
     pub fn get_stream_mut(&mut self) -> &mut dyn ResponseDataStream {
-        &mut self.stream
+        match &mut self.stream {
+            ResponseBody::Stream(stream) => stream.as_mut(),
+            #[cfg(not(feature = "custom_network_provider"))]
+            ResponseBody::BufferedSnapshot(snapshot) => &mut snapshot.cursor,
+            #[cfg(not(feature = "custom_network_provider"))]
+            ResponseBody::SpilledSnapshot(snapshot) => &mut snapshot.file,
+        }
     }
 
     /// Only byte-backed responses can be read synchronously without doing I/O.
@@ -406,7 +495,7 @@ impl ResponseData {
     }
 
     pub(crate) fn replace_bytes(&mut self, bytes: Vec<u8>) {
-        self.stream = Box::new(Cursor::new(bytes));
+        self.stream = ResponseBody::Stream(Box::new(Cursor::new(bytes)));
         self.is_buffered = true;
         self.confirmed_no_update = false;
         self.shared_bytes = None;
@@ -435,7 +524,7 @@ impl ResponseData {
 
         let result = match &self.shared_bytes {
             Some(bytes) => serde_json::from_slice(bytes.as_ref()),
-            None => serde_json::from_reader(self.stream.as_mut()),
+            None => serde_json::from_reader(self.get_stream_mut()),
         }
         .map_err(|e| {
             if e.is_io() {
@@ -460,7 +549,7 @@ impl ResponseData {
                 T::deserialize_in_place(&mut deserializer, place)
             }
             None => {
-                let mut deserializer = serde_json::Deserializer::from_reader(self.stream.as_mut());
+                let mut deserializer = serde_json::Deserializer::from_reader(self.get_stream_mut());
                 T::deserialize_in_place(&mut deserializer, place)
             }
         };
@@ -486,7 +575,7 @@ impl ResponseData {
 
         let mut buf = Vec::new();
 
-        self.stream
+        self.get_stream_mut()
             .read_to_end(&mut buf)
             .map_err(|e| StatsigErr::SerializationError(e.to_string()))?;
 
@@ -494,7 +583,7 @@ impl ResponseData {
     }
 
     pub(crate) fn rewind(&mut self) -> Result<(), StatsigErr> {
-        self.stream
+        self.get_stream_mut()
             .rewind()
             .map_err(|e| StatsigErr::SerializationError(e.to_string()))
     }

@@ -382,25 +382,6 @@ inline bool is_variable_sized_bin_packing(Objective objective)
 }
 
 /**
- * Return 'true' iff the leftover post-process applies to an objective: the
- * objectives for which all the bins of a solution are packed with a fixed set
- * of items.
- *
- * For 'BinPackingWithLeftovers' and 'VariableSizedBinPackingWithLeftovers',
- * better leftovers give a better solution. For the other ones, re-packing the
- * items of a bin doesn't change the value of the solution, but it may leave
- * better leftovers.
- */
-inline bool leftover_post_process_objective(Objective objective)
-{
-    return objective == Objective::BinPacking
-        || objective == Objective::BinPackingWithLeftovers
-        || objective == Objective::VariableSizedBinPacking
-        || objective == Objective::VariableSizedBinPackingWithLeftovers
-        || objective == Objective::Knapsack;
-}
-
-/**
  * Get the objective of a onedimensional sub-instance built from an instance
  * of another problem type: the leftovers and the patterns of the
  * onedimensional sub-instance are not those of the original instance, so
@@ -735,6 +716,17 @@ struct Parameters: optimizationtools::Parameters
      * up encoded in the final file name.
      */
     std::string mps_prefix;
+
+    /**
+     * Prefix of the files to write the logs of the MILP solver to (left
+     * empty, the default, to not write anything).
+     *
+     * As for 'mps_prefix', an algorithm that solves a MILP appends its own
+     * suffix to this prefix, and the log of each MILP is written to
+     * '<prefix><its own suffix>.log'. The MILPs solved in the pricing
+     * subproblems of the column generation algorithm don't write their logs.
+     */
+    std::string milp_logs_prefix;
 
     /**
      * Prefix of the files to export the instances of the 'PricingType::Dual'

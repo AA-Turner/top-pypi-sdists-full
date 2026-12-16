@@ -1232,10 +1232,10 @@ class DemoErrorPanel(wx.Panel):
         boxInfoSizer = wx.StaticBoxSizer(boxInfo, wx.VERTICAL ) # Used to center the grid within the box
         boxInfoGrid  = wx.FlexGridSizer( cols=2 )
         textFlags    = wx.ALIGN_RIGHT | wx.LEFT | wx.RIGHT | wx.TOP
-        boxInfoGrid.Add(wx.StaticText(self, -1, "Type: "), 0, textFlags, 5 )
-        boxInfoGrid.Add(wx.StaticText(self, -1, str(demoError.exception_type)) , 0, textFlags, 5 )
-        boxInfoGrid.Add(wx.StaticText(self, -1, "Details: ") , 0, textFlags, 5 )
-        boxInfoGrid.Add(wx.StaticText(self, -1, demoError.exception_details) , 0, textFlags, 5 )
+        boxInfoGrid.Add(wx.StaticText(boxInfo, -1, "Type: "), 0, textFlags, 5 )
+        boxInfoGrid.Add(wx.StaticText(boxInfo, -1, str(demoError.exception_type)) , 0, textFlags, 5 )
+        boxInfoGrid.Add(wx.StaticText(boxInfo, -1, "Details: ") , 0, textFlags, 5 )
+        boxInfoGrid.Add(wx.StaticText(boxInfo, -1, demoError.exception_details) , 0, textFlags, 5 )
         boxInfoSizer.Add(boxInfoGrid, 0, wx.ALIGN_CENTRE | wx.ALL, 5 )
         self.box.Add(boxInfoSizer, 0, wx.ALIGN_CENTER | wx.ALL, 5)
 
@@ -1539,7 +1539,7 @@ class wxPythonDemo(wx.Frame):
         self.log = wx.TextCtrl(pnl, -1,
                               style = wx.TE_MULTILINE|wx.TE_READONLY|wx.HSCROLL)
         if wx.Platform == "__WXMAC__":
-            self.log.MacCheckSpelling(False)
+            self.log.EnableProofCheck(wx.TextProofOptions.Disable())
 
         # Set the wxWindows log target to be this textctrl
         #wx.Log.SetActiveTarget(wx.LogTextCtrl(self.log))
@@ -2308,7 +2308,7 @@ class wxPythonDemo(wx.Frame):
         perspectiveName = dlg.GetValue()
         menuItems = self.perspectives_menu.GetMenuItems()
         for item in menuItems:
-            if item.GetLabel() == perspectiveName:
+            if item.GetItemLabel() == perspectiveName:
                 wx.MessageBox("The selected perspective name:\n\n%s\n\nAlready exists."%perspectiveName,
                               "Error", style=wx.ICON_ERROR)
                 return
@@ -2329,7 +2329,7 @@ class wxPythonDemo(wx.Frame):
 
         for indx, item in enumerate(menuItems):
             if indx > 0:
-                lst.append(item.GetLabel())
+                lst.append(item.GetItemLabel())
 
         dlg = wx.MultiChoiceDialog(self,
                                    "Please select the perspectives\nyou would like to delete:",
@@ -2344,7 +2344,7 @@ class wxPythonDemo(wx.Frame):
                 if item.IsChecked():
                     loadDefault = True
                     self.perspectives_menu.GetMenuItems()[0].Check(True)
-                self.perspectives_menu.DeleteItem(item)
+                self.perspectives_menu.Delete(item)
                 lst.remove(sel)
 
         if loadDefault:

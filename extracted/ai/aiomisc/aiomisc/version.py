@@ -18,7 +18,7 @@ version_tuple: tuple[int | str, ...]
 commit_id: str | None
 __commit_id__: str | None
 
-__version__ = version = '18.0.55'
-__version_tuple__ = version_tuple = (18, 0, 55)
+__version__ = version = '18.0.59'
+__version_tuple__ = version_tuple = (18, 0, 59)
 
-__commit_id__ = commit_id = 'g76e5d962a'
+__commit_id__ = commit_id = 'gacb42180a'

@@ -1,7 +1,12 @@
-use crate::{DynamicValue, hashing, log_e};
+//! SDKs with the same instance ID share controls in this process.
+//! An older mmap must not roll those controls back. At the same revision,
+//! a telemetry-enabled SDK can apply diagnostic rates a sibling skipped
+//! without reapplying the other settings.
+
+use crate::{DynamicValue, hashing, log_e, specs_response::spec_types::SpecsResponseFull};
 use ahash::AHashMap;
 use lazy_static::lazy_static;
-use parking_lot::RwLock;
+use parking_lot::{Mutex, RwLock};
 use std::{
     collections::HashMap,
     sync::{
@@ -54,7 +59,20 @@ struct Configs {
     diagnostics_sampling_rates: HashMap<String, f64>,
 }
 
+pub(crate) enum SharedConfigUpdate {
+    Ordinary,
+    MmapAttachment,
+    MmapRefresh,
+}
+
+#[derive(Default)]
+struct SharedConfigGeneration {
+    lcut: u64,
+    mmap_diagnostics_pending: bool,
+}
+
 pub struct GlobalConfigs {
+    generation: Mutex<SharedConfigGeneration>,
     configs: RwLock<Configs>,
     exposure_dedupe_ttl_ms: AtomicU64,
     partial_rollout_boost_enabled: AtomicBool,
@@ -79,6 +97,7 @@ impl GlobalConfigs {
         }
 
         let instance = Arc::new(GlobalConfigs {
+            generation: Mutex::default(),
             configs: RwLock::new(Configs {
                 sdk_configs: HashMap::new(),
                 partial_rollout_boost: PartialRolloutBoostState::default(),
@@ -111,6 +130,63 @@ impl GlobalConfigs {
         }
 
         instance
+    }
+
+    pub(crate) fn advance_specs_time(&self, lcut: u64) {
+        if let Some(mut generation) = self.generation.try_lock_for(Duration::from_secs(5)) {
+            if lcut > generation.lcut {
+                generation.lcut = lcut;
+                generation.mmap_diagnostics_pending = false;
+            }
+        } else {
+            log_e!(TAG, "Failed to lock SDK controls for cursor update");
+        }
+    }
+
+    pub(crate) fn apply_specs(
+        &self,
+        dcs: &SpecsResponseFull,
+        lcut: u64,
+        is_delta: bool,
+        update: SharedConfigUpdate,
+        remote_telemetry_disabled: bool,
+    ) {
+        // A second SDK can attach an older archive while this instance is refreshing.
+        // Serialize the generation check with the writes to the shared controls.
+        let Some(mut generation) = self.generation.try_lock_for(Duration::from_secs(5)) else {
+            log_e!(TAG, "Failed to lock SDK controls for update");
+            return;
+        };
+        if !matches!(update, SharedConfigUpdate::Ordinary) && lcut < generation.lcut {
+            return;
+        }
+
+        let attachment = matches!(update, SharedConfigUpdate::MmapAttachment);
+        // At the same LCUT a sibling may fill only the rates skipped by the first attachment.
+        let same_attachment = attachment && lcut == generation.lcut;
+        if same_attachment && (!generation.mmap_diagnostics_pending || remote_telemetry_disabled) {
+            return;
+        }
+        if lcut >= generation.lcut {
+            generation.lcut = lcut;
+            generation.mmap_diagnostics_pending =
+                attachment && remote_telemetry_disabled && dcs.diagnostics.is_some();
+        }
+        if !remote_telemetry_disabled {
+            if let Some(diagnostics) = &dcs.diagnostics {
+                self.set_diagnostics_sampling_rates(diagnostics.clone());
+            }
+        }
+        if same_attachment {
+            return;
+        }
+        if !is_delta || dcs.sdk_configs.is_some() {
+            self.apply_sdk_configs(dcs.sdk_configs.clone().unwrap_or_default(), !is_delta);
+        }
+
+        if let Some(sdk_flags) = &dcs.sdk_flags {
+            self.set_sdk_flags(sdk_flags.clone());
+        }
     }
 
     pub fn set_sdk_configs(&self, new_configs: HashMap<String, DynamicValue>) {
@@ -354,6 +430,9 @@ impl GlobalConfigs {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
 
 #[cfg(test)]
 mod partial_rollout_boost_sidecar_tests {

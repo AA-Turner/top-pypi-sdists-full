@@ -266,6 +266,8 @@ class ProgressTracker:
 def _kind_of(stall: Any) -> str | None:
     """A lane stall as a `DeliveryErrorKind` (None: waiting on the server, not an error)."""
     status = getattr(stall, "status", None)
+    if getattr(stall, "is_waiting_for_chat", False):
+        return None  # a run waiting for its chat's project waits by design: not held elsewhere, not an error
     if getattr(stall, "needs_newer", False):
         return DeliveryErrorKind.NEEDS_NEWER
     if getattr(stall, "held", False):

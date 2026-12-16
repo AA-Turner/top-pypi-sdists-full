@@ -24,6 +24,7 @@ from ..types import (
     StreamHandle,
     api_result,
     is_missing_route,
+    raise_if_gateway_error,
     wait_request_timeout,
     wait_seconds,
 )
@@ -169,7 +170,9 @@ class SyncSandboxProcess(SyncSandboxAction):
                 with httpx.Client() as client_instance:
                     with client_instance.stream("GET", url, headers=headers) as response:
                         if response.status_code != 200:
-                            raise Exception(f"Failed to stream logs: {response.read().decode()}")
+                            response.read()
+                            raise_if_gateway_error(response)
+                            raise Exception(f"Failed to stream logs: {response.content.decode()}")
                         buffer = ""
                         for chunk in response.iter_text():
                             if closed.is_set():
@@ -248,8 +251,12 @@ class SyncSandboxProcess(SyncSandboxAction):
                 command runs), ``wait_for_ports`` (return once these ports
                 listen on a non-loopback address), ``restart_on_failure``,
                 ``max_restarts``, ``stdin`` (open a pipe for
-                :meth:`write_stdin`) and the ``on_log``, ``on_stdout`` and
-                ``on_stderr`` callbacks.
+                :meth:`write_stdin`), ``callback_url`` and ``callback_secret``
+                (POST a signed ``process.exited`` webhook to this URL when the
+                process ends for good; the secret needs at least 32
+                characters, check the webhook with
+                ``verify_process_exited_webhook``) and the ``on_log``,
+                ``on_stdout`` and ``on_stderr`` callbacks.
 
         Returns:
             ``ProcessResponse`` with ``pid``, ``name``, ``status``,
@@ -360,6 +367,7 @@ class SyncSandboxProcess(SyncSandboxAction):
             ) as response:
                 if response.status_code >= 400:
                     error_text = response.read()
+                    raise_if_gateway_error(response)
                     raise Exception(f"Failed to execute process: {error_text}")
 
                 content_type = response.headers.get("Content-Type", "")

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+from typing import Any, Optional
 
 try:
     from gtts import gTTS as gTTS_Service
@@ -50,16 +51,16 @@ class gTTS(AsyncGeneratorProvider, ProviderModelMixin):
 
     default_model = "en-US"
     models = list(models.keys())
-    audio_models = models
+    audio_models = models  # type: ignore[assignment]  # a list of voices
 
     @classmethod
     async def create_async_generator(
         cls,
         model: str,
         messages: Messages,
-        prompt: str = None,
-        audio: dict = {},
-        **kwargs,
+        prompt: Optional[str] = None,
+        audio: dict[str, Any] = {},
+        **kwargs: Any,
     ) -> AsyncResult:
         prompt = get_last_message(messages, prompt)
         if not prompt:

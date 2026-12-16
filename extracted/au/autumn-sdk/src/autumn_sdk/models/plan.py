@@ -2149,7 +2149,7 @@ class PlanVariantDetailsThresholdBilling(BaseModel):
     threshold: float
 
 
-PlanAddItemResetInterval = Union[
+PlanVariantDetailsResetInterval = Union[
     Literal[
         "one_off",
         "minute",
@@ -2169,7 +2169,7 @@ r"""Interval at which balance resets (e.g. 'month', 'year'). For consumable feat
 class PlanVariantDetailsResetTypedDict(TypedDict):
     r"""Reset configuration for consumable features. Omit for non-consumable features like seats."""
 
-    interval: PlanAddItemResetInterval
+    interval: PlanVariantDetailsResetInterval
     r"""Interval at which balance resets (e.g. 'month', 'year'). For consumable features only."""
     interval_count: NotRequired[float]
     r"""Number of intervals between resets. Defaults to 1."""
@@ -2178,7 +2178,7 @@ class PlanVariantDetailsResetTypedDict(TypedDict):
 class PlanVariantDetailsReset(BaseModel):
     r"""Reset configuration for consumable features. Omit for non-consumable features like seats."""
 
-    interval: PlanAddItemResetInterval
+    interval: PlanVariantDetailsResetInterval
     r"""Interval at which balance resets (e.g. 'month', 'year'). For consumable features only."""
 
     interval_count: Optional[float] = 1
@@ -2216,13 +2216,13 @@ class PlanAddItemAdditionalCurrency(BaseModel):
     r"""Price amount in this currency. Set explicitly per currency, not converted from the base amount."""
 
 
-PlanVariantDetailsPriceTo1TypedDict = TypeAliasType(
-    "PlanVariantDetailsPriceTo1TypedDict", Union[float, str]
+PlanVariantDetailsPriceToTypedDict = TypeAliasType(
+    "PlanVariantDetailsPriceToTypedDict", Union[float, str]
 )
 
 
-PlanVariantDetailsPriceTo1 = TypeAliasType(
-    "PlanVariantDetailsPriceTo1", Union[float, str]
+PlanVariantDetailsPriceTo = TypeAliasType(
+    "PlanVariantDetailsPriceTo", Union[float, str]
 )
 
 
@@ -2262,8 +2262,8 @@ class PlanVariantDetailsTierAdditionalCurrency(BaseModel):
         return m
 
 
-class PlanVariantDetailsPriceTier1TypedDict(TypedDict):
-    to: PlanVariantDetailsPriceTo1TypedDict
+class PlanVariantDetailsPriceTierTypedDict(TypedDict):
+    to: PlanVariantDetailsPriceToTypedDict
     amount: float
     flat_amount: NotRequired[float]
     additional_currencies: NotRequired[
@@ -2272,8 +2272,8 @@ class PlanVariantDetailsPriceTier1TypedDict(TypedDict):
     feature_amounts: NotRequired[Dict[str, float]]
 
 
-class PlanVariantDetailsPriceTier1(BaseModel):
-    to: PlanVariantDetailsPriceTo1
+class PlanVariantDetailsPriceTier(BaseModel):
+    to: PlanVariantDetailsPriceTo
 
     amount: float
 
@@ -2378,7 +2378,7 @@ class PlanVariantDetailsPriceTypedDict(TypedDict):
     r"""Price per billing_units after included usage. Either 'amount' or 'tiers' is required."""
     additional_currencies: NotRequired[List[PlanAddItemAdditionalCurrencyTypedDict]]
     r"""Amounts in additional currencies for this flat price. The base 'amount' is in the org's default currency. Only valid with 'amount', not 'tiers'."""
-    tiers: NotRequired[List[PlanVariantDetailsPriceTier1TypedDict]]
+    tiers: NotRequired[List[PlanVariantDetailsPriceTierTypedDict]]
     r"""Tiered pricing.  Either 'amount' or 'tiers' is required."""
     tier_behavior: NotRequired[PlanVariantDetailsTierBehavior]
     r"""How tiers price usage. 'graduated' (default) charges each unit at the rate of the tier it falls in. 'volume' picks one tier from total usage. On usage-based items it bills only usage past the included amount, at the rate of the tier total usage reaches, plus its flat_amount. On prepaid items it charges every unit, the included ones too, at that tier's rate plus its flat_amount."""
@@ -2409,7 +2409,7 @@ class PlanVariantDetailsPrice(BaseModel):
     additional_currencies: Optional[List[PlanAddItemAdditionalCurrency]] = None
     r"""Amounts in additional currencies for this flat price. The base 'amount' is in the org's default currency. Only valid with 'amount', not 'tiers'."""
 
-    tiers: Optional[List[PlanVariantDetailsPriceTier1]] = None
+    tiers: Optional[List[PlanVariantDetailsPriceTier]] = None
     r"""Tiered pricing.  Either 'amount' or 'tiers' is required."""
 
     tier_behavior: Optional[PlanVariantDetailsTierBehavior] = None
@@ -2765,28 +2765,28 @@ class PlanVariantDetailsMultipliers1(BaseModel):
 PlanToVariantDetailsEnum = Literal["inf",]
 
 
-PlanVariantDetailsFeatureOverrideToUnion1TypedDict = TypeAliasType(
-    "PlanVariantDetailsFeatureOverrideToUnion1TypedDict",
+PlanVariantDetailsFeatureOverrideToUnionTypedDict = TypeAliasType(
+    "PlanVariantDetailsFeatureOverrideToUnionTypedDict",
     Union[float, PlanToVariantDetailsEnum],
 )
 r"""Inclusive upper usage boundary for this graduated tier. The final tier must be 'inf'."""
 
 
-PlanVariantDetailsFeatureOverrideToUnion1 = TypeAliasType(
-    "PlanVariantDetailsFeatureOverrideToUnion1", Union[float, PlanToVariantDetailsEnum]
+PlanVariantDetailsFeatureOverrideToUnion = TypeAliasType(
+    "PlanVariantDetailsFeatureOverrideToUnion", Union[float, PlanToVariantDetailsEnum]
 )
 r"""Inclusive upper usage boundary for this graduated tier. The final tier must be 'inf'."""
 
 
-class PlanVariantDetailsFeatureOverrideTier1TypedDict(TypedDict):
-    to: PlanVariantDetailsFeatureOverrideToUnion1TypedDict
+class PlanVariantDetailsFeatureOverrideTierTypedDict(TypedDict):
+    to: PlanVariantDetailsFeatureOverrideToUnionTypedDict
     r"""Inclusive upper usage boundary for this graduated tier. The final tier must be 'inf'."""
     credit_cost: float
     r"""Credits consumed per billing-unit group within this tier."""
 
 
-class PlanVariantDetailsFeatureOverrideTier1(BaseModel):
-    to: PlanVariantDetailsFeatureOverrideToUnion1
+class PlanVariantDetailsFeatureOverrideTier(BaseModel):
+    to: PlanVariantDetailsFeatureOverrideToUnion
     r"""Inclusive upper usage boundary for this graduated tier. The final tier must be 'inf'."""
 
     credit_cost: float
@@ -2796,7 +2796,7 @@ class PlanVariantDetailsFeatureOverrideTier1(BaseModel):
 class PlanCreditSchemaVariantDetails1TypedDict(TypedDict):
     metered_feature_id: str
     r"""ID of the metered feature that draws from this credit system."""
-    tiers: List[PlanVariantDetailsFeatureOverrideTier1TypedDict]
+    tiers: List[PlanVariantDetailsFeatureOverrideTierTypedDict]
     billing_units: NotRequired[float]
     r"""Number of metered-feature units priced together. Defaults to one when omitted."""
     starts_at: NotRequired[int]
@@ -2812,7 +2812,7 @@ class PlanCreditSchemaVariantDetails1(BaseModel):
     metered_feature_id: str
     r"""ID of the metered feature that draws from this credit system."""
 
-    tiers: List[PlanVariantDetailsFeatureOverrideTier1]
+    tiers: List[PlanVariantDetailsFeatureOverrideTier]
 
     billing_units: Optional[float] = None
     r"""Number of metered-feature units priced together. Defaults to one when omitted."""
@@ -3272,7 +3272,7 @@ class FreeTrialParams(BaseModel):
         return m
 
 
-PlanVariantDetailsAutoTopupLimitType1 = Union[
+PlanVariantDetailsAutoTopupLimitType = Union[
     Literal[
         "count",
         "amount",
@@ -3294,14 +3294,14 @@ PlanVariantDetailsAutoTopupInterval = Union[
 r"""The time interval for the purchase limit window."""
 
 
-class PlanVariantDetailsPurchaseLimit1TypedDict(TypedDict):
+class PlanVariantDetailsPurchaseLimitTypedDict(TypedDict):
     r"""Optional rate limit to cap how often auto top-ups occur. Pass count or amount to set the current window's consumed top-ups or charged amount."""
 
     interval: PlanVariantDetailsAutoTopupInterval
     r"""The time interval for the purchase limit window."""
     limit: float
     r"""Maximum allowed within the interval: a number of auto top-ups when limit_type is count, or a total charge (e.g. 500 for $500, pre-tax) when limit_type is amount."""
-    limit_type: NotRequired[PlanVariantDetailsAutoTopupLimitType1]
+    limit_type: NotRequired[PlanVariantDetailsAutoTopupLimitType]
     r"""What `limit` caps: the number of auto top-ups (`count`, default) or the total amount charged for them, in the customer's currency (`amount`)."""
     interval_count: NotRequired[float]
     r"""Number of intervals in the purchase limit window."""
@@ -3311,7 +3311,7 @@ class PlanVariantDetailsPurchaseLimit1TypedDict(TypedDict):
     r"""Set the amount already charged by auto top-ups in the current window. Omit to leave runtime state unchanged."""
 
 
-class PlanVariantDetailsPurchaseLimit1(BaseModel):
+class PlanVariantDetailsPurchaseLimit(BaseModel):
     r"""Optional rate limit to cap how often auto top-ups occur. Pass count or amount to set the current window's consumed top-ups or charged amount."""
 
     interval: PlanVariantDetailsAutoTopupInterval
@@ -3320,7 +3320,7 @@ class PlanVariantDetailsPurchaseLimit1(BaseModel):
     limit: float
     r"""Maximum allowed within the interval: a number of auto top-ups when limit_type is count, or a total charge (e.g. 500 for $500, pre-tax) when limit_type is amount."""
 
-    limit_type: Optional[PlanVariantDetailsAutoTopupLimitType1] = None
+    limit_type: Optional[PlanVariantDetailsAutoTopupLimitType] = None
     r"""What `limit` caps: the number of auto top-ups (`count`, default) or the total amount charged for them, in the customer's currency (`amount`)."""
 
     interval_count: Optional[float] = 1
@@ -3358,7 +3358,7 @@ class PlanVariantDetailsAutoTopupTypedDict(TypedDict):
     r"""Amount of credits to add per auto top-up."""
     enabled: NotRequired[bool]
     r"""Whether auto top-up is enabled."""
-    purchase_limit: NotRequired[PlanVariantDetailsPurchaseLimit1TypedDict]
+    purchase_limit: NotRequired[PlanVariantDetailsPurchaseLimitTypedDict]
     r"""Optional rate limit to cap how often auto top-ups occur. Pass count or amount to set the current window's consumed top-ups or charged amount."""
     invoice_mode: NotRequired[bool]
     r"""When true, auto top-up creates a send_invoice invoice instead of auto-charging."""
@@ -3377,7 +3377,7 @@ class PlanVariantDetailsAutoTopup(BaseModel):
     enabled: Optional[bool] = False
     r"""Whether auto top-up is enabled."""
 
-    purchase_limit: Optional[PlanVariantDetailsPurchaseLimit1] = None
+    purchase_limit: Optional[PlanVariantDetailsPurchaseLimit] = None
     r"""Optional rate limit to cap how often auto top-ups occur. Pass count or amount to set the current window's consumed top-ups or charged amount."""
 
     invoice_mode: Optional[bool] = None
@@ -3400,7 +3400,7 @@ class PlanVariantDetailsAutoTopup(BaseModel):
         return m
 
 
-PlanVariantDetailsSpendLimitLimitType1 = Union[
+PlanVariantDetailsSpendLimitLimitType = Union[
     Literal[
         "absolute",
         "usage_percentage",
@@ -3416,7 +3416,7 @@ class PlanVariantDetailsSpendLimitTypedDict(TypedDict):
     r"""The feature this spend limit applies to. Required unless limit_type is amount, where leaving it out caps overage spend across all features."""
     enabled: NotRequired[bool]
     r"""Whether the overage spend limit is enabled."""
-    limit_type: NotRequired[PlanVariantDetailsSpendLimitLimitType1]
+    limit_type: NotRequired[PlanVariantDetailsSpendLimitLimitType]
     r"""How overage_limit is interpreted: an absolute overage cap in units (default), a percentage of the main-plan allowance, or an amount of overage spend in the customer's currency."""
     overage_limit: NotRequired[float]
     r"""Overage cap: absolute units, a percent (e.g. 120) when limit_type is usage_percentage, or money before tax (e.g. 50 for $50) when limit_type is amount."""
@@ -3431,7 +3431,7 @@ class PlanVariantDetailsSpendLimit(BaseModel):
     enabled: Optional[bool] = False
     r"""Whether the overage spend limit is enabled."""
 
-    limit_type: Optional[PlanVariantDetailsSpendLimitLimitType1] = None
+    limit_type: Optional[PlanVariantDetailsSpendLimitLimitType] = None
     r"""How overage_limit is interpreted: an absolute overage cap in units (default), a percentage of the main-plan allowance, or an amount of overage spend in the customer's currency."""
 
     overage_limit: Optional[float] = None
@@ -3477,7 +3477,7 @@ PlanVariantDetailsUsageLimitInterval = Union[
 r"""Interval for the cap, aligned to the customer's billing cycle."""
 
 
-PlanVariantDetailsAnchor1 = Union[
+PlanVariantDetailsAnchor = Union[
     Literal[
         "billing_cycle",
         "utc",
@@ -3487,13 +3487,13 @@ PlanVariantDetailsAnchor1 = Union[
 r"""Window alignment. 'billing_cycle' phases the interval to the customer's renewal time; 'utc' aligns to the UTC calendar."""
 
 
-class PlanVariantDetailsUsageLimitFilter1TypedDict(TypedDict):
+class PlanVariantDetailsUsageLimitFilterTypedDict(TypedDict):
     r"""When set, only usage from events whose properties match counts toward this cap. Omit to count all usage of the feature."""
 
     properties: Dict[str, str]
 
 
-class PlanVariantDetailsUsageLimitFilter1(BaseModel):
+class PlanVariantDetailsUsageLimitFilter(BaseModel):
     r"""When set, only usage from events whose properties match counts toward this cap. Omit to count all usage of the feature."""
 
     properties: Dict[str, str]
@@ -3508,9 +3508,9 @@ class PlanVariantDetailsUsageLimitTypedDict(TypedDict):
     r"""Interval for the cap, aligned to the customer's billing cycle."""
     enabled: NotRequired[bool]
     r"""Whether this usage limit is enabled."""
-    anchor: NotRequired[PlanVariantDetailsAnchor1]
+    anchor: NotRequired[PlanVariantDetailsAnchor]
     r"""Window alignment. 'billing_cycle' phases the interval to the customer's renewal time; 'utc' aligns to the UTC calendar."""
-    filter_: NotRequired[PlanVariantDetailsUsageLimitFilter1TypedDict]
+    filter_: NotRequired[PlanVariantDetailsUsageLimitFilterTypedDict]
     r"""When set, only usage from events whose properties match counts toward this cap. Omit to count all usage of the feature."""
 
 
@@ -3527,11 +3527,11 @@ class PlanVariantDetailsUsageLimit(BaseModel):
     enabled: Optional[bool] = True
     r"""Whether this usage limit is enabled."""
 
-    anchor: Optional[PlanVariantDetailsAnchor1] = None
+    anchor: Optional[PlanVariantDetailsAnchor] = None
     r"""Window alignment. 'billing_cycle' phases the interval to the customer's renewal time; 'utc' aligns to the UTC calendar."""
 
     filter_: Annotated[
-        Optional[PlanVariantDetailsUsageLimitFilter1], pydantic.Field(alias="filter")
+        Optional[PlanVariantDetailsUsageLimitFilter], pydantic.Field(alias="filter")
     ] = None
     r"""When set, only usage from events whose properties match counts toward this cap. Omit to count all usage of the feature."""
 
@@ -3552,7 +3552,7 @@ class PlanVariantDetailsUsageLimit(BaseModel):
         return m
 
 
-PlanVariantDetailsThresholdType1 = Union[
+PlanVariantDetailsThresholdType = Union[
     Literal[
         "usage",
         "usage_percentage",
@@ -3564,7 +3564,7 @@ PlanVariantDetailsThresholdType1 = Union[
 r"""Whether the threshold is an absolute count or a percentage of the usage allowance or remaining balance."""
 
 
-PlanVariantDetailsBasis1 = Union[
+PlanVariantDetailsBasis = Union[
     Literal[
         "balance",
         "included",
@@ -3576,13 +3576,13 @@ PlanVariantDetailsBasis1 = Union[
 r"""What 100% means. balance: every grant on the feature. included: the plan allowance only. recurring: grants that reset. usage_limit: the cap of the usage limit with the same feature and filter."""
 
 
-class PlanVariantDetailsUsageAlertFilter1TypedDict(TypedDict):
+class PlanVariantDetailsUsageAlertFilterTypedDict(TypedDict):
     r"""Only valid with basis usage_limit. Points the alert at the usage limit carrying the same filter."""
 
     properties: Dict[str, str]
 
 
-class PlanVariantDetailsUsageAlertFilter1(BaseModel):
+class PlanVariantDetailsUsageAlertFilter(BaseModel):
     r"""Only valid with basis usage_limit. Points the alert at the usage limit carrying the same filter."""
 
     properties: Dict[str, str]
@@ -3591,15 +3591,15 @@ class PlanVariantDetailsUsageAlertFilter1(BaseModel):
 class PlanVariantDetailsUsageAlertTypedDict(TypedDict):
     threshold: float
     r"""The threshold value that triggers the alert. For usage or remaining, this is an absolute count. For usage_percentage or remaining_percentage, this is a percentage. remaining and remaining_percentage accept negative values with basis balance, to alert once the balance is overdrawn."""
-    threshold_type: PlanVariantDetailsThresholdType1
+    threshold_type: PlanVariantDetailsThresholdType
     r"""Whether the threshold is an absolute count or a percentage of the usage allowance or remaining balance."""
     feature_id: NotRequired[str]
     r"""The feature ID this alert applies to."""
     enabled: NotRequired[bool]
     r"""Whether this usage alert is enabled."""
-    basis: NotRequired[PlanVariantDetailsBasis1]
+    basis: NotRequired[PlanVariantDetailsBasis]
     r"""What 100% means. balance: every grant on the feature. included: the plan allowance only. recurring: grants that reset. usage_limit: the cap of the usage limit with the same feature and filter."""
-    filter_: NotRequired[PlanVariantDetailsUsageAlertFilter1TypedDict]
+    filter_: NotRequired[PlanVariantDetailsUsageAlertFilterTypedDict]
     r"""Only valid with basis usage_limit. Points the alert at the usage limit carrying the same filter."""
     name: NotRequired[str]
     r"""Optional user-defined label to distinguish multiple alerts on the same feature."""
@@ -3609,7 +3609,7 @@ class PlanVariantDetailsUsageAlert(BaseModel):
     threshold: float
     r"""The threshold value that triggers the alert. For usage or remaining, this is an absolute count. For usage_percentage or remaining_percentage, this is a percentage. remaining and remaining_percentage accept negative values with basis balance, to alert once the balance is overdrawn."""
 
-    threshold_type: PlanVariantDetailsThresholdType1
+    threshold_type: PlanVariantDetailsThresholdType
     r"""Whether the threshold is an absolute count or a percentage of the usage allowance or remaining balance."""
 
     feature_id: Optional[str] = None
@@ -3618,11 +3618,11 @@ class PlanVariantDetailsUsageAlert(BaseModel):
     enabled: Optional[bool] = True
     r"""Whether this usage alert is enabled."""
 
-    basis: Optional[PlanVariantDetailsBasis1] = "balance"
+    basis: Optional[PlanVariantDetailsBasis] = "balance"
     r"""What 100% means. balance: every grant on the feature. included: the plan allowance only. recurring: grants that reset. usage_limit: the cap of the usage limit with the same feature and filter."""
 
     filter_: Annotated[
-        Optional[PlanVariantDetailsUsageAlertFilter1], pydantic.Field(alias="filter")
+        Optional[PlanVariantDetailsUsageAlertFilter], pydantic.Field(alias="filter")
     ] = None
     r"""Only valid with basis usage_limit. Points the alert at the usage limit carrying the same filter."""
 
@@ -3646,14 +3646,14 @@ class PlanVariantDetailsUsageAlert(BaseModel):
         return m
 
 
-class PlanVariantDetailsOverageAllowed1TypedDict(TypedDict):
+class PlanVariantDetailsOverageAllowedTypedDict(TypedDict):
     feature_id: str
     r"""The feature ID this overage allowed control applies to."""
     enabled: NotRequired[bool]
     r"""Whether overage is allowed for this feature."""
 
 
-class PlanVariantDetailsOverageAllowed1(BaseModel):
+class PlanVariantDetailsOverageAllowed(BaseModel):
     feature_id: str
     r"""The feature ID this overage allowed control applies to."""
 
@@ -3677,7 +3677,7 @@ class PlanVariantDetailsOverageAllowed1(BaseModel):
         return m
 
 
-class PlanVariantDetailsBillingControls1TypedDict(TypedDict):
+class PlanVariantDetailsBillingControlsTypedDict(TypedDict):
     r"""Override the plan's billing controls (auto top-ups, spend limits, usage limits, usage alerts, overage allowed) for this customer."""
 
     auto_topups: NotRequired[List[PlanVariantDetailsAutoTopupTypedDict]]
@@ -3688,11 +3688,11 @@ class PlanVariantDetailsBillingControls1TypedDict(TypedDict):
     r"""List of hard usage caps per feature (max units per interval)."""
     usage_alerts: NotRequired[List[PlanVariantDetailsUsageAlertTypedDict]]
     r"""List of usage alert configurations per feature."""
-    overage_allowed: NotRequired[List[PlanVariantDetailsOverageAllowed1TypedDict]]
+    overage_allowed: NotRequired[List[PlanVariantDetailsOverageAllowedTypedDict]]
     r"""List of overage allowed controls per feature. When enabled, usage can exceed balance."""
 
 
-class PlanVariantDetailsBillingControls1(BaseModel):
+class PlanVariantDetailsBillingControls(BaseModel):
     r"""Override the plan's billing controls (auto top-ups, spend limits, usage limits, usage alerts, overage allowed) for this customer."""
 
     auto_topups: Optional[List[PlanVariantDetailsAutoTopup]] = None
@@ -3707,7 +3707,7 @@ class PlanVariantDetailsBillingControls1(BaseModel):
     usage_alerts: Optional[List[PlanVariantDetailsUsageAlert]] = None
     r"""List of usage alert configurations per feature."""
 
-    overage_allowed: Optional[List[PlanVariantDetailsOverageAllowed1]] = None
+    overage_allowed: Optional[List[PlanVariantDetailsOverageAllowed]] = None
     r"""List of overage allowed controls per feature. When enabled, usage can exceed balance."""
 
     @model_serializer(mode="wrap")
@@ -4991,7 +4991,7 @@ class PlanCustomizeTypedDict(TypedDict):
     r"""Filters selecting items to remove from the plan."""
     free_trial: NotRequired[Nullable[FreeTrialParamsTypedDict]]
     r"""Override the plan's default free trial. Pass an object to set a custom trial, or null to remove the trial entirely."""
-    billing_controls: NotRequired[PlanVariantDetailsBillingControls1TypedDict]
+    billing_controls: NotRequired[PlanVariantDetailsBillingControlsTypedDict]
     r"""Override the plan's billing controls (auto top-ups, spend limits, usage limits, usage alerts, overage allowed) for this customer."""
     upsert_licenses: NotRequired[List[PlanUpsertLicenseTypedDict]]
     r"""License links to add or override for this customer, keyed by license_plan_id. Omitted fields inherit the plan catalog link (included defaults to 1 when the license is not in the catalog). A bare entry restores the license to pure catalog inheritance."""
@@ -5014,7 +5014,7 @@ class PlanCustomize(BaseModel):
     free_trial: OptionalNullable[FreeTrialParams] = UNSET
     r"""Override the plan's default free trial. Pass an object to set a custom trial, or null to remove the trial entirely."""
 
-    billing_controls: Optional[PlanVariantDetailsBillingControls1] = None
+    billing_controls: Optional[PlanVariantDetailsBillingControls] = None
     r"""Override the plan's billing controls (auto top-ups, spend limits, usage limits, usage alerts, overage allowed) for this customer."""
 
     upsert_licenses: Optional[List[PlanUpsertLicense]] = None

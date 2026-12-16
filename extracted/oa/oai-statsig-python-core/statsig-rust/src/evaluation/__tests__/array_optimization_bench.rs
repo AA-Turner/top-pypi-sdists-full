@@ -32,7 +32,6 @@ use crate::{
     interned_values::{
         InternedStore,
         interned_store::{preload_mmap_v2_for_test, write_mmap_v2_for_test},
-        mmap_data_v2::ArchivedMmapEvaluatorValueType,
     },
     specs_response::spec_types::ConditionOperator,
     user::user_value::{UserValue, UserValueRef},
@@ -115,6 +114,7 @@ impl BeforeEvaluatorValue for EvaluatorValueRef<'_> {
                     predicate(lowercase.as_str(), *index, original.as_str())
                 })
             }),
+            Self::Direct(_) => unreachable!("V2 microbenchmark uses V2 and owned fixtures"),
             Self::Mmap(value, _) => value.array_value.as_ref().is_some_and(|array| {
                 array.iter().all(|(lowercase, entry)| {
                     let Some(lowercase) = InternedStore::get_mmap_string(lowercase.to_native())
@@ -137,6 +137,7 @@ impl BeforeEvaluatorValue for EvaluatorValueRef<'_> {
                     .iter()
                     .all(|(key, value)| predicate(key.as_str(), value.value.as_str()))
             }),
+            Self::Direct(_) => unreachable!("V2 microbenchmark uses V2 and owned fixtures"),
             Self::Mmap(value, _) => value.object_value.as_ref().is_some_and(|object| {
                 object.iter().all(|(key, value)| {
                     let Some(key) = InternedStore::get_mmap_string(key.to_native()) else {
@@ -154,14 +155,8 @@ impl BeforeEvaluatorValue for EvaluatorValueRef<'_> {
     fn legacy_value_type(self) -> EvaluatorValueType {
         match self {
             Self::Owned(value) => value.value_type,
-            Self::Mmap(value, _) => match value.value_type {
-                ArchivedMmapEvaluatorValueType::Null => EvaluatorValueType::Null,
-                ArchivedMmapEvaluatorValueType::Bool => EvaluatorValueType::Bool,
-                ArchivedMmapEvaluatorValueType::Number => EvaluatorValueType::Number,
-                ArchivedMmapEvaluatorValueType::String => EvaluatorValueType::String,
-                ArchivedMmapEvaluatorValueType::Array => EvaluatorValueType::Array,
-                ArchivedMmapEvaluatorValueType::Object => EvaluatorValueType::Object,
-            },
+            Self::Direct(_) => unreachable!("V2 microbenchmark uses V2 and owned fixtures"),
+            Self::Mmap(value, _) => value.value_type.to_native(),
         }
     }
 

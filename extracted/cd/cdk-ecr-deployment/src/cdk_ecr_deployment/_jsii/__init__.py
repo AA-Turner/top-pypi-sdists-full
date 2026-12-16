@@ -18,7 +18,10 @@ import aws_cdk._jsii
 import constructs._jsii
 
 __jsii_assembly__ = jsii.JSIIAssembly.load(
-    "cdk-ecr-deployment", "4.3.9", __name__[0:-6], "cdk-ecr-deployment@4.3.9.jsii.tgz"
+    "cdk-ecr-deployment",
+    "4.3.11",
+    __name__[0:-6],
+    "cdk-ecr-deployment@4.3.11.jsii.tgz",
 )
 
 __all__ = [

@@ -10,6 +10,7 @@ from ...core import protocol as core_protocol
 from ..logging import get_logger
 from ..model import RuntimeModel
 from .activity_errors import is_cancelled_exception
+from .checkpoint_bookkeeping import loss_kind, supersedes
 from .definitions import (
     SandboxCheckpointing,
     SandboxCheckpointRequest,
@@ -217,6 +218,11 @@ class SandboxCheckpoints(SandboxDurability):
         self._session = session
         self._wake = changed
 
+    def unbind_session(self, session: SandboxSessionActivity | None = None) -> None:
+        if session is None or self._session is session:
+            self._session = None
+            self._wake = lambda: None
+
     def activity(self) -> None:
         # A command may change the sandbox through a child Session, or a writer that reaches it
         # without `writing()`, such as a stdio MCP server. So a loss found during a command is told
@@ -257,12 +263,9 @@ class SandboxCheckpoints(SandboxDurability):
         self._subagents_worked = False
 
     def _replaces_accepted(self, generation: int) -> bool:
-        """Whether a checkpoint or pause just taken, recorded at `generation`, replaces the accepted
-        one: only one runs at a time, so at the same generation it was taken later and holds what
-        ran unseen since."""
-
+        # Only one checkpoint or pause runs at a time: the one just taken follows the accepted one.
         accepted = self.state.accepted
-        return accepted is None or accepted.generation <= generation
+        return accepted is None or supersedes(generation, accepted.generation)
 
     def _accept(self, checkpoint: SandboxCheckpoint) -> None:
         self.state.accepted = checkpoint
@@ -284,8 +287,7 @@ class SandboxCheckpoints(SandboxDurability):
             # started, a stdio MCP server, a working subagent. So may one since a checkpoint taken
             # while it was busy, until a checkpoint at idle.
             idle = self._session is None or sandbox_idle(self._session)
-            saved = idle and accepted.generation >= self.state.generation
-            self.state.loss = "saved" if saved else "stale"
+            self.state.loss = loss_kind(idle and accepted.generation >= self.state.generation)
             self.state.notice = REPLACING_NOTICE
         self._sandbox_id = None
 

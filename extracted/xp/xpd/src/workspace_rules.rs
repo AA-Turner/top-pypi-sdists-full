@@ -5,10 +5,9 @@
 //! `$XDG_CACHE_HOME/xpd/workspace-facts-v2/`.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::env;
-use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::RwLock;
 
 use anyhow::Result;
 use rayon::prelude::*;
@@ -17,6 +16,7 @@ use sha2::{Digest as _, Sha256};
 
 use crate::catalog::Catalog;
 use crate::category::RuleCategory;
+use crate::check_cache::{atomic_write, cache_disabled};
 use crate::embed::cache_folder;
 use crate::fix_safety::Applicability;
 use crate::pack::{EMBEDDED_RULES_DIGEST, Pack};
@@ -114,38 +114,6 @@ struct StoredFactsCache {
     file_facts: HashMap<String, WorkspaceFileFacts>,
 }
 
-fn cache_disabled() -> bool {
-    env::var_os("XPD_NO_CACHE").is_some_and(|val| !val.is_empty() && val != "0")
-}
-
-fn sha256_hex(bytes: &[u8]) -> String {
-    let digest = Sha256::digest(bytes);
-    let mut hex = String::with_capacity(64);
-    for byte in digest {
-        let _ = write!(hex, "{byte:02x}");
-    }
-    hex
-}
-
-fn atomic_write(path: &Path, bytes: &[u8]) {
-    let Some(parent) = path.parent() else {
-        return;
-    };
-    if fs::create_dir_all(parent).is_err() {
-        return;
-    }
-    let tmp = parent.join(format!(
-        ".{}.{}.tmp",
-        path.file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or("cache"),
-        std::process::id()
-    ));
-    if fs::write(&tmp, bytes).is_ok() && fs::rename(&tmp, path).is_err() {
-        let _ = fs::remove_file(&tmp);
-    }
-}
-
 /// Whether the catalog has any active `untangle/*` rules.
 pub(crate) fn has_active_rules(catalog: &Catalog) -> bool {
     active_untangle_rules(catalog).is_some()
@@ -165,12 +133,7 @@ fn file_fact_key(shown: &str, text: &str) -> String {
     hasher.update(shown.as_bytes());
     hasher.update([0]);
     hasher.update(text.as_bytes());
-    let digest = hasher.finalize();
-    let mut hex = String::with_capacity(64);
-    for byte in digest {
-        let _ = write!(hex, "{byte:02x}");
-    }
-    hex
+    faster_hex::hex_string(&hasher.finalize())
 }
 
 fn compute_rules_fingerprint(
@@ -196,7 +159,7 @@ fn compute_rules_fingerprint(
         names.join(","),
         allowed.join(";")
     );
-    sha256_hex(raw.as_bytes())
+    crate::fix_plan::plan::sha256_hex(raw.as_bytes())
 }
 
 fn compute_corpus_key(rules_fp: &str, keyed_files: &[(&str, &str)]) -> String {
@@ -211,12 +174,7 @@ fn compute_corpus_key(rules_fp: &str, keyed_files: &[(&str, &str)]) -> String {
         hasher.update(key.as_bytes());
         hasher.update([0]);
     }
-    let digest = hasher.finalize();
-    let mut hex = String::with_capacity(64);
-    for byte in digest {
-        let _ = write!(hex, "{byte:02x}");
-    }
-    hex
+    faster_hex::hex_string(&hasher.finalize())
 }
 
 /// One non-generated source file participating in Stage B workspace evaluation.
@@ -237,6 +195,27 @@ pub(crate) fn run(
     files: &[PathBuf],
     sources: &[Option<String>],
     allowed_duplicates: &[AllowedDuplicate],
+) -> Result<WorkspacePass> {
+    run_with_parsed(
+        root,
+        paths,
+        catalog,
+        files,
+        sources,
+        allowed_duplicates,
+        None,
+    )
+}
+
+/// Runs Stage B workspace rules, reusing `preparsed` Python ASTs when already available.
+pub(crate) fn run_with_parsed(
+    root: &Path,
+    paths: &[PathBuf],
+    catalog: &Catalog,
+    files: &[PathBuf],
+    sources: &[Option<String>],
+    allowed_duplicates: &[AllowedDuplicate],
+    preparsed: Option<crate::codemod::python_workspace::ParsedPythonWorkspace>,
 ) -> Result<WorkspacePass> {
     if files.is_empty() {
         return Ok(WorkspacePass::default());
@@ -273,14 +252,7 @@ pub(crate) fn run(
     if let Some((corpus_path, _)) = cache_paths.as_ref()
         && let Some(hit) = load_corpus_cache(corpus_path, &rules_fp, &corpus_key)
     {
-        return Ok(WorkspacePass {
-            issues: hit.corpus_issues.into_iter().map(Issue::from).collect(),
-            consumed_suppressions: hit
-                .consumed_suppressions
-                .into_iter()
-                .map(|(path, lines)| (path, lines.into_iter().collect()))
-                .collect(),
-        });
+        return Ok(workspace_pass_from_cache(hit));
     }
 
     let top = resolve_repo_top(root, &paths[0]);
@@ -295,8 +267,15 @@ pub(crate) fn run(
         cache_paths.as_ref().map(|(_, facts)| facts.as_path()),
         &rules_fp,
     );
-    let (all_facts, facts_dirty) =
-        resolve_workspace_facts(root, &entries, tree, &listing, &mut stored_facts);
+    let (all_facts, facts_dirty) = resolve_workspace_facts(
+        root,
+        &entries,
+        tree,
+        &listing,
+        &mut stored_facts,
+        preparsed.as_ref(),
+    );
+    drop(preparsed);
     let defaults_mode = if active_rules.contains_key("default-argument") {
         untangle::DefaultArgsMode::Include
     } else {
@@ -391,6 +370,105 @@ fn save_workspace_cache(
     }
 }
 
+/// Reusable in-memory workspace state (filesystem listing + parsed file facts) shared across
+/// repeated Stage B passes on the same project root.
+#[derive(Debug)]
+pub(crate) struct InMemoryWorkspaceSession {
+    root: PathBuf,
+    listing: Listing,
+    facts: RwLock<StoredFactsCache>,
+}
+
+impl InMemoryWorkspaceSession {
+    /// Builds a reusable in-memory Stage B session for `root`.
+    pub(crate) fn new(root: &Path) -> Result<Self> {
+        let tree = Tree {
+            top: None,
+            shown_from: Some(root),
+        };
+        let resolved_paths = vec![root.to_path_buf()];
+        let listing = Listing::of(&resolved_paths, tree, None, "HEAD")?;
+        Ok(Self {
+            root: root.to_path_buf(),
+            listing,
+            facts: RwLock::new(StoredFactsCache::default()),
+        })
+    }
+
+    /// Evaluates Stage B workspace rules in memory, reusing cached `WorkspaceFileFacts` for
+    /// unchanged files and the cached filesystem listing.
+    pub(crate) fn run(
+        &self,
+        catalog: &Catalog,
+        files: &[PathBuf],
+        sources: &[Option<String>],
+        scope: untangle::WorkspaceScope,
+        allowed_duplicates: &[AllowedDuplicate],
+    ) -> Result<WorkspacePass> {
+        if files.is_empty() {
+            return Ok(WorkspacePass::default());
+        }
+        let Some((pack, active_rules)) = active_untangle_rules(catalog) else {
+            return Ok(WorkspacePass::default());
+        };
+        let (entries, by_shown) = collect_workspace_entries(&self.root, files, sources);
+        if entries.is_empty() {
+            return Ok(WorkspacePass::default());
+        }
+        if scope == untangle::WorkspaceScope::FilesOnly {
+            if !active_rules.contains_key("default-argument")
+                && !active_rules.contains_key("duplicate-definition")
+            {
+                return Ok(WorkspacePass::default());
+            }
+            return run_file_local_entries(
+                &self.root,
+                pack,
+                catalog,
+                &active_rules,
+                files,
+                sources,
+                &entries,
+                &by_shown,
+                allowed_duplicates,
+            );
+        }
+        let tree = Tree {
+            top: None,
+            shown_from: Some(&self.root),
+        };
+        let all_facts =
+            resolve_workspace_facts_shared(&self.root, &entries, tree, &self.listing, &self.facts);
+        let defaults_mode = if active_rules.contains_key("default-argument") {
+            untangle::DefaultArgsMode::Include
+        } else {
+            untangle::DefaultArgsMode::Skip
+        };
+        let diagnostics = untangle::evaluate_workspace_graph(
+            all_facts,
+            tree,
+            &self.listing,
+            defaults_mode,
+            allowed_duplicates,
+        )?;
+        let issue_ctx = WorkspaceIssueCtx {
+            root: &self.root,
+            pack,
+            catalog,
+            active_rules: &active_rules,
+            files,
+            sources,
+            by_shown: &by_shown,
+        };
+        let (mut issues, consumed_suppressions) = build_workspace_issues(&issue_ctx, diagnostics);
+        sort_workspace_issues(&mut issues);
+        Ok(WorkspacePass {
+            issues,
+            consumed_suppressions,
+        })
+    }
+}
+
 /// Evaluates Stage B workspace rules purely in memory relative to `root` (without disk cache or
 /// walking up to a parent Git root). Used by workspace codemods and `verify-fixes`.
 pub(crate) fn run_in_memory(
@@ -401,69 +479,7 @@ pub(crate) fn run_in_memory(
     scope: untangle::WorkspaceScope,
     allowed_duplicates: &[AllowedDuplicate],
 ) -> Result<WorkspacePass> {
-    if files.is_empty() {
-        return Ok(WorkspacePass::default());
-    }
-    let Some((pack, active_rules)) = active_untangle_rules(catalog) else {
-        return Ok(WorkspacePass::default());
-    };
-    let (entries, by_shown) = collect_workspace_entries(root, files, sources);
-    if entries.is_empty() {
-        return Ok(WorkspacePass::default());
-    }
-    if scope == untangle::WorkspaceScope::FilesOnly {
-        if !active_rules.contains_key("default-argument")
-            && !active_rules.contains_key("duplicate-definition")
-        {
-            return Ok(WorkspacePass::default());
-        }
-        return run_file_local_entries(
-            root,
-            pack,
-            catalog,
-            &active_rules,
-            files,
-            sources,
-            &entries,
-            &by_shown,
-            allowed_duplicates,
-        );
-    }
-    let tree = Tree {
-        top: None,
-        shown_from: Some(root),
-    };
-    let resolved_paths = vec![root.to_path_buf()];
-    let listing = Listing::of(&resolved_paths, tree, None, "HEAD")?;
-    let mut stored_facts = StoredFactsCache::default();
-    let (all_facts, _) = resolve_workspace_facts(root, &entries, tree, &listing, &mut stored_facts);
-    let defaults_mode = if active_rules.contains_key("default-argument") {
-        untangle::DefaultArgsMode::Include
-    } else {
-        untangle::DefaultArgsMode::Skip
-    };
-    let diagnostics = untangle::evaluate_workspace_graph(
-        all_facts,
-        tree,
-        &listing,
-        defaults_mode,
-        allowed_duplicates,
-    )?;
-    let issue_ctx = WorkspaceIssueCtx {
-        root,
-        pack,
-        catalog,
-        active_rules: &active_rules,
-        files,
-        sources,
-        by_shown: &by_shown,
-    };
-    let (mut issues, consumed_suppressions) = build_workspace_issues(&issue_ctx, diagnostics);
-    sort_workspace_issues(&mut issues);
-    Ok(WorkspacePass {
-        issues,
-        consumed_suppressions,
-    })
+    InMemoryWorkspaceSession::new(root)?.run(catalog, files, sources, scope, allowed_duplicates)
 }
 
 #[expect(
@@ -590,7 +606,8 @@ fn workspace_cache_paths(root: &Path) -> Option<(PathBuf, PathBuf)> {
     }
     cache_folder().ok().map(|base| {
         let canonical = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-        let project_key = sha256_hex(canonical.as_os_str().as_encoded_bytes());
+        let project_key =
+            crate::fix_plan::plan::sha256_hex(canonical.as_os_str().as_encoded_bytes());
         let dir = base.join(CACHE_SUBDIR);
         (
             dir.join(format!("{project_key}.corpus.json")),
@@ -615,12 +632,68 @@ fn load_facts_cache(path: Option<&Path>, rules_fp: &str) -> StoredFactsCache {
         })
 }
 
+fn resolve_workspace_facts_shared(
+    root: &Path,
+    entries: &[WorkspaceEntry<'_>],
+    tree: Tree<'_>,
+    listing: &Listing,
+    stored: &RwLock<StoredFactsCache>,
+) -> Vec<WorkspaceFileFacts> {
+    let mut facts_slots: Vec<Option<WorkspaceFileFacts>> = vec![None; entries.len()];
+    let mut misses: Vec<(usize, &WorkspaceEntry<'_>)> = Vec::new();
+    {
+        let guard = stored.read().expect("workspace facts read lock");
+        for (slot, entry) in entries.iter().enumerate() {
+            if let Some(hit) = guard.file_facts.get(&entry.key) {
+                facts_slots[slot] = Some(hit.clone());
+            } else {
+                misses.push((slot, entry));
+            }
+        }
+    }
+    if !misses.is_empty() {
+        let computed: Vec<(usize, String, WorkspaceFileFacts)> = crate::scan::par_map_lpt(
+            &misses,
+            |(_, entry)| entry.text.len(),
+            |&(slot, entry)| {
+                let disk = root.join(entry.path);
+                let absolute = fs::canonicalize(&disk)
+                    .or_else(|_| std::path::absolute(&disk))
+                    .unwrap_or(disk);
+                let tracked = tree.tracked(&absolute);
+                let language = source::language_of(entry.path);
+                let facts = untangle::extract_workspace_file_with_root(
+                    entry.shown.clone(),
+                    tracked,
+                    absolute,
+                    language,
+                    entry.text,
+                    None,
+                    tree,
+                    listing,
+                );
+                (slot, entry.key.clone(), facts)
+            },
+        );
+        let mut guard = stored.write().expect("workspace facts write lock");
+        if guard.file_facts.len() + computed.len() > MAX_FACT_ENTRIES {
+            guard.file_facts.clear();
+        }
+        for (slot, key, facts) in computed {
+            guard.file_facts.insert(key, facts.clone());
+            facts_slots[slot] = Some(facts);
+        }
+    }
+    facts_slots.into_iter().flatten().collect()
+}
+
 fn resolve_workspace_facts(
     root: &Path,
     entries: &[WorkspaceEntry<'_>],
     tree: Tree<'_>,
     listing: &Listing,
     stored: &mut StoredFactsCache,
+    preparsed: Option<&crate::codemod::python_workspace::ParsedPythonWorkspace>,
 ) -> (Vec<WorkspaceFileFacts>, bool) {
     let mut facts_slots: Vec<Option<WorkspaceFileFacts>> = vec![None; entries.len()];
     let mut misses: Vec<(usize, &WorkspaceEntry<'_>)> = Vec::new();
@@ -633,27 +706,38 @@ fn resolve_workspace_facts(
     }
     let dirty = !misses.is_empty();
     if dirty {
-        let computed: Vec<(usize, String, WorkspaceFileFacts)> = misses
-            .into_par_iter()
-            .map(|(slot, entry)| {
+        let computed: Vec<(usize, String, WorkspaceFileFacts)> = crate::scan::par_map_lpt(
+            &misses,
+            |(_, entry)| entry.text.len(),
+            |&(slot, entry)| {
                 let disk = root.join(entry.path);
-                let absolute = fs::canonicalize(&disk)
-                    .or_else(|_| std::path::absolute(&disk))
-                    .unwrap_or(disk);
+                let absolute = if let Some(cached) =
+                    preparsed.and_then(|ws| ws.abs_by_shown.get(entry.path))
+                {
+                    cached.clone()
+                } else {
+                    fs::canonicalize(&disk)
+                        .or_else(|_| std::path::absolute(&disk))
+                        .unwrap_or(disk)
+                };
                 let tracked = tree.tracked(&absolute);
                 let language = source::language_of(entry.path);
-                let facts = untangle::extract_workspace_file(
+                let reused_root = (language == ast_grep_language::SupportLang::Python)
+                    .then(|| preparsed.and_then(|ws| ws.sources.get(&absolute)))
+                    .flatten();
+                let facts = untangle::extract_workspace_file_with_root(
                     entry.shown.clone(),
                     tracked,
                     absolute,
                     language,
                     entry.text,
+                    reused_root,
                     tree,
                     listing,
                 );
                 (slot, entry.key.clone(), facts)
-            })
-            .collect();
+            },
+        );
         if stored.file_facts.len() + computed.len() > MAX_FACT_ENTRIES {
             stored.file_facts.clear();
         }
@@ -675,107 +759,31 @@ struct WorkspaceIssueCtx<'a> {
     by_shown: &'a HashMap<String, usize>,
 }
 
-fn untangle_fix_feasible(
-    ctx: &WorkspaceIssueCtx<'_>,
-    rule_name: &str,
-    diagnostic: &untangle::WorkspaceDiagnostic,
-    primary_idx: usize,
-) -> bool {
-    match rule_name {
-        "default-argument" => {
-            let Some(src) = ctx.sources[primary_idx].as_deref() else {
-                return false;
-            };
-            let Some(kw_name) = diagnostic.symbol.as_deref() else {
-                return false;
-            };
-            let line = diagnostic
-                .places
-                .first()
-                .and_then(|(_, line)| *line)
-                .unwrap_or(1);
-            crate::codemod::untangle_fixes::can_plan_default_argument(src, line, kw_name)
-        }
-        "bypassed-package-facade" => {
-            let (Some(src), Some(facade)) = (
-                ctx.sources[primary_idx].as_deref(),
-                diagnostic.symbol.as_deref(),
-            ) else {
-                return false;
-            };
-            let line = diagnostic
-                .places
-                .first()
-                .and_then(|(_, line)| *line)
-                .unwrap_or(1);
-            crate::codemod::untangle_fixes::can_plan_facade_import(src, line, facade)
-        }
-        "import-cycle" => {
-            let candidates: Vec<(&str, Option<usize>)> = diagnostic
-                .places
-                .iter()
-                .filter_map(|(shown, line)| {
-                    let &idx = ctx.by_shown.get(shown.as_str())?;
-                    Some((ctx.sources[idx].as_deref()?, *line))
-                })
-                .collect();
-            crate::codemod::untangle_fixes::can_plan_import_cycle(&candidates)
-        }
-        "single-use-wrapper" => {
-            let Some(src) = ctx.sources[primary_idx].as_deref() else {
-                return false;
-            };
-            let Some(wrapper_name) = diagnostic.symbol.as_deref() else {
-                return false;
-            };
-            let def_line = diagnostic
-                .places
-                .first()
-                .and_then(|(_, line)| *line)
-                .unwrap_or(1);
-            let Some((caller_shown, caller_line)) = diagnostic.places.get(1) else {
-                return false;
-            };
-            let Some(&caller_idx) = ctx.by_shown.get(caller_shown.as_str()) else {
-                return false;
-            };
-            crate::codemod::untangle_fixes::can_plan_single_use_wrapper(
-                &crate::codemod::untangle_fixes::SingleUseWrapperSite {
-                    root: ctx.root,
-                    def_path: &ctx.files[primary_idx],
-                    def_src: src,
-                    def_line,
-                    caller_path: &ctx.files[caller_idx],
-                    caller_line: caller_line.unwrap_or(1),
-                    wrapper_name,
-                    files: ctx.files,
-                    sources: ctx.sources,
-                },
-            )
-        }
-        "single-use-module" => {
-            let Some(src) = ctx.sources[primary_idx].as_deref() else {
-                return false;
-            };
-            crate::codemod::untangle_fixes::can_plan_single_use_module(
-                ctx.root,
-                &ctx.files[primary_idx],
-                src,
-                ctx.files,
-                ctx.sources,
-            )
-        }
-        _ => true,
+fn workspace_pass_from_cache(hit: StoredCorpusCache) -> WorkspacePass {
+    WorkspacePass {
+        issues: hit.corpus_issues.into_iter().map(Issue::from).collect(),
+        consumed_suppressions: hit
+            .consumed_suppressions
+            .into_iter()
+            .map(|(path, lines)| (path, lines.into_iter().collect()))
+            .collect(),
     }
 }
 
-fn build_workspace_issues(
-    ctx: &WorkspaceIssueCtx<'_>,
+type KeptDiagnostic<'a> = (
+    &'a Rule,
+    usize,
+    Option<usize>,
+    untangle::WorkspaceDiagnostic,
+);
+
+fn filter_unsuppressed_diagnostics<'a>(
+    ctx: &WorkspaceIssueCtx<'a>,
     diagnostics: Vec<untangle::WorkspaceDiagnostic>,
-) -> (Vec<Issue>, HashMap<PathBuf, HashSet<usize>>) {
+) -> (Vec<KeptDiagnostic<'a>>, HashMap<PathBuf, HashSet<usize>>) {
     let mut suppressions_cache: HashMap<usize, FileSuppressions> = HashMap::new();
     let mut consumed_suppressions: HashMap<PathBuf, HashSet<usize>> = HashMap::new();
-    let mut issues = Vec::new();
+    let mut kept = Vec::new();
     for diagnostic in diagnostics {
         let Some(&rule) = ctx.active_rules.get(diagnostic.rule) else {
             continue;
@@ -786,7 +794,6 @@ fn build_workspace_issues(
         let Some(&file_idx) = ctx.by_shown.get(primary_shown.as_str()) else {
             continue;
         };
-        let primary_path = &ctx.files[file_idx];
         let mut suppressed = false;
         for (place_shown, place_line) in &diagnostic.places {
             let Some(&place_idx) = ctx.by_shown.get(place_shown.as_str()) else {
@@ -817,6 +824,40 @@ fn build_workspace_issues(
         if suppressed {
             continue;
         }
+        kept.push((rule, file_idx, *primary_line, diagnostic));
+    }
+    (kept, consumed_suppressions)
+}
+
+fn build_workspace_issues(
+    ctx: &WorkspaceIssueCtx<'_>,
+    diagnostics: Vec<untangle::WorkspaceDiagnostic>,
+) -> (Vec<Issue>, HashMap<PathBuf, HashSet<usize>>) {
+    let (kept, consumed_suppressions) = filter_unsuppressed_diagnostics(ctx, diagnostics);
+
+    let mut check_slots: Vec<Option<usize>> = vec![None; kept.len()];
+    let mut checks: Vec<crate::codemod::untangle_fixes::FeasibilityCheck<'_>> = Vec::new();
+    for (idx, (rule, file_idx, _, diagnostic)) in kept.iter().enumerate() {
+        if rule.workspace_fix && rule.fix.is_some() {
+            check_slots[idx] = Some(checks.len());
+            checks.push(crate::codemod::untangle_fixes::FeasibilityCheck {
+                rule_name: rule.id.name(),
+                diagnostic,
+                primary_idx: *file_idx,
+            });
+        }
+    }
+    let feasible = crate::codemod::untangle_fixes::evaluate_feasibility_batch(
+        ctx.root,
+        ctx.files,
+        ctx.sources,
+        ctx.by_shown,
+        &checks,
+    );
+
+    let mut issues = Vec::with_capacity(kept.len());
+    for (idx, (rule, file_idx, primary_line, diagnostic)) in kept.into_iter().enumerate() {
+        let primary_path = &ctx.files[file_idx];
         let related: Vec<RelatedLocation> = diagnostic
             .places
             .iter()
@@ -834,8 +875,7 @@ fn build_workspace_issues(
             })
             .collect();
         let declared_fix = rule.workspace_fix.then_some(rule.fix).flatten();
-        let fix = declared_fix
-            .filter(|_| untangle_fix_feasible(ctx, rule.id.name(), &diagnostic, file_idx));
+        let fix = declared_fix.filter(|_| check_slots[idx].is_some_and(|slot| feasible[slot]));
         let fix_plan = if fix.is_some() {
             None
         } else {

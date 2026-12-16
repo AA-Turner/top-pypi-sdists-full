@@ -7,6 +7,7 @@ N6 histogram acceleration on CUDA/wgpu and Rayon parallelism on CPU/TPU (*≧ω�
 
 from __future__ import annotations
 
+import math
 from typing import Any, Optional, Union
 
 try:
@@ -21,8 +22,22 @@ from ._ochreml import (
     RandomForestClassifier as _RustRandomForestClassifier,
     RandomForestRegressor as _RustRandomForestRegressor,
 )
-from ._preproc_utils import bytes_to_f64_2d, bytes_to_i64_1d, validate_dit_path
-from ._utils import process_features, process_sample_weight, process_target
+from ._preproc_utils import (
+    bytes_to_f64_1d as _bytes_to_f64_1d,
+    bytes_to_f64_2d,
+    bytes_to_i64_1d,
+    to_f64_1d_buffer,
+    to_f64_2d_buffer,
+    validate_dit_path,
+)
+from ._utils import (
+    attach_feature_names,
+    process_features,
+    process_sample_weight,
+    process_target,
+    read_dit_stripped,
+    save_dit_with_metadata,
+)
 
 
 def _resolve_device(device: Optional[str]) -> str:
@@ -33,18 +48,18 @@ def _resolve_device(device: Optional[str]) -> str:
     return get_default_device()
 
 
-def _prep_x(X: Any) -> Any:
-    is_buf, X_data = process_features(X)
+def _prep_x(X: Any, estimator: Any = None, reset: bool = False) -> Any:
+    is_buf, X_data = process_features(X, estimator=estimator, reset=reset)
     if is_buf:
         return X_data
-    return np.asarray(X_data, dtype=np.float64)
+    return to_f64_2d_buffer(X_data)
 
 
 def _prep_y(y: Any) -> Any:
     is_buf, y_data = process_target(y)
     if is_buf:
         return y_data
-    return np.asarray(y_data, dtype=np.float64)
+    return to_f64_1d_buffer(y_data)
 
 
 def _prep_sw(sample_weight: Optional[Any]) -> Optional[Any]:
@@ -53,11 +68,7 @@ def _prep_sw(sample_weight: Optional[Any]) -> Optional[Any]:
     is_buf, sw_data = process_sample_weight(sample_weight)
     if is_buf:
         return sw_data
-    return np.asarray(sw_data, dtype=np.float64)
-
-
-def _bytes_to_f64_1d(raw: bytes) -> Any:
-    return np.frombuffer(raw, dtype=np.float64).copy()
+    return to_f64_1d_buffer(sw_data)
 
 
 def _normalize_max_features(max_features: Union[str, int, float, None]) -> Optional[str]:
@@ -70,7 +81,7 @@ def _normalize_max_features(max_features: Union[str, int, float, None]) -> Optio
             raise ValueError(f"Integer max_features={max_features} must be >= 1 ( >_< )")
         return str(max_features)
     if isinstance(max_features, float):
-        if not np.isfinite(max_features) or max_features <= 0.0 or max_features > 1.0:
+        if not math.isfinite(max_features) or max_features <= 0.0 or max_features > 1.0:
             raise ValueError(
                 f"Float max_features={max_features} must be in (0.0, 1.0] ( >_< )"
             )
@@ -110,7 +121,7 @@ class _BaseForestMixin:
 
     def save(self, path: str) -> None:
         """Save the fitted ensemble model to a binary '.dit' file (＾▽＾)."""
-        self._model.save(validate_dit_path(path))
+        save_dit_with_metadata(validate_dit_path(path), self._model.to_bytes(), self)
 
     def to(self, device: str) -> Any:
         """Move estimator compute target to the specified device (*≧ω≦*)."""
@@ -176,22 +187,22 @@ class _BaseForestClassifier(_BaseForestMixin):
         sample_weight: Optional[Any] = None,
     ) -> Any:
         """Fit the forest classifier on training data (＾▽＾)."""
-        self._model.fit_buffer(_prep_x(X), _prep_y(y), _prep_sw(sample_weight))
+        self._model.fit_buffer(_prep_x(X, self, True), _prep_y(y), _prep_sw(sample_weight))
         return self
 
     def predict_proba(self, X: Any) -> Any:
         """Predict class probabilities for X (o´∀｀o)."""
-        rows, cols, raw = self._model.predict_proba_buffer(_prep_x(X))
+        rows, cols, raw = self._model.predict_proba_buffer(_prep_x(X, self, False))
         return bytes_to_f64_2d(rows, cols, raw)
 
     def predict(self, X: Any) -> Any:
         """Predict class labels for X (＾▽＾)."""
-        raw = self._model.predict_buffer(_prep_x(X))
+        raw = self._model.predict_buffer(_prep_x(X, self, False))
         return _bytes_to_f64_1d(raw)
 
     def score(self, X: Any, y: Any) -> float:
         """Return mean accuracy on the given test data and labels (*≧ω≦*)."""
-        return float(self._model.score_buffer(_prep_x(X), _prep_y(y)))
+        return float(self._model.score_buffer(_prep_x(X, self, False), _prep_y(y)))
 
     @property
     def classes_(self) -> Optional[Any]:
@@ -204,9 +215,10 @@ class _BaseForestClassifier(_BaseForestMixin):
     def load(cls, path: str, device: Optional[str] = None) -> Any:
         """Load a fitted classifier from a '.dit' file (*≧ω≦*)."""
         inst = cls.__new__(cls)
-        inst._model = cls._rust_cls.load(validate_dit_path(path), device)
+        raw, feature_names = read_dit_stripped(validate_dit_path(path))
+        inst._model = cls._rust_cls.from_bytes(raw, device)
         inst.device = inst._model.device_ or _resolve_device(device)
-        return inst
+        return attach_feature_names(inst, feature_names)
 
     def __setstate__(self, state: bytes) -> None:
         self._model = self._rust_cls.from_bytes(state, None)
@@ -260,25 +272,26 @@ class _BaseForestRegressor(_BaseForestMixin):
         sample_weight: Optional[Any] = None,
     ) -> Any:
         """Fit the forest regressor on training data (＾▽＾)."""
-        self._model.fit_buffer(_prep_x(X), _prep_y(y), _prep_sw(sample_weight))
+        self._model.fit_buffer(_prep_x(X, self, True), _prep_y(y), _prep_sw(sample_weight))
         return self
 
     def predict(self, X: Any) -> Any:
         """Predict regression targets for X (o´∀｀o)."""
-        raw = self._model.predict_buffer(_prep_x(X))
+        raw = self._model.predict_buffer(_prep_x(X, self, False))
         return _bytes_to_f64_1d(raw)
 
     def score(self, X: Any, y: Any) -> float:
         """Return the coefficient of determination R^2 of the prediction (*≧ω≦*)."""
-        return float(self._model.score_buffer(_prep_x(X), _prep_y(y)))
+        return float(self._model.score_buffer(_prep_x(X, self, False), _prep_y(y)))
 
     @classmethod
     def load(cls, path: str, device: Optional[str] = None) -> Any:
         """Load a fitted regressor from a '.dit' file (*≧ω≦*)."""
         inst = cls.__new__(cls)
-        inst._model = cls._rust_cls.load(validate_dit_path(path), device)
+        raw, feature_names = read_dit_stripped(validate_dit_path(path))
+        inst._model = cls._rust_cls.from_bytes(raw, device)
         inst.device = inst._model.device_ or _resolve_device(device)
-        return inst
+        return attach_feature_names(inst, feature_names)
 
     def __setstate__(self, state: bytes) -> None:
         self._model = self._rust_cls.from_bytes(state, None)
@@ -528,7 +541,7 @@ class IsolationForest(_BaseForestMixin):
                 raise ValueError(f"max_samples={max_samples} must be >= 1 ( >_< )")
             return max_samples
         if isinstance(max_samples, float):
-            if not np.isfinite(max_samples) or max_samples <= 0.0 or max_samples > 1.0:
+            if not math.isfinite(max_samples) or max_samples <= 0.0 or max_samples > 1.0:
                 raise ValueError(
                     f"Float max_samples={max_samples} must be in (0.0, 1.0] ( >_< )"
                 )
@@ -545,7 +558,7 @@ class IsolationForest(_BaseForestMixin):
             raise ValueError("contamination cannot be a bool ( >_< )")
         if isinstance(contamination, (int, float)):
             c = float(contamination)
-            if not np.isfinite(c) or c <= 0.0 or c > 0.5:
+            if not math.isfinite(c) or c <= 0.0 or c > 0.5:
                 raise ValueError(
                     f"contamination={c} must be in (0.0, 0.5] or 'auto' ( >_< )"
                 )
@@ -561,7 +574,7 @@ class IsolationForest(_BaseForestMixin):
                 raise ValueError(f"max_features={max_features} must be >= 1 ( >_< )")
             return 1.0
         if isinstance(max_features, float):
-            if not np.isfinite(max_features) or max_features <= 0.0 or max_features > 1.0:
+            if not math.isfinite(max_features) or max_features <= 0.0 or max_features > 1.0:
                 raise ValueError(
                     f"Float max_features={max_features} must be in (0.0, 1.0] ( >_< )"
                 )

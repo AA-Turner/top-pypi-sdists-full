@@ -89,9 +89,9 @@ fn sdk(key: &str, server: &MockServer, specs_path: &str) -> Statsig {
         key,
         Some(Arc::new(StatsigOptions {
             specs_url: Some(format!("{}{specs_path}", server.uri())),
+            id_lists_url: Some(format!("{}/v1/get_id_lists", server.uri())),
             log_event_url: Some(format!("{}/log_event", server.uri())),
             init_timeout_ms: Some(1000),
-            enable_id_lists: Some(false),
             disable_all_logging: Some(true),
             disable_country_lookup: Some(true),
             use_third_party_ua_parser: Some(false),

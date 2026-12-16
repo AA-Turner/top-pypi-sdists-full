@@ -5,10 +5,14 @@ use crate::backend::get_backend;
 use crate::device::parse_device;
 use crate::error::{OchreError, OchreResult};
 use crate::matrix::Matrix;
+use crate::preprocessing::math_utils::{PARALLEL_ELEM_THRESHOLD, should_parallelize_matrix};
+#[cfg(feature = "python")]
 use crate::preprocessing::py_helpers::{
     buffer_to_f64_1d, buffer_to_pooled_matrix, buffer_to_typed_1d,
 };
+#[cfg(feature = "python")]
 use pyo3::buffer::PyBuffer;
+#[cfg(feature = "python")]
 use pyo3::prelude::*;
 use rayon::prelude::*;
 use std::collections::HashMap;
@@ -976,63 +980,16 @@ pub fn silhouette_score_core(
                 let c_rows = end - start;
                 let chunk = Matrix::from_vec(c_rows, d, x.data[start * d..end * d].to_vec())?;
                 let dist_sq = backend.pairwise_l2_sq(&chunk, x)?;
-                let chunk_s: f64 = (0..c_rows)
-                    .into_par_iter()
-                    .map(|local_i| {
-                        let global_i = start + local_i;
-                        let ci = enc[global_i];
-                        if counts[ci] <= 1 {
-                            return 0.0;
-                        }
-                        let row = &dist_sq.data[local_i * n..(local_i + 1) * n];
-                        let mut cluster_sums = vec![0.0; k];
-                        for j in 0..n {
-                            let dist = row[j].max(0.0).sqrt();
-                            cluster_sums[enc[j]] += dist;
-                        }
-                        let a_i = cluster_sums[ci] / ((counts[ci] - 1) as f64);
-                        let mut b_i = f64::INFINITY;
-                        for c in 0..k {
-                            if c != ci {
-                                let mean_c = cluster_sums[c] / (counts[c] as f64);
-                                if mean_c < b_i {
-                                    b_i = mean_c;
-                                }
-                            }
-                        }
-                        let denom = a_i.max(b_i);
-                        if denom == 0.0 {
-                            0.0
-                        } else {
-                            (b_i - a_i) / denom
-                        }
-                    })
-                    .sum();
-                total_s += chunk_s;
-                start = end;
-            }
-        }
-        "manhattan" | "cosine" => {
-            let is_cosine = metric == "cosine";
-            let sum_s: f64 = (0..n)
-                .into_par_iter()
-                .map(|i| {
-                    let ci = enc[i];
+                let score_local = |local_i: usize| -> f64 {
+                    let global_i = start + local_i;
+                    let ci = enc[global_i];
                     if counts[ci] <= 1 {
                         return 0.0;
                     }
-                    let xi = &x.data[i * d..(i + 1) * d];
+                    let row = &dist_sq.data[local_i * n..(local_i + 1) * n];
                     let mut cluster_sums = vec![0.0; k];
                     for j in 0..n {
-                        if i == j {
-                            continue;
-                        }
-                        let xj = &x.data[j * d..(j + 1) * d];
-                        let dist = if is_cosine {
-                            cosine_distance_row(xi, xj)
-                        } else {
-                            manhattan_distance_row(xi, xj)
-                        };
+                        let dist = row[j].max(0.0).sqrt();
                         cluster_sums[enc[j]] += dist;
                     }
                     let a_i = cluster_sums[ci] / ((counts[ci] - 1) as f64);
@@ -1051,8 +1008,60 @@ pub fn silhouette_score_core(
                     } else {
                         (b_i - a_i) / denom
                     }
-                })
-                .sum();
+                };
+                let chunk_s: f64 = if should_parallelize_matrix(c_rows, n) {
+                    (0..c_rows).into_par_iter().map(score_local).sum()
+                } else {
+                    (0..c_rows).map(score_local).sum()
+                };
+                total_s += chunk_s;
+                start = end;
+            }
+        }
+        "manhattan" | "cosine" => {
+            let is_cosine = metric == "cosine";
+            let score_row = |i: usize| -> f64 {
+                let ci = enc[i];
+                if counts[ci] <= 1 {
+                    return 0.0;
+                }
+                let xi = &x.data[i * d..(i + 1) * d];
+                let mut cluster_sums = vec![0.0; k];
+                for j in 0..n {
+                    if i == j {
+                        continue;
+                    }
+                    let xj = &x.data[j * d..(j + 1) * d];
+                    let dist = if is_cosine {
+                        cosine_distance_row(xi, xj)
+                    } else {
+                        manhattan_distance_row(xi, xj)
+                    };
+                    cluster_sums[enc[j]] += dist;
+                }
+                let a_i = cluster_sums[ci] / ((counts[ci] - 1) as f64);
+                let mut b_i = f64::INFINITY;
+                for c in 0..k {
+                    if c != ci {
+                        let mean_c = cluster_sums[c] / (counts[c] as f64);
+                        if mean_c < b_i {
+                            b_i = mean_c;
+                        }
+                    }
+                }
+                let denom = a_i.max(b_i);
+                if denom == 0.0 {
+                    0.0
+                } else {
+                    (b_i - a_i) / denom
+                }
+            };
+            let sum_s: f64 =
+                if n >= 2 && n.saturating_mul(n).saturating_mul(d) >= PARALLEL_ELEM_THRESHOLD {
+                    (0..n).into_par_iter().map(score_row).sum()
+                } else {
+                    (0..n).map(score_row).sum()
+                };
             total_s = sum_s;
         }
         other => {
@@ -1335,6 +1344,7 @@ pub fn normalized_mutual_info_score_core(
 // PyO3 Thin Bindings
 // ---------------------------------------------------------------------------
 
+#[cfg(feature = "python")]
 #[pyfunction]
 #[pyo3(signature = (y_true, y_pred, sample_weight=None, multioutput="uniform_average"))]
 fn _metrics_mean_squared_error(
@@ -1358,6 +1368,7 @@ fn _metrics_mean_squared_error(
     )?)
 }
 
+#[cfg(feature = "python")]
 #[pyfunction]
 #[pyo3(signature = (y_true, y_pred, sample_weight=None, multioutput="uniform_average"))]
 fn _metrics_root_mean_squared_error(
@@ -1381,6 +1392,7 @@ fn _metrics_root_mean_squared_error(
     )?)
 }
 
+#[cfg(feature = "python")]
 #[pyfunction]
 #[pyo3(signature = (y_true, y_pred, sample_weight=None, multioutput="uniform_average"))]
 fn _metrics_mean_absolute_error(
@@ -1404,6 +1416,7 @@ fn _metrics_mean_absolute_error(
     )?)
 }
 
+#[cfg(feature = "python")]
 #[pyfunction]
 #[pyo3(signature = (y_true, y_pred, sample_weight=None, multioutput="uniform_average"))]
 fn _metrics_mean_absolute_percentage_error(
@@ -1427,6 +1440,7 @@ fn _metrics_mean_absolute_percentage_error(
     )?)
 }
 
+#[cfg(feature = "python")]
 #[pyfunction]
 #[pyo3(signature = (y_true, y_pred, sample_weight=None, multioutput="uniform_average"))]
 fn _metrics_r2_score(
@@ -1445,6 +1459,7 @@ fn _metrics_r2_score(
     Ok(r2_score_core(&yt, &yp, sw.as_deref(), multioutput)?)
 }
 
+#[cfg(feature = "python")]
 #[pyfunction]
 #[pyo3(signature = (y_true, y_pred, sample_weight=None, multioutput="uniform_average"))]
 fn _metrics_explained_variance_score(
@@ -1468,6 +1483,7 @@ fn _metrics_explained_variance_score(
     )?)
 }
 
+#[cfg(feature = "python")]
 #[pyfunction]
 #[pyo3(signature = (y_true, y_pred, normalize=true, sample_weight=None))]
 fn _metrics_accuracy_score(
@@ -1486,6 +1502,7 @@ fn _metrics_accuracy_score(
     Ok(accuracy_score_core(&yt, &yp, normalize, sw.as_deref())?)
 }
 
+#[cfg(feature = "python")]
 #[pyfunction]
 #[pyo3(signature = (y_true, y_pred, n_labels, sample_weight=None, normalize=None))]
 fn _metrics_confusion_matrix(
@@ -1511,8 +1528,10 @@ fn _metrics_confusion_matrix(
     )?)
 }
 
+#[cfg(feature = "python")]
 type PrfTuple = (Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>);
 
+#[cfg(feature = "python")]
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
 #[pyo3(signature = (y_true, y_pred, n_labels, beta=1.0, pos_label_idx=0, average=None, sample_weight=None, zero_division=0.0))]
@@ -1546,6 +1565,7 @@ fn _metrics_prf_support(
     Ok((res.precision, res.recall, res.fscore, res.support))
 }
 
+#[cfg(feature = "python")]
 #[pyfunction]
 #[pyo3(signature = (y_true, y_score, sample_weight=None))]
 fn _metrics_binary_roc_auc(
@@ -1563,6 +1583,7 @@ fn _metrics_binary_roc_auc(
     Ok(binary_roc_auc_core(&yt, &ys, sw.as_deref())?)
 }
 
+#[cfg(feature = "python")]
 #[pyfunction]
 #[pyo3(signature = (y_true, y_score, average=Some("macro"), multi_class="ovr", sample_weight=None))]
 fn _metrics_multiclass_roc_auc(
@@ -1588,6 +1609,7 @@ fn _metrics_multiclass_roc_auc(
     )?)
 }
 
+#[cfg(feature = "python")]
 #[pyfunction]
 #[pyo3(signature = (y_true, y_pred, normalize=true, sample_weight=None))]
 fn _metrics_log_loss(
@@ -1606,6 +1628,7 @@ fn _metrics_log_loss(
     Ok(log_loss_core(&yt, &yp, normalize, sw.as_deref())?)
 }
 
+#[cfg(feature = "python")]
 #[pyfunction]
 #[pyo3(signature = (x, labels, metric="euclidean", device="auto"))]
 fn _metrics_silhouette_score(
@@ -1620,6 +1643,7 @@ fn _metrics_silhouette_score(
     Ok(silhouette_score_core(&xm, &lbls, metric, Some(device))?)
 }
 
+#[cfg(feature = "python")]
 #[pyfunction]
 fn _metrics_davies_bouldin_score(
     py: Python<'_>,
@@ -1631,6 +1655,7 @@ fn _metrics_davies_bouldin_score(
     Ok(davies_bouldin_score_core(&xm, &lbls)?)
 }
 
+#[cfg(feature = "python")]
 #[pyfunction]
 fn _metrics_calinski_harabasz_score(
     py: Python<'_>,
@@ -1642,6 +1667,7 @@ fn _metrics_calinski_harabasz_score(
     Ok(calinski_harabasz_score_core(&xm, &lbls)?)
 }
 
+#[cfg(feature = "python")]
 #[pyfunction]
 fn _metrics_adjusted_rand_score(
     py: Python<'_>,
@@ -1653,6 +1679,7 @@ fn _metrics_adjusted_rand_score(
     Ok(adjusted_rand_score_core(&lt, &lp)?)
 }
 
+#[cfg(feature = "python")]
 #[pyfunction]
 #[pyo3(signature = (labels_true, labels_pred, average_method="arithmetic"))]
 fn _metrics_normalized_mutual_info_score(
@@ -1667,6 +1694,7 @@ fn _metrics_normalized_mutual_info_score(
 }
 
 /// Register all Wave 7 Metrics functions onto the `_ochreml` Python module (＾▽＾).
+#[cfg(feature = "python")]
 pub fn register_py_functions(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(_metrics_mean_squared_error, m)?)?;
     m.add_function(wrap_pyfunction!(_metrics_root_mean_squared_error, m)?)?;

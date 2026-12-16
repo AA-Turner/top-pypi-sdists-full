@@ -8,7 +8,9 @@ from uuid import UUID
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.aged_domain_order_hold_reason import AgedDomainOrderHoldReason
 from ..models.aged_domain_order_state import AgedDomainOrderState
+from ..models.aged_domain_order_warning_code import AgedDomainOrderWarningCode
 
 if TYPE_CHECKING:
     from ..models.aged_domain_order_destination import AgedDomainOrderDestination
@@ -41,6 +43,17 @@ class AgedDomainOrder:
         hold_expires_at (datetime.datetime):
         delivered_at (datetime.datetime | None):
         created_at (datetime.datetime):
+        warning_code (AgedDomainOrderWarningCode): ZH-AGEDV2HELDVIS (2026-12-15): the order's warning as a stable code;
+            `null` = none (a re-check after payment that confirms the domain clears it). `unconfirmed` = the supplier did
+            not answer when it was ordered or re-checked (owner ruling: never stop sales); `another_open_order` = another
+            open order was seen on it; `price_rose` = the supplier price rose after payment (we still buy it at the price
+            you paid). The staff text behind it is never sent to a client.
+        held (bool): ZH-AGEDV2HELDVIS: the order is on hold for staff. Nothing is refunded automatically; staff offer a
+            similar domain or Zinn® credit (owner rule).
+        hold_reason (AgedDomainOrderHoldReason): Why it is held; `null` when `held` is false. `sold_after_payment` = the
+            supplier sold it before we could buy it; `owner_details_needed` = complete the default domain owner details
+            (`PUT /v1/domains/default-registrant`); `transfer_failed` = the transfer into the buyer's Zinn® account stalled
+            and staff are on it; `fulfilment_hold` = any other hold on the order line.
     """
 
     id: UUID
@@ -57,6 +70,9 @@ class AgedDomainOrder:
     hold_expires_at: datetime.datetime
     delivered_at: datetime.datetime | None
     created_at: datetime.datetime
+    warning_code: AgedDomainOrderWarningCode
+    held: bool
+    hold_reason: AgedDomainOrderHoldReason
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -100,6 +116,12 @@ class AgedDomainOrder:
 
         created_at = self.created_at.isoformat()
 
+        warning_code = self.warning_code.value
+
+        held = self.held
+
+        hold_reason = self.hold_reason.value
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -118,6 +140,9 @@ class AgedDomainOrder:
                 "hold_expires_at": hold_expires_at,
                 "delivered_at": delivered_at,
                 "created_at": created_at,
+                "warning_code": warning_code,
+                "held": held,
+                "hold_reason": hold_reason,
             }
         )
 
@@ -196,6 +221,12 @@ class AgedDomainOrder:
 
         created_at = datetime.datetime.fromisoformat(d.pop("created_at"))
 
+        warning_code = AgedDomainOrderWarningCode(d.pop("warning_code"))
+
+        held = d.pop("held")
+
+        hold_reason = AgedDomainOrderHoldReason(d.pop("hold_reason"))
+
         aged_domain_order = cls(
             id=id,
             domain=domain,
@@ -211,6 +242,9 @@ class AgedDomainOrder:
             hold_expires_at=hold_expires_at,
             delivered_at=delivered_at,
             created_at=created_at,
+            warning_code=warning_code,
+            held=held,
+            hold_reason=hold_reason,
         )
 
         aged_domain_order.additional_properties = d

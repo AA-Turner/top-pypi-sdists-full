@@ -62,7 +62,7 @@ from muxtower.sessions.ports import (
 )
 from muxtower.sessions.queued import NO_QUEUE, send_queued
 from muxtower.sessions.service import SessionService
-from muxtower.sessions.shell_prefix import refuse, session_prefixes
+from muxtower.sessions.shell_prefix import refuse, refuse_slash, runtime_slash_commands, session_prefixes
 from muxtower.sessions.transcript_formats import TRANSCRIPT_FORMATS
 from muxtower.sessions.transcripts import Transcripts
 from muxtower.sessions.turn_end import after_turn_end
@@ -170,6 +170,8 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
         self.trigger_asks: Callable[[str], list[TriggerAsk]] | None = None  # set by the app: `triggers/`
         # set by the app: whether a Remote Control session can be continued in a terminal, and why not now
         self.continuing: Callable[[Session], tuple[bool, str | None]] | None = None
+        self.older_fresh_start: Callable[[str], bool] = lambda _: False
+        self.fresh_sender: Callable[[str, str | None], None] = lambda _sid, _sender: None
         self.fresh_start_message: Callable[[], str] = lambda: DEFAULT_MESSAGE  # set by the app: the owner's setting
         # The owner said no to a session's prompt, given as it was then (`notify/ended.py`); set by the app.
         self.declined: Callable[[Session], None] = lambda _: None
@@ -624,11 +626,14 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
         elif body.key is not None:
             source.send_key(session_id, body.key)
 
-    def refuse_shell_text(self, session: Session, text: str) -> None:
+    def refuse_unowned_text(self, session: Session, text: str) -> None:
         """For text from anyone but the owner (`sessions/shell_prefix.py`): Conflict when a line of it would start
-        with one of the session's shell prefixes, and so run as a shell command there."""
-        prefixes = session_prefixes(session, self.local.runtimes.get(session.runtime))
-        refuse(text, prefixes, f"{session.name} ({session.id})")
+        with one of the session's shell prefixes (and so run as a shell command there), or a slash command its
+        runtime does not let agents send."""
+        runtime = self.local.runtimes.get(session.runtime)
+        where = f"{session.name} ({session.id})"
+        refuse(text, session_prefixes(session, runtime), where)
+        refuse_slash(text, runtime_slash_commands(runtime), where)
 
     def _slash_via_terminal(self, runtime: str, text: str) -> bool:
         found = self.local.runtimes.get(runtime)
@@ -1141,7 +1146,15 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
         state, picked = source.approve(session_id, option, answers, expected)
         return ApprovalResult(session_id=session_id, state=state, option=picked)
 
-    def fresh_start(self, session_id: str, check_only: bool, message: str | None = None) -> FreshStartMessage:
+    def fresh_start(
+        self,
+        session_id: str,
+        check_only: bool,
+        message: str | None = None,
+        *,
+        prompt: str = "",
+        sender: str | None = None,
+    ) -> FreshStartMessage:
         """Blocking. Starts it fresh (`sessions/fresh_start.py`), or with `check_only` says what its handover would be;
         Conflict (why) when it cannot now. `message`: the handover with its role filled in (a hub's, to its node);
         None: this daemon's setting, with the role this daemon knows."""
@@ -1152,15 +1165,25 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
             message = with_role(self.fresh_start_message(), session.team_role)
             if not self.has_playbook(session.project):
                 message = without_playbook(message)
+            if prompt:
+                message += "\n" + prompt
         source = self.source_of(session_id)
         if source is not None:
             if not isinstance(source, FreshStarting):
                 raise Conflict("this session cannot start fresh from muxtower")
-            said = source.fresh_start(session_id, message, check_only)
+            try:
+                said = source.fresh_start(session_id, message, check_only)
+            except Unavailable as exc:
+                # The node may have typed the command before its reply was lost.
+                if not check_only and not isinstance(exc, NotSent):
+                    self.fresh_sender(session_id, sender)
+                raise
         elif (starts := self.local.fresh_starts) is None:
             raise Conflict("this session cannot start fresh from muxtower")
         else:
             said = starts.preview(session_id, message) if check_only else starts.start(session_id, message)
+        if not check_only:
+            self.fresh_sender(session_id, sender)
         return FreshStartMessage(session_id=session_id, message=said)
 
     def interrupt(self, session_id: str) -> AgentState:
@@ -1188,6 +1211,9 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
             raise Conflict("this session cannot be interrupted from muxtower")
         record = self.local.record(session_id)
         with self._input_lock(session_id):
+            current = self.get(session_id)
+            if current.state != AgentState.BUSY or current.pending is not None or current.needs_attention:
+                return current.state
             send_steps(self.local.tmux, record.pane, steps)
         return session.state
 

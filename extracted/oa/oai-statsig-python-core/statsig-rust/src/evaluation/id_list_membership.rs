@@ -39,16 +39,18 @@ impl EvaluatorContext<'_> {
         unit_id_type: Option<&str>,
     ) -> Option<bool> {
         let session = self.remote_id_lists.as_mut()?;
-        let answer = match session.observed(name) {
+        let revision = match session.observed(name) {
+            Some(ObservedList::Remote(revision)) => revision,
             Some(ObservedList::Local) => return None,
-            Some(ObservedList::Remote(revision)) => {
-                self.id_list_access_recorder.record(name);
-                unit_id_type
-                    .and_then(|kind| session.lookup(self.user, name, kind, id, revision.as_ref()))
+            None => {
+                // Return the usual fallback, but don't persist it before we know the list mode.
+                self.saw_unlisted_id_list = true;
+                return None;
             }
-            // A spec can reference a Remote list before its manifest arrives.
-            None => None,
         };
+        self.id_list_access_recorder.record(name);
+        let answer = unit_id_type
+            .and_then(|kind| session.lookup(self.user, name, kind, id, revision.as_ref()));
         if self.missing_id_list == MissingIdList::Legacy && answer.is_none() {
             self.missing_id_list = MissingIdList::Required;
         }

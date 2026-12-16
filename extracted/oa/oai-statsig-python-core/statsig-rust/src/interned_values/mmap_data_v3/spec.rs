@@ -8,11 +8,16 @@ use crate::{
         rkyv_value::RkyvValue,
     },
     interned_string::{InternedString, InternedStringValue},
-    specs_response::spec_types::{Rule, Spec},
+    interned_values::interned_store::intern_verified_returnable,
+    specs_response::{
+        explicit_params::ExplicitParameters,
+        spec_types::{Rule, SharedControlExperiment, SharedControlExperiments, Spec},
+    },
 };
 use rkyv::{Archive, Serialize};
 
 #[derive(Archive, Serialize)]
+#[rkyv(derive(PartialEq))]
 pub(crate) struct DirectString {
     pub(crate) hash: u64,
     text: Arc<String>,
@@ -25,6 +30,15 @@ impl From<&InternedString> for DirectString {
             InternedStringValue::Static(s) => Arc::new((*s).to_owned()),
         };
         Self { hash: s.hash, text }
+    }
+}
+
+impl ArchivedDirectString {
+    pub(crate) fn as_str(&self) -> &str {
+        self.text.as_str()
+    }
+    pub(crate) fn to_interned(&'static self) -> InternedString {
+        InternedString::from_static(self.hash.to_native(), self.as_str())
     }
 }
 
@@ -41,6 +55,16 @@ impl From<&DynamicString> for DirectDynamicString {
             value: (&s.value).into(),
             lowercased_value: (&s.lowercased_value).into(),
             hash_value: s.hash_value,
+        }
+    }
+}
+
+impl ArchivedDirectDynamicString {
+    pub(crate) fn to_dynamic(&'static self) -> DynamicString {
+        DynamicString {
+            value: self.value.to_interned(),
+            lowercased_value: self.lowercased_value.to_interned(),
+            hash_value: self.hash_value.to_native(),
         }
     }
 }
@@ -76,6 +100,48 @@ impl DirectReturnable {
     }
 }
 
+impl ArchivedDirectReturnable {
+    pub(crate) fn json_hash(&self) -> Option<u64> {
+        match self {
+            Self::Json { hash, .. } => Some(hash.to_native()),
+            _ => None,
+        }
+    }
+
+    /// Copy a verified value before the writer drops its temporary mapping.
+    /// An unreadable value is a cache miss. An interner collision stops publication.
+    pub(crate) fn copy_verified_json(&self) -> Result<Option<DynamicReturnable>, StatsigErr> {
+        let Self::Json {
+            hash,
+            stable_hash,
+            value,
+        } = self
+        else {
+            return Ok(None);
+        };
+        let Ok(owned) = rkyv::deserialize::<_, rkyv::rancor::Error>(value) else {
+            return Ok(None);
+        };
+        intern_verified_returnable(hash.to_native(), stable_hash.to_native(), owned).map(Some)
+    }
+
+    pub(crate) fn to_returnable(&'static self) -> DynamicReturnable {
+        match self {
+            Self::Null => DynamicReturnable::empty(),
+            Self::Bool(v) => DynamicReturnable::from_bool(*v),
+            Self::Json {
+                hash,
+                stable_hash,
+                value,
+            } => DynamicReturnable::from_cached_value(
+                hash.to_native(),
+                DynamicReturnableValue::JsonArchived(value),
+                stable_hash.to_native(),
+            ),
+        }
+    }
+}
+
 #[derive(Archive, Serialize)]
 pub(crate) struct DirectSpec {
     pub(crate) checksum: Option<DirectString>,
@@ -96,6 +162,13 @@ pub(crate) struct DirectSpec {
     pub(crate) fields_used: Option<Vec<DirectString>>,
     pub(crate) use_new_layer_eval: Option<bool>,
     pub(crate) session_update_mode: Option<DirectString>,
+    pub(crate) parameter_sources: Option<Vec<DirectLayerParameterSource>>,
+}
+
+#[derive(Archive, Serialize)]
+pub(crate) struct DirectLayerParameterSource {
+    pub(crate) layer_name: DirectString,
+    pub(crate) parameter_names: Vec<DirectString>,
 }
 
 #[cfg(test)]
@@ -111,6 +184,11 @@ impl super::ArchivedMmapDataV3 {
 
 fn capture_strings(s: &[InternedString]) -> Vec<DirectString> {
     s.iter().map(Into::into).collect()
+}
+pub(crate) fn intern_strings(
+    s: &'static rkyv::vec::ArchivedVec<ArchivedDirectString>,
+) -> Vec<InternedString> {
+    s.iter().map(ArchivedDirectString::to_interned).collect()
 }
 
 impl DirectSpec {
@@ -141,7 +219,44 @@ impl DirectSpec {
             fields_used: s.fields_used.as_deref().map(capture_strings),
             use_new_layer_eval: s.use_new_layer_eval,
             session_update_mode: s.session_update_mode.as_ref().map(Into::into),
+            parameter_sources: None,
         })
+    }
+}
+impl ArchivedDirectSpec {
+    pub(crate) fn materialize_explicit_parameters(&'static self) -> Option<ExplicitParameters> {
+        self.explicit_parameters
+            .as_ref()
+            .map(|values| ExplicitParameters::from_interned(intern_strings(values)))
+    }
+
+    pub(crate) fn to_spec(&'static self, parameters: Option<&ExplicitParameters>) -> Spec {
+        Spec {
+            checksum: self
+                .checksum
+                .as_ref()
+                .map(ArchivedDirectString::to_interned),
+            _type: self.spec_type.to_interned(),
+            salt: self.salt.to_interned(),
+            default_value: self.default_value.to_returnable(),
+            enabled: self.enabled,
+            rules: self.rules.iter().map(ArchivedDirectRule::to_rule).collect(),
+            id_type: self.id_type.to_interned(),
+            explicit_parameters: parameters.cloned(),
+            entity: self.entity.to_interned(),
+            has_shared_params: self.has_shared_params.as_ref().copied(),
+            is_active: self.is_active.as_ref().copied(),
+            version: self.version.as_ref().map(|v| v.to_native()),
+            served_version: self.served_version.as_ref().map(|v| v.to_native()),
+            target_app_ids: self.target_app_ids.as_ref().map(intern_strings),
+            forward_all_exposures: self.forward_all_exposures.as_ref().copied(),
+            fields_used: self.fields_used.as_ref().map(intern_strings),
+            use_new_layer_eval: self.use_new_layer_eval.as_ref().copied(),
+            session_update_mode: self
+                .session_update_mode
+                .as_ref()
+                .map(ArchivedDirectString::to_interned),
+        }
     }
 }
 #[derive(Archive, Serialize)]
@@ -180,5 +295,41 @@ impl DirectRule {
                     .collect()
             }),
         })
+    }
+}
+
+impl ArchivedDirectRule {
+    pub(crate) fn shared_control_experiments(&'static self) -> Option<SharedControlExperiments> {
+        self.shared_control_experiments.as_ref().map(|v| {
+            v.iter()
+                .map(|entry| SharedControlExperiment {
+                    name: entry.0.to_interned(),
+                    control_group_id: entry.1.to_interned(),
+                })
+                .collect::<Vec<_>>()
+                .into()
+        })
+    }
+    pub(super) fn to_rule(&'static self) -> Rule {
+        Rule {
+            name: self.name.to_interned(),
+            pass_percentage: self.pass_percentage.to_native(),
+            return_value: self.return_value.to_returnable(),
+            id: self.id.to_interned(),
+            salt: self.salt.as_ref().map(ArchivedDirectString::to_interned),
+            conditions: intern_strings(&self.conditions),
+            id_type: self.id_type.to_dynamic(),
+            group_name: self
+                .group_name
+                .as_ref()
+                .map(ArchivedDirectString::to_interned),
+            config_delegate: self
+                .config_delegate
+                .as_ref()
+                .map(ArchivedDirectString::to_interned),
+            is_experiment_group: self.is_experiment_group.as_ref().copied(),
+            sampling_rate: self.sampling_rate.as_ref().map(|v| v.to_native()),
+            shared_control_experiments: self.shared_control_experiments(),
+        }
     }
 }

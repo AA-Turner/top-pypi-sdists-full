@@ -32,14 +32,14 @@ pub use layouts::{
     layouts_dir_in, list_layouts_in, list_layouts_in_dir, load_layout_in, load_layout_in_dir,
     save_layout_in, save_layout_state_in, save_layout_state_in_dir, valid_layout_name,
 };
-pub use restore::{load_or_quarantine, peek_state, Loaded, StatePeek};
+pub use restore::{load_or_quarantine, peek_state, quarantine_and_recover, Loaded, StatePeek};
+pub(crate) use save::save_owned_state;
 #[allow(deprecated)]
 pub use save::save_to_with_origin;
 pub use save::{save_off_lock, save_to, write_job, write_state, PersistCapture, SaveOrigin};
-pub(crate) use state_file::create_private_dir_all;
 pub use state_file::{
-    acquire_state_lock, platform_state_dir, state_file_in, state_file_path, state_lock_refusal,
-    try_acquire_state_lock, StateLock,
+    acquire_state_lock, create_private_dir_all, platform_state_dir, state_file_in, state_file_path,
+    state_lock_refusal, try_acquire_state_lock, StateLock,
 };
 
 // Unit tests live outside the src tree (QA-003); `#[path]` keeps them in

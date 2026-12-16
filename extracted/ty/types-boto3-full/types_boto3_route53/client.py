@@ -34,6 +34,7 @@ from .paginator import (
     ListHealthCheckSourcesPaginator,
     ListHealthChecksPaginator,
     ListHostedZoneChangeBatchesPaginator,
+    ListHostedZonesByVPCPaginator,
     ListHostedZonesPaginator,
     ListQueryLoggingConfigsPaginator,
     ListResourceRecordSetChangesPaginator,
@@ -1258,6 +1259,17 @@ class Route53Client(BaseClient):
     def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["list_hosted_zone_change_batches"]
     ) -> ListHostedZoneChangeBatchesPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/route53/client/get_paginator.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_route53/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_hosted_zones_by_vpc"]
+    ) -> ListHostedZonesByVPCPaginator:
         """
         Create a paginator for an operation.
 

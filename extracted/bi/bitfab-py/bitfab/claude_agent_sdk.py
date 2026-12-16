@@ -15,6 +15,7 @@ import uuid
 from collections.abc import AsyncIterator
 from typing import Any, Callable, TypedDict
 
+from bitfab.cache_write_tokens import anthropic_cache_write_tokens
 from bitfab.constants import DEFAULT_SERVICE_URL
 from bitfab.http import HttpClient
 from bitfab.processor_payload import finalize_span_payload, finalize_trace_payload
@@ -120,7 +121,7 @@ def _extract_usage(message: Any) -> dict[str, Any]:
     if cache_creation is not None:
         usage_info["cacheCreationTokens"] = cache_creation
 
-    return usage_info
+    return {**usage_info, **anthropic_cache_write_tokens(raw)}
 
 
 class BitfabClaudeAgentHandler:

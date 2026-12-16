@@ -1139,14 +1139,18 @@ class Invoices(BaseSDK):
         self,
         *,
         invoice_id: str,
+        mode: Optional[models.Mode] = None,
+        payment_method_id: Optional[str] = None,
         retries: OptionalNullable[utils.RetryConfig] = UNSET,
         server_url: Optional[str] = None,
         timeout_ms: Optional[int] = None,
         http_headers: Optional[Mapping[str, str]] = None,
     ) -> models.PayInvoiceResponse:
-        r"""Marks an open Stripe invoice as paid out of band. No charge is attempted; use this when payment was collected elsewhere (e.g. a marketplace). Already-paid invoices are returned unchanged.
+        r"""Pays an open Stripe invoice. By default it is marked paid out of band: no charge is attempted, for payment collected elsewhere (e.g. a marketplace). With mode 'charge' the customer's default payment method, or payment_method_id, is charged off-session; a decline or a required 3D Secure step is returned in payment rather than as an error, and whatever the invoice pays for is delivered once it is paid. Already-paid invoices are returned unchanged.
 
-        :param invoice_id: The Autumn invoice ID to mark as paid.
+        :param invoice_id: The Autumn invoice ID to pay.
+        :param mode: How the invoice is paid. 'out_of_band' marks it paid without charging, for money collected elsewhere. 'charge' charges the customer's default payment method, or payment_method_id when given, off-session. Defaults to 'out_of_band', or to 'charge' when payment_method_id is given.
+        :param payment_method_id: The ID of a payment method saved to the customer to charge instead of their default. The customer's default payment method is not changed. Only valid with mode 'charge'.
         :param retries: Override the default retry configuration for this method
         :param server_url: Override the default server URL for this method
         :param timeout_ms: Override the default request timeout configuration for this method in milliseconds
@@ -1164,6 +1168,8 @@ class Invoices(BaseSDK):
 
         request = models.PayInvoiceParams(
             invoice_id=invoice_id,
+            mode=mode,
+            payment_method_id=payment_method_id,
         )
 
         req = self._build_request(
@@ -1229,14 +1235,18 @@ class Invoices(BaseSDK):
         self,
         *,
         invoice_id: str,
+        mode: Optional[models.Mode] = None,
+        payment_method_id: Optional[str] = None,
         retries: OptionalNullable[utils.RetryConfig] = UNSET,
         server_url: Optional[str] = None,
         timeout_ms: Optional[int] = None,
         http_headers: Optional[Mapping[str, str]] = None,
     ) -> models.PayInvoiceResponse:
-        r"""Marks an open Stripe invoice as paid out of band. No charge is attempted; use this when payment was collected elsewhere (e.g. a marketplace). Already-paid invoices are returned unchanged.
+        r"""Pays an open Stripe invoice. By default it is marked paid out of band: no charge is attempted, for payment collected elsewhere (e.g. a marketplace). With mode 'charge' the customer's default payment method, or payment_method_id, is charged off-session; a decline or a required 3D Secure step is returned in payment rather than as an error, and whatever the invoice pays for is delivered once it is paid. Already-paid invoices are returned unchanged.
 
-        :param invoice_id: The Autumn invoice ID to mark as paid.
+        :param invoice_id: The Autumn invoice ID to pay.
+        :param mode: How the invoice is paid. 'out_of_band' marks it paid without charging, for money collected elsewhere. 'charge' charges the customer's default payment method, or payment_method_id when given, off-session. Defaults to 'out_of_band', or to 'charge' when payment_method_id is given.
+        :param payment_method_id: The ID of a payment method saved to the customer to charge instead of their default. The customer's default payment method is not changed. Only valid with mode 'charge'.
         :param retries: Override the default retry configuration for this method
         :param server_url: Override the default server URL for this method
         :param timeout_ms: Override the default request timeout configuration for this method in milliseconds
@@ -1254,6 +1264,8 @@ class Invoices(BaseSDK):
 
         request = models.PayInvoiceParams(
             invoice_id=invoice_id,
+            mode=mode,
+            payment_method_id=payment_method_id,
         )
 
         req = self._build_request_async(

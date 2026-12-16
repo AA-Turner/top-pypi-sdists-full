@@ -2,53 +2,7 @@
 # MIT License (see LICENSE or https://opensource.org/licenses/MIT)
 
 import pkgutil
-import typing
 from urllib.parse import urlparse
-
-
-def to_bytes(
-    obj: typing.Any,
-    encoding: str = "utf-8",
-) -> bytes:
-    """
-    Makes sure the string is encoded as a byte string.
-
-    :param obj: Python 2 string, Python 3 byte string, Unicode string to encode
-    :param encoding: The encoding to use
-    :return: The byte string that was encoded
-    """
-    if isinstance(obj, bytes):
-        return obj
-
-    return obj.encode(encoding)
-
-
-def to_unicode(
-    obj: typing.Any,
-    encoding: str = "utf-8",
-) -> str:
-    """
-    Makes sure the string is unicode string.
-
-    :param obj: Python 2 string, Python 3 byte string, Unicode string to decode
-    :param encoding: The encoding to use
-    :return: THe unicode string the was decoded
-    """
-    if obj is None:
-        obj = str(None)
-
-    if isinstance(obj, str):
-        return obj
-
-    return obj.decode(encoding)
-
-
-"""
-Python 2 and 3 handle native strings differently, 2 is like a byte string while
-3 uses unicode as the native string. The function to_string is used to easily
-convert an existing string like object to the native version that is required
-"""
-to_string = to_unicode
 
 
 def version_equal_or_newer(
@@ -90,7 +44,7 @@ def version_equal_or_newer(
     return newer
 
 
-def get_hostname(url: str) -> typing.Optional[str]:
+def get_hostname(url: str) -> str | None:
     return urlparse(url).hostname
 
 
@@ -102,7 +56,7 @@ def get_pwsh_script(name: str) -> str:
     :param name: The filename of the script in pypsrp/pwsh_scripts to get.
     :return: The script contents.
     """
-    script = to_unicode(pkgutil.get_data("pypsrp.pwsh_scripts", name))
+    script = (pkgutil.get_data("pypsrp.pwsh_scripts", name) or b"").decode()
 
     block_comment = False
     new_lines = []

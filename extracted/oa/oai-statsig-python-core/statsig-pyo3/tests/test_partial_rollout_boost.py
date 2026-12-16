@@ -6,7 +6,7 @@ import pytest
 from mock_scrapi import MockScrapi
 from pytest_httpserver import HTTPServer
 from statsig_python_core import Statsig, StatsigOptions, StatsigUser
-from utils import get_test_data_resource
+from utils import get_test_data_resource, wait_for_specs_revision
 from werkzeug import Response
 
 
@@ -27,7 +27,7 @@ def _gate_exposures(mock_scrapi, gate_name="test_rule_sampling"):
 
 
 def _is_boosted(event):
-    return event.get("statsigMetadata", {}).get("samplingReason") == "rollout_boost"
+    return (event.get("statsigMetadata") or {}).get("samplingReason") == "rollout_boost"
 
 
 @pytest.mark.parametrize("refresh_case", ("incomplete", "missing", "null"))
@@ -73,7 +73,6 @@ def test_partial_rollout_boost_fails_closed_after_incomplete_live_refresh(
         updated_specs["sdk_configs"].pop("rollout_boost_global_limit")
 
     allow_background_refresh = Event()
-    incomplete_config_applied = Event()
     specs_request_count = 0
 
     def respond_with_specs(_request):
@@ -101,12 +100,6 @@ def test_partial_rollout_boost_fails_closed_after_incomplete_live_refresh(
     options.output_log_level = "none"
     statsig = Statsig("secret-key", options)
 
-    def record_specs_update(event):
-        if event["data"]["values"]["time"] == updated_specs["time"]:
-            incomplete_config_applied.set()
-
-    statsig.subscribe("specs_updated", record_specs_update)
-
     try:
         statsig.initialize().wait()
 
@@ -125,7 +118,7 @@ def test_partial_rollout_boost_fails_closed_after_incomplete_live_refresh(
 
         mock_scrapi.reset()
         allow_background_refresh.set()
-        assert incomplete_config_applied.wait(timeout=4.0)
+        wait_for_specs_revision(statsig, live_gate_name, updated_specs["time"], timeout=4)
         assert specs_request_count >= 2
 
         _check_users(statsig, range(8, 72), live_gate_name)

@@ -4,7 +4,7 @@ import datetime
 import os
 import time
 import json
-from typing import Optional, List
+from typing import Any, Optional, List, Union
 from urllib.parse import urlparse
 
 try:
@@ -28,7 +28,7 @@ try:
         BrowserCookieError,
     )
 
-    def g4f(domain_name: str) -> list:
+    def g4f(domain_name: str) -> list[Any]:
         """
         Load cookies from the 'g4f' browser (if exists).
         """
@@ -40,7 +40,7 @@ try:
             [] if not os.path.exists(cookie_file) else chrome(cookie_file, domain_name)
         )
 
-    BROWSERS = [
+    BROWSERS: List[Any] = [
         g4f,
         firefox,
         chrome,
@@ -54,9 +54,9 @@ try:
     has_browser_cookie3 = True
 except ImportError:
     has_browser_cookie3 = False
-    BROWSERS: List = []
+    BROWSERS = []
 
-from .typing import Dict, Cookies
+from .typing import Dict, Cookies as Cookies
 from .errors import MissingRequirementsError
 from .config import AppConfig, COOKIES_DIR, CUSTOM_COOKIES_DIR
 from .har import load_har
@@ -75,10 +75,10 @@ class CookiesConfig:
 
 
 class BrowserConfig:
-    port: int = None
+    port: Optional[int] = None
     host: str = "127.0.0.1"
     impersonate: str = "chrome"
-    executable_path: str = None
+    executable_path: Optional[str] = None
     connection_timeout: float = 0.25
     headless: bool = True
     disable_web_security: bool = False
@@ -86,15 +86,17 @@ class BrowserConfig:
     # (see g4f/api/cdp_relay.py) instead of a local Chrome CDP port.
     # "webview": attach to the Android app's WebView via its DevTools socket
     # (auto-detected on Android when no CDP port is configured).
-    browser_mode: str = None
+    browser_mode: Optional[str] = None
 
     @staticmethod
-    async def stop_browser():
+    async def stop_browser() -> None:
         return None
 
     @classmethod
-    def load_from_env(cls):
-        cls.port = os.environ.get("G4F_BROWSER_PORT", cls.port)
+    def load_from_env(cls) -> None:
+        env_port = os.environ.get("G4F_BROWSER_PORT", "").strip()
+        if env_port.isdigit():
+            cls.port = int(env_port)
         cls.host = os.environ.get("G4F_BROWSER_HOST", cls.host)
         cls.headless = os.environ.get("G4F_BROWSER_HEADLESS", str(cls.headless)).lower() in ("1", "true", "yes")
         cls.disable_web_security = os.environ.get("G4F_BROWSER_DISABLE_WEB_SECURITY", str(cls.disable_web_security)).lower() in ("1", "true", "yes")
@@ -143,10 +145,13 @@ def get_headers(domain_name: str) -> Dict[str, str]:
 def get_cookies(
     domain_name: str,
     raise_requirements_error: bool = True,
-    single_browser: Optional[str] = None,
+    single_browser: Union[bool, str, None] = None,
     cache_result: bool = True,
-) -> Dict[str, str]:
-    """Load cookies for a given domain from all supported browsers."""
+) -> Dict[str, Any]:
+    """Load cookies for a given domain from all supported browsers.
+
+    With single_browser="all" the result maps each browser to its cookies.
+    """
     if single_browser != "all" and domain_name in CookiesConfig.cookies:
         return CookiesConfig.cookies[domain_name]
 
@@ -162,7 +167,7 @@ def get_cookies(
 async def get_cookies_async(
     domain_name: str,
     raise_requirements_error: bool = True,
-    single_browser: Optional[str] = None,
+    single_browser: Union[bool, str, None] = None,
     cache_result: bool = True,
 ) -> Dict[str, str]:
     """Async helper to load cookies without blocking the event loop."""
@@ -174,7 +179,7 @@ async def get_cookies_async(
     )
 
 
-def set_cookies(domain_name: str, cookies: Cookies = None) -> None:
+def set_cookies(domain_name: str, cookies: Optional[Cookies] = None) -> None:
     """Set or remove cookies for a given domain in the cache."""
     if cookies:
         CookiesConfig.cookies[domain_name] = cookies
@@ -185,16 +190,16 @@ def set_cookies(domain_name: str, cookies: Cookies = None) -> None:
 def load_cookies_from_browsers(
     domain_name: str,
     raise_requirements_error: bool = True,
-    single_browser: Optional[str] = None,
-) -> Cookies:
+    single_browser: Union[bool, str, None] = None,
+) -> Dict[str, Any]:
     """Helper to load cookies from all supported browsers."""
     if not has_browser_cookie3:
         if raise_requirements_error:
             raise MissingRequirementsError('Install "browser_cookie3" package')
         return {}
 
-    cookies = {}
-    all_cookies = {}
+    cookies: Dict[str, str] = {}
+    all_cookies: Dict[str, Dict[str, Any]] = {}
     for cookie_fn in BROWSERS:
         if domain_name in CookiesConfig.cookies:
             all_cookies[cookie_fn.__name__] = {
@@ -249,7 +254,31 @@ def get_cookies_dir() -> str:
     return path
 
 
-def _get_domain(entry: dict) -> Optional[str]:
+def get_cache_path(name: str) -> str:
+    """Path of the cache/log entry ``name`` in the cache dir (G4F_CACHE_DIR,
+    default ~/.g4f/cache). These used to live in the cookies dir; an entry
+    still there is moved over on first use so usage history and logs carry
+    over."""
+    from .config import get_cache_dir
+
+    path = os.path.join(get_cache_dir(), name)
+    if not os.path.exists(path):
+        legacy = os.path.join(CookiesConfig.cookies_dir, name)
+        if os.path.exists(legacy):
+            try:
+                os.replace(legacy, path)
+            except OSError:
+                # another filesystem: copy the tree/file, then drop the old one
+                try:
+                    import shutil
+
+                    shutil.move(legacy, path)
+                except OSError:
+                    return legacy
+    return path
+
+
+def _get_domain(entry: dict[str, Any]) -> Optional[str]:
     headers = entry["request"].get("headers", [])
     host_values = [
         h["value"] for h in headers if h["name"].lower() in ("host", ":authority")
@@ -260,7 +289,7 @@ def _get_domain(entry: dict) -> Optional[str]:
     return next((d for d in COOKIE_DOMAINS if d in host), None)
 
 
-def _get_headers(entry) -> dict:
+def _get_headers(entry: dict[str, Any]) -> dict[str, Any]:
     return {
         h["name"].lower(): h["value"]
         for h in entry["request"]["headers"]
@@ -271,7 +300,7 @@ def _get_headers(entry) -> dict:
 
 def _parse_har_file(path: str) -> Dict[str, Dict[str, str]]:
     """Parse a HAR file and return cookies by domain."""
-    cookies_by_domain = {}
+    cookies_by_domain: Dict[str, Dict[str, str]] = {}
     try:
         har_file = load_har(path)
         debug.log(f"Read .har file: {path}")
@@ -293,7 +322,7 @@ def _parse_har_file(path: str) -> Dict[str, Dict[str, str]]:
     return cookies_by_domain
 
 
-def _parse_expires(value) -> Optional[float]:
+def _parse_expires(value: Any) -> Optional[float]:
     """Convert a HAR cookie expiry into seconds since epoch, or None for session cookies."""
     if value is None or value == "":
         return None
@@ -331,22 +360,22 @@ def _parse_cookie_header(value: str) -> Dict[str, str]:
     return cookies
 
 def _har_cookie(
-    name: str,
-    value: str,
+    name: Optional[str],
+    value: Optional[str],
     domain: Optional[str] = None,
     path: Optional[str] = None,
     secure: Optional[bool] = None,
     http_only: Optional[bool] = None,
     same_site: Optional[str] = None,
-    expires=None,
-) -> Optional[dict]:
+    expires: Any = None,
+) -> Optional[dict[str, Any]]:
     """Build a CDP ready cookie object, dropping cookies that are already expired."""
     if not name or value is None:
         return None
     expires_seconds = _parse_expires(expires)
     if expires_seconds is not None and expires_seconds < time.time():
         return None
-    cookie = {"name": name, "value": value}
+    cookie: dict[str, Any] = {"name": name, "value": value}
     if domain:
         cookie["domain"] = domain
     cookie["path"] = path or "/"
@@ -360,7 +389,7 @@ def _har_cookie(
         cookie["expires"] = expires_seconds
     return cookie
 
-def _get_har_domain(entry: dict) -> Optional[str]:
+def _get_har_domain(entry: dict[str, Any]) -> Optional[str]:
     """Return the domain of a HAR entry, falling back to the request URL host."""
     domain = _get_domain(entry)
     if domain:
@@ -368,9 +397,9 @@ def _get_har_domain(entry: dict) -> Optional[str]:
     host = urlparse(entry.get("request", {}).get("url", "")).hostname
     return host or None
 
-def _parse_har_cookies(path: str) -> List[dict]:
+def _parse_har_cookies(path: str) -> List[dict[str, Any]]:
     """Parse a HAR file and return all cookies as CDP ready cookie objects."""
-    cookies = {}
+    cookies: dict[tuple[Any, ...], dict[str, Any]] = {}
     try:
         har_file = load_har(path)
     except (json.JSONDecodeError, FileNotFoundError, OSError):
@@ -404,7 +433,7 @@ def _parse_har_cookies(path: str) -> List[dict]:
                     cookies[(cookie["name"], cookie.get("domain"), cookie["path"])] = cookie
     return list(cookies.values())
 
-def read_har_cookies(dir_path: Optional[str] = None) -> List[dict]:
+def read_har_cookies(dir_path: Optional[str] = None) -> List[dict[str, Any]]:
     """
     Read all cookies from .har files in a directory as CDP ready cookie objects.
     """
@@ -427,7 +456,7 @@ def read_har_cookies(dir_path: Optional[str] = None) -> List[dict]:
 
 def _parse_json_cookie_file(path: str) -> Dict[str, Dict[str, str]]:
     """Parse a JSON cookie export file."""
-    cookies_by_domain = {}
+    cookies_by_domain: Dict[str, Dict[str, str]] = {}
     try:
         with open(path, "rb") as file:
             cookie_file = json.load(file)

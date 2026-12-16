@@ -1,4 +1,3 @@
-
 """
 Czech stemmer
 Copyright © 2010 Luís Gomes <luismsgomes@gmail.com>.
@@ -15,20 +14,15 @@ Usage:
 import re
 from warnings import warn
 
-from ..._compat import unicode
-
 WORD_PATTERN = re.compile(r"^\w+$", re.UNICODE)
 
 
 def stem_word(word, aggressive=False):
-    if not isinstance(word, unicode):
-        word = word.decode("utf-8")
-
     if not WORD_PATTERN.match(word):
         return word
 
     if not word.islower() and not word.istitle() and not word.isupper():
-        warn("skipping word with mixed case: " + word)
+        warn("skipping word with mixed case: " + word, stacklevel=3)
         return word
 
     stem = word.lower()

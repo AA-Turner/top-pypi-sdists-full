@@ -16,6 +16,12 @@ from skylos.rules.danger.danger_web.html_context import (
     safe_url_prefix,
     split_parts,
 )
+from skylos.rules.danger.danger_web.html_responses import (
+    FACTORY_NAMES,
+    HtmlResponses,
+    possible_texts,
+    type_is_replaced,
+)
 from skylos.rules.danger.danger_web.url_patterns import FLAG_NAMES, url_pattern_is_safe
 from skylos.rules.danger.module_namespace import (
     attribute_write_names,
@@ -23,9 +29,11 @@ from skylos.rules.danger.module_namespace import (
     module_name_for,
     module_rebinding,
 )
+from skylos.rules.danger.danger_fs.path_flow import is_operator_source
 from skylos.rules.danger.import_proof import provider_binding_is_stable
 from skylos.rules.danger.taint import XSS_SANITIZERS, TaintVisitor
 from skylos.rules.danger.untrusted_sources import UntrustedSourceIndex
+from skylos.rules.danger.value_flow import value_branches
 
 from .namespace_provenance import (
     proven_html_escape_calls,
@@ -63,7 +71,18 @@ _HTML_FORMATTERS = frozenset(
 _URL_FOR_EXTERNAL_OPTIONS = frozenset({"_external", "_scheme"})
 
 _QUOTE_ESCAPING_SANITIZERS = frozenset(
-    {"html.escape", "markupsafe.escape", "markupsafe.Markup.escape", "Markup.escape"}
+    {
+        "Markup.escape",
+        "django.utils.html.conditional_escape",
+        "django.utils.html.escape",
+        "flask.escape",
+        "html.escape",
+        "jinja2.escape",
+        "markupsafe.Markup.escape",
+        "markupsafe.escape",
+        "tornado.escape.xhtml_escape",
+        "werkzeug.utils.escape",
+    }
 )
 _NUMBER_BUILTINS = frozenset(
     {"int", "float", "bool", "complex", "len", "ord", "id", "hash"}
@@ -111,7 +130,6 @@ _SAME_START_METHODS = frozenset(
 )
 _EXITS = (ast.Return, ast.Raise, ast.Continue, ast.Break)
 _NESTED_SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)
-_HTML_RESPONSE_NAMES = frozenset({"Response", "HttpResponse"})
 _TYPE_PARAMETERS = frozenset({"TypeVar", "ParamSpec", "TypeVarTuple"})
 _MAX_HELPER_DEPTH = 8
 _NAME_FIELDS = {
@@ -430,7 +448,11 @@ class _XSSFlowChecker(TaintVisitor):
         self._checking_urls: set = set()
         self._has_api_patching = has_mock_api_patching(tree)
         self._project_root = project_root
+        self._html_responses = HtmlResponses(tree, self._response_factory)
         self._cfg_scopes: set[ast.AST | None] | None = None
+        # (function, name) pairs the flow engine decides: they held unescaped
+        # data on some path, or a loop, an unpacking or ``+=`` filled them.
+        self._flow_names: set[tuple[int, str]] = set()
 
     def _may_use_html_taint(self, node: ast.AST) -> bool:
         """Conservative syntax screen for the HTML checks in visit_Call and visit_Return."""
@@ -444,17 +466,7 @@ class _XSSFlowChecker(TaintVisitor):
             )
         if not isinstance(node, ast.Return) or node.value is None:
             return False
-        value = node.value
-        if _has_html_value_parts(value):
-            return True
-        if isinstance(value, ast.Call) and len(value.args) == 1:
-            name = _qualified_name_from_call(value)
-            return bool(
-                name
-                and name.rsplit(".", 1)[-1] in _HTML_RESPONSE_NAMES
-                and _has_html_value_parts(value.args[0])
-            )
-        return False
+        return any(map(_has_html_value_parts, possible_texts(node.value)))
 
     def _cfg_scope_can_reach_sink(self, function: ast.AST | None) -> bool:
         if self._cfg_scopes is None:
@@ -564,12 +576,23 @@ class _XSSFlowChecker(TaintVisitor):
                 return kw.value
         return None
 
+    def _is_checked_value(self, expr: ast.AST, call: ast.Call) -> bool:
+        """An allowlist or type check bounds ``expr`` on every path to
+        ``call``. A decorator runs outside the function it decorates, so the
+        function's checks say nothing about it."""
+        function = self._current_function()
+        if function is not None and call.lineno < function.body[0].lineno:
+            return False
+        return self._cfg_expr_proven_safe(expr, call, universal_only=True)
+
     def _check_template_injection(self, node: ast.Call, qn: str) -> None:
         tmpl = self._template_source_arg(node, qn)
         if tmpl is None or isinstance(tmpl, ast.Constant):
             return
         function = self._current_function()
         if self._literal_tables.finite_string_lookup(tmpl, function or self._tree):
+            return
+        if self._is_checked_value(tmpl, node):
             return
         evidence = self.untrusted_sources.evidence(
             function,
@@ -622,6 +645,24 @@ class _XSSFlowChecker(TaintVisitor):
         if not self.env_stack:
             self._push()
         self.env_stack[-1][name] = level
+        if level == RAW:
+            self._flow_names.add((id(self._current_function()), name))
+
+    def _still_raw(self, node: ast.Name, scope: _Scope) -> bool:
+        """A later assignment on another branch (``if not name: name = "x"``)
+        does not clean the branch that kept the untrusted value."""
+        return (
+            not scope.strict
+            and (id(scope.func), node.id) in self._flow_names
+            and self._has_remote_source(node, scope)
+            and self._cfg_expr_is_tainted(node) is True
+        )
+
+    def _has_remote_source(self, node: ast.AST, scope: _Scope) -> bool:
+        """A request or other named remote input reaches ``node``. A helper's
+        own parameter is not one: its callers decide what it holds."""
+        sources = self.untrusted_sources.for_function(scope.func).sources_in(node)
+        return any(not is_operator_source(source) for source in sources)
 
     def _get(self, name):
         for env in reversed(self.env_stack):
@@ -641,13 +682,42 @@ class _XSSFlowChecker(TaintVisitor):
         level = self._level(node.value, self._scope())
         for target in node.targets:
             if isinstance(target, ast.Name):
-                self._set(target.id, level)
+                self._bind_level(target.id, level, node.value)
+            else:
+                self._leave_to_flow(target)
         self.generic_visit(node)
+
+    def visit_AugAssign(self, node):
+        if self._level(node.value, self._scope()) == RAW:
+            self._leave_to_flow(node.target)
+        self.generic_visit(node)
+
+    def visit_For(self, node):
+        self._leave_to_flow(node.target)
+        self.generic_visit(node)
+
+    visit_AsyncFor = visit_For
+
+    def _leave_to_flow(self, target):
+        function = id(self._current_function())
+        self._flow_names.update(
+            (function, item.id)
+            for item in ast.walk(target)
+            if isinstance(item, ast.Name) and isinstance(item.ctx, ast.Store)
+        )
 
     def visit_AnnAssign(self, node):
         if node.value is not None and isinstance(node.target, ast.Name):
-            self._set(node.target.id, self._level(node.value, self._scope()))
+            level = self._level(node.value, self._scope())
+            self._bind_level(node.target.id, level, node.value)
         self.generic_visit(node)
+
+    def _bind_level(self, name, level, value):
+        self._set(name, level)
+        held = (id(self._current_function()), name)
+        if level != RAW and held in self._flow_names and self._cfg_expr_is_tainted(value):
+            # An escape only this rule recognises cleaned the value.
+            self._flow_names.discard(held)
 
     def is_tainted(self, node):
         return self._level(node, self._scope()) == RAW
@@ -695,10 +765,25 @@ class _XSSFlowChecker(TaintVisitor):
                 return RAW
             return self._level(node.value, scope)
         if isinstance(node, ast.Name):
-            return scope.lookup(node.id)
+            level = scope.lookup(node.id)
+            if level != RAW and self._still_raw(node, scope):
+                return RAW
+            return level
         if not scope.strict:
-            return CLEAN
+            return self._chosen_level(node, scope)
         return self._strict_level(node, scope)
+
+    def _chosen_level(self, node: ast.AST, scope: _Scope) -> int:
+        """``name or "guest"`` is as unsafe as ``name``, unless the flow
+        engine shows that the untrusted branch was checked."""
+        if not isinstance(node, (ast.BoolOp, ast.IfExp, ast.NamedExpr)):
+            return CLEAN
+        if (
+            not self._has_remote_source(node, scope)
+            or self._cfg_expr_is_tainted(node) is False
+        ):
+            return CLEAN
+        return min(self._level(value, scope) for value, _ in value_branches(node))
 
     def _strict_level(self, node: ast.AST, scope: _Scope) -> int:
         if isinstance(node, ast.IfExp):
@@ -1537,7 +1622,9 @@ class _XSSFlowChecker(TaintVisitor):
             func_name = qn.split(".")[-1]
             if func_name in self.SAFE_MARK_FUNCS:
                 arg0 = node.args[0]
-                if self._level(arg0, self._scope()) == RAW:
+                if self._level(
+                    arg0, self._scope()
+                ) == RAW and not self._is_checked_value(arg0, node):
                     self.findings.append(
                         {
                             "rule_id": "SKY-D226",
@@ -1573,27 +1660,28 @@ class _XSSFlowChecker(TaintVisitor):
 
         self.generic_visit(node)
 
-    def _returned_html(self, value: ast.AST, scope: _Scope) -> ast.AST:
-        if not isinstance(value, ast.Call) or len(value.args) != 1:
+    def _response_factory(self, call: ast.Call, func: ast.AST | None) -> str | None:
+        """The library function that makes the response, when no code of this
+        module can have put another one in its place."""
+        name = _qualified_name_from_call(call)
+        resolved = self.untrusted_sources.resolved_import(func, name or "") or ""
+        if resolved.rsplit(".", 1)[-1] not in FACTORY_NAMES or self._has_api_patching:
+            return None
+        is_stable = self._import_names_are_stable(name)
+        return resolved if is_stable and self._sanitizer_is_unpatched(resolved) else None
+
+    def _kept_response(self, value: ast.AST, func: ast.AST | None) -> ast.AST:
+        """``make_response(html)`` for ``response`` when that is what the
+        variable holds and its type stays HTML."""
+        if not isinstance(value, ast.Name):
             return value
-        if self._has_api_patching or isinstance(value.args[0], ast.Starred):
+        assigned = self._single_local_binding(value.id, func)
+        created = getattr(assigned, "value", None)
+        if not isinstance(created, ast.Call):
             return value
-        name = _qualified_name_from_call(value)
-        if not name or name.rsplit(".", 1)[-1] not in _HTML_RESPONSE_NAMES:
+        if self._response_factory(created, func) is None:
             return value
-        resolved = self.untrusted_sources.resolved_import(scope.func, name)
-        if resolved not in {"flask.Response", "django.http.HttpResponse"}:
-            return value
-        if not self._import_names_are_stable(name) or not self._sanitizer_is_unpatched(resolved):
-            return value
-        for keyword in value.keywords:
-            if keyword.arg is None:
-                return value
-            if keyword.arg in {"content_type", "mimetype"}:
-                media_type = _const_str_value(keyword.value)
-                if media_type is None or media_type.split(";", 1)[0].strip().lower() != "text/html":
-                    return value
-        return value.args[0]
+        return value if type_is_replaced(func, value.id) else created
 
     def _only_unproven_html_parameters(self, html: ast.AST, scope: _Scope) -> bool:
         func = scope.func
@@ -1601,7 +1689,7 @@ class _XSSFlowChecker(TaintVisitor):
             return False
         if func.decorator_list or func.args.defaults or any(func.args.kw_defaults):
             return False
-        if not self._uses_only_unrebound_html_parameters(html, func):
+        if not self._uses_only_unrebound_html_parameters(html, func, scope):
             return False
         if self._caller_sources is None:
             self._caller_sources = UntrustedSourceIndex(
@@ -1610,12 +1698,18 @@ class _XSSFlowChecker(TaintVisitor):
         return not self._caller_sources.for_function(func).sources_in(html)
 
     def _uses_only_unrebound_html_parameters(
-        self, html: ast.AST, func: ast.FunctionDef | ast.AsyncFunctionDef
+        self, html: ast.AST, func: ast.FunctionDef | ast.AsyncFunctionDef, scope: _Scope
     ) -> bool:
+        """Every value that can carry markup is a parameter the function
+        never rebinds. A value already clean for any spot, such as a number
+        format or ``int(...)``, cannot carry markup and is not counted."""
+        parts = split_parts(html) or []
+        values = [part for part in parts if part[0] == "value"]
+        levels = self._hole_levels(parts, scope)
         fields = [
             field
-            for part in split_parts(html) or ()
-            if part[0] == "value"
+            for part, level in zip(values, levels)
+            if level < CLEAN
             for field in part[1]
         ]
         return bool(fields) and all(
@@ -1623,12 +1717,37 @@ class _XSSFlowChecker(TaintVisitor):
             for field in fields
         )
 
+    def _built_html_failure(self, html: ast.Name, scope: _Scope):
+        """Where request data enters the markup ``html`` was built from, for
+        ``body += f"<li>{item}</li>"`` followed by ``return body``."""
+        if (
+            scope.func is None
+            or not self._has_remote_source(html, scope)
+            or self._cfg_expr_is_tainted(html) is not True
+        ):
+            return None
+        for node in _own_nodes(scope.func):
+            if not isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
+                continue
+            targets, value = _binding_flow(node) or ((), None)
+            if html.id in targets and self._has_remote_source(value, scope):
+                failure = self._html_failure(value, scope)
+                if failure is not None:
+                    return failure
+        return None
+
     def visit_Return(self, node: ast.Return):
         if node.value is not None:
             scope = self._scope()
-            html = self._returned_html(node.value, scope)
-            failure = self._html_failure(html, scope)
-            if failure is not None:
+            html = self._html_responses.text(
+                self._kept_response(node.value, scope.func), scope.func
+            )
+            failure = self._html_failure(html, scope) if html is not None else None
+            if failure is None and isinstance(html, ast.Name):
+                failure = self._built_html_failure(html, scope)
+            if failure is not None and not self._cfg_expr_proven_safe(
+                html, node, universal_only=True
+            ):
                 finding = {
                     "rule_id": "SKY-D228",
                     "severity": "HIGH",

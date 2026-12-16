@@ -2,8 +2,11 @@
 //! `import-cycle`, `orphaned-module`, `single-use-module`, `single-use-wrapper`,
 //! `bypassed-package-facade`).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
+
+use rayon::prelude::*;
 
 use super::files::{ByteEdit, apply_byte_edits};
 use crate::fix_safety::Applicability;
@@ -17,6 +20,7 @@ use super::python_workspace::{binds, identifiers, label, reflective, stable_targ
 /// One file-level workspace mutation produced by an `untangle/*` codemod.
 pub(crate) enum UntangleMutation {
     Edit { path: PathBuf, edits: Vec<ByteEdit> },
+    ValidatedEdit { path: PathBuf, parsed: Root },
     DeleteFile { path: PathBuf },
 }
 
@@ -26,21 +30,676 @@ pub(crate) struct PlannedUntangle {
     pub(crate) mutations: Vec<UntangleMutation>,
 }
 
+fn edits_change_source(src: &str, edits: &[ByteEdit]) -> bool {
+    edits
+        .iter()
+        .any(|edit| src.get(edit.start..edit.end) != Some(edit.replacement.as_str()))
+}
+
 fn edits_accepted(src: &str, edits: Vec<ByteEdit>) -> bool {
     let next = apply_byte_edits(src, edits);
     next != src && crate::syntax::accepts_python_rewrite(src, &next)
 }
 
-/// Whether `untangle/default-argument` can strip `kw_name` on `line` of `src`.
-pub(crate) fn can_plan_default_argument(src: &str, line: usize, kw_name: &str) -> bool {
-    let tree = crate::syntax::parse(src);
-    fix_default_argument(&tree, line, kw_name).is_some_and(|edits| edits_accepted(src, edits))
+#[derive(Clone, Copy)]
+struct BeforeSyntax {
+    parses: bool,
+    repeats: usize,
 }
 
-/// Whether `untangle/bypassed-package-facade` can point the import on `line` at `facade`.
-pub(crate) fn can_plan_facade_import(src: &str, line: usize, facade: &str) -> bool {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ImportRepeatCheck {
+    Skip,
+    Verify,
+}
+
+fn edits_accepted_with_before(
+    src: &str,
+    before: BeforeSyntax,
+    edits: Vec<ByteEdit>,
+    check_imports: ImportRepeatCheck,
+) -> bool {
+    if !before.parses {
+        return false;
+    }
+    let next = apply_byte_edits(src, edits);
+    if next == src || !crate::syntax::parses_python_cells(&next) {
+        return false;
+    }
+    check_imports == ImportRepeatCheck::Skip
+        || crate::syntax::repeated_imports(&crate::syntax::parse(&next)) <= before.repeats
+}
+
+fn line_starts(src: &str) -> Vec<usize> {
+    let mut starts = vec![0usize];
+    for (idx, byte) in src.bytes().enumerate() {
+        if byte == b'\n' {
+            starts.push(idx + 1);
+        }
+    }
+    starts
+}
+
+fn line_range_from_starts(starts: &[usize], src_len: usize, line: usize) -> Option<Range<usize>> {
+    let idx = line.checked_sub(1)?;
+    let &start = starts.get(idx)?;
+    if start >= src_len {
+        return None;
+    }
+    let end = starts.get(idx + 1).copied().unwrap_or(src_len);
+    Some(start..end)
+}
+
+/// One Stage B feasibility check dispatched in batch by [`evaluate_feasibility_batch`].
+pub(crate) struct FeasibilityCheck<'a> {
+    pub(crate) rule_name: &'a str,
+    pub(crate) diagnostic: &'a crate::untangle::WorkspaceDiagnostic,
+    pub(crate) primary_idx: usize,
+}
+
+fn edits_overlap(a: &[ByteEdit], b: &[ByteEdit]) -> bool {
+    a.iter().any(|ea| {
+        b.iter().any(|eb| {
+            if ea.start == ea.end && eb.start == eb.end {
+                ea.start == eb.start
+            } else {
+                ea.start < eb.end && eb.start < ea.end
+            }
+        })
+    })
+}
+
+fn validate_edit_batch(
+    src: &str,
+    before_repeats: Option<usize>,
+    items: &[(usize, Vec<ByteEdit>)],
+    out: &mut [(usize, bool)],
+) {
+    if items.is_empty() {
+        return;
+    }
+    let mut combined = Vec::new();
+    for (_, edits) in items {
+        combined.extend(edits.iter().cloned());
+    }
+    let after = apply_byte_edits(src, combined);
+    let ok = crate::syntax::parses_python_cells(&after)
+        && before_repeats.is_none_or(|before| {
+            crate::syntax::repeated_imports(&crate::syntax::parse(&after)) <= before
+        });
+    if ok {
+        for &(slot, _) in items {
+            out[slot].1 = true;
+        }
+        return;
+    }
+    if items.len() == 1 {
+        return;
+    }
+    let mid = items.len() / 2;
+    validate_edit_batch(src, before_repeats, &items[..mid], out);
+    validate_edit_batch(src, before_repeats, &items[mid..], out);
+}
+
+fn validate_file_edit_group(
+    src: &str,
+    before_repeats: Option<usize>,
+    candidates: Vec<(usize, Vec<ByteEdit>)>,
+    results: &mut [(usize, bool)],
+) {
+    if candidates.is_empty() {
+        return;
+    }
+    let mut layers: Vec<Vec<(usize, Vec<ByteEdit>)>> = Vec::new();
+    for item in candidates {
+        if let Some(layer) = layers.iter_mut().find(|layer| {
+            !layer
+                .iter()
+                .any(|existing| edits_overlap(&existing.1, &item.1))
+        }) {
+            layer.push(item);
+        } else {
+            layers.push(vec![item]);
+        }
+    }
+    for layer in layers {
+        validate_edit_batch(src, before_repeats, &layer, results);
+    }
+}
+
+fn enclosing_clean_top_stmt(tree: &Root, edits: &[ByteEdit]) -> Option<Range<usize>> {
+    if tree.root().get_inner_node().has_error()
+        || edits
+            .iter()
+            .any(|edit| edit.replacement.contains("__future__"))
+    {
+        return None;
+    }
+    let src = tree.source();
+    let min_start = edits.iter().map(|e| e.start).min()?;
+    let max_end = edits.iter().map(|e| e.end).max()?;
+    for child in tree.root().children() {
+        let r = child.range();
+        if r.start <= min_start && max_end <= r.end {
+            if child.kind() == "future_import_statement" {
+                return None;
+            }
+            let starts_at_bol = r.start == 0 || src.as_bytes().get(r.start - 1) == Some(&b'\n');
+            let ends_at_eol =
+                r.end == src.len() || matches!(src.as_bytes().get(r.end), Some(b'\n' | b'\r'));
+            return (starts_at_bol && ends_at_eol).then_some(r);
+        }
+        if r.start > min_start {
+            break;
+        }
+    }
+    None
+}
+
+fn validate_edit_batch_slice(
+    src: &str,
+    stmt_range: &Range<usize>,
+    items: &[(usize, Vec<ByteEdit>)],
+    out: &mut [(usize, bool)],
+) {
+    if items.is_empty() {
+        return;
+    }
+    let mut shifted = Vec::new();
+    for (_, edits) in items {
+        for edit in edits {
+            shifted.push(ByteEdit {
+                start: edit.start - stmt_range.start,
+                end: edit.end - stmt_range.start,
+                replacement: edit.replacement.clone(),
+            });
+        }
+    }
+    let after = apply_byte_edits(&src[stmt_range.clone()], shifted);
+    if crate::syntax::parses_python_cells(&after) {
+        for &(slot, _) in items {
+            out[slot].1 = true;
+        }
+        return;
+    }
+    if items.len() == 1 {
+        return;
+    }
+    let mid = items.len() / 2;
+    validate_edit_batch_slice(src, stmt_range, &items[..mid], out);
+    validate_edit_batch_slice(src, stmt_range, &items[mid..], out);
+}
+
+type StmtEditGroup = (Range<usize>, Vec<(usize, Vec<ByteEdit>)>);
+
+fn validate_default_edit_group(
+    tree: &Root,
+    candidates: Vec<(usize, Vec<ByteEdit>)>,
+    results: &mut [(usize, bool)],
+) {
+    let src = tree.source();
+    if candidates.is_empty() {
+        return;
+    }
+    let mut by_stmt: Vec<StmtEditGroup> = Vec::new();
+    let mut fallback = Vec::new();
+    let mut unique_bytes = 0usize;
+    for (slot, edits) in candidates {
+        if let Some(stmt_range) = enclosing_clean_top_stmt(tree, &edits) {
+            if let Some(existing) = by_stmt.iter_mut().find(|(r, _)| *r == stmt_range) {
+                existing.1.push((slot, edits));
+            } else {
+                unique_bytes += stmt_range.len();
+                by_stmt.push((stmt_range, vec![(slot, edits)]));
+            }
+        } else {
+            fallback.push((slot, edits));
+        }
+    }
+    if unique_bytes * 2 < src.len() {
+        for (stmt_range, stmt_candidates) in by_stmt {
+            let mut layers: Vec<Vec<(usize, Vec<ByteEdit>)>> = Vec::new();
+            for item in stmt_candidates {
+                if let Some(layer) = layers.iter_mut().find(|layer| {
+                    !layer
+                        .iter()
+                        .any(|existing| edits_overlap(&existing.1, &item.1))
+                }) {
+                    layer.push(item);
+                } else {
+                    layers.push(vec![item]);
+                }
+            }
+            for layer in layers {
+                validate_edit_batch_slice(src, &stmt_range, &layer, results);
+            }
+        }
+        validate_file_edit_group(src, None, fallback, results);
+    } else {
+        for (_, stmt_candidates) in by_stmt {
+            fallback.extend(stmt_candidates);
+        }
+        validate_file_edit_group(src, None, fallback, results);
+    }
+}
+
+fn evaluate_file_local_checks(
+    src: &str,
+    checks: &[(usize, &FeasibilityCheck<'_>)],
+) -> Vec<(usize, bool)> {
+    let mut results: Vec<(usize, bool)> = checks.iter().map(|&(idx, _)| (idx, false)).collect();
     let tree = crate::syntax::parse(src);
-    fix_facade_import(&tree, line, facade).is_some_and(|edits| edits_accepted(src, edits))
+    let starts = line_starts(src);
+    let mut default_candidates = Vec::new();
+    let mut import_candidates = Vec::new();
+    for (slot, &(_, check)) in checks.iter().enumerate() {
+        let line = check
+            .diagnostic
+            .places
+            .first()
+            .and_then(|(_, line)| *line)
+            .unwrap_or(1);
+        let Some(span) = line_range_from_starts(&starts, src.len(), line) else {
+            continue;
+        };
+        let Some(symbol) = check.diagnostic.symbol.as_deref() else {
+            continue;
+        };
+        let edits = match check.rule_name {
+            "default-argument" => fix_default_argument_span(&tree, &span, symbol),
+            "bypassed-package-facade" => fix_facade_import_span(&tree, &span, symbol),
+            _ => None,
+        };
+        let Some(edits) = edits else {
+            continue;
+        };
+        if !edits_change_source(src, &edits) {
+            continue;
+        }
+        let touches_import = check.rule_name == "bypassed-package-facade"
+            || edits.iter().any(|edit| {
+                edit.replacement.contains("import")
+                    || src
+                        .get(edit.start..edit.end)
+                        .is_some_and(|slice| slice.contains("import"))
+            });
+        if touches_import {
+            import_candidates.push((slot, edits));
+        } else {
+            default_candidates.push((slot, edits));
+        }
+    }
+    if default_candidates.is_empty() && import_candidates.is_empty() {
+        return results;
+    }
+    if !crate::syntax::parses_python_cells(src) {
+        return results;
+    }
+    validate_default_edit_group(&tree, default_candidates, &mut results);
+    if !import_candidates.is_empty() {
+        let before_repeats = crate::syntax::repeated_imports(&tree);
+        validate_file_edit_group(src, Some(before_repeats), import_candidates, &mut results);
+    }
+    results
+}
+
+fn resolve_import_from_dotted(
+    root: &Path,
+    caller_path: &Path,
+    module_text: &str,
+) -> Option<String> {
+    let dots = module_text.bytes().take_while(|b| *b == b'.').count();
+    if dots == 0 {
+        return (!module_text.is_empty()).then(|| module_text.to_owned());
+    }
+    let rest = &module_text[dots..];
+    let mut dir = caller_path.parent();
+    for _ in 1..dots {
+        dir = dir.and_then(Path::parent);
+    }
+    let base_dir = dir?;
+    let candidate = if rest.is_empty() {
+        base_dir.to_path_buf()
+    } else {
+        let mut p = base_dir.to_path_buf();
+        for seg in rest.split('.') {
+            p.push(seg);
+        }
+        p
+    };
+    let rel = candidate.strip_prefix(root).ok()?;
+    let parts: Vec<&str> = rel
+        .components()
+        .filter_map(|c| c.as_os_str().to_str())
+        .collect();
+    (!parts.is_empty()).then(|| parts.join("."))
+}
+
+struct SingleUseModuleIndex<'a> {
+    abs_root: &'a Path,
+    importers_by_target: &'a HashMap<String, Vec<usize>>,
+    parsed_files: &'a HashMap<usize, Root>,
+    abs_paths: &'a [PathBuf],
+}
+
+fn can_plan_single_use_module_indexed(
+    index: &SingleUseModuleIndex<'_>,
+    helper_idx: usize,
+    helper_src: &str,
+) -> bool {
+    let helper_abs = &index.abs_paths[helper_idx];
+    let Some(helper_dotted) = module_dotted_path(index.abs_root, helper_abs) else {
+        return false;
+    };
+    let Some(importer_indices) = index.importers_by_target.get(&helper_dotted) else {
+        return false;
+    };
+    let mut matching = importer_indices
+        .iter()
+        .copied()
+        .filter(|&idx| idx != helper_idx);
+    let Some(caller_idx) = matching.next() else {
+        return false;
+    };
+    if matching.next().is_some() {
+        return false;
+    }
+    let Some(caller_tree) = index.parsed_files.get(&caller_idx) else {
+        return false;
+    };
+    let caller_abs = &index.abs_paths[caller_idx];
+    let owned_helper;
+    let helper_tree = if let Some(tree) = index.parsed_files.get(&helper_idx) {
+        tree
+    } else {
+        owned_helper = crate::syntax::parse(helper_src);
+        &owned_helper
+    };
+    let import_stmt = caller_tree.root().children().find(|child| {
+        child.kind() == "import_from_statement"
+            && child.field("module_name").is_some_and(|m| {
+                import_targets_module(
+                    index.abs_root,
+                    caller_abs,
+                    m.text().as_ref(),
+                    &helper_dotted,
+                )
+            })
+    });
+    let Some(import_stmt) = import_stmt else {
+        return false;
+    };
+    if caller_tree
+        .root()
+        .dfs()
+        .any(|n| n.kind() == "wildcard_import")
+        || helper_tree
+            .root()
+            .dfs()
+            .any(|n| n.kind() == "wildcard_import")
+    {
+        return false;
+    }
+    let helper_defs = top_level_defined_names(helper_tree);
+    let caller_defs = top_level_defined_names(caller_tree);
+    if helper_defs.is_empty() || !helper_defs.is_disjoint(&caller_defs) {
+        return false;
+    }
+    let mut end = import_stmt.range().end;
+    if caller_tree.source().as_bytes().get(end) == Some(&b'\n') {
+        end += 1;
+    }
+    let inline_text = format!("\n{}\n", helper_tree.source().trim());
+    let caller_end = caller_tree.source().len();
+    let edits = vec![
+        ByteEdit {
+            start: import_stmt.range().start,
+            end,
+            replacement: String::new(),
+        },
+        ByteEdit {
+            start: caller_end,
+            end: caller_end,
+            replacement: inline_text,
+        },
+    ];
+    edits_accepted(caller_tree.source(), edits)
+}
+
+/// Evaluates `untangle/*` workspace-fix feasibility in parallel with per-file parse reuse and
+/// batched `libcst` validation.
+pub(crate) fn evaluate_feasibility_batch(
+    root: &Path,
+    files: &[PathBuf],
+    sources: &[Option<String>],
+    by_shown: &HashMap<String, usize>,
+    checks: &[FeasibilityCheck<'_>],
+) -> Vec<bool> {
+    let mut results = vec![true; checks.len()];
+    if checks.is_empty() {
+        return results;
+    }
+    let mut file_local_groups: HashMap<usize, Vec<(usize, &FeasibilityCheck<'_>)>> = HashMap::new();
+    let mut cycle_checks: Vec<(usize, &FeasibilityCheck<'_>)> = Vec::new();
+    let mut wrapper_checks: Vec<(usize, &FeasibilityCheck<'_>)> = Vec::new();
+    let mut module_checks: Vec<(usize, &FeasibilityCheck<'_>)> = Vec::new();
+    for (idx, check) in checks.iter().enumerate() {
+        match check.rule_name {
+            "default-argument" | "bypassed-package-facade" => {
+                file_local_groups
+                    .entry(check.primary_idx)
+                    .or_default()
+                    .push((idx, check));
+            }
+            "import-cycle" => cycle_checks.push((idx, check)),
+            "single-use-wrapper" => wrapper_checks.push((idx, check)),
+            "single-use-module" => module_checks.push((idx, check)),
+            _ => {}
+        }
+    }
+
+    if !file_local_groups.is_empty() {
+        let groups: Vec<(usize, Vec<(usize, &FeasibilityCheck<'_>)>)> =
+            file_local_groups.into_iter().collect();
+        let local_outcomes: Vec<Vec<(usize, bool)>> = crate::scan::par_map_lpt(
+            &groups,
+            |(file_idx, _)| sources[*file_idx].as_deref().map_or(0, str::len),
+            |(file_idx, group)| {
+                let Some(src) = sources[*file_idx].as_deref() else {
+                    return group.iter().map(|(idx, _)| (*idx, false)).collect();
+                };
+                evaluate_file_local_checks(src, group)
+            },
+        );
+        for group_out in local_outcomes {
+            for (idx, ok) in group_out {
+                results[idx] = ok;
+            }
+        }
+    }
+
+    if !cycle_checks.is_empty() {
+        let cycle_outcomes: Vec<(usize, bool)> = cycle_checks
+            .into_par_iter()
+            .map(|(idx, check)| {
+                let candidates: Vec<(&str, Option<usize>)> = check
+                    .diagnostic
+                    .places
+                    .iter()
+                    .filter_map(|(shown, line)| {
+                        let &file_idx = by_shown.get(shown.as_str())?;
+                        Some((sources[file_idx].as_deref()?, *line))
+                    })
+                    .collect();
+                (idx, can_plan_import_cycle(&candidates))
+            })
+            .collect();
+        for (idx, ok) in cycle_outcomes {
+            results[idx] = ok;
+        }
+    }
+
+    if !wrapper_checks.is_empty() || !module_checks.is_empty() {
+        let abs_root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+        let abs_paths: Vec<PathBuf> = files
+            .par_iter()
+            .map(|file| {
+                std::fs::canonicalize(root.join(file)).unwrap_or_else(|_| abs_root.join(file))
+            })
+            .collect();
+        if !wrapper_checks.is_empty() {
+            evaluate_wrapper_checks(sources, by_shown, &abs_paths, wrapper_checks, &mut results);
+        }
+        if !module_checks.is_empty() {
+            evaluate_module_checks(&abs_root, sources, &abs_paths, module_checks, &mut results);
+        }
+    }
+
+    results
+}
+
+fn evaluate_wrapper_checks(
+    sources: &[Option<String>],
+    by_shown: &HashMap<String, usize>,
+    abs_paths: &[PathBuf],
+    wrapper_checks: Vec<(usize, &FeasibilityCheck<'_>)>,
+    results: &mut [bool],
+) {
+    let wrapper_outcomes: Vec<(usize, bool)> = wrapper_checks
+        .into_par_iter()
+        .map(|(idx, check)| {
+            let Some(def_src) = sources[check.primary_idx].as_deref() else {
+                return (idx, false);
+            };
+            let Some(wrapper_name) = check.diagnostic.symbol.as_deref() else {
+                return (idx, false);
+            };
+            let def_line = check
+                .diagnostic
+                .places
+                .first()
+                .and_then(|(_, line)| *line)
+                .unwrap_or(1);
+            let Some((caller_shown, caller_line)) = check.diagnostic.places.get(1) else {
+                return (idx, false);
+            };
+            let Some(&caller_idx) = by_shown.get(caller_shown.as_str()) else {
+                return (idx, false);
+            };
+            let def_abs = &abs_paths[check.primary_idx];
+            if def_abs != &abs_paths[caller_idx] {
+                return (idx, false);
+            }
+            let mentioned_elsewhere = sources.iter().enumerate().any(|(other_idx, src)| {
+                other_idx != check.primary_idx
+                    && src
+                        .as_deref()
+                        .is_some_and(|text| text.contains(wrapper_name))
+                    && &abs_paths[other_idx] != def_abs
+            });
+            if mentioned_elsewhere {
+                return (idx, false);
+            }
+            let tree = crate::syntax::parse(def_src);
+            let ok =
+                fix_single_use_wrapper(&tree, def_line, caller_line.unwrap_or(1), wrapper_name)
+                    .is_some_and(|edits| edits_accepted(def_src, edits));
+            (idx, ok)
+        })
+        .collect();
+    for (idx, ok) in wrapper_outcomes {
+        results[idx] = ok;
+    }
+}
+
+fn evaluate_module_checks(
+    abs_root: &Path,
+    sources: &[Option<String>],
+    abs_paths: &[PathBuf],
+    module_checks: Vec<(usize, &FeasibilityCheck<'_>)>,
+    results: &mut [bool],
+) {
+    let wanted_targets: HashSet<String> = module_checks
+        .iter()
+        .filter_map(|(_, check)| module_dotted_path(abs_root, &abs_paths[check.primary_idx]))
+        .collect();
+    let parsed_with_imports: Vec<(usize, Root, Vec<String>)> = sources
+        .par_iter()
+        .enumerate()
+        .filter_map(|(file_idx, src)| {
+            let text = src.as_deref()?;
+            if !text.contains("from") {
+                return None;
+            }
+            let tree = crate::syntax::parse(text);
+            let caller_abs = &abs_paths[file_idx];
+            let mut targets = Vec::new();
+            for child in tree.root().children() {
+                if child.kind() == "import_from_statement"
+                    && let Some(module_node) = child.field("module_name")
+                    && let Some(dotted) = resolve_import_from_dotted(
+                        abs_root,
+                        caller_abs,
+                        module_node.text().as_ref(),
+                    )
+                    && wanted_targets.contains(&dotted)
+                {
+                    targets.push(dotted);
+                }
+            }
+            if targets.is_empty() {
+                return None;
+            }
+            Some((file_idx, tree, targets))
+        })
+        .collect();
+    let mut importers_by_target: HashMap<String, Vec<usize>> = HashMap::new();
+    let mut parsed_files: HashMap<usize, Root> = HashMap::with_capacity(parsed_with_imports.len());
+    for (file_idx, tree, targets) in parsed_with_imports {
+        for target in targets {
+            importers_by_target
+                .entry(target)
+                .or_default()
+                .push(file_idx);
+        }
+        parsed_files.insert(file_idx, tree);
+    }
+    let module_index = SingleUseModuleIndex {
+        abs_root,
+        importers_by_target: &importers_by_target,
+        parsed_files: &parsed_files,
+        abs_paths,
+    };
+    let module_outcomes: Vec<(usize, bool)> = module_checks
+        .into_par_iter()
+        .map(|(idx, check)| {
+            let Some(helper_src) = sources[check.primary_idx].as_deref() else {
+                return (idx, false);
+            };
+            let ok =
+                can_plan_single_use_module_indexed(&module_index, check.primary_idx, helper_src);
+            (idx, ok)
+        })
+        .collect();
+    for (idx, ok) in module_outcomes {
+        results[idx] = ok;
+    }
+}
+
+fn find_import_from_in_span<'t>(node: Node<'t>, span: &Range<usize>) -> Option<Node<'t>> {
+    let range = node.range();
+    if range.end <= span.start || range.start >= span.end {
+        return None;
+    }
+    if node.kind() == "import_from_statement" && span.contains(&range.start) {
+        return Some(node);
+    }
+    for child in node.children() {
+        if let Some(found) = find_import_from_in_span(child, span) {
+            return Some(found);
+        }
+    }
+    None
 }
 
 /// The edit that cuts the absolute module of the `from ... import` statement on `line` back to
@@ -48,9 +707,11 @@ pub(crate) fn can_plan_facade_import(src: &str, line: usize, facade: &str) -> bo
 /// import root, so the written prefix before it stays.
 fn fix_facade_import(tree: &Root, line: usize, facade: &str) -> Option<Vec<ByteEdit>> {
     let span = line_range(tree.source(), line)?;
-    let statement = tree.root().dfs().find(|node| {
-        node.kind() == "import_from_statement" && span.contains(&node.range().start)
-    })?;
+    fix_facade_import_span(tree, &span, facade)
+}
+
+fn fix_facade_import_span(tree: &Root, span: &Range<usize>, facade: &str) -> Option<Vec<ByteEdit>> {
+    let statement = find_import_from_in_span(tree.root(), span)?;
     let module = statement.field("module_name")?;
     if module.kind() != "dotted_name" {
         return None;
@@ -71,108 +732,162 @@ fn fix_facade_import(tree: &Root, line: usize, facade: &str) -> Option<Vec<ByteE
 }
 
 /// Whether `untangle/import-cycle` has a `TYPE_CHECKING`-eligible edge among `candidates`.
-pub(crate) fn can_plan_import_cycle(candidates: &[(&str, Option<usize>)]) -> bool {
+fn can_plan_import_cycle(candidates: &[(&str, Option<usize>)]) -> bool {
     candidates.iter().any(|(src, line)| {
         let tree = crate::syntax::parse(src);
         fix_type_checking_import_cycle(&tree, *line).is_some_and(|edits| edits_accepted(src, edits))
     })
 }
 
-/// Site metadata for checking whether a single-use wrapper call can be redirected safely.
-pub(crate) struct SingleUseWrapperSite<'a> {
-    pub(crate) root: &'a Path,
-    pub(crate) def_path: &'a Path,
-    pub(crate) def_src: &'a str,
-    pub(crate) def_line: usize,
-    pub(crate) caller_path: &'a Path,
-    pub(crate) caller_line: usize,
-    pub(crate) wrapper_name: &'a str,
-    pub(crate) files: &'a [PathBuf],
-    pub(crate) sources: &'a [Option<String>],
-}
-
-/// Whether `untangle/single-use-wrapper` can safely redirect the sole same-module call site.
-pub(crate) fn can_plan_single_use_wrapper(site: &SingleUseWrapperSite<'_>) -> bool {
-    let abs_root = std::fs::canonicalize(site.root).unwrap_or_else(|_| site.root.to_path_buf());
-    let def_abs = std::fs::canonicalize(site.root.join(site.def_path))
-        .unwrap_or_else(|_| abs_root.join(site.def_path));
-    let caller_abs = std::fs::canonicalize(site.root.join(site.caller_path))
-        .unwrap_or_else(|_| abs_root.join(site.caller_path));
-    if def_abs != caller_abs {
-        return false;
-    }
-    let mentioned_elsewhere = site
-        .files
-        .iter()
-        .zip(site.sources.iter())
-        .any(|(file, src)| {
-            let Some(text) = src.as_deref() else {
-                return false;
-            };
-            if !text.contains(site.wrapper_name) {
-                return false;
-            }
-            let abs =
-                std::fs::canonicalize(site.root.join(file)).unwrap_or_else(|_| abs_root.join(file));
-            abs != def_abs
-        });
-    if mentioned_elsewhere {
-        return false;
-    }
-    let tree = crate::syntax::parse(site.def_src);
-    fix_single_use_wrapper(&tree, site.def_line, site.caller_line, site.wrapper_name)
-        .is_some_and(|edits| edits_accepted(site.def_src, edits))
-}
-
-/// Whether `untangle/single-use-module` can safely fold `helper_path` into its sole importer.
-pub(crate) fn can_plan_single_use_module(
+fn collect_exclusive_candidate_files(
     root: &Path,
-    helper_path: &Path,
-    helper_src: &str,
-    files: &[PathBuf],
-    sources: &[Option<String>],
-) -> bool {
-    let abs_root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-    let helper_abs = std::fs::canonicalize(root.join(helper_path))
-        .unwrap_or_else(|_| abs_root.join(helper_path));
-    let Some(helper_dotted) = module_dotted_path(&abs_root, &helper_abs) else {
-        return false;
-    };
-    let leaf = helper_dotted
-        .rsplit('.')
-        .next()
-        .unwrap_or(helper_dotted.as_str());
-    let helper_tree = crate::syntax::parse(helper_src);
-    let mut parsed_sources = BTreeMap::new();
-    for (file, src) in files.iter().zip(sources.iter()) {
-        let Some(text) = src.as_deref() else {
-            continue;
-        };
-        if !text.contains(leaf) && !text.contains("from .") {
-            continue;
-        }
-        let abs = std::fs::canonicalize(root.join(file)).unwrap_or_else(|_| abs_root.join(file));
-        if abs == helper_abs {
-            continue;
-        }
-        parsed_sources.insert(abs, crate::syntax::parse(text));
+    issues: &[Issue],
+    allowed: Applicability,
+) -> BTreeSet<PathBuf> {
+    let mut exclusive = BTreeSet::new();
+    if allowed < Applicability::Unsafe {
+        return exclusive;
     }
-    let touched = BTreeSet::new();
-    let Some(mutations) = fix_single_use_module(
-        &abs_root,
-        &parsed_sources,
-        &helper_abs,
-        &helper_tree,
-        &touched,
-    ) else {
-        return false;
-    };
-    mutations.into_iter().all(|m| match m {
-        UntangleMutation::Edit { path, edits } => parsed_sources
-            .get(&path)
-            .is_some_and(|before| edits_accepted(before.source(), edits)),
-        UntangleMutation::DeleteFile { .. } => true,
-    })
+    for issue in issues {
+        if issue.id.package() != "untangle"
+            || !matches!(
+                issue.id.name(),
+                "import-cycle" | "single-use-wrapper" | "single-use-module"
+            )
+        {
+            continue;
+        }
+        let abs = std::fs::canonicalize(root.join(&issue.file))
+            .unwrap_or_else(|_| root.join(&issue.file));
+        exclusive.insert(abs);
+        for rel in &issue.related {
+            let rel_abs = std::fs::canonicalize(root.join(&rel.file))
+                .unwrap_or_else(|_| root.join(&rel.file));
+            exclusive.insert(rel_abs);
+        }
+    }
+    exclusive
+}
+
+struct SequentialPlanState<'a> {
+    root: &'a Path,
+    sources: &'a BTreeMap<PathBuf, Root>,
+    selected: &'a BTreeSet<PathBuf>,
+    allowed: Applicability,
+    exclusive_files: BTreeSet<PathBuf>,
+    batched_edits: BTreeMap<PathBuf, Vec<(String, ByteEdit)>>,
+    before_checks: BTreeMap<PathBuf, BeforeSyntax>,
+    out: Vec<PlannedUntangle>,
+}
+
+impl SequentialPlanState<'_> {
+    fn before_syntax(&mut self, abs: &Path, tree: &Root) -> BeforeSyntax {
+        *self
+            .before_checks
+            .entry(abs.to_path_buf())
+            .or_insert_with(|| BeforeSyntax {
+                parses: crate::syntax::parses_python_cells(tree.source()),
+                repeats: crate::syntax::repeated_imports(tree),
+            })
+    }
+
+    fn process_issue(&mut self, abs: &Path, issue: &Issue) {
+        if self.exclusive_files.contains(abs) {
+            return;
+        }
+        let Some(tree) = self.sources.get(abs) else {
+            return;
+        };
+        let line = issue.position.map_or(1, |p| p.line);
+        let rule_id = issue.id.to_string();
+        match issue.id.name() {
+            "default-argument" => {
+                if let Some(kw_name) = issue.symbol.as_deref()
+                    && let Some(edits) = fix_default_argument(tree, line, kw_name)
+                {
+                    let before = self.before_syntax(abs, tree);
+                    if edits_accepted_with_before(
+                        tree.source(),
+                        before,
+                        edits.clone(),
+                        ImportRepeatCheck::Skip,
+                    ) {
+                        push_non_overlapping(&mut self.batched_edits, abs, &rule_id, edits);
+                    }
+                }
+            }
+            "bypassed-package-facade" if self.allowed >= Applicability::Unsafe => {
+                if let Some(facade) = issue.symbol.as_deref()
+                    && let Some(edits) = fix_facade_import(tree, line, facade)
+                {
+                    let before = self.before_syntax(abs, tree);
+                    if edits_accepted_with_before(
+                        tree.source(),
+                        before,
+                        edits.clone(),
+                        ImportRepeatCheck::Verify,
+                    ) {
+                        push_non_overlapping(&mut self.batched_edits, abs, &rule_id, edits);
+                    }
+                }
+            }
+            "import-cycle" if self.allowed >= Applicability::Unsafe => {
+                let ctx = UntanglePlanCtx {
+                    root: self.root,
+                    sources: self.sources,
+                    selected: self.selected,
+                    batched_edits: &self.batched_edits,
+                };
+                if let Some(planned) = plan_import_cycle_mutation(
+                    &ctx,
+                    issue,
+                    abs,
+                    &rule_id,
+                    &mut self.exclusive_files,
+                ) {
+                    self.out.push(planned);
+                }
+            }
+            "single-use-wrapper"
+                if self.allowed >= Applicability::Unsafe
+                    && !self.batched_edits.contains_key(abs) =>
+            {
+                let ctx = UntanglePlanCtx {
+                    root: self.root,
+                    sources: self.sources,
+                    selected: self.selected,
+                    batched_edits: &self.batched_edits,
+                };
+                if let Some(planned) = plan_single_use_wrapper_mutation(
+                    &ctx,
+                    issue,
+                    abs,
+                    tree,
+                    &rule_id,
+                    &mut self.exclusive_files,
+                ) {
+                    self.out.push(planned);
+                }
+            }
+            "single-use-module"
+                if self.allowed >= Applicability::Unsafe
+                    && !self.batched_edits.contains_key(abs) =>
+            {
+                if let Some(planned) = plan_single_use_mutation(
+                    self.root,
+                    self.sources,
+                    abs,
+                    tree,
+                    &rule_id,
+                    &mut self.exclusive_files,
+                    &self.batched_edits,
+                ) {
+                    self.out.push(planned);
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 /// Plans deterministic Python workspace mutations for `untangle/*` issues reported by Stage B.
@@ -183,93 +898,149 @@ pub(crate) fn plan_untangle_mutations(
     issues: &[Issue],
     allowed: Applicability,
 ) -> Vec<PlannedUntangle> {
-    let mut out = Vec::new();
-    let mut exclusive_files: BTreeSet<PathBuf> = BTreeSet::new();
-    let mut batched_edits: BTreeMap<PathBuf, Vec<(String, ByteEdit)>> = BTreeMap::new();
+    use rayon::prelude::*;
+
+    let has_exclusive_candidate = collect_exclusive_candidate_files(root, issues, allowed);
+    let mut fast_batch_by_file: BTreeMap<PathBuf, Vec<&Issue>> = BTreeMap::new();
+    let mut remaining_issues: Vec<(PathBuf, &Issue)> = Vec::new();
     for issue in issues {
         if issue.id.package() != "untangle" {
             continue;
         }
         let abs = std::fs::canonicalize(root.join(&issue.file))
             .unwrap_or_else(|_| root.join(&issue.file));
-        if (!selected.is_empty() && !selected.contains(&abs)) || exclusive_files.contains(&abs) {
+        if (!selected.is_empty() && !selected.contains(&abs)) || !sources.contains_key(&abs) {
             continue;
         }
-        let Some(tree) = sources.get(&abs) else {
-            continue;
-        };
-        let line = issue.position.map_or(1, |p| p.line);
-        let rule_id = issue.id.to_string();
-        match issue.id.name() {
-            "default-argument" => {
-                if let Some(kw_name) = issue.symbol.as_deref()
-                    && let Some(edits) = fix_default_argument(tree, line, kw_name)
-                    && edits_accepted(tree.source(), edits.clone())
-                {
-                    push_non_overlapping(&mut batched_edits, &abs, &rule_id, edits);
-                }
-            }
-            "bypassed-package-facade" if allowed >= Applicability::Unsafe => {
-                if let Some(facade) = issue.symbol.as_deref()
-                    && let Some(edits) = fix_facade_import(tree, line, facade)
-                    && edits_accepted(tree.source(), edits.clone())
-                {
-                    push_non_overlapping(&mut batched_edits, &abs, &rule_id, edits);
-                }
-            }
-            "import-cycle" if allowed >= Applicability::Unsafe => {
-                let ctx = UntanglePlanCtx {
-                    root,
-                    sources,
-                    selected,
-                    batched_edits: &batched_edits,
-                };
-                if let Some(planned) =
-                    plan_import_cycle_mutation(&ctx, issue, &abs, &rule_id, &mut exclusive_files)
-                {
-                    out.push(planned);
-                }
-            }
-            "single-use-wrapper"
-                if allowed >= Applicability::Unsafe && !batched_edits.contains_key(&abs) =>
-            {
-                let ctx = UntanglePlanCtx {
-                    root,
-                    sources,
-                    selected,
-                    batched_edits: &batched_edits,
-                };
-                if let Some(planned) = plan_single_use_wrapper_mutation(
-                    &ctx,
-                    issue,
-                    &abs,
-                    tree,
-                    &rule_id,
-                    &mut exclusive_files,
-                ) {
-                    out.push(planned);
-                }
-            }
-            "single-use-module"
-                if allowed >= Applicability::Unsafe && !batched_edits.contains_key(&abs) =>
-            {
-                if let Some(planned) = plan_single_use_mutation(
-                    root,
-                    sources,
-                    &abs,
-                    tree,
-                    &rule_id,
-                    &mut exclusive_files,
-                    &batched_edits,
-                ) {
-                    out.push(planned);
-                }
-            }
-            _ => {}
+        let is_local_batch = issue.id.name() == "default-argument"
+            || (issue.id.name() == "bypassed-package-facade" && allowed >= Applicability::Unsafe);
+        if is_local_batch && !has_exclusive_candidate.contains(&abs) {
+            fast_batch_by_file.entry(abs).or_default().push(issue);
+        } else {
+            remaining_issues.push((abs, issue));
         }
     }
-    flush_batched_edits(batched_edits, &mut out);
+    let fast_files: Vec<(PathBuf, Vec<&Issue>)> = fast_batch_by_file.into_iter().collect();
+    let fast_planned: Vec<PlannedUntangle> = fast_files
+        .par_iter()
+        .filter_map(|(abs, file_issues)| {
+            plan_fast_local_file_batch(abs, sources.get(abs)?, file_issues)
+        })
+        .collect();
+    let mut state = SequentialPlanState {
+        root,
+        sources,
+        selected,
+        allowed,
+        exclusive_files: BTreeSet::new(),
+        batched_edits: BTreeMap::new(),
+        before_checks: BTreeMap::new(),
+        out: Vec::new(),
+    };
+    for (abs, issue) in remaining_issues {
+        state.process_issue(&abs, issue);
+    }
+    let mut out = state.out;
+    flush_batched_edits(state.batched_edits, &mut out);
+    out.extend(fast_planned);
     out
+}
+
+fn plan_fast_local_file_batch(
+    abs: &Path,
+    tree: &Root,
+    file_issues: &[&Issue],
+) -> Option<PlannedUntangle> {
+    let mut candidate_items: Vec<(String, Vec<ByteEdit>, ImportRepeatCheck)> = Vec::new();
+    for issue in file_issues {
+        let line = issue.position.map_or(1, |p| p.line);
+        let rule_id = issue.id.to_string();
+        let (edits, check_imports) = match issue.id.name() {
+            "default-argument" => {
+                let Some(kw_name) = issue.symbol.as_deref() else {
+                    continue;
+                };
+                let Some(edits) = fix_default_argument(tree, line, kw_name) else {
+                    continue;
+                };
+                (edits, ImportRepeatCheck::Skip)
+            }
+            "bypassed-package-facade" => {
+                let Some(facade) = issue.symbol.as_deref() else {
+                    continue;
+                };
+                let Some(edits) = fix_facade_import(tree, line, facade) else {
+                    continue;
+                };
+                (edits, ImportRepeatCheck::Verify)
+            }
+            _ => continue,
+        };
+        candidate_items.push((rule_id, edits, check_imports));
+    }
+    if candidate_items.is_empty() {
+        return None;
+    }
+    let src = tree.source();
+    if !crate::syntax::parses_python_cells(src) {
+        return None;
+    }
+    let has_facade = candidate_items
+        .iter()
+        .any(|(_, _, check)| *check == ImportRepeatCheck::Verify);
+    let before = BeforeSyntax {
+        parses: true,
+        repeats: if has_facade {
+            crate::syntax::repeated_imports(tree)
+        } else {
+            0
+        },
+    };
+    let mut combined: Vec<(String, ByteEdit)> = Vec::new();
+    for (rule_id, edits, _) in &candidate_items {
+        let overlaps = edits.iter().any(|cand| {
+            combined
+                .iter()
+                .any(|(_, existing)| cand.start < existing.end && existing.start < cand.end)
+        });
+        if !overlaps {
+            for edit in edits {
+                combined.push((rule_id.clone(), edit.clone()));
+            }
+        }
+    }
+    if combined.is_empty() {
+        return None;
+    }
+    let all_edits: Vec<ByteEdit> = combined.iter().map(|(_, e)| e.clone()).collect();
+    let next = apply_byte_edits(src, all_edits);
+    if next != src && crate::syntax::parses_python_cells(&next) {
+        let parsed = crate::syntax::parse(&next);
+        if !has_facade || crate::syntax::repeated_imports(&parsed) <= before.repeats {
+            let primary_rule = combined
+                .iter()
+                .map(|(r, _)| r.as_str())
+                .min()
+                .unwrap_or("untangle/default-argument")
+                .to_owned();
+            return Some(PlannedUntangle {
+                rule: primary_rule,
+                mutations: vec![UntangleMutation::ValidatedEdit {
+                    path: abs.to_path_buf(),
+                    parsed,
+                }],
+            });
+        }
+    }
+    let mut fallback_batched: BTreeMap<PathBuf, Vec<(String, ByteEdit)>> = BTreeMap::new();
+    for (rule_id, edits, check_imports) in candidate_items {
+        if edits_accepted_with_before(src, before, edits.clone(), check_imports) {
+            push_non_overlapping(&mut fallback_batched, abs, &rule_id, edits);
+        }
+    }
+    let mut fallback_out = Vec::new();
+    flush_batched_edits(fallback_batched, &mut fallback_out);
+    fallback_out.into_iter().next()
 }
 
 struct UntanglePlanCtx<'a> {
@@ -367,9 +1138,9 @@ fn plan_single_use_mutation(
 ) -> Option<PlannedUntangle> {
     let mutations = fix_single_use_module(root, sources, abs, tree, exclusive_files)?;
     let touches_batched = mutations.iter().any(|m| match m {
-        UntangleMutation::Edit { path, .. } | UntangleMutation::DeleteFile { path } => {
-            batched_edits.contains_key(path)
-        }
+        UntangleMutation::Edit { path, .. }
+        | UntangleMutation::ValidatedEdit { path, .. }
+        | UntangleMutation::DeleteFile { path } => batched_edits.contains_key(path),
     });
     if touches_batched {
         return None;
@@ -378,14 +1149,16 @@ fn plan_single_use_mutation(
         UntangleMutation::Edit { path, edits } => sources
             .get(path)
             .is_some_and(|before| edits_accepted(before.source(), edits.clone())),
-        UntangleMutation::DeleteFile { .. } => true,
+        UntangleMutation::ValidatedEdit { .. } | UntangleMutation::DeleteFile { .. } => true,
     });
     if !all_valid {
         return None;
     }
     for m in &mutations {
         match m {
-            UntangleMutation::Edit { path, .. } | UntangleMutation::DeleteFile { path } => {
+            UntangleMutation::Edit { path, .. }
+            | UntangleMutation::ValidatedEdit { path, .. }
+            | UntangleMutation::DeleteFile { path } => {
                 exclusive_files.insert(path.clone());
             }
         }
@@ -456,6 +1229,42 @@ fn line_range(src: &str, line: usize) -> Option<std::ops::Range<usize>> {
     None
 }
 
+fn collect_default_arg_calls<'t>(
+    node: &Node<'t>,
+    span: &Range<usize>,
+    kw_name: &str,
+    out: &mut Vec<Node<'t>>,
+) {
+    if out.len() >= 2 {
+        return;
+    }
+    let range = node.range();
+    if range.end <= span.start || range.start >= span.end {
+        return;
+    }
+    if node.kind() == "call"
+        && node.field("arguments").is_some_and(|arguments| {
+            arguments.children().any(|arg| {
+                arg.kind() == "keyword_argument"
+                    && arg.range().start >= span.start
+                    && arg.range().start < span.end
+                    && arg.field("name").is_some_and(|n| n.text() == kw_name)
+            })
+        })
+    {
+        out.push(node.clone());
+        if out.len() >= 2 {
+            return;
+        }
+    }
+    for child in node.children() {
+        collect_default_arg_calls(&child, span, kw_name, out);
+        if out.len() >= 2 {
+            return;
+        }
+    }
+}
+
 /// The edit that strips `kw_name` from the one call on `line` that passes it.
 ///
 /// The finding names only a line and a keyword. When two calls on that line pass the
@@ -463,28 +1272,26 @@ fn line_range(src: &str, line: usize) -> Option<std::ops::Range<usize>> {
 /// one, so this returns `None` and the finding keeps its plan instead of losing the wrong
 /// keyword.
 fn fix_default_argument(tree: &Root, line: usize, kw_name: &str) -> Option<Vec<ByteEdit>> {
+    let span = line_range(tree.source(), line)?;
+    fix_default_argument_span(tree, &span, kw_name)
+}
+
+fn fix_default_argument_span(
+    tree: &Root,
+    span: &Range<usize>,
+    kw_name: &str,
+) -> Option<Vec<ByteEdit>> {
     let src = tree.source();
-    let span = line_range(src, line)?;
     let spec = CallEditSpec {
         delete_kwarg: vec![kw_name.to_owned()],
         ..CallEditSpec::default()
     };
-    let root = tree.root();
-    let mut candidates = root.dfs().filter(|node| {
-        node.kind() == "call"
-            && node.field("arguments").is_some_and(|arguments| {
-                arguments.children().any(|arg| {
-                    arg.kind() == "keyword_argument"
-                        && arg.range().start >= span.start
-                        && arg.range().start < span.end
-                        && arg.field("name").is_some_and(|n| n.text() == kw_name)
-                })
-            })
-    });
-    let node = candidates.next()?;
-    if candidates.next().is_some() {
+    let mut candidates = Vec::new();
+    collect_default_arg_calls(&tree.root(), span, kw_name, &mut candidates);
+    if candidates.len() != 1 {
         return None;
     }
+    let node = candidates.pop()?;
     let leaf = crate::python_ast::called_method_name(&node).or_else(|| {
         node.field("function")
             .map(|f| f.text().rsplit('.').next().unwrap_or("").to_owned())

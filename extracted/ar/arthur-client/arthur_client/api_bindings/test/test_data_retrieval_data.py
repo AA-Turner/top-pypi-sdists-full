@@ -36,13 +36,13 @@ class TestDataRetrievalData(unittest.TestCase):
         if include_optional:
             return DataRetrievalData(
                 content = '',
-                data_schema = None,
+                data_schema = arthur_client.api_bindings.models.config.config(),
                 total_count = 56
             )
         else:
             return DataRetrievalData(
                 content = '',
-                data_schema = None,
+                data_schema = arthur_client.api_bindings.models.config.config(),
         )
         """
 

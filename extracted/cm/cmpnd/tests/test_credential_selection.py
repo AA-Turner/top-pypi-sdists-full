@@ -18,6 +18,7 @@ import pytest
 import cmpnd
 from cmpnd import credentials, deployment, optimization
 from cmpnd import lm_configuration as lc
+from cmpnd_ingest.endpoints import Endpoints
 
 from .test_deploy import _CREATE_BODY, _platform, _Script, available_signature
 from .test_optimize_reflection_lm import _LM
@@ -161,7 +162,13 @@ class TestRunCredential:
 
         with httpx.Client(transport=httpx.MockTransport(answer)) as client:
             optimization._initiate_step(
-                client, "http://serve.test", {}, "d_1", "gepa", {"lms": {}}, credential_name="luna-exec"
+                client,
+                Endpoints("http://serve.test"),
+                {},
+                "d_1",
+                "gepa",
+                {"lms": {}},
+                credential_name="luna-exec",
             )
         assert sent[0]["credential"] == "luna-exec"
         assert "api_key" not in json.dumps(sent[0])

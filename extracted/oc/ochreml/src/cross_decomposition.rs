@@ -12,12 +12,17 @@ use crate::dit_io::{
 };
 use crate::error::{OchreError, OchreResult};
 use crate::matrix::{Matrix, solve_cholesky_multi};
+#[cfg(feature = "python")]
 use crate::preprocessing::py_helpers::{
     buffer_to_pooled_matrix, f64_slice_to_pybytes, matrix_to_pybytes,
 };
+#[cfg(feature = "python")]
 use crate::pymethods_with_dit;
+#[cfg(feature = "python")]
 use pyo3::buffer::PyBuffer;
+#[cfg(feature = "python")]
 use pyo3::prelude::*;
+#[cfg(feature = "python")]
 use pyo3::types::PyBytes;
 use rayon::prelude::*;
 
@@ -1522,9 +1527,9 @@ fn fill_nndsvd_component(
     }
 }
 
-/// ============================================================================
-/// 2. Shared Cross-Decomposition NIPALS Engine (PLSRegression & CCA) (*≧ω≦*)
-/// ============================================================================
+// ============================================================================
+// 2. Shared Cross-Decomposition NIPALS Engine (PLSRegression & CCA) (*≧ω≦*)
+// ============================================================================
 
 #[derive(Clone, Debug)]
 struct NipalsFitResult {
@@ -2148,9 +2153,11 @@ fn run_nipals(
     })
 }
 
-/// ============================================================================
-/// 3. PLSRegression (*≧ω≦*)
-/// ============================================================================
+// ============================================================================
+// 3. PLSRegression (*≧ω≦*)
+// ============================================================================
+
+/// Partial Least Squares (PLS) regression using the NIPALS algorithm.
 
 #[derive(Clone, Debug)]
 pub struct PLSRegression {
@@ -2487,9 +2494,11 @@ impl PLSRegression {
     }
 }
 
-/// ============================================================================
-/// 4. Canonical Correlation Analysis (CCA) (*≧ω≦*)
-/// ============================================================================
+// ============================================================================
+// 4. Canonical Correlation Analysis (CCA) (*≧ω≦*)
+// ============================================================================
+
+/// Canonical Correlation Analysis (CCA) using the NIPALS algorithm.
 
 #[derive(Clone, Debug)]
 pub struct CCA {
@@ -2808,15 +2817,19 @@ impl CCA {
 // 5. PyO3 Bindings (*≧ω≦*)
 // ============================================================================
 
+#[cfg(feature = "python")]
 type PyMatrixReturn<'py> = (usize, usize, Bound<'py, PyBytes>);
+#[cfg(feature = "python")]
 type PyOptMatrixReturn<'py> = Option<PyMatrixReturn<'py>>;
 
+#[cfg(feature = "python")]
 #[pyclass(from_py_object, name = "NMF")]
 #[derive(Clone)]
 pub struct PyNMF {
     inner: NMF,
 }
 
+#[cfg(feature = "python")]
 pymethods_with_dit!(PyNMF, NMF, {
     #[new]
     #[pyo3(signature = (
@@ -2950,12 +2963,14 @@ pymethods_with_dit!(PyNMF, NMF, {
     }
 });
 
+#[cfg(feature = "python")]
 #[pyclass(from_py_object, name = "PLSRegression")]
 #[derive(Clone)]
 pub struct PyPLSRegression {
     inner: PLSRegression,
 }
 
+#[cfg(feature = "python")]
 pymethods_with_dit!(PyPLSRegression, PLSRegression, {
     #[new]
     #[pyo3(signature = (n_components = 2, scale = true, max_iter = 500, tol = 1e-6, device = None))]
@@ -3137,12 +3152,14 @@ pymethods_with_dit!(PyPLSRegression, PLSRegression, {
     }
 });
 
+#[cfg(feature = "python")]
 #[pyclass(from_py_object, name = "CCA")]
 #[derive(Clone)]
 pub struct PyCCA {
     inner: CCA,
 }
 
+#[cfg(feature = "python")]
 pymethods_with_dit!(PyCCA, CCA, {
     #[new]
     #[pyo3(signature = (n_components = 2, scale = true, max_iter = 500, tol = 1e-6, device = None))]
@@ -3314,6 +3331,7 @@ pymethods_with_dit!(PyCCA, CCA, {
     }
 });
 
+#[cfg(feature = "python")]
 pub fn register_py_classes(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyNMF>()?;
     m.add_class::<PyCCA>()?;

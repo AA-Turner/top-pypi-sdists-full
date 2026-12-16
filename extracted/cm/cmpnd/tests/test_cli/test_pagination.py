@@ -99,3 +99,50 @@ class TestAddArgs:
         args = parser.parse_args([])
         assert not hasattr(args, "page")
         assert not hasattr(args, "per_page")
+
+
+def _cursor_parser(*, with_page_aliases: bool = True) -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="cmpnd")
+    pagination.add_cursor_args(p, with_page_aliases=with_page_aliases, default_limit=50)
+    return p
+
+
+class TestCursorPaging:
+    """A trace list pages by cursor; --offset and --page are its deprecated spellings."""
+
+    def test_the_first_page_names_its_size_alone(self):
+        assert pagination.cursor_wire(_cursor_parser().parse_args([])) == {"page_size": 50}
+
+    def test_a_cursor_continues_after_the_page_before(self, capsys):
+        args = _cursor_parser().parse_args(["--limit", "10", "--cursor", "2026-08-01T00:00:00Z~abc"])
+        assert pagination.cursor_wire(args) == {"page_size": 10, "cursor": "2026-08-01T00:00:00Z~abc"}
+        assert capsys.readouterr().err == ""
+
+    @pytest.mark.parametrize(
+        ("argv", "flag", "body"),
+        [
+            (["--offset", "100"], "--offset", {"page": 3, "page_size": 50}),
+            (["--page", "2", "--per-page", "10"], "--page", {"page": 2, "page_size": 10}),
+        ],
+    )
+    def test_a_row_number_warns_and_still_reads_its_page(self, capsys, argv, flag, body):
+        args = _cursor_parser().parse_args(argv)
+        assert pagination.cursor_wire(args) == body
+        assert f"'{flag}' is deprecated; use '--cursor' instead." in capsys.readouterr().err
+
+    @pytest.mark.parametrize("argv", [["--offset", "50"], ["--page", "2"]])
+    def test_a_cursor_beside_a_row_number_is_refused(self, argv):
+        args = _cursor_parser().parse_args(["--cursor", "c", *argv])
+        with pytest.raises(CliError, match="--cursor"):
+            pagination.cursor_wire(args)
+
+    def test_a_query_route_names_its_page_size_in_its_own_style(self):
+        args = _cursor_parser().parse_args(["--limit", "10", "--cursor", "c"])
+        assert pagination.cursor_wire(args, size_field="per_page", as_str=True) == {"per_page": "10", "cursor": "c"}
+        args = _cursor_parser().parse_args(["--limit", "10", "--offset", "20"])
+        assert pagination.cursor_wire(args, size_field="per_page", as_str=True) == {"page": "3", "per_page": "10"}
+
+    def test_help_marks_offset_deprecated(self):
+        help_text = _cursor_parser(with_page_aliases=False).format_help()
+        assert "--cursor" in help_text
+        assert "deprecated; use --cursor" in help_text

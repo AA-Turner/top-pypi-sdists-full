@@ -22,7 +22,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 
 use base64::Engine;
-use futures_util::{future::try_join_all, SinkExt, StreamExt};
+use futures_util::{future::try_join_all, stream::FuturesUnordered, SinkExt, StreamExt};
 #[cfg(feature = "python")]
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 #[cfg(feature = "python")]
@@ -1423,6 +1423,11 @@ if ('value' in el) {
     el.scrollIntoView({ block: 'center', inline: 'center' });
     if (typeof el.focus === 'function') el.focus({ preventScroll: true });
     value = value.trim();
+    // The receipt needs the binding. Without the binding, the value stays as it is.
+    const binding = globalThis['__rustwright_dispatch__'];
+    if (typeof binding !== 'function') {
+      throw new Error('__rustwright_action_dispatch_binding_unavailable__');
+    }
     const valueSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
     valueSetter.call(el, value);
     if (el.value !== value) {
@@ -1434,10 +1439,6 @@ if ('value' in el) {
       };
     }
     const result = { ok: true, info };
-    const binding = globalThis['__rustwright_dispatch__'];
-    if (typeof binding !== 'function') {
-      throw new Error('__rustwright_action_dispatch_binding_unavailable__');
-    }
     binding(JSON.stringify({
       dispatchId: __RUSTWRIGHT_FILL_DISPATCH_ID__,
       token: __RUSTWRIGHT_FILL_DISPATCH_TOKEN__,
@@ -3290,6 +3291,11 @@ mod tests {
         fill_guard_lost: bool,
         delay_resolution_after_guard_loss: bool,
         drop_insert_text_after_guard_loss: bool,
+        /// The browser rejects each `Runtime.addBinding`.
+        reject_add_binding: bool,
+        /// The next evaluation that sends the commencing receipt gets "Execution context was
+        /// destroyed" as its answer, after the receipt.
+        lose_context_after_commencing_receipt: bool,
         allow_close: bool,
     }
 
@@ -3480,6 +3486,8 @@ mod tests {
             if let Some(delay) = response_delay {
                 tokio::time::sleep(delay).await;
             }
+            let lose_context = evaluation_source.contains("commitment: 'commencing'")
+                && std::mem::take(&mut self.lose_context_after_commencing_receipt);
             let response = if evaluation_source.contains("fallback.focus();") {
                 self.focus_response_error_after_execution
                     .take()
@@ -3487,6 +3495,16 @@ mod tests {
                         || json!({ "id": command["id"], "result": result }),
                         |message| json!({ "id": command["id"], "error": { "message": message } }),
                     )
+            } else if self.reject_add_binding && command["method"] == "Runtime.addBinding" {
+                json!({
+                    "id": command["id"],
+                    "error": { "message": "binding registration rejected" },
+                })
+            } else if lose_context {
+                json!({
+                    "id": command["id"],
+                    "error": { "message": "Execution context was destroyed." },
+                })
             } else {
                 json!({ "id": command["id"], "result": result })
             };
@@ -3592,6 +3610,8 @@ mod tests {
                 fill_guard_lost: false,
                 delay_resolution_after_guard_loss: false,
                 drop_insert_text_after_guard_loss: false,
+                reject_add_binding: false,
+                lose_context_after_commencing_receipt: false,
                 allow_close: false,
             },
         )
@@ -5453,43 +5473,247 @@ multiline-compatible = """4.5.6"""
         assert_eq!(input[3]["params"]["modifiers"], 0);
     }
 
-    async fn assert_public_fill_input_protocol(value: &str, expected_input: Vec<Value>) {
-        let (page, mut peer) = input_protocol_page(Some(value));
+    /// The JavaScript source of an evaluation command.
+    fn fill_command_source(command: &Value) -> &str {
+        command["params"]["expression"]
+            .as_str()
+            .or_else(|| command["params"]["functionDeclaration"].as_str())
+            .unwrap_or("")
+    }
+
+    fn fill_command_position(
+        commands: &[Value],
+        what: &str,
+        matches: impl Fn(&Value) -> bool,
+    ) -> usize {
+        let positions = commands
+            .iter()
+            .enumerate()
+            .filter(|(_, command)| matches(command))
+            .map(|(position, _)| position)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            positions.len(),
+            1,
+            "expected one {what} in {:?}",
+            fill_command_methods(commands)
+        );
+        positions[0]
+    }
+
+    fn fill_command_methods(commands: &[Value]) -> Vec<&str> {
+        commands
+            .iter()
+            .map(|command| command["method"].as_str().unwrap_or(""))
+            .collect()
+    }
+
+    /// Calls `page.fill("#target", value)` `fills` times, one call after the other, and
+    /// returns the commands and the result of each call. The commands of a call include the
+    /// commands that the engine sends in the 60 ms after the call returns.
+    async fn public_fill_commands(
+        page: RustwrightPage,
+        mut peer: InputCdpPeer,
+        value: &str,
+        fills: usize,
+    ) -> Vec<(Vec<Value>, RwResult<()>)> {
         peer.allow_close = true;
         let value = value.to_string();
+        let (start_tx, start_rx) = std::sync::mpsc::channel::<()>();
         let (result_tx, result_rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let _ = result_tx.send(page.fill("#target", &value, Some(1_000.0)));
-        });
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
-        let mut commands = Vec::new();
-        let result = loop {
-            if let Ok(result) = result_rx.try_recv() {
-                break result;
+            while start_rx.recv().is_ok() {
+                let _ = result_tx.send(page.fill("#target", &value, Some(1_000.0)));
             }
-            assert!(
-                tokio::time::Instant::now() < deadline,
-                "public fill input protocol did not finish"
-            );
-            if let Ok(command) =
-                tokio::time::timeout(Duration::from_millis(25), peer.next_command()).await
-            {
-                if command["method"] != "__closed__" {
-                    commands.push(command);
+            // The page ends here, on a thread that can block.
+        });
+        let mut calls = Vec::with_capacity(fills);
+        for _ in 0..fills {
+            start_tx.send(()).unwrap();
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+            let mut commands = Vec::new();
+            let mut result = None;
+            let mut quiet_since = tokio::time::Instant::now();
+            loop {
+                if result.is_none() {
+                    result = result_rx.try_recv().ok();
+                    quiet_since = tokio::time::Instant::now();
+                }
+                assert!(
+                    tokio::time::Instant::now() < deadline,
+                    "public fill input protocol did not finish"
+                );
+                match tokio::time::timeout(Duration::from_millis(20), peer.next_command()).await {
+                    Ok(command) if command["method"] == "__closed__" => break,
+                    Ok(command) => {
+                        commands.push(command);
+                        quiet_since = tokio::time::Instant::now();
+                    }
+                    Err(_)
+                        if result.is_some()
+                            && quiet_since.elapsed() >= Duration::from_millis(60) =>
+                    {
+                        break;
+                    }
+                    Err(_) => {}
                 }
             }
-        };
-        result.unwrap();
-        let input = commands
-            .iter()
-            .filter(|command| {
-                command["method"].as_str().is_some_and(|method| {
-                    method == "Input.insertText" || method == "Input.dispatchKeyEvent"
+            calls.push((commands, result.expect("the result of the fill")));
+        }
+        calls
+    }
+
+    async fn assert_public_fill_input_protocol(value: &str, expected_input: Vec<Value>) {
+        let (page, peer) = input_protocol_page(Some(value));
+        let calls = public_fill_commands(page, peer, value, 2).await;
+        for (commands, result) in &calls {
+            result.as_ref().unwrap();
+            let input = commands
+                .iter()
+                .filter(|command| {
+                    command["method"].as_str().is_some_and(|method| {
+                        method == "Input.insertText" || method == "Input.dispatchKeyEvent"
+                    })
                 })
-            })
-            .map(|command| json!({ "method": command["method"], "params": command["params"] }))
-            .collect::<Vec<_>>();
-        assert_eq!(input, expected_input);
+                .map(|command| json!({ "method": command["method"], "params": command["params"] }))
+                .collect::<Vec<_>>();
+            assert_eq!(input, expected_input);
+        }
+
+        // The command order of a fill in a frame whose world the page already knows.
+        let (first, _) = &calls[0];
+        let (second, _) = &calls[1];
+        fill_command_position(
+            first,
+            "Page.createIsolatedWorld in the first fill",
+            |command| command["method"] == "Page.createIsolatedWorld",
+        );
+        assert!(
+            !fill_command_methods(second).contains(&"Page.createIsolatedWorld"),
+            "the second fill must use the cached world: {:?}",
+            fill_command_methods(second)
+        );
+        for commands in [first, second] {
+            let registration = fill_command_position(commands, "Runtime.addBinding", |command| {
+                command["method"] == "Runtime.addBinding"
+            });
+            let fill_script = fill_command_position(commands, "fill script", |command| {
+                fill_command_source(command).contains("type: 'insert-text'")
+            });
+            let ready_check = fill_command_position(commands, "ready check", |command| {
+                fill_command_source(command).contains("const ready =")
+            });
+            let receipt = fill_command_position(commands, "commencing receipt", |command| {
+                fill_command_source(command).contains("commitment: 'commencing'")
+            });
+            let first_input = commands
+                .iter()
+                .position(|command| {
+                    command["method"]
+                        .as_str()
+                        .is_some_and(|method| method.starts_with("Input."))
+                })
+                .expect("an input command");
+            assert!(
+                registration < fill_script,
+                "the registration must be written before the fill script"
+            );
+            assert_eq!(
+                ready_check, receipt,
+                "one command must hold the ready check and the commencing receipt"
+            );
+            assert!(fill_script < ready_check && ready_check < first_input);
+        }
+    }
+
+    #[tokio::test]
+    async fn public_fill_fails_closed_when_the_browser_rejects_the_binding() {
+        let (page, mut peer) = input_protocol_page(Some("Ada"));
+        peer.reject_add_binding = true;
+        let mut calls = public_fill_commands(page, peer, "Ada", 1).await;
+        let (commands, result) = calls.pop().unwrap();
+        let error = result
+            .expect_err("a fill without its binding must fail")
+            .to_string();
+        assert!(
+            error.contains("Rustwright action dispatch binding registration failed")
+                && error.contains("binding registration rejected"),
+            "unexpected binding failure: {error}"
+        );
+        let methods = fill_command_methods(&commands);
+        assert!(
+            !methods.iter().any(|method| method.starts_with("Input.")),
+            "no input may follow a rejected registration: {methods:?}"
+        );
+        assert!(
+            !commands.iter().any(|command| {
+                fill_command_source(command).contains("commitment: 'commencing'")
+            }),
+            "no commencing receipt may follow a rejected registration: {methods:?}"
+        );
+        let fill_script = fill_command_position(&commands, "fill script", |command| {
+            fill_command_source(command).contains("type: 'insert-text'")
+        });
+        let guard_cleanup = commands
+            .iter()
+            .rposition(|command| fill_command_source(command).contains("guard.cleanup();"))
+            .expect("the engine must remove the fill guard");
+        assert!(fill_script < guard_cleanup);
+    }
+
+    #[tokio::test]
+    async fn public_fill_starts_again_after_a_context_loss_behind_the_commencing_receipt() {
+        let (page, mut peer) = input_protocol_page(Some("Ada"));
+        peer.lose_context_after_commencing_receipt = true;
+        // The page of the next attempt has no guard, as after a new document.
+        peer.lose_fill_guard_after_pending = true;
+        let mut calls = public_fill_commands(page, peer, "Ada", 1).await;
+        let (commands, result) = calls.pop().unwrap();
+        result.unwrap();
+        let positions_of = |needle: &str| {
+            commands
+                .iter()
+                .enumerate()
+                .filter(|(_, command)| fill_command_source(command).contains(needle))
+                .map(|(position, _)| position)
+                .collect::<Vec<_>>()
+        };
+        let fill_scripts = positions_of("type: 'insert-text'");
+        let receipts = positions_of("commitment: 'commencing'");
+        let insert = fill_command_position(&commands, "Input.insertText", |command| {
+            command["method"] == "Input.insertText"
+        });
+        let methods = fill_command_methods(&commands);
+        assert_eq!(fill_scripts.len(), 2, "expected two attempts: {methods:?}");
+        assert_eq!(receipts.len(), 2, "expected two receipts: {methods:?}");
+        // The attempt that lost its context sends no input. The next attempt starts with a
+        // new fill script, and only that attempt inserts the text.
+        assert!(
+            receipts[0] < fill_scripts[1] && fill_scripts[1] < receipts[1] && receipts[1] < insert,
+            "unexpected order: {methods:?}"
+        );
+    }
+
+    #[test]
+    fn value_type_fill_checks_the_binding_before_it_sets_the_value() {
+        let value_branch = LOCATOR_FILL_TEMPLATE
+            .split("if (tagName === 'INPUT' && valueLikeInputTypes.has(inputType)) {")
+            .nth(1)
+            .expect("the branch of the fill script for inputs with a value type");
+        let binding_check = value_branch
+            .find("throw new Error('__rustwright_action_dispatch_binding_unavailable__');")
+            .expect("the binding check");
+        let set_value = value_branch
+            .find("valueSetter.call(el, value);")
+            .expect("the write of the value");
+        let receipt = value_branch
+            .find("binding(JSON.stringify({")
+            .expect("the receipt");
+        assert!(
+            binding_check < set_value,
+            "a fill without its binding must fail before it changes the value"
+        );
+        assert!(set_value < receipt);
     }
 
     #[tokio::test]
@@ -9578,7 +9802,7 @@ multiline-compatible = """4.5.6"""
                 attached_pages: AttachedPageRegistry::default(),
                 next_native_network_index: AtomicU64::new(1),
             });
-            (RustwrightBrowser { inner }, write_rx)
+            (RustwrightBrowser::from_inner(inner), write_rx)
         };
 
         let (closed_browser, mut closed_writes) = make_browser();
@@ -9780,6 +10004,188 @@ multiline-compatible = """4.5.6"""
         assert_eq!(cleanup_commands[1]["params"]["buttons"], 0);
         assert_eq!(cleanup_commands[1]["sessionId"], "pointer-session");
         assert!(write_rx.try_recv().is_err());
+    }
+
+    const SCREENSHOT_NO_FRAME_MESSAGE: &str = "Unable to capture screenshot";
+
+    fn frame_navigated_event(session_id: &str, parent_id: Option<&str>) -> Value {
+        let mut frame = json!({ "id": "frame", "url": "http://example.test/" });
+        if let Some(parent_id) = parent_id {
+            frame["parentId"] = json!(parent_id);
+        }
+        json!({
+            "method": "Page.frameNavigated",
+            "sessionId": session_id,
+            "params": { "frame": frame },
+        })
+    }
+
+    /// Runs `capture_screenshot_when_ready` for the session "test-session" against a scripted
+    /// browser. The browser gives the answers of `answers` in order: `Ok` is the image data,
+    /// `Err` is the error message. `events_before_call` are in the event log after the
+    /// document cursor and before the first capture. Before the answer with the index of an
+    /// entry of `events_before_answer`, the browser reports that event. Returns the result
+    /// and the number of captures that the engine sent.
+    async fn run_scripted_capture(
+        answers: &[Result<&str, &str>],
+        events_before_call: &[Value],
+        events_before_answer: &[(usize, Value)],
+    ) -> (RwResult<Value>, usize) {
+        let (client, peer) = input_cdp_transport();
+        let InputCdpPeer {
+            mut write_rx,
+            pending,
+            events,
+            event_log,
+            ..
+        } = peer;
+        let report = |payload: Value| {
+            dispatch_cdp_payload(
+                payload,
+                Arc::clone(&pending),
+                events.clone(),
+                Arc::clone(&event_log),
+            );
+        };
+        let document_cursor = client.event_cursor();
+        for event in events_before_call {
+            report(event.clone());
+        }
+        let sent = AtomicUsize::new(0);
+        let browser = async {
+            loop {
+                let (payload, tracker) = match write_rx.recv().await {
+                    Some(CdpOutgoing::Text {
+                        payload, tracker, ..
+                    }) => (payload, tracker),
+                    _ => panic!("unexpected transport close"),
+                };
+                if let Some(tracker) = tracker {
+                    assert!(tracker.begin_write());
+                    tracker.finish(true);
+                }
+                let command = serde_json::from_str::<Value>(&payload).unwrap();
+                assert_eq!(command["method"], "Page.captureScreenshot");
+                assert_eq!(command["sessionId"], "test-session");
+                let index = sent.fetch_add(1, Ordering::SeqCst);
+                for (_, event) in events_before_answer
+                    .iter()
+                    .filter(|(answer_index, _)| *answer_index == index)
+                {
+                    report(event.clone());
+                }
+                let answer = answers.get(index).unwrap_or_else(|| {
+                    panic!("the engine sent capture {} with no answer", index + 1)
+                });
+                report(match answer {
+                    Ok(data) => json!({ "id": command["id"], "result": { "data": data } }),
+                    Err(message) => {
+                        json!({ "id": command["id"], "error": { "message": message } })
+                    }
+                });
+            }
+        };
+        let capture = capture_screenshot_when_ready(
+            &client,
+            "test-session",
+            "{}",
+            Duration::from_secs(5),
+            document_cursor,
+        );
+        let result = tokio::select! {
+            result = capture => result,
+            () = browser => unreachable!(),
+        };
+        (result, sent.load(Ordering::SeqCst))
+    }
+
+    fn assert_screenshot_no_frame_error(result: &RwResult<Value>) {
+        assert!(
+            matches!(result, Err(error) if is_screenshot_without_frame_error(error)),
+            "expected the answer of the first try: {result:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn screenshot_capture_is_sent_again_after_a_no_frame_answer() {
+        let (result, sent) =
+            run_scripted_capture(&[Err(SCREENSHOT_NO_FRAME_MESSAGE), Ok("image")], &[], &[]).await;
+        assert_eq!(result.unwrap()["data"], "image");
+        assert_eq!(sent, 2);
+    }
+
+    #[tokio::test]
+    async fn screenshot_capture_with_a_first_success_is_sent_once() {
+        let (result, sent) = run_scripted_capture(&[Ok("image")], &[], &[]).await;
+        assert_eq!(result.unwrap()["data"], "image");
+        assert_eq!(sent, 1);
+    }
+
+    #[tokio::test]
+    async fn screenshot_capture_stops_after_its_retry_limit() {
+        let answers = [Err(SCREENSHOT_NO_FRAME_MESSAGE); 6];
+        let (result, sent) = run_scripted_capture(&answers, &[], &[]).await;
+        assert_screenshot_no_frame_error(&result);
+        assert_eq!(sent, 1 + SCREENSHOT_NO_FRAME_RETRIES as usize);
+    }
+
+    #[tokio::test]
+    async fn screenshot_capture_does_not_retry_another_error() {
+        let (result, sent) =
+            run_scripted_capture(&[Err("Cannot take screenshot with 0 width.")], &[], &[]).await;
+        let error = result.unwrap_err().to_string();
+        assert!(
+            error.contains("Cannot take screenshot with 0 width."),
+            "unexpected error: {error}"
+        );
+        assert_eq!(sent, 1);
+    }
+
+    #[tokio::test]
+    async fn screenshot_capture_keeps_the_first_answer_after_a_main_frame_navigation() {
+        // The navigation commits while the second capture runs. The second answer is for a
+        // document that the caller did not prepare.
+        let (result, sent) = run_scripted_capture(
+            &[
+                Err(SCREENSHOT_NO_FRAME_MESSAGE),
+                Ok("image of the new page"),
+            ],
+            &[],
+            &[(1, frame_navigated_event("test-session", None))],
+        )
+        .await;
+        assert_screenshot_no_frame_error(&result);
+        assert_eq!(sent, 2);
+
+        // The navigation committed after the document cursor and before the first capture,
+        // for example while the caller added a mask. No new try starts.
+        let (result, sent) = run_scripted_capture(
+            &[Err(SCREENSHOT_NO_FRAME_MESSAGE)],
+            &[frame_navigated_event("test-session", None)],
+            &[],
+        )
+        .await;
+        assert_screenshot_no_frame_error(&result);
+        assert_eq!(sent, 1);
+    }
+
+    #[tokio::test]
+    async fn screenshot_capture_retries_after_a_navigation_that_is_not_of_its_main_frame() {
+        // A navigation of a child frame, and a navigation of the main frame of a different
+        // session.
+        for event in [
+            frame_navigated_event("test-session", Some("main-frame")),
+            frame_navigated_event("other-session", None),
+        ] {
+            let (result, sent) = run_scripted_capture(
+                &[Err(SCREENSHOT_NO_FRAME_MESSAGE), Ok("image")],
+                &[event.clone()],
+                &[(1, event)],
+            )
+            .await;
+            assert_eq!(result.unwrap()["data"], "image");
+            assert_eq!(sent, 2);
+        }
     }
 
     fn new_drag_test_client() -> (CdpClient, mpsc::UnboundedReceiver<CdpOutgoing>) {
@@ -12553,6 +12959,277 @@ multiline-compatible = """4.5.6"""
 
         fn listen_for_oopif_events(&self) {
             spawn_page_oopif_event_listener(Arc::downgrade(&self.page));
+        }
+    }
+
+    /// A port probe of the launch wait in a test: a future that gives `true` for an open
+    /// port, `false` for a failed connect, or no result.
+    type TestPortProbe = std::pin::Pin<Box<dyn Future<Output = bool>>>;
+
+    fn test_port_probes(results: &[Option<bool>]) -> FuturesUnordered<TestPortProbe> {
+        results
+            .iter()
+            .map(|result| -> TestPortProbe {
+                match *result {
+                    Some(open) => Box::pin(std::future::ready(open)),
+                    None => Box::pin(std::future::pending()),
+                }
+            })
+            .collect()
+    }
+
+    // On Linux a closed port refuses a connect at once, so a launch test never has a probe
+    // with no result. These tests give the wait such probes.
+    #[tokio::test]
+    async fn port_probe_wait_ends_when_one_probe_finds_the_port_open() {
+        let mut probes = test_port_probes(&[None, Some(true)]);
+        let started = tokio::time::Instant::now();
+        assert!(port_probe_found_open(&mut probes, Duration::from_secs(5)).await);
+        assert!(started.elapsed() < Duration::from_secs(1));
+    }
+
+    #[tokio::test]
+    async fn port_probe_wait_keeps_a_probe_with_no_result() {
+        let mut probes = test_port_probes(&[None, Some(false)]);
+        let started = tokio::time::Instant::now();
+        assert!(!port_probe_found_open(&mut probes, Duration::from_millis(20)).await);
+        assert!(started.elapsed() >= Duration::from_millis(20));
+        // The failed probe is gone, and the probe with no result stays for the next wait.
+        assert_eq!(probes.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn port_probe_wait_keeps_its_interval_when_each_probe_failed() {
+        let mut probes = test_port_probes(&[Some(false), Some(false)]);
+        let started = tokio::time::Instant::now();
+        // An empty set must not count as an open port, and the wait must not end early.
+        assert!(!port_probe_found_open(&mut probes, Duration::from_millis(20)).await);
+        assert!(started.elapsed() >= Duration::from_millis(20));
+        assert!(probes.is_empty());
+    }
+
+    /// A page whose target the browser already closed still closes with no error. The reply
+    /// of a target that is gone counts as a close, another error stays an error, and a close
+    /// that the engine already knows sends no command.
+    #[tokio::test]
+    async fn page_close_counts_a_target_that_is_gone_as_closed() {
+        for (run_before_unload, method, reply, closes) in [
+            (
+                false,
+                "Target.closeTarget",
+                "No target with given id found",
+                true,
+            ),
+            (true, "Page.close", "Session with given id not found.", true),
+            (false, "Target.closeTarget", "Internal error", false),
+        ] {
+            let mut harness = navigation_test_harness(8);
+            let page = Arc::clone(&harness.page);
+            page.close_target_on_drop.store(true, Ordering::SeqCst);
+            let close =
+                page_close_cleanup(Arc::clone(&page), Duration::from_secs(1), run_before_unload);
+            let responder = async {
+                let command = harness.next_command(method).await;
+                harness.reply_error(&command, reply);
+            };
+            let (result, ()) = tokio::join!(close, responder);
+            assert_eq!(result.is_ok(), closes, "{method}, {reply}: {result:?}");
+            // A page that did not close keeps its target for the drop of its handle.
+            assert_eq!(
+                page.close_target_on_drop.swap(false, Ordering::SeqCst),
+                !closes,
+                "{method}, {reply}"
+            );
+        }
+
+        let mut harness = navigation_test_harness(8);
+        let page = Arc::clone(&harness.page);
+        page.target_closed.store(true, Ordering::SeqCst);
+        page_close_cleanup(Arc::clone(&page), Duration::from_secs(1), false)
+            .await
+            .unwrap();
+        assert!(harness.try_next_command_any().is_none());
+    }
+
+    /// The record of a page in its context keeps the close state of the page. So a page that
+    /// the caller closed and then dropped counts as closed, and the context removes its
+    /// record. A page that the caller only dropped stays open in the browser, and its record
+    /// stays.
+    #[tokio::test]
+    async fn context_page_record_keeps_the_close_state_after_the_drop_of_the_handle() {
+        let mut harness = navigation_test_harness(8);
+        let page = Arc::clone(&harness.page);
+        let mut state = NativeContextState::default();
+        state.track(&page);
+        let close = page_close_async(Arc::clone(&page), Duration::from_secs(1), false);
+        let responder = async {
+            let command = harness.next_command("Target.closeTarget").await;
+            harness.reply(&command, json!({ "success": true }));
+        };
+        let (result, ()) = tokio::join!(close, responder);
+        result.unwrap();
+        drop(page);
+        drop(harness);
+        assert!(state.pages[0].page.upgrade().is_none());
+        assert!(state.pages[0].is_closed());
+
+        let harness = navigation_test_harness(8);
+        let mut state = NativeContextState::default();
+        state.track(&harness.page);
+        drop(harness);
+        assert!(state.pages[0].page.upgrade().is_none());
+        assert!(!state.pages[0].is_closed());
+    }
+
+    /// The URL filter of `cookies(urls)` has the rules of `filterCookies` of Playwright 1.65.
+    #[test]
+    fn cookie_url_filter_has_the_rules_of_playwright() {
+        let cookie = |domain: &str, path: &str, secure: bool| json!({ "domain": domain, "path": path, "secure": secure });
+        // With no URL, each cookie matches.
+        assert!(cookie_matches_urls(
+            &cookie("example.test", "/app", true),
+            &[]
+        ));
+        for (domain, path, secure, url, expected) in [
+            // A domain with no leading dot is a host-only cookie.
+            ("example.test", "/", false, "http://example.test/", true),
+            (
+                "example.test",
+                "/",
+                false,
+                "http://sub.example.test/",
+                false,
+            ),
+            (
+                ".example.test",
+                "/",
+                false,
+                "http://sub.example.test/",
+                true,
+            ),
+            (".example.test", "/", false, "http://example.test/", true),
+            (
+                ".example.test",
+                "/",
+                false,
+                "http://badexample.test/",
+                false,
+            ),
+            // A cookie path matches whole path segments.
+            (
+                "example.test",
+                "/app",
+                false,
+                "http://example.test/app",
+                true,
+            ),
+            (
+                "example.test",
+                "/app",
+                false,
+                "http://example.test/app/page",
+                true,
+            ),
+            (
+                "example.test",
+                "/app",
+                false,
+                "http://example.test/apple",
+                false,
+            ),
+            (
+                "example.test",
+                "/app/",
+                false,
+                "http://example.test/app/page",
+                true,
+            ),
+            (
+                "example.test",
+                "/app/",
+                false,
+                "http://example.test/app",
+                false,
+            ),
+            // A secure cookie needs HTTPS, except on a local host.
+            ("example.test", "/", true, "http://example.test/", false),
+            ("example.test", "/", true, "https://example.test/", true),
+            ("localhost", "/", true, "http://localhost:8080/", true),
+            ("127.0.0.1", "/", true, "http://127.0.0.1:8080/", true),
+            ("[::1]", "/", true, "http://[::1]:8080/", true),
+        ] {
+            let urls = [reqwest::Url::parse(url).unwrap()];
+            assert_eq!(
+                cookie_matches_urls(&cookie(domain, path, secure), &urls),
+                expected,
+                "cookie {domain} {path} secure={secure} for {url}"
+            );
+        }
+        // One matching URL of the list is enough.
+        let urls = ["http://other.test/", "http://example.test/"]
+            .map(|url| reqwest::Url::parse(url).unwrap());
+        assert!(cookie_matches_urls(
+            &cookie("example.test", "/", false),
+            &urls
+        ));
+    }
+
+    /// `add_cookies` converts a cookie as `rewriteCookies` of Playwright 1.65 does, with the
+    /// same messages.
+    #[test]
+    fn add_cookies_converts_a_cookie_as_playwright_does() {
+        let from_url = cdp_cookie_param(
+            0,
+            &json!({ "name": "session", "value": "one", "url": "https://example.test/app/index.html" }),
+        )
+        .unwrap();
+        assert_eq!(from_url["domain"], "example.test");
+        assert_eq!(from_url["path"], "/app/");
+        assert_eq!(from_url["secure"], true);
+        let top = cdp_cookie_param(
+            0,
+            &json!({ "name": "a", "value": "b", "url": "http://example.test" }),
+        )
+        .unwrap();
+        assert_eq!(top["path"], "/");
+        assert_eq!(top["secure"], false);
+        let pair = cdp_cookie_param(
+            0,
+            &json!({ "name": "a", "value": "b", "domain": ".example.test", "path": "/app", "expires": -1 }),
+        )
+        .unwrap();
+        assert_eq!(pair["domain"], ".example.test");
+        assert_eq!(pair["path"], "/app");
+        assert!(pair.get("secure").is_none() && pair.get("url").is_none());
+
+        for (cookie, message) in [
+            (
+                json!({ "name": "a", "value": "b" }),
+                "Cookie should have a url or a domain/path pair",
+            ),
+            (
+                json!({ "name": "a", "value": "b", "url": "http://example.test", "domain": "example.test" }),
+                "Cookie should have either url or domain",
+            ),
+            (
+                json!({ "name": "a", "value": "b", "url": "http://example.test", "path": "/" }),
+                "Cookie should have either url or path",
+            ),
+            (
+                json!({ "name": "a", "value": "b", "domain": "example.test", "path": "/", "expires": -2 }),
+                "Cookie should have a valid expires",
+            ),
+            (
+                json!({ "name": "a", "value": "b", "url": "about:blank" }),
+                "Blank page can not have cookie \"a\"",
+            ),
+            (
+                json!({ "name": "a", "value": 1, "url": "http://example.test" }),
+                "cookies[0].value: expected string, got number",
+            ),
+        ] {
+            let error = cdp_cookie_param(0, &cookie).unwrap_err();
+            assert!(error.to_string().contains(message), "{cookie}: {error}");
         }
     }
 
@@ -19581,8 +20258,17 @@ return this.dataset.mainWorldOverride === "observed";
                                     // and file-chooser setup replies are still withheld. Let setup
                                     // advance only now, then keep its stealth reply withheld too.
                                     harness.reply(&file_chooser, json!({}));
-                                    let command = harness.next_command("Browser.getVersion").await;
-                                    writes.push(command.clone());
+                                    // The engine writes the press and the release with
+                                    // the move, so they can come before the setup command.
+                                    let command = loop {
+                                        let command = harness.next_command_any().await;
+                                        writes.push(command.clone());
+                                        if command["method"] != "Input.dispatchMouseEvent" {
+                                            break command;
+                                        }
+                                        harness.reply(&command, json!({}));
+                                    };
+                                    assert_eq!(command["method"], "Browser.getVersion");
                                     stealth = Some(command);
                                 }
                                 harness.reply(&command, json!({}));
@@ -21770,6 +22456,76 @@ return this.dataset.mainWorldOverride === "observed";
         }
     }
 
+    /// The receiver of navigation details gives the navigations from before the end of the
+    /// page, and then it is closed. The end is a close of the target, a detach of the
+    /// session, or a crash. A receiver that starts after the end is closed from its start.
+    #[test]
+    fn navigation_details_end_when_the_page_ends() {
+        for end in [
+            json!({ "method": "Target.targetDestroyed", "params": { "targetId": "test-target" } }),
+            json!({ "method": "Target.detachedFromTarget", "params": { "sessionId": "page-session" } }),
+            json!({ "sessionId": "page-session", "method": "Inspector.targetCrashed", "params": {} }),
+        ] {
+            let harness = navigation_test_harness(16);
+            *harness.page.main_frame_id.lock().unwrap() = Some("frame-main".to_owned());
+            let page = RustwrightPage {
+                inner: Arc::clone(&harness.page),
+            };
+            let receiver = page.navigation_details();
+            assert!(!receiver.is_closed(), "{end}");
+            harness.emit(json!({
+                "sessionId": "page-session",
+                "method": "Page.frameNavigated",
+                "params": { "frame": { "id": "frame-main", "url": "https://example.test/last" } }
+            }));
+            harness.emit(end.clone());
+            assert_eq!(
+                receiver
+                    .recv_timeout(Duration::from_secs(1))
+                    .map(|detail| detail.url),
+                Some("https://example.test/last".to_owned()),
+                "{end}"
+            );
+            // The receiver is closed, so this call does not wait for its time.
+            let started = Instant::now();
+            assert!(
+                receiver.recv_timeout(Duration::from_secs(5)).is_none(),
+                "{end}"
+            );
+            assert!(started.elapsed() < Duration::from_secs(2), "{end}");
+            assert!(receiver.is_closed(), "{end}");
+        }
+
+        let harness = navigation_test_harness(16);
+        harness.page.target_closed.store(true, Ordering::SeqCst);
+        let page = RustwrightPage {
+            inner: Arc::clone(&harness.page),
+        };
+        let receiver = page.navigation_details();
+        let started = Instant::now();
+        assert!(receiver.recv_timeout(Duration::from_secs(5)).is_none());
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert!(receiver.is_closed());
+    }
+
+    /// `commit` returns at once and sends no command, because a page always has a committed
+    /// document. A state that is not known is an error.
+    #[test]
+    fn wait_for_load_state_commit_returns_at_once() {
+        let mut harness = navigation_test_harness(16);
+        let page = RustwrightPage {
+            inner: Arc::clone(&harness.page),
+        };
+        page.wait_for_load_state("commit", Duration::from_secs(1))
+            .unwrap();
+        assert!(harness.try_next_command_any().is_none());
+        assert!(matches!(
+            page.wait_for_load_state("loaded", Duration::from_secs(1)),
+            Err(RwError::InvalidInput(_))
+        ));
+        assert!(harness.try_next_command_any().is_none());
+    }
+
     #[test]
     fn navigation_detail_queue_drops_oldest_at_capacity() {
         let harness = navigation_test_harness(256);
@@ -21926,6 +22682,13 @@ return this.dataset.mainWorldOverride === "observed";
             }));
             harness.emit(json!({
                 "sessionId": "page-session",
+                "method": "Page.frameNavigated",
+                "params": {
+                    "frame": { "id": "frame-1", "loaderId": "loader-1", "url": "https://example.test/observed" }
+                }
+            }));
+            harness.emit(json!({
+                "sessionId": "page-session",
                 "method": "Page.loadEventFired",
                 "params": {}
             }));
@@ -22054,6 +22817,7 @@ return this.dataset.mainWorldOverride === "observed";
             "params": {
                 "frame": {
                     "id": "frame-main",
+                    "loaderId": "loader-goto",
                     "url": "https://example.test/goto"
                 }
             }
@@ -22608,6 +23372,13 @@ return this.dataset.mainWorldOverride === "observed";
             }));
             harness.emit(json!({
                 "sessionId": "page-session",
+                "method": "Page.frameNavigated",
+                "params": {
+                    "frame": { "id": "frame-main", "loaderId": "loader-main", "url": "https://example.test/legacy" }
+                }
+            }));
+            harness.emit(json!({
+                "sessionId": "page-session",
                 "method": "Page.loadEventFired",
                 "params": {}
             }));
@@ -22995,6 +23766,13 @@ return this.dataset.mainWorldOverride === "observed";
                     .await;
                 harness.emit(json!({
                     "sessionId": "page-session",
+                    "method": "Page.frameNavigated",
+                    "params": {
+                        "frame": { "id": "frame-main", "loaderId": "loader-main", "url": "https://example.test/dialog" }
+                    }
+                }));
+                harness.emit(json!({
+                    "sessionId": "page-session",
                     "method": "Page.loadEventFired",
                     "params": {}
                 }));
@@ -23050,12 +23828,8 @@ return this.dataset.mainWorldOverride === "observed";
                         json!({ "frameTree": { "frame": { "id": "frame-main", "url": "https://example.test/dialog" } } }),
                     )
                     .await;
-                let utility_world = harness.next_command("Page.createIsolatedWorld").await;
-                assert_eq!(
-                    utility_world.pointer("/params/frameId").and_then(Value::as_str),
-                    Some("frame-main")
-                );
-                harness.reply(&utility_world, json!({ "executionContextId": 2 }));
+                // The element lookup uses the cached utility world of the frame, so no
+                // second `Page.createIsolatedWorld` comes before it.
                 harness
                     .reply_next_runtime_evaluation(
                         json!({ "result": { "type": "object", "objectId": "node-dialog" } }),
@@ -23124,6 +23898,11 @@ return this.dataset.mainWorldOverride === "observed";
                 None,
             )
             .expect("public goto prerequisite");
+            // The commit of the goto above.
+            assert!(matches!(
+                events.recv_timeout(Duration::from_secs(1)),
+                Some(RustwrightPageEvent::Navigated { .. })
+            ));
             let (click_tx, click_rx) = std::sync::mpsc::channel();
             let click_page = page.clone();
             let click = std::thread::spawn(move || {
@@ -23183,6 +23962,13 @@ return this.dataset.mainWorldOverride === "observed";
                     json!({ "frameId": "frame-main", "loaderId": "loader-main" }),
                 )
                 .await;
+            harness.emit(json!({
+                "sessionId": "page-session",
+                "method": "Page.frameNavigated",
+                "params": {
+                    "frame": { "id": "frame-main", "loaderId": "loader-main", "url": "https://example.test/action" }
+                }
+            }));
             harness.emit(json!({
                 "sessionId": "page-session",
                 "method": "Page.loadEventFired",
@@ -23261,12 +24047,8 @@ return this.dataset.mainWorldOverride === "observed";
                     json!({ "frameTree": { "frame": { "id": "frame-main", "url": "https://example.test/action" } } }),
                 )
                 .await;
-            let utility_world = harness.next_command("Page.createIsolatedWorld").await;
-            assert_eq!(
-                utility_world.pointer("/params/frameId").and_then(Value::as_str),
-                Some("frame-main")
-            );
-            harness.reply(&utility_world, json!({ "executionContextId": 2 }));
+            // The element lookup uses the cached utility world of the frame, so no
+            // second `Page.createIsolatedWorld` comes before it.
             harness
                 .reply_next_runtime_evaluation(
                     json!({ "result": { "type": "object", "objectId": "node-1" } }),
@@ -25355,6 +26137,72 @@ return this.dataset.mainWorldOverride === "observed";
         );
     }
 
+    #[tokio::test]
+    async fn action_dispatch_binding_registration_timeout_keeps_its_type() {
+        // The harness answers no command by itself. It must live until the end of the test:
+        // without it the send fails with `Disconnected`, not with a timeout.
+        let harness = navigation_test_harness(8);
+        let client = Arc::clone(&harness.page.browser.client);
+        let result = enable_action_dispatch_binding_for_session(
+            &client,
+            "page-session",
+            Duration::from_millis(1),
+        )
+        .await;
+        assert!(
+            matches!(result, Err(RwError::Timeout(_))),
+            "a registration with no answer must be a timeout: {result:?}"
+        );
+        drop(harness);
+    }
+
+    #[tokio::test]
+    async fn navigate_answer_tells_a_download_from_an_aborted_navigation() {
+        fn names_download(client: &CdpClient) -> bool {
+            client
+                .runtime_state
+                .lock()
+                .unwrap()
+                .navigate_answer_names_download
+        }
+        let url = "http://example.test/file";
+        let harness = navigation_test_harness(4);
+        let client = Arc::clone(&harness.page.browser.client);
+
+        // No `errorText`: the navigation started.
+        let started = json!({ "frameId": "frame", "loaderId": "loader" });
+        assert!(check_navigate_answer(&client, "Page.goto", &started, url).is_ok());
+        assert!(!names_download(&client));
+
+        // A browser without the `isDownload` field: the error of an aborted navigation, and
+        // the engine does not know yet that the answer can name a download.
+        let aborted = json!({ "errorText": "net::ERR_ABORTED" });
+        let error = check_navigate_answer(&client, "Page.goto", &aborted, url).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "Page.goto: net::ERR_ABORTED at http://example.test/file"
+        );
+        assert!(!names_download(&client));
+
+        // `isDownload: false`: an aborted navigation that is not a download, for example a
+        // response with status 204.
+        let no_content = json!({ "errorText": "net::ERR_ABORTED", "isDownload": false });
+        let error = check_navigate_answer(&client, "Frame.goto", &no_content, url).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "Frame.goto: net::ERR_ABORTED at http://example.test/file"
+        );
+        assert!(names_download(&client));
+
+        // `isDownload: true`, with a client that has seen no answer before.
+        let harness = navigation_test_harness(4);
+        let client = Arc::clone(&harness.page.browser.client);
+        let download = json!({ "errorText": "net::ERR_ABORTED", "isDownload": true });
+        let error = check_navigate_answer(&client, "Page.goto", &download, url).unwrap_err();
+        assert_eq!(error.to_string(), "Page.goto: Download is starting");
+        assert!(names_download(&client));
+    }
+
     #[test]
     fn goto_timeout_reports_configured_budget_after_suboperation_timeout() {
         let deadline = OperationDeadline::new(Duration::from_millis(50));
@@ -25382,7 +26230,7 @@ return this.dataset.mainWorldOverride === "observed";
                 &navigate,
                 json!({ "frameId": "frame-1", "loaderId": "loader-1" }),
             );
-            harness.next_command("Runtime.evaluate").await;
+            harness.next_command("Page.getFrameTree").await;
         };
 
         let (result, ()) = tokio::time::timeout(Duration::from_millis(300), async {
@@ -25566,25 +26414,27 @@ return this.dataset.mainWorldOverride === "observed";
                     json!({ "frameId": "frame-1", "loaderId": "loader-1" }),
                 )
                 .await;
-            harness
-                .reply_next(
+            let frame_tree = json!({
+                "frameTree": {
+                    "frame": {
+                        "id": "frame-1",
+                        "loaderId": "loader-1",
+                        "url": "https://example.test/ready",
+                    }
+                }
+            });
+            // The probe asks for the document, then for its ready state, then for the
+            // document again.
+            for (method, answer) in [
+                ("Page.getFrameTree", frame_tree.clone()),
+                (
                     "Runtime.evaluate",
                     json!({ "result": { "type": "string", "value": "interactive" } }),
-                )
-                .await;
-            harness
-                .reply_next(
-                    "Page.getFrameTree",
-                    json!({
-                        "frameTree": {
-                            "frame": {
-                                "id": "frame-1",
-                                "url": "https://example.test/ready",
-                            }
-                        }
-                    }),
-                )
-                .await;
+                ),
+                ("Page.getFrameTree", frame_tree),
+            ] {
+                harness.reply_next(method, answer).await;
+            }
         };
 
         let (result, ()) = tokio::time::timeout(Duration::from_millis(500), async {
@@ -25596,6 +26446,458 @@ return this.dataset.mainWorldOverride === "observed";
             result.is_ok(),
             "ready document should satisfy navigation: {result:?}"
         );
+    }
+
+    const GOTO_TEST_URL: &str = "https://example.test/next";
+
+    /// The events that the browser sends for the document of a `Page.navigate` in the main
+    /// frame of the test page: the request, the response, and the commit.
+    fn goto_document_request(loader_id: &str) -> Value {
+        json!({
+            "sessionId": "page-session",
+            "method": "Network.requestWillBeSent",
+            "params": {
+                "requestId": loader_id,
+                "loaderId": loader_id,
+                "frameId": "main",
+                "type": "Document",
+                "documentURL": GOTO_TEST_URL,
+                "request": { "url": GOTO_TEST_URL, "method": "GET", "headers": {} },
+            },
+        })
+    }
+
+    fn goto_document_response(loader_id: &str) -> Value {
+        json!({
+            "sessionId": "page-session",
+            "method": "Network.responseReceived",
+            "params": {
+                "requestId": loader_id,
+                "loaderId": loader_id,
+                "frameId": "main",
+                "type": "Document",
+                "response": {
+                    "url": GOTO_TEST_URL,
+                    "status": 200,
+                    "statusText": "OK",
+                    "headers": {},
+                },
+            },
+        })
+    }
+
+    fn goto_frame_navigated(loader_id: &str, url: &str) -> Value {
+        json!({
+            "sessionId": "page-session",
+            "method": "Page.frameNavigated",
+            "params": { "frame": { "id": "main", "loaderId": loader_id, "url": url } },
+        })
+    }
+
+    fn goto_load_event() -> Value {
+        json!({ "sessionId": "page-session", "method": "Page.loadEventFired", "params": {} })
+    }
+
+    #[tokio::test]
+    async fn goto_commit_wait_ends_at_the_commit_of_its_document() {
+        let harness = navigation_test_harness(16);
+        let client = Arc::clone(&harness.page.browser.client);
+        let (mut receiver, event_cursor) = client.subscribe_with_cursor();
+        let navigation = wait_for_navigation(
+            &client,
+            &mut receiver,
+            event_cursor,
+            None,
+            "page-session",
+            "commit",
+            Some("main"),
+            Some("loader-new"),
+            None,
+            Some(GOTO_TEST_URL),
+            false,
+            "Page.goto",
+            OperationDeadline::new(Duration::from_secs(2)),
+        );
+        tokio::pin!(navigation);
+
+        // The response arrives before the commit. The document that the navigation replaces
+        // can still fire its load event, and a different document can commit.
+        harness.emit(goto_document_request("loader-new"));
+        harness.emit(goto_document_response("loader-new"));
+        harness.emit(goto_load_event());
+        harness.emit(goto_frame_navigated(
+            "loader-other",
+            "https://example.test/other",
+        ));
+        assert!(
+            tokio::time::timeout(Duration::from_millis(60), &mut navigation)
+                .await
+                .is_err(),
+            "a commit wait must not end before the commit of its document"
+        );
+
+        harness.emit(goto_frame_navigated("loader-new", GOTO_TEST_URL));
+        let result = tokio::time::timeout(Duration::from_millis(100), &mut navigation)
+            .await
+            .expect("the commit of the document must end the wait")
+            .expect("commit wait");
+        assert!(!result.same_document);
+        assert_eq!(result.response.expect("the response")["status"], 200);
+    }
+
+    #[tokio::test]
+    async fn goto_of_a_document_without_a_request_ends_at_its_load_state() {
+        let harness = navigation_test_harness(16);
+        let client = Arc::clone(&harness.page.browser.client);
+        let (mut receiver, event_cursor) = client.subscribe_with_cursor();
+        let navigation = wait_for_navigation(
+            &client,
+            &mut receiver,
+            event_cursor,
+            None,
+            "page-session",
+            "load",
+            Some("main"),
+            Some("loader-blank"),
+            None,
+            Some("about:blank"),
+            false,
+            "Page.goto",
+            OperationDeadline::new(Duration::from_secs(2)),
+        );
+        tokio::pin!(navigation);
+
+        // `about:blank` commits with no request, so no response can follow.
+        harness.emit(goto_frame_navigated("loader-blank", "about:blank"));
+        assert!(
+            tokio::time::timeout(Duration::from_millis(30), &mut navigation)
+                .await
+                .is_err(),
+            "a load wait must not end at the commit"
+        );
+        harness.emit(goto_load_event());
+        let result = tokio::time::timeout(Duration::from_millis(100), &mut navigation)
+            .await
+            .expect("the wait must not add the 250 ms that it gives a late response")
+            .expect("load wait");
+        assert!(result.response.is_none());
+        assert!(!result.same_document);
+    }
+
+    /// Runs a commit wait whose browser sends no commit event. Near the deadline the engine
+    /// reads the frame tree, and the test answers with a main frame that has `loader_id`.
+    async fn goto_commit_wait_with_frame_tree(loader_id: &str) -> RwResult<NavigationWaitResult> {
+        let mut harness = navigation_test_harness(4);
+        let client = Arc::clone(&harness.page.browser.client);
+        let (mut receiver, event_cursor) = client.subscribe_with_cursor();
+        let navigation = wait_for_navigation(
+            &client,
+            &mut receiver,
+            event_cursor,
+            None,
+            "page-session",
+            "commit",
+            Some("main"),
+            Some("loader-new"),
+            None,
+            Some(GOTO_TEST_URL),
+            false,
+            "Page.goto",
+            OperationDeadline::new(Duration::from_millis(200)),
+        );
+        let responder = async {
+            harness
+                .reply_next(
+                    "Page.getFrameTree",
+                    json!({
+                        "frameTree": {
+                            "frame": { "id": "main", "loaderId": loader_id, "url": GOTO_TEST_URL }
+                        }
+                    }),
+                )
+                .await;
+        };
+        let (result, ()) = tokio::time::timeout(Duration::from_millis(600), async {
+            tokio::join!(navigation, responder)
+        })
+        .await
+        .expect("the commit wait must end at its deadline");
+        assert!(
+            harness.try_next_command_any().is_none(),
+            "the commit wait must read the frame tree one time"
+        );
+        result
+    }
+
+    #[tokio::test]
+    async fn goto_commit_wait_without_a_commit_event_reads_the_frame_tree() {
+        let result = goto_commit_wait_with_frame_tree("loader-new")
+            .await
+            .expect("the frame tree has the document of the navigation");
+        assert!(result.response.is_none());
+
+        let result = goto_commit_wait_with_frame_tree("loader-old").await;
+        assert!(
+            matches!(result, Err(RwError::Timeout(200))),
+            "a frame tree with a different document must not end the wait: {:?}",
+            result.map(|result| result.response)
+        );
+    }
+
+    #[tokio::test]
+    async fn observed_goto_with_commit_ends_at_the_commit_and_sends_no_other_command() {
+        let mut harness = navigation_test_harness(16);
+        let navigation = page_goto_observed_impl(
+            Arc::clone(&harness.page),
+            GOTO_TEST_URL.to_string(),
+            "commit".to_string(),
+            Duration::from_secs(2),
+            None,
+        );
+        tokio::pin!(navigation);
+        let navigate = tokio::select! {
+            command = harness.next_command("Page.navigate") => command,
+            _ = &mut navigation => panic!("the goto ended before Page.navigate"),
+        };
+        harness.reply(
+            &navigate,
+            json!({ "frameId": "main", "loaderId": "loader-new" }),
+        );
+        harness.emit(goto_document_request("loader-new"));
+        harness.emit(goto_document_response("loader-new"));
+        harness.emit(goto_load_event());
+        assert!(
+            tokio::time::timeout(Duration::from_millis(60), &mut navigation)
+                .await
+                .is_err(),
+            "the observed goto must not end before the commit"
+        );
+
+        harness.emit(goto_frame_navigated("loader-new", GOTO_TEST_URL));
+        let observation = tokio::time::timeout(Duration::from_millis(100), &mut navigation)
+            .await
+            .expect("the commit must end the observed goto, with no wait for a load state")
+            .expect("observed goto");
+        assert_eq!(observation.main_status, Some(200));
+        assert!(!observation.same_document);
+        assert!(
+            harness.try_next_command_any().is_none(),
+            "a commit wait sends no command after Page.navigate"
+        );
+    }
+
+    /// Waits for the next command of the engine while a navigation wait runs.
+    async fn command_during_wait<F: Future>(
+        harness: &mut NavigationTestHarness,
+        wait: &mut std::pin::Pin<&mut F>,
+        expected_method: &str,
+    ) -> Value {
+        tokio::select! {
+            command = harness.next_command(expected_method) => command,
+            _ = wait.as_mut() => panic!("the wait ended before the engine sent {expected_method}"),
+        }
+    }
+
+    fn goto_frame_tree(loader_id: &str) -> Value {
+        json!({
+            "frameTree": {
+                "frame": { "id": "main", "loaderId": loader_id, "url": GOTO_TEST_URL }
+            }
+        })
+    }
+
+    #[tokio::test]
+    async fn goto_load_wait_ignores_a_load_event_from_before_the_commit() {
+        let mut harness = navigation_test_harness(16);
+        let client = Arc::clone(&harness.page.browser.client);
+        let (mut receiver, event_cursor) = client.subscribe_with_cursor();
+        let navigation = wait_for_navigation(
+            &client,
+            &mut receiver,
+            event_cursor,
+            None,
+            "page-session",
+            "load",
+            Some("main"),
+            Some("loader-new"),
+            None,
+            Some(GOTO_TEST_URL),
+            false,
+            "Page.goto",
+            OperationDeadline::new(Duration::from_secs(3)),
+        );
+        tokio::pin!(navigation);
+        let started = tokio::time::Instant::now();
+
+        // The load event of the document that the navigation replaces. The wait gives the
+        // commit event some time, and then it asks the browser.
+        harness.emit(goto_load_event());
+        let probe = command_during_wait(&mut harness, &mut navigation, "Page.getFrameTree").await;
+        assert!(
+            started.elapsed() >= Duration::from_millis(200),
+            "the wait must give a late commit event its time before it asks the browser"
+        );
+        harness.reply(&probe, goto_frame_tree("loader-old"));
+        assert!(
+            tokio::time::timeout(Duration::from_millis(120), &mut navigation)
+                .await
+                .is_err(),
+            "the wait must stay open while the main frame has the old document"
+        );
+        assert!(started.elapsed() >= Duration::from_millis(300));
+        assert!(
+            harness.try_next_command_any().is_none(),
+            "one lifecycle event before the commit starts one probe"
+        );
+
+        harness.emit(goto_document_request("loader-new"));
+        harness.emit(goto_document_response("loader-new"));
+        harness.emit(goto_frame_navigated("loader-new", GOTO_TEST_URL));
+        assert!(
+            tokio::time::timeout(Duration::from_millis(30), &mut navigation)
+                .await
+                .is_err(),
+            "a load wait must not end at the commit"
+        );
+        harness.emit(goto_load_event());
+        let result = tokio::time::timeout(Duration::from_millis(100), &mut navigation)
+            .await
+            .expect("the load event of the new document must end the wait")
+            .expect("load wait");
+        assert_eq!(result.response.expect("the response")["status"], 200);
+    }
+
+    #[tokio::test]
+    async fn goto_networkidle_wait_of_a_document_without_a_request_ends_after_the_idle_time() {
+        let harness = navigation_test_harness(16);
+        let client = Arc::clone(&harness.page.browser.client);
+        let (mut receiver, event_cursor) = client.subscribe_with_cursor();
+        let navigation = wait_for_navigation(
+            &client,
+            &mut receiver,
+            event_cursor,
+            None,
+            "page-session",
+            "networkidle",
+            Some("main"),
+            Some("loader-blank"),
+            None,
+            Some("about:blank"),
+            false,
+            "Page.goto",
+            OperationDeadline::new(Duration::from_secs(3)),
+        );
+        tokio::pin!(navigation);
+
+        harness.emit(goto_frame_navigated("loader-blank", "about:blank"));
+        harness.emit(goto_load_event());
+        let started = tokio::time::Instant::now();
+        let result = tokio::time::timeout(Duration::from_millis(1_200), &mut navigation)
+            .await
+            .expect("the idle time must end the wait")
+            .expect("a document without a response must not end the wait with a timeout");
+        assert!(result.response.is_none());
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed >= Duration::from_millis(450) && elapsed < Duration::from_millis(1_000),
+            "the wait must end after the 500 ms idle time: {elapsed:?}"
+        );
+    }
+
+    /// A reload with `networkidle` has one quiet time of 500 ms, in its navigation wait. The
+    /// wait for the load event after it adds no second quiet time.
+    #[tokio::test]
+    async fn reload_with_networkidle_has_one_quiet_time() {
+        let mut harness = navigation_test_harness(16);
+        *harness.page.main_frame_id.lock().unwrap() = Some("main".to_owned());
+        let page = Arc::clone(&harness.page);
+        let client = Arc::clone(&page.browser.client);
+        let reload = page_reload_observed_impl(
+            page,
+            client,
+            "page-session".to_string(),
+            "networkidle".to_string(),
+            Duration::from_secs(5),
+        );
+        tokio::pin!(reload);
+        let command = command_during_wait(&mut harness, &mut reload, "Page.reload").await;
+        harness.reply(&command, json!({}));
+        harness.emit(goto_frame_navigated("loader-reload", GOTO_TEST_URL));
+        harness.emit(goto_load_event());
+        let started = tokio::time::Instant::now();
+        tokio::time::timeout(Duration::from_millis(2_000), &mut reload)
+            .await
+            .expect("the idle time must end the reload")
+            .expect("reload");
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed >= Duration::from_millis(450) && elapsed < Duration::from_millis(900),
+            "the reload must end after one quiet time of 500 ms: {elapsed:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn goto_load_wait_without_a_commit_event_asks_the_browser_for_its_document() {
+        // The main frame has the document of the navigation before the ready state and
+        // after it (`true`), or it has a different document after it (`false`).
+        for same_document_after in [true, false] {
+            let mut harness = navigation_test_harness(16);
+            let client = Arc::clone(&harness.page.browser.client);
+            let (mut receiver, event_cursor) = client.subscribe_with_cursor();
+            let navigation = wait_for_navigation(
+                &client,
+                &mut receiver,
+                event_cursor,
+                None,
+                "page-session",
+                "load",
+                Some("main"),
+                Some("loader-new"),
+                None,
+                Some(GOTO_TEST_URL),
+                false,
+                "Page.goto",
+                OperationDeadline::new(Duration::from_secs(3)),
+            );
+            tokio::pin!(navigation);
+
+            // The browser sends the response and the load event, and no commit event.
+            harness.emit(goto_document_request("loader-new"));
+            harness.emit(goto_document_response("loader-new"));
+            harness.emit(goto_load_event());
+            let before =
+                command_during_wait(&mut harness, &mut navigation, "Page.getFrameTree").await;
+            harness.reply(&before, goto_frame_tree("loader-new"));
+            let ready_state =
+                command_during_wait(&mut harness, &mut navigation, "Runtime.evaluate").await;
+            harness.reply(
+                &ready_state,
+                json!({ "result": { "type": "string", "value": "complete" } }),
+            );
+            let after =
+                command_during_wait(&mut harness, &mut navigation, "Page.getFrameTree").await;
+            harness.reply(
+                &after,
+                goto_frame_tree(if same_document_after {
+                    "loader-new"
+                } else {
+                    "loader-other"
+                }),
+            );
+
+            let result = tokio::time::timeout(Duration::from_millis(150), &mut navigation).await;
+            if same_document_after {
+                let result = result
+                    .expect("the answer of the browser must end the wait")
+                    .expect("load wait");
+                assert_eq!(result.response.expect("the response")["status"], 200);
+            } else {
+                assert!(
+                    result.is_err(),
+                    "a ready state of a different document must not end the wait"
+                );
+            }
+        }
     }
 
     #[tokio::test]
@@ -25617,7 +26919,7 @@ return this.dataset.mainWorldOverride === "observed";
                 &navigate,
                 json!({ "frameId": "frame-1", "loaderId": "loader-1" }),
             );
-            harness.next_command("Runtime.evaluate").await;
+            harness.next_command("Page.getFrameTree").await;
         };
 
         let (result, ()) = tokio::time::timeout(Duration::from_millis(210), async {
@@ -25656,25 +26958,27 @@ return this.dataset.mainWorldOverride === "observed";
                     "params": { "index": index },
                 }));
             }
-            harness
-                .reply_next(
+            let frame_tree = json!({
+                "frameTree": {
+                    "frame": {
+                        "id": "frame-1",
+                        "loaderId": "loader-1",
+                        "url": "https://example.test/lagged",
+                    }
+                }
+            });
+            // The probe asks for the document, then for its ready state, then for the
+            // document again.
+            for (method, answer) in [
+                ("Page.getFrameTree", frame_tree.clone()),
+                (
                     "Runtime.evaluate",
                     json!({ "result": { "type": "string", "value": "complete" } }),
-                )
-                .await;
-            harness
-                .reply_next(
-                    "Page.getFrameTree",
-                    json!({
-                        "frameTree": {
-                            "frame": {
-                                "id": "frame-1",
-                                "url": "https://example.test/lagged",
-                            }
-                        }
-                    }),
-                )
-                .await;
+                ),
+                ("Page.getFrameTree", frame_tree),
+            ] {
+                harness.reply_next(method, answer).await;
+            }
         };
 
         let (result, ()) = tokio::time::timeout(Duration::from_millis(300), async {
@@ -25726,9 +27030,21 @@ return this.dataset.mainWorldOverride === "observed";
                         harness.reply(&command, json!({ "targetInfos": [] }));
                         break;
                     }
-                    Some("Page.getFrameTree") => {
-                        panic!("interactive readyState must not be treated as a completed load")
-                    }
+                    // Each probe asks for the document first. The timeout of the navigation,
+                    // which the test asserts, shows that the probe did not take the
+                    // interactive state for a completed load.
+                    Some("Page.getFrameTree") => harness.reply(
+                        &command,
+                        json!({
+                            "frameTree": {
+                                "frame": {
+                                    "id": "frame-1",
+                                    "loaderId": "loader-1",
+                                    "url": "https://example.test/interactive",
+                                }
+                            }
+                        }),
+                    ),
                     method => panic!("unexpected CDP test command: {method:?}"),
                 }
             }
@@ -26441,6 +27757,9 @@ struct ProxyOptions {
 struct BrowserContextOptions {
     #[serde(default)]
     proxy: Option<ProxyOptions>,
+    /// Only the binding-neutral API reads it. The Python binding keeps this mode in Python.
+    #[serde(default)]
+    offline: bool,
 }
 
 fn proxy_server(proxy: &ProxyOptions) -> RwResult<&str> {
@@ -26969,6 +28288,10 @@ struct CdpRuntimeState {
     /// Receives every attached target. The reader fills it while it reads the
     /// event, so a slow consumer cannot miss a target that waits for a resume.
     attached_target_tx: Option<mpsc::UnboundedSender<AttachedTarget>>,
+    /// True after a failed `Page.navigate` answer had the `isDownload` field. Such a browser
+    /// says in each answer if the navigation became a download, so no caller has to wait for
+    /// a download event to know it.
+    navigate_answer_names_download: bool,
     release_tx: Option<mpsc::UnboundedSender<SerializerRelease>>,
     #[cfg(any(test, feature = "test-support"))]
     serializer_release_count: usize,
@@ -26987,6 +28310,7 @@ impl CdpRuntimeState {
             pending_popup_openers: PendingPopupOpeners::default(),
             target_tracking_session: None,
             attached_target_tx: None,
+            navigate_answer_names_download: false,
             #[cfg(any(test, feature = "test-support"))]
             serializer_release_count: 0,
             release_tx,
@@ -29407,7 +30731,7 @@ impl CdpClient {
     async fn send_raw_params_json(
         &self,
         method: &str,
-        params_json: String,
+        params_json: &str,
         session_id: Option<&str>,
         timeout: Duration,
     ) -> RwResult<Value> {
@@ -30352,15 +31676,25 @@ struct ContextInner {
     browser: Arc<BrowserInner>,
     context_id: Option<String>,
     lifecycle: Arc<CloseLifecycle>,
+    /// If the drop of the last handle disposes the context. It is false for a context of the
+    /// binding-neutral API: the caller closes that context with `close()`, as for a page that
+    /// the caller got.
+    dispose_on_drop: AtomicBool,
 }
 
+fn parse_browser_context_options(options_json: Option<&str>) -> RwResult<BrowserContextOptions> {
+    match options_json {
+        Some(value) if !value.trim().is_empty() => Ok(serde_json::from_str(value)?),
+        _ => Ok(BrowserContextOptions::default()),
+    }
+}
+
+#[cfg(any(feature = "python", test))]
 fn browser_context_create_params(options_json: Option<&str>) -> RwResult<Value> {
-    let options = match options_json {
-        Some(value) if !value.trim().is_empty() => {
-            serde_json::from_str::<BrowserContextOptions>(value)?
-        }
-        _ => BrowserContextOptions::default(),
-    };
+    browser_context_params(&parse_browser_context_options(options_json)?)
+}
+
+fn browser_context_params(options: &BrowserContextOptions) -> RwResult<Value> {
     let mut params = json!({ "disposeOnDetach": true });
     if let Some(proxy) = &options.proxy {
         params["proxyServer"] = Value::String(proxy_server(proxy)?.to_string());
@@ -30406,13 +31740,17 @@ async fn create_browser_context_inner(
                 browser,
                 context_id: Some(context_id),
                 lifecycle: Arc::new(CloseLifecycle::new()),
+                dispose_on_drop: AtomicBool::new(true),
             }))
         },
     )
     .await
 }
 
-async fn close_context_cleanup(context: Arc<ContextInner>) -> RwResult<()> {
+/// The time limit of a context disposal when the caller gives none.
+const CONTEXT_DISPOSAL_TIMEOUT: Duration = Duration::from_secs(5);
+
+async fn close_context_cleanup(context: Arc<ContextInner>, timeout: Duration) -> RwResult<()> {
     if let Some(context_id) = context.context_id.clone() {
         context
             .browser
@@ -30421,21 +31759,28 @@ async fn close_context_cleanup(context: Arc<ContextInner>) -> RwResult<()> {
                 "Target.disposeBrowserContext",
                 json!({ "browserContextId": context_id }),
                 None,
-                Duration::from_secs(5),
+                timeout,
             )
             .await?;
     }
     Ok(())
 }
 
-async fn close_context_async(context: Arc<ContextInner>) -> RwResult<()> {
+async fn close_context_async(context: Arc<ContextInner>, timeout: Duration) -> RwResult<()> {
     let lifecycle = Arc::clone(&context.lifecycle);
-    single_flight_close(lifecycle, false, move || close_context_cleanup(context)).await
+    single_flight_close(lifecycle, false, move || {
+        close_context_cleanup(context, timeout)
+    })
+    .await
 }
 
 impl ContextInner {
+    fn mark_delivered(&self) {
+        self.dispose_on_drop.store(false, Ordering::SeqCst);
+    }
+
     fn close_in_background(&self) {
-        if self.lifecycle.is_closing_or_closed() {
+        if !self.dispose_on_drop.load(Ordering::SeqCst) || self.lifecycle.is_closing_or_closed() {
             return;
         }
         let Some(context_id) = self.context_id.clone() else {
@@ -30452,7 +31797,7 @@ impl ContextInner {
                         "Target.disposeBrowserContext",
                         json!({ "browserContextId": context_id }),
                         None,
-                        Duration::from_secs(5),
+                        CONTEXT_DISPOSAL_TIMEOUT,
                     )
                     .await
                     .map(|_| ())
@@ -30837,6 +32182,12 @@ impl Drop for CreatedTargetGuard {
 }
 
 impl PageInner {
+    /// True when the listener of the page saw the end of the page: its target closed or
+    /// crashed.
+    fn has_ended(&self) -> bool {
+        self.target_closed.load(Ordering::SeqCst) || self.crashed.load(Ordering::SeqCst)
+    }
+
     /// Locks the navigation transition state of the page.
     ///
     /// Lock order: the retention gate of the client, then this lock, then the
@@ -34310,14 +35661,14 @@ impl PyBrowserContext {
         let context = Arc::clone(&self.inner);
         let browser = Arc::clone(&context.browser);
         browser
-            .block_on(close_context_async(context))
+            .block_on(close_context_async(context, CONTEXT_DISPOSAL_TIMEOUT))
             .map_err(py_err)
     }
 
     fn close_async(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         let context = Arc::clone(&self.inner);
         let runtime = context.browser.runtime.handle().clone();
-        let cleanup = runtime.spawn(close_context_async(context));
+        let cleanup = runtime.spawn(close_context_async(context, CONTEXT_DISPOSAL_TIMEOUT));
         python_future_on(
             py,
             runtime,
@@ -34961,33 +36312,65 @@ async fn dispatch_mouse_click_sequence_in_session(
     deadline: OperationDeadline,
 ) -> RwResult<()> {
     let steps = step_count.max(1);
-    for index in 1..=steps {
+    let move_payload = |index: u32| {
         let fraction = index as f64 / steps as f64;
         let x = start_x + (target_x - start_x) * fraction;
         let y = start_y + (target_y - start_y) * fraction;
+        mouse_event_payload("mouseMoved", x, y, "none", initial_buttons, 0, modifiers)
+    };
+    let press_payload = |count: i64| {
+        mouse_event_payload(
+            "mousePressed",
+            target_x,
+            target_y,
+            button,
+            initial_buttons | button_mask,
+            count,
+            modifiers,
+        )
+    };
+    let release_payload = |count: i64| {
+        mouse_event_payload(
+            "mouseReleased",
+            target_x,
+            target_y,
+            button,
+            initial_buttons & !button_mask,
+            count,
+            modifiers,
+        )
+    };
+    // A click with no delay sends its last move with the presses and releases as
+    // one batch. Each earlier move keeps its own round trip: the renderer can
+    // merge moves that arrive together, and then the page gets fewer move events.
+    let has_delay = delay_ms > 0.0;
+    for index in 1..=steps - u32::from(!has_delay) {
         client
             .send(
                 "Input.dispatchMouseEvent",
-                mouse_event_payload("mouseMoved", x, y, "none", initial_buttons, 0, modifiers),
+                move_payload(index),
                 Some(session_id),
                 deadline.remaining()?,
             )
             .await?;
     }
+    if !has_delay {
+        return dispatch_mouse_click_batch_in_session(
+            client,
+            session_id,
+            move_payload(steps),
+            (1..=click_count.max(0)).map(|count| (press_payload(count), release_payload(count))),
+            deadline,
+        )
+        .await;
+    }
 
+    let delay = Duration::from_secs_f64(delay_ms / 1000.0);
     for count in 1..=click_count.max(0) {
         let press_result = client
             .send(
                 "Input.dispatchMouseEvent",
-                mouse_event_payload(
-                    "mousePressed",
-                    target_x,
-                    target_y,
-                    button,
-                    initial_buttons | button_mask,
-                    count,
-                    modifiers,
-                ),
+                press_payload(count),
                 Some(session_id),
                 deadline.remaining()?,
             )
@@ -34996,14 +36379,11 @@ async fn dispatch_mouse_click_sequence_in_session(
         // A timed-out or failed response is ambiguous: Chromium may already
         // have accepted the press. Always send a release with an independent
         // cleanup budget before returning from this owned physical phase.
-        let delay_result = if press_result.is_ok() && delay_ms > 0.0 {
+        let delay_result = if press_result.is_ok() {
             match deadline.remaining() {
-                Ok(remaining) => tokio::time::timeout(
-                    remaining,
-                    tokio::time::sleep(Duration::from_secs_f64(delay_ms / 1000.0)),
-                )
-                .await
-                .map_err(|_| RwError::Timeout(duration_millis_u64(deadline.timeout))),
+                Ok(remaining) => tokio::time::timeout(remaining, tokio::time::sleep(delay))
+                    .await
+                    .map_err(|_| RwError::Timeout(duration_millis_u64(deadline.timeout))),
                 Err(error) => Err(error),
             }
         } else {
@@ -35012,31 +36392,77 @@ async fn dispatch_mouse_click_sequence_in_session(
         let release_result = client
             .send(
                 "Input.dispatchMouseEvent",
-                mouse_event_payload(
-                    "mouseReleased",
-                    target_x,
-                    target_y,
-                    button,
-                    initial_buttons & !button_mask,
-                    count,
-                    modifiers,
-                ),
+                release_payload(count),
                 Some(session_id),
                 RELEASE_CLEANUP_TIMEOUT,
             )
             .await
             .map(|_| ());
         committed_click_dispatch_result(press_result, delay_result, release_result)?;
-        if count < click_count && delay_ms > 0.0 {
-            tokio::time::timeout(
-                deadline.remaining()?,
-                tokio::time::sleep(Duration::from_secs_f64(delay_ms / 1000.0)),
-            )
-            .await
-            .map_err(|_| {
-                RwError::Timeout(deadline.timeout.as_millis().min(u128::from(u64::MAX)) as u64)
-            })?;
+        if count < click_count {
+            tokio::time::timeout(deadline.remaining()?, tokio::time::sleep(delay))
+                .await
+                .map_err(|_| {
+                    RwError::Timeout(deadline.timeout.as_millis().min(u128::from(u64::MAX)) as u64)
+                })?;
         }
+    }
+    Ok(())
+}
+
+/// Sends the last move of a click and each press and release as one batch.
+///
+/// The engine writes the events in order and then waits for the answers. The
+/// browser dispatches the input of one session in the order of arrival. So the
+/// page gets the same events in the same order as from one command at a time,
+/// and the batch needs one round trip. Chrome answers a move at the next frame,
+/// and the press no longer waits for that answer.
+///
+/// The browser has each press and release before the engine has an answer. So
+/// when the move or a press gets no answer before the deadline, the click can
+/// still reach the page later, as it can after a press with no answer in a
+/// click that sends one command at a time. Each press has its release. The
+/// engine waits for the answer to a release only when its press succeeded, and
+/// that wait has its own time budget.
+async fn dispatch_mouse_click_batch_in_session(
+    client: &CdpClient,
+    session_id: &str,
+    last_move: Value,
+    clicks: impl Iterator<Item = (Value, Value)>,
+    deadline: OperationDeadline,
+) -> RwResult<()> {
+    let remaining = deadline.remaining()?;
+    let enqueue = |payload: Value, timeout: Duration| {
+        client.enqueue(
+            "Input.dispatchMouseEvent",
+            payload,
+            Some(session_id),
+            timeout,
+        )
+    };
+    let last_move = enqueue(last_move, remaining)?;
+    let mut answers = Vec::new();
+    for (press, release) in clicks {
+        let press = enqueue(press, remaining)?;
+        let release = enqueue(release, RELEASE_CLEANUP_TIMEOUT)?;
+        answers.push(async move {
+            let press_result = press.wait().await;
+            let release_result = if press_result.is_ok() {
+                release.wait().await.map(|_| ())
+            } else {
+                Ok(())
+            };
+            (press_result, release_result)
+        });
+    }
+    // The time limit of a written command starts with the wait for its answer. The
+    // waits for the move and for each press start here. The wait for a release
+    // starts when its press has a result.
+    let (move_result, click_results) =
+        tokio::join!(last_move.wait(), futures_util::future::join_all(answers));
+    move_result?;
+    for (press_result, release_result) in click_results {
+        committed_click_dispatch_result(press_result, Ok(()), release_result)?;
     }
     Ok(())
 }
@@ -35077,65 +36503,62 @@ async fn resolve_locator_point(
     strict: bool,
     deadline: OperationDeadline,
 ) -> RwResult<ResolvedLocatorPoint> {
-    let resolution =
-        resolve_locator_action_session(Arc::clone(&page), locator_json, deadline).await?;
     let strict_guard = if strict {
         "if (matches.length > 1) throw new Error(`strict mode violation: locator resolved to ${matches.length} elements while trying to click`);"
     } else {
         ""
     };
-    let expression = locator_script(
-        &resolution.locator_json,
-        index,
-        &format!(
-            "{strict_guard} if (!el) throw new Error('No element matches locator'); return el;"
-        ),
+    let body = format!(
+        "{strict_guard} if (!el) throw new Error('No element matches locator'); return el;"
     );
-    let remote = if let Some(frame_id) = resolution.frame_id.as_deref() {
-        evaluate_handle_expression_in_frame_context(
-            &page.browser.client,
-            &resolution.session_id,
-            frame_id,
-            expression,
-            deadline,
-        )
-        .await?
-    } else {
-        evaluate_handle_expression_in_session(
-            &page.browser.client,
-            &resolution.session_id,
-            expression,
-            deadline,
-        )
-        .await?
+    let mut first_attempt = true;
+    let (resolution, remote) = loop {
+        let resolution =
+            resolve_locator_action_session(Arc::clone(&page), locator_json, deadline).await?;
+        let expression = locator_script(&resolution.locator_json, index, &body);
+        // The world of the frame comes from the context cache of the page. So after an
+        // earlier action in the same document, this lookup needs no setup command.
+        match evaluate_handle_locator_resolution(&page, &resolution, expression, deadline).await {
+            // The browser can replace the document before the engine gets the event, and
+            // then the cache still has the world of the old document. A lookup that fails
+            // with a context loss removes that entry. The lookup changes nothing in the
+            // page, so it runs one more time, with a new resolution and a new world.
+            Err(error) if first_attempt && is_protocol_context_loss(&error) => {
+                first_attempt = false;
+            }
+            result => break (resolution, result?),
+        }
     };
     let object_id = remote
         .get("objectId")
         .and_then(Value::as_str)
         .ok_or_else(|| RwError::Message("locator did not resolve to an element".to_string()))?
         .to_string();
-    let box_model = page
-        .browser
-        .client
-        .send(
-            "DOM.getBoxModel",
+    // The release goes out directly after the measurement, without a wait for the
+    // answer. The renderer runs the commands of one session in order. So the
+    // measurement still finds the object, and the release adds no round trip.
+    let client = &page.browser.client;
+    let remaining = deadline.remaining()?;
+    let box_model = client.enqueue(
+        "DOM.getBoxModel",
+        json!({ "objectId": object_id }),
+        Some(&resolution.session_id),
+        remaining,
+    )?;
+    let release = client
+        .enqueue(
+            "Runtime.releaseObject",
             json!({ "objectId": object_id }),
             Some(&resolution.session_id),
-            deadline.remaining()?,
+            remaining.min(Duration::from_secs(1)),
         )
-        .await;
-    if let Ok(remaining) = deadline.remaining_capped(Duration::from_secs(1)) {
-        let _ = page
-            .browser
-            .client
-            .send(
-                "Runtime.releaseObject",
-                json!({ "objectId": object_id }),
-                Some(&resolution.session_id),
-                remaining,
-            )
-            .await;
-    }
+        .ok();
+    // Both waits start now, so the cleanup cannot add time after a late measurement.
+    let (box_model, _) = tokio::join!(box_model.wait(), async {
+        if let Some(release) = release {
+            let _ = release.wait().await;
+        }
+    });
     let box_model = box_model?;
     // DOM.getBoxModel coordinates are relative to the CDP target that owns the
     // execution context. A same-process child frame shares the page target, so
@@ -37655,21 +39078,12 @@ async fn evaluate_locator_fill_for_page(
         let json = match json {
             Some(json) => json,
             None => {
-                if let Some(frame_id) = resolution.frame_id.as_deref() {
-                    create_isolated_world_for_frame(
-                        &page.browser.client,
-                        &resolution.session_id,
-                        frame_id,
-                        deadline.remaining()?,
-                    )
-                    .await?;
+                // The registration below reaches the worlds that exist when the browser runs
+                // it. So the world of the frame must exist first. A world that this page
+                // already knows costs no command here.
+                if resolution.frame_id.is_some() {
+                    execution_context_for_locator_resolution(&page, &resolution, deadline).await?;
                 }
-                enable_action_dispatch_binding_for_session(
-                    &page.browser.client,
-                    &resolution.session_id,
-                    deadline.remaining()?,
-                )
-                .await?;
                 let dispatch_id = NEXT_ACTION_DISPATCH_ID
                     .fetch_add(1, Ordering::Relaxed)
                     .to_string();
@@ -37689,19 +39103,42 @@ async fn evaluate_locator_fill_for_page(
                         &serde_json::to_string(dispatch_guard.token())?,
                     );
                 action_dispatch_guard = Some(dispatch_guard);
+                let expression = locator_script(&resolution.locator_json, index, &dispatch_body);
+                // The registration goes out first, and the evaluation starts without a wait
+                // for its answer. The browser runs the commands of one session in order. So the
+                // script finds the binding, and the registration adds no round trip.
+                let registration = enqueue_action_dispatch_binding(
+                    &page.browser.client,
+                    &resolution.session_id,
+                    deadline.remaining()?,
+                )?;
                 if let Some(drop_cleanup) = drop_cleanup.as_deref_mut() {
                     drop_cleanup.arm_for_install(&resolution);
                 }
-                let expression = locator_script(&resolution.locator_json, index, &dispatch_body);
-                match evaluate_locator_resolution(
-                    &page,
-                    &resolution,
-                    expression,
-                    deadline,
-                    Duration::ZERO,
-                )
-                .await
-                {
+                let (registration, evaluation) = tokio::join!(
+                    registration.wait(),
+                    evaluate_locator_resolution(
+                        &page,
+                        &resolution,
+                        expression,
+                        deadline,
+                        Duration::ZERO,
+                    ),
+                );
+                if let Err(error) = registration {
+                    // The engine sent the script without a registration that the browser
+                    // confirmed. The result of the script stands only when a terminal receipt
+                    // came through the binding: then the binding works and the action is
+                    // complete.
+                    if action_dispatch_guard
+                        .as_ref()
+                        .and_then(PendingActionDispatchGuard::terminal_receipt)
+                        .is_none()
+                    {
+                        return Err(error);
+                    }
+                }
+                match evaluation {
                     Ok(json) => json,
                     Err(error) => {
                         if let Some(receipt) = action_dispatch_guard
@@ -37750,22 +39187,6 @@ async fn evaluate_locator_fill_for_page(
                 result["type"] = Value::String("pending".to_string());
                 return Ok(result.to_string());
             }
-            let ready_expression = fill_guard_ready_expression(&guard_key)?;
-            let ready_json = evaluate_locator_resolution(
-                &page,
-                &resolution,
-                ready_expression,
-                deadline,
-                Duration::ZERO,
-            )
-            .await?;
-            let ready =
-                decode_runtime_serialized_value(serde_json::from_str::<Value>(&ready_json)?)
-                    .as_bool();
-            if ready != Some(true) {
-                result["type"] = Value::String("pending".to_string());
-                return Ok(result.to_string());
-            }
             let dispatch_guard = action_dispatch_guard.as_ref().ok_or_else(|| {
                 RwError::Message("native fill dispatch was not registered".to_string())
             })?;
@@ -37793,30 +39214,44 @@ return null;
                 dispatch_id = serde_json::to_string(dispatch_guard.dispatch_id())?,
                 dispatch_token = serde_json::to_string(dispatch_guard.token())?,
             );
-            let commitment = evaluate_locator_resolution(
+            // One command does the settle, the ready check and the commencing receipt. The
+            // page sends the receipt in the task of the ready check, so no task of the page
+            // runs between the two, and the insert follows one round trip sooner.
+            let ready_expression = fill_guard_ready_expression(&guard_key)?;
+            let settle_expression = format!(
+                "({ready_expression}).then(ready => {{\nif (ready) {commitment_expression};\nreturn ready;\n}})"
+            );
+            let ready = match evaluate_locator_resolution(
                 &page,
                 &resolution,
-                commitment_expression,
+                settle_expression,
                 deadline,
                 Duration::ZERO,
             )
-            .await;
-            if let Err(error) = commitment {
-                if is_locator_wait_context_loss(&error) {
-                    if let Some(receipt) = dispatch_guard.terminal_receipt() {
-                        if let Some(terminal) = locator_wait_terminal_error(&page) {
-                            return Err(terminal);
-                        }
-                        return Ok(receipt);
-                    }
+            .await
+            {
+                Ok(ready_json) => {
+                    decode_runtime_serialized_value(serde_json::from_str::<Value>(&ready_json)?)
+                        .as_bool()
+                        == Some(true)
+                }
+                // The page sent the receipt, and then the browser destroyed the context before
+                // the answer. The insert was not sent, so the next attempt can start again.
+                Err(error)
+                    if dispatch_guard.has_commencing_receipt()
+                        && is_locator_wait_context_loss(&error) =>
+                {
                     if let Some(terminal) = locator_wait_terminal_error(&page) {
                         return Err(terminal);
                     }
-                    result["ok"] = Value::Bool(false);
-                    result["type"] = Value::String("pending".to_string());
-                    return Ok(result.to_string());
+                    false
                 }
-                return Err(error);
+                // Each other error fails the attempt.
+                Err(error) => return Err(error),
+            };
+            if !ready {
+                result["type"] = Value::String("pending".to_string());
+                return Ok(result.to_string());
             }
             if !dispatch_guard.has_commencing_receipt() {
                 return Err(RwError::Message(
@@ -39093,6 +40528,40 @@ fn parse_navigation_request_ids(request_ids_json: Option<&str>) -> RwResult<Vec<
     }
 }
 
+/// The error of a `Page.navigate` answer, or `Ok` when the navigation started. The browser
+/// aborts a navigation that becomes a download, and also one that gets a response with no
+/// content (status 204). The `isDownload` field of the answer tells the two apart. A browser
+/// without that field gives `net::ERR_ABORTED` for both.
+fn check_navigate_answer(
+    client: &CdpClient,
+    method_label: &str,
+    answer: &Value,
+    target_url: &str,
+) -> RwResult<()> {
+    let Some(error_text) = answer.get("errorText").and_then(Value::as_str) else {
+        return Ok(());
+    };
+    if let Some(is_download) = answer.get("isDownload").and_then(Value::as_bool) {
+        client
+            .runtime_state
+            .lock()
+            .unwrap()
+            .navigate_answer_names_download = true;
+        if is_download {
+            return Err(RwError::Message(format!(
+                "{method_label}: Download is starting"
+            )));
+        }
+    }
+    let failed_url = answer
+        .get("url")
+        .and_then(Value::as_str)
+        .unwrap_or(target_url);
+    Err(RwError::Message(format!(
+        "{method_label}: {error_text} at {failed_url}"
+    )))
+}
+
 async fn page_goto_async(
     page: Arc<PageInner>,
     url: String,
@@ -39133,15 +40602,7 @@ async fn page_goto_async(
         }
         Err(error) => return Err(error),
     };
-    if let Some(error_text) = result.get("errorText").and_then(Value::as_str) {
-        let failed_url = result
-            .get("url")
-            .and_then(Value::as_str)
-            .unwrap_or(target_url.as_str());
-        return Err(RwError::Message(format!(
-            "Page.goto: {error_text} at {failed_url}"
-        )));
-    }
+    check_navigate_answer(&client, "Page.goto", &result, &target_url)?;
     let loader_id = result
         .get("loaderId")
         .and_then(Value::as_str)
@@ -39290,15 +40751,7 @@ async fn page_goto_observed_impl(
         }
         Err(error) => return Err(error),
     };
-    if let Some(error_text) = result.get("errorText").and_then(Value::as_str) {
-        let failed_url = result
-            .get("url")
-            .and_then(Value::as_str)
-            .unwrap_or(target_url.as_str());
-        return Err(RwError::Message(format!(
-            "Page.goto: {error_text} at {failed_url}"
-        )));
-    }
+    check_navigate_answer(&client, "Page.goto", &result, &target_url)?;
     let loader_id = result
         .get("loaderId")
         .and_then(Value::as_str)
@@ -39353,7 +40806,8 @@ async fn page_goto_observed_impl(
         }
         Err(error) => return Err(error),
     };
-    if !response.same_document {
+    // A commit wait ended at the commit of the document, so it has no later completion point.
+    if !response.same_document && wait_until != "commit" {
         wait_for_navigation(
             &client,
             &mut completion_events,
@@ -39444,11 +40898,19 @@ async fn page_reload_observed_impl(
     )
     .await?;
     if wait_until != "commit" {
+        // The navigation wait above ended at the requested state. For `networkidle`, that
+        // is the idle network with its quiet time. So this wait needs only the load event,
+        // and it adds no second quiet time.
+        let completion_state = if wait_until == "networkidle" {
+            "load"
+        } else {
+            wait_until.as_str()
+        };
         wait_for_load_state(
             &client,
             &mut completion_events,
             &session_id,
-            &wait_until,
+            completion_state,
             deadline.remaining()?,
         )
         .await?;
@@ -40825,7 +42287,7 @@ impl BackgroundOverrideGuard {
             .client
             .send_raw_params_json(
                 "Emulation.setDefaultBackgroundColorOverride",
-                "{}".to_string(),
+                "{}",
                 Some(&self.session_id),
                 Duration::from_secs(5),
             )
@@ -40852,7 +42314,7 @@ impl Drop for BackgroundOverrideGuard {
                 .client
                 .send_raw_params_json(
                     "Emulation.setDefaultBackgroundColorOverride",
-                    "{}".to_string(),
+                    "{}",
                     Some(&session_id),
                     Duration::from_secs(5),
                 )
@@ -40861,6 +42323,85 @@ impl Drop for BackgroundOverrideGuard {
             drop(screenshot_lock);
         });
     }
+}
+
+/// How many times a capture is sent again after the browser had no frame of the page to
+/// copy. A page that the browser does not draw, for example a tab in the background of a
+/// headed window, gives the same answer for as long as it is hidden, so the tries have a
+/// limit.
+const SCREENSHOT_NO_FRAME_RETRIES: u32 = 5;
+/// The pause before the first new try. Each later pause is two times as long.
+const SCREENSHOT_RETRY_FIRST_PAUSE: Duration = Duration::from_millis(5);
+
+fn is_screenshot_without_frame_error(error: &RwError) -> bool {
+    matches!(
+        error,
+        RwError::Cdp { message, .. } if message.contains("Unable to capture screenshot")
+    )
+}
+
+/// True when the event log has a committed navigation of the main frame of the session from
+/// `cursor` on. A log that no longer has the events from `cursor` on counts as a navigation.
+fn main_frame_navigated_since(client: &CdpClient, session_id: &str, cursor: u64) -> bool {
+    let log = client.event_log.lock().unwrap();
+    cursor < log.oldest_seq()
+        || log.iter_since(cursor).any(|(_, event)| {
+            event.get("method").and_then(Value::as_str) == Some("Page.frameNavigated")
+                && event.get("sessionId").and_then(Value::as_str) == Some(session_id)
+                && event.pointer("/params/frame/parentId").is_none()
+        })
+}
+
+/// Sends `Page.captureScreenshot`, and sends it again while the browser answers "Unable to
+/// capture screenshot". That answer means that the browser has no frame of the page to
+/// copy, for example for a moment after a navigation. The next frame ends it, so a few
+/// tries with short pauses are enough. The browser gives the same answer for a capture
+/// that can never succeed, for example one that is too large. Such a capture uses all the
+/// tries and then returns the answer of the first try.
+///
+/// A new try counts only for the document that the caller prepared the capture for. The
+/// preparation can be a clip from the layout of the document, a mask or a style.
+/// `document_cursor` is the position of the event log before that preparation. When the
+/// main frame navigates after that position, the caller gets the answer of the first try,
+/// and no new try starts.
+async fn capture_screenshot_when_ready(
+    client: &CdpClient,
+    session_id: &str,
+    params_json: &str,
+    timeout: Duration,
+    document_cursor: u64,
+) -> RwResult<Value> {
+    let capture = move |time_limit: Duration| {
+        client.send_raw_params_json(
+            "Page.captureScreenshot",
+            params_json,
+            Some(session_id),
+            time_limit,
+        )
+    };
+    let deadline = OperationDeadline::new(timeout);
+    let mut answer = capture(timeout).await;
+    let mut pause = SCREENSHOT_RETRY_FIRST_PAUSE;
+    for _ in 0..SCREENSHOT_NO_FRAME_RETRIES {
+        if !matches!(&answer, Err(error) if is_screenshot_without_frame_error(error))
+            || main_frame_navigated_since(client, session_id, document_cursor)
+        {
+            break;
+        }
+        tokio::time::sleep(deadline.remaining_capped(pause).unwrap_or_default()).await;
+        let Ok(remaining) = deadline.remaining() else {
+            break;
+        };
+        let next_answer = capture(remaining).await;
+        // The navigation can commit while the new try runs. Its answer is then for a
+        // document that the caller did not prepare.
+        if main_frame_navigated_since(client, session_id, document_cursor) {
+            break;
+        }
+        answer = next_answer;
+        pause *= 2;
+    }
+    answer
 }
 
 async fn page_screenshot_async(
@@ -40872,9 +42413,13 @@ async fn page_screenshot_async(
     image_type: String,
     quality: Option<u32>,
     omit_background: bool,
+    document_cursor: Option<u64>,
 ) -> RwResult<Vec<u8>> {
     let client = Arc::clone(&page.browser.client);
     let session_id = page.session_id.clone();
+    // A caller that prepared the page for this capture gives the position of the event log
+    // from before its preparation. For each other caller the preparation starts here.
+    let document_cursor = document_cursor.unwrap_or_else(|| client.event_cursor());
     let transparent_background = omit_background && image_type != "jpeg";
     let mut screenshot_lock = Some(Arc::clone(&page.screenshot_lock).lock_owned().await);
     let mut background_guard = None;
@@ -40886,7 +42431,7 @@ async fn page_screenshot_async(
         client
             .send_raw_params_json(
                 "Emulation.setDefaultBackgroundColorOverride",
-                "{\"color\":{\"r\":0,\"g\":0,\"b\":0,\"a\":0}}".to_string(),
+                "{\"color\":{\"r\":0,\"g\":0,\"b\":0,\"a\":0}}",
                 Some(&session_id),
                 timeout,
             )
@@ -40907,9 +42452,9 @@ async fn page_screenshot_async(
         quality,
         clip.as_ref(),
     )?;
-    let capture_result = client
-        .send_raw_params_json("Page.captureScreenshot", params, Some(&session_id), timeout)
-        .await;
+    let capture_result =
+        capture_screenshot_when_ready(&client, &session_id, &params, timeout, document_cursor)
+            .await;
     if let Some(guard) = background_guard.as_mut() {
         let restore_result = guard.restore().await;
         if capture_result.is_ok() {
@@ -40930,31 +42475,43 @@ async fn page_screenshot_async(
     Ok(bytes)
 }
 
+/// Reports if the reply to a command says that its target or its session is gone.
+fn reply_says_target_is_gone(error: &RwError) -> bool {
+    matches!(
+        error,
+        RwError::Cdp { message, .. }
+            if message.contains("No target with given id")
+                || message.contains("Session with given id not found")
+    )
+}
+
 async fn page_close_cleanup(
     page: Arc<PageInner>,
     timeout: Duration,
     run_before_unload: bool,
 ) -> RwResult<()> {
-    if run_before_unload {
-        page.browser
-            .client
-            .send(
-                "Page.close",
-                json!({ "runBeforeUnload": true }),
-                Some(&page.session_id),
-                timeout,
-            )
-            .await?;
-    } else {
-        page.browser
-            .client
-            .send(
-                "Target.closeTarget",
-                json!({ "targetId": page.target_id }),
-                None,
-                timeout,
-            )
-            .await?;
+    // The browser can close a target before this call: with the disposal of its context, on
+    // `window.close()`, or when a person closes the tab. The close command would then get an
+    // error for a target that is gone, so such a page counts as closed.
+    let mut target_gone = page.target_closed.load(Ordering::SeqCst);
+    if !target_gone {
+        let client = &page.browser.client;
+        let sent = if run_before_unload {
+            let params = json!({ "runBeforeUnload": true });
+            client
+                .send("Page.close", params, Some(&page.session_id), timeout)
+                .await
+        } else {
+            let params = json!({ "targetId": page.target_id });
+            client
+                .send("Target.closeTarget", params, None, timeout)
+                .await
+        };
+        match sent {
+            Ok(_) => {}
+            Err(error) if reply_says_target_is_gone(&error) => target_gone = true,
+            Err(error) => return Err(error),
+        }
     }
     page.browser.attached_pages.remove_page(
         &page.target_id,
@@ -40962,7 +42519,7 @@ async fn page_close_cleanup(
         Arc::as_ptr(&page),
     );
     page.close_target_on_drop.store(false, Ordering::SeqCst);
-    if !run_before_unload {
+    if target_gone || !run_before_unload {
         page.release_memory_buffers();
     }
     Ok(())
@@ -41190,6 +42747,19 @@ impl PyPage {
         .to_string()
     }
 
+    /// True when the browser says in a failed navigate answer if the navigation became a
+    /// download. The engine then raises "Download is starting" itself, and
+    /// `net::ERR_ABORTED` means that no download started.
+    fn navigate_answer_names_download(&self) -> bool {
+        self.inner
+            .browser
+            .client
+            .runtime_state
+            .lock()
+            .unwrap()
+            .navigate_answer_names_download
+    }
+
     fn goto_async(
         &self,
         py: Python<'_>,
@@ -41408,6 +42978,7 @@ impl PyPage {
                 image_type.unwrap_or("png").to_string(),
                 quality,
                 omit_background.unwrap_or(false),
+                None,
             ),
             |py, bytes| Ok(PyBytes::new(py, &bytes).unbind().into_any()),
         )
@@ -42094,15 +43665,7 @@ return win.__rustwrightCleanupDrag ? win.__rustwrightCleanupDrag() : false;
                         deadline.remaining()?,
                     )
                     .await?;
-                if let Some(error_text) = result.get("errorText").and_then(Value::as_str) {
-                    let failed_url = result
-                        .get("url")
-                        .and_then(Value::as_str)
-                        .unwrap_or(target_url.as_str());
-                    return Err(RwError::Message(format!(
-                        "Frame.goto: {error_text} at {failed_url}"
-                    )));
-                }
+                check_navigate_answer(&client, "Frame.goto", &result, &target_url)?;
                 let loader_id = result
                     .get("loaderId")
                     .and_then(Value::as_str)
@@ -42183,7 +43746,7 @@ return win.__rustwrightCleanupDrag ? win.__rustwrightCleanupDrag() : false;
                 client
                     .send_raw_params_json(
                         "Page.setDocumentContent",
-                        params_json,
+                        &params_json,
                         Some(&session_id),
                         timeout,
                     )
@@ -42664,23 +44227,9 @@ return win.__rustwrightCleanupDrag ? win.__rustwrightCleanupDrag() : false;
         let client = Arc::clone(&browser.client);
         let session_id = page.session_id.clone();
         browser
-            .block_on(async move {
-                let throughput = if offline { 0 } else { 10_000_000 };
-                client
-                    .send(
-                        "Network.emulateNetworkConditions",
-                        json!({
-                            "offline": offline,
-                            "latency": 0,
-                            "downloadThroughput": throughput,
-                            "uploadThroughput": throughput,
-                        }),
-                        Some(&session_id),
-                        timeout,
-                    )
-                    .await?;
-                Ok(())
-            })
+            .block_on(
+                async move { session_set_offline(&client, &session_id, offline, timeout).await },
+            )
             .map_err(py_err)
     }
 
@@ -43780,7 +45329,7 @@ return win.__rustwrightCleanupDrag ? win.__rustwrightCleanupDrag() : false;
             .map_err(py_err)
     }
 
-    #[pyo3(signature = (path=None, full_page=None, clip_json=None, timeout_ms=None, image_type=None, quality=None, omit_background=None))]
+    #[pyo3(signature = (path=None, full_page=None, clip_json=None, timeout_ms=None, image_type=None, quality=None, omit_background=None, document_cursor=None))]
     fn screenshot(
         &self,
         py: Python<'_>,
@@ -43791,6 +45340,7 @@ return win.__rustwrightCleanupDrag ? win.__rustwrightCleanupDrag() : false;
         image_type: Option<&str>,
         quality: Option<u32>,
         omit_background: Option<bool>,
+        document_cursor: Option<u64>,
     ) -> PyResult<Py<PyBytes>> {
         let page = Arc::clone(&self.inner);
         let path = path.map(ToString::to_string);
@@ -43817,6 +45367,7 @@ return win.__rustwrightCleanupDrag ? win.__rustwrightCleanupDrag() : false;
                     image_type,
                     quality,
                     omit_background,
+                    document_cursor,
                 ))
             })
             .map_err(py_err)?;
@@ -46661,6 +48212,8 @@ fn chromium_executable_path() -> PyResult<Option<String>> {
 #[derive(Clone)]
 pub struct RustwrightBrowser {
     inner: Arc<BrowserInner>,
+    /// The offline mode and the pages of the default context, for each handle of this browser.
+    default_context: Arc<Mutex<NativeContextState>>,
 }
 
 #[derive(Clone)]
@@ -47234,6 +48787,13 @@ impl RustwrightNavigationDetailReceiver {
         self.queue.state.lock().unwrap().dropped
     }
 
+    /// True when no further navigation can come: the page closed or crashed, or the
+    /// connection to the browser ended. A `recv_timeout()` that returns `None` then did not
+    /// run out of time.
+    pub fn is_closed(&self) -> bool {
+        self.queue.state.lock().unwrap().closed
+    }
+
     #[doc(hidden)]
     pub fn latest_sequence(&self) -> u64 {
         // The event-log cursor is advanced synchronously at CDP ingress, before
@@ -47310,7 +48870,7 @@ pub fn rustwright_launch_chromium_with_cancel(
         None => launch_chromium_with_options(options),
     };
     match result {
-        Ok(inner) => Ok(RustwrightBrowser { inner }),
+        Ok(inner) => Ok(RustwrightBrowser::from_inner(inner)),
         Err(_) if cancel.is_some_and(CancelToken::is_cancelled) => Err(RwError::Cancelled),
         Err(error) => Err(error),
     }
@@ -47397,7 +48957,22 @@ pub fn rustwright_connect_over_cdp_with_cancel(
         timeout,
         cancel.cloned(),
     )
-    .map(|inner| RustwrightBrowser { inner })
+    .map(RustwrightBrowser::from_inner)
+}
+
+/// Attach to a CDP endpoint with the option encoding of the language bindings: a timeout in
+/// milliseconds (nothing for 30 s, 0 for no limit) and the headers as a JSON object.
+pub fn rustwright_connect_over_cdp_json(
+    endpoint: &str,
+    timeout_ms: Option<f64>,
+    headers_json: Option<&str>,
+) -> RwResult<RustwrightBrowser> {
+    let headers = parse_header_pairs(headers_json)?;
+    rustwright_connect_over_cdp(
+        endpoint,
+        &headers,
+        BrowserInner::command_timeout(timeout_ms),
+    )
 }
 
 pub fn rustwright_chromium_executable_path() -> Option<String> {
@@ -47411,9 +48986,9 @@ impl RustwrightBrowser {
 
     pub fn new_page_with_cancel(&self, cancel: Option<&CancelToken>) -> RwResult<RustwrightPage> {
         self.inner.ensure_open()?;
-        let inner = create_page_raw_cancelable(Arc::clone(&self.inner), None, cancel)?;
-        inner.mark_delivered();
-        Ok(RustwrightPage { inner })
+        let page = create_page_raw_cancelable(Arc::clone(&self.inner), None, cancel)?;
+        // The page is in the default context and gets its offline mode.
+        deliver_context_page(&self.default_context, page)
     }
 
     pub fn close(&self) -> RwResult<()> {
@@ -47521,6 +49096,591 @@ impl RustwrightBrowser {
     }
 }
 
+/// A browser context of the binding-neutral API.
+///
+/// A context has its own cookies, storage and cache. The pages of two contexts of one browser
+/// do not share them. `close()` closes the pages of the context and removes its data. The drop
+/// of a handle closes nothing, as for a page: a context stays until `close()` or until the
+/// browser closes.
+#[derive(Clone)]
+pub struct RustwrightBrowserContext {
+    inner: Arc<ContextInner>,
+    state: Arc<Mutex<NativeContextState>>,
+}
+
+/// The offline mode and the pages of one context. `set_offline`, `close` and the last step of
+/// a page creation hold the lock for their whole change, so they cannot interleave.
+#[derive(Default)]
+struct NativeContextState {
+    offline: bool,
+    closed: bool,
+    pages: Vec<NativeContextPage>,
+}
+
+/// One page of a context. The session stays valid after the drop of the page handle, because
+/// a page that the caller got stays open then.
+struct NativeContextPage {
+    target_id: String,
+    session_id: String,
+    page: Weak<PageInner>,
+    /// The close state of the page. The record keeps it, so a page that the caller closed
+    /// and then dropped still counts as closed.
+    lifecycle: Arc<CloseLifecycle>,
+}
+
+impl NativeContextPage {
+    /// Reports if the page is closed: the caller closed it, or the browser closed the target
+    /// of a page that still has a handle. A close that is in progress can still fail, so it
+    /// does not count. When the browser closes the target of a page with no handle, only a
+    /// rejected command tells it.
+    fn is_closed(&self) -> bool {
+        self.lifecycle.is_closed()
+            || self
+                .page
+                .upgrade()
+                .is_some_and(|page| page.target_closed.load(Ordering::SeqCst))
+    }
+}
+
+impl NativeContextState {
+    /// Records a page. A page that the caller attached again replaces its earlier record.
+    fn track(&mut self, page: &Arc<PageInner>) {
+        self.pages
+            .retain(|known| known.target_id != page.target_id && !known.is_closed());
+        self.pages.push(NativeContextPage {
+            target_id: page.target_id.clone(),
+            session_id: page.session_id.clone(),
+            page: Arc::downgrade(page),
+            lifecycle: Arc::clone(&page.lifecycle),
+        });
+    }
+}
+
+/// Records a new page in its context, applies the offline mode of the context to it, and gives
+/// it to the caller. On an error the caller does not get the page, and its drop closes it.
+fn deliver_context_page(
+    state: &Mutex<NativeContextState>,
+    page: Arc<PageInner>,
+) -> RwResult<RustwrightPage> {
+    {
+        let mut state = state.lock().unwrap();
+        if state.closed {
+            return Err(RwError::Closed);
+        }
+        if state.offline {
+            set_page_offline(&page, true)?;
+        }
+        state.track(&page);
+    }
+    page.mark_delivered();
+    Ok(RustwrightPage { inner: page })
+}
+
+impl RustwrightBrowser {
+    fn from_inner(inner: Arc<BrowserInner>) -> Self {
+        Self {
+            inner,
+            default_context: Arc::default(),
+        }
+    }
+
+    /// Creates a browser context with its own cookies and storage.
+    ///
+    /// `options_json` is a JSON object, or nothing for the defaults. `offline: true` starts the
+    /// context with the network off. The engine applies `proxy` (`server`, `bypass`) when it
+    /// creates the context.
+    pub fn new_context(&self, options_json: Option<&str>) -> RwResult<RustwrightBrowserContext> {
+        self.inner.ensure_open()?;
+        let options = parse_browser_context_options(options_json)?;
+        if options
+            .proxy
+            .as_ref()
+            .is_some_and(|proxy| proxy.username.is_some() || proxy.password.is_some())
+        {
+            // The browser has no place for them in the command that creates a context. Without
+            // this error, each request through the proxy fails with a status of 407.
+            return Err(RwError::InvalidInput(
+                "proxy: a username or a password is not supported for the proxy of a context"
+                    .to_string(),
+            ));
+        }
+        let params = browser_context_params(&options)?;
+        let browser = Arc::clone(&self.inner);
+        let inner = self
+            .inner
+            .block_on(create_browser_context_inner(browser, params))?;
+        inner.mark_delivered();
+        Ok(RustwrightBrowserContext {
+            inner,
+            state: Arc::new(Mutex::new(NativeContextState {
+                offline: options.offline,
+                ..NativeContextState::default()
+            })),
+        })
+    }
+
+    /// Returns the default context of the browser: the context of the pages that the browser
+    /// had before a `connect_over_cdp`, and of the pages of `new_page`. All handles of one
+    /// browser share its offline mode and its pages. The browser owns this context, so its
+    /// `close()` closes the browser, as in Playwright.
+    pub fn default_context(&self) -> RustwrightBrowserContext {
+        RustwrightBrowserContext {
+            inner: Arc::new(ContextInner {
+                browser: Arc::clone(&self.inner),
+                context_id: None,
+                // Not used: the close of the default context is the close of the browser,
+                // and the lifecycle of the browser records it.
+                lifecycle: Arc::new(CloseLifecycle::new()),
+                dispose_on_drop: AtomicBool::new(false),
+            }),
+            state: Arc::clone(&self.default_context),
+        }
+    }
+}
+
+impl RustwrightBrowserContext {
+    fn ensure_open(&self) -> RwResult<()> {
+        self.inner.browser.ensure_open()?;
+        if self.inner.lifecycle.is_closing_or_closed() {
+            return Err(RwError::Closed);
+        }
+        Ok(())
+    }
+
+    /// Opens a page in this context. The page starts offline if the context is offline.
+    pub fn new_page(&self) -> RwResult<RustwrightPage> {
+        self.ensure_open()?;
+        let page = create_page_raw_cancelable(
+            Arc::clone(&self.inner.browser),
+            self.inner.context_id.clone(),
+            None,
+        )?;
+        deliver_context_page(&self.state, page)
+    }
+
+    /// Returns the open pages of this context. `timeout_ms` is the limit of the listing in
+    /// milliseconds: nothing for 30 s, 0 for no limit.
+    pub fn pages(&self, timeout_ms: Option<f64>) -> RwResult<Vec<RustwrightPage>> {
+        self.ensure_open()?;
+        let listed = list_pages_raw(
+            Arc::clone(&self.inner.browser),
+            self.inner.context_id.clone(),
+            BrowserInner::command_timeout(timeout_ms),
+        )?;
+        let mut state = self.state.lock().unwrap();
+        if state.closed {
+            return Err(RwError::Closed);
+        }
+        for page in &listed {
+            let known = state.pages.iter().any(|known| {
+                known
+                    .page
+                    .upgrade()
+                    .is_some_and(|known| Arc::ptr_eq(&known, page))
+            });
+            if !known {
+                // A page that this context did not open, or one that it attached again.
+                if state.offline {
+                    set_page_offline(page, true)?;
+                }
+                state.track(page);
+            }
+        }
+        Ok(listed
+            .into_iter()
+            .map(|inner| RustwrightPage { inner })
+            .collect())
+    }
+
+    /// Returns the cookies of this context as a JSON array in the cookie shape of the
+    /// Playwright API. With `urls`, returns only the cookies that a request to one of the URLs
+    /// sends.
+    pub fn cookies(&self, urls: &[String]) -> RwResult<String> {
+        self.ensure_open()?;
+        let urls = urls
+            .iter()
+            .map(|url| {
+                reqwest::Url::parse(url)
+                    .map_err(|_| RwError::InvalidInput(format!("urls: invalid URL \"{url}\"")))
+            })
+            .collect::<RwResult<Vec<_>>>()?;
+        let result = self.send_storage_command("Storage.getCookies", json!({}))?;
+        let cookies = result
+            .get("cookies")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter(|cookie| cookie_matches_urls(cookie, &urls))
+            .map(playwright_cookie_from_cdp)
+            .collect();
+        Ok(Value::Array(cookies).to_string())
+    }
+
+    /// Adds cookies to this context. `cookies_json` is a JSON array of cookies in the shape
+    /// that `BrowserContext.addCookies` of the Playwright API takes. The checks and their
+    /// messages are those of Playwright.
+    pub fn add_cookies(&self, cookies_json: &str) -> RwResult<()> {
+        self.ensure_open()?;
+        let cookies: Value = serde_json::from_str(cookies_json)?;
+        let cookies = cdp_cookie_params(&cookies)?;
+        self.send_storage_command("Storage.setCookies", json!({ "cookies": cookies }))?;
+        Ok(())
+    }
+
+    /// Removes all cookies of this context.
+    pub fn clear_cookies(&self) -> RwResult<()> {
+        self.ensure_open()?;
+        self.send_storage_command("Storage.clearCookies", json!({}))?;
+        Ok(())
+    }
+
+    /// Turns the network of this context off or on. The mode applies to the open pages of the
+    /// context and to each page that it opens later.
+    pub fn set_offline(&self, offline: bool) -> RwResult<()> {
+        self.ensure_open()?;
+        // The lock stays held until each page has its reply. A page creation that ends
+        // during this call waits here and then reads the new mode, and a `close()` cannot
+        // run between the commands. Do not release the lock before the replies.
+        let mut state = self.state.lock().unwrap();
+        state.offline = offline;
+        let mut pages = std::mem::take(&mut state.pages);
+        pages.retain(|known| !known.is_closed());
+        let client = &self.inner.browser.client;
+        let timeout = BrowserInner::command_timeout(None);
+        let results = self
+            .inner
+            .browser
+            .block_on_raw(futures_util::future::join_all(pages.iter().map(|known| {
+                session_set_offline(client, &known.session_id, offline, timeout)
+            })));
+        let mut failure = None;
+        for (known, result) in pages.into_iter().zip(results) {
+            match result {
+                Ok(()) => state.pages.push(known),
+                // The page closed since the last change.
+                Err(error) if reply_says_target_is_gone(&error) || known.is_closed() => {}
+                Err(error) => {
+                    state.pages.push(known);
+                    failure.get_or_insert(error);
+                }
+            }
+        }
+        failure.map_or(Ok(()), Err)
+    }
+
+    /// Closes this context: closes its pages and removes its cookies and storage. A second
+    /// call does nothing. `timeout_ms` limits the disposal in the browser; without it, the
+    /// limit is 5 seconds. The default context belongs to the browser, so its `close()` closes
+    /// the browser, as in Playwright.
+    pub fn close(&self, timeout_ms: Option<f64>) -> RwResult<()> {
+        if self.inner.context_id.is_none() {
+            return close_browser_blocking(Arc::clone(&self.inner.browser));
+        }
+        // From here, a page creation that is in progress fails and gives its page back.
+        self.state.lock().unwrap().closed = true;
+        let disposal = if self.inner.browser.lifecycle.is_closing_or_closed() {
+            Ok(())
+        } else {
+            let context = Arc::clone(&self.inner);
+            let disposal_timeout = timeout_ms.map_or(CONTEXT_DISPOSAL_TIMEOUT, |timeout_ms| {
+                BrowserInner::command_timeout(Some(timeout_ms))
+            });
+            self.inner
+                .browser
+                .block_on(close_context_async(context, disposal_timeout))
+        };
+        match disposal {
+            // A browser that is gone took its contexts with it.
+            Ok(()) | Err(RwError::Closed | RwError::Disconnected) => {}
+            Err(error) => {
+                self.state.lock().unwrap().closed = false;
+                return Err(error);
+            }
+        }
+        // The disposal closed the targets of the pages. Finish the handles of those pages, so
+        // a later `close()` of one of them sends no command for a target that is gone.
+        let pages = std::mem::take(&mut self.state.lock().unwrap().pages);
+        let timeout = BrowserInner::command_timeout(None);
+        self.inner.browser.block_on_raw(async move {
+            for page in pages.iter().filter_map(|known| known.page.upgrade()) {
+                page.target_closed.store(true, Ordering::SeqCst);
+                let finished = page_close_async(Arc::clone(&page), timeout, false).await;
+                if finished.is_err() {
+                    // A close of this page was in progress, and it failed. This call leads
+                    // the next one, which sends no command.
+                    let _ = page_close_async(page, timeout, false).await;
+                }
+            }
+        });
+        Ok(())
+    }
+
+    fn send_storage_command(&self, method: &'static str, mut params: Value) -> RwResult<Value> {
+        let client = Arc::clone(&self.inner.browser.client);
+        if let Some(context_id) = &self.inner.context_id {
+            params["browserContextId"] = Value::String(context_id.clone());
+        }
+        let timeout = BrowserInner::command_timeout(None);
+        self.inner
+            .browser
+            .block_on(async move { client.send(method, params, None, timeout).await })
+    }
+}
+
+/// Turns the network of one session off or on, with the same command as Playwright. The
+/// throughput of -1 removes each limit.
+async fn session_set_offline(
+    client: &CdpClient,
+    session_id: &str,
+    offline: bool,
+    timeout: Duration,
+) -> RwResult<()> {
+    client
+        .send(
+            "Network.emulateNetworkConditions",
+            json!({
+                "offline": offline,
+                "latency": 0,
+                "downloadThroughput": -1,
+                "uploadThroughput": -1,
+            }),
+            Some(session_id),
+            timeout,
+        )
+        .await
+        .map(|_| ())
+}
+
+fn set_page_offline(page: &PageInner, offline: bool) -> RwResult<()> {
+    page.browser.block_on_raw(session_set_offline(
+        &page.browser.client,
+        &page.session_id,
+        offline,
+        BrowserInner::command_timeout(None),
+    ))
+}
+
+/// The largest `expires` value that Playwright accepts: the last second of the year 9999.
+const MAX_COOKIE_EXPIRES_SECONDS: f64 = 253_402_300_799.0;
+
+/// The local hosts of Playwright 1.65 (`isLocalHostname`): `localhost`, a name below it, an
+/// address in 127.0.0.0/8, and `[::1]`. A secure cookie also goes to them over plain HTTP.
+/// Playwright 1.59 knew only `localhost` and the names below it.
+fn is_local_hostname(hostname: &str) -> bool {
+    hostname == "localhost"
+        || hostname.ends_with(".localhost")
+        || hostname == "[::1]"
+        || hostname
+            .parse::<std::net::Ipv4Addr>()
+            .is_ok_and(|address| address.is_loopback())
+}
+
+/// The domain match of RFC 6265, which is `domainMatches` of Playwright 1.65. A cookie domain
+/// with no leading dot is a host-only cookie. Playwright 1.59 also matched such a cookie for
+/// the hosts below its domain.
+fn cookie_domain_matches(hostname: &str, cookie_domain: &str) -> bool {
+    hostname == cookie_domain
+        || cookie_domain.strip_prefix('.').is_some_and(|domain| {
+            hostname
+                .strip_suffix(domain)
+                .is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
+        })
+}
+
+/// The path match of RFC 6265, which is `pathMatches` of Playwright 1.65: the cookie path is
+/// the request path or a directory above it. Playwright 1.59 matched each path that starts
+/// with the cookie path.
+fn cookie_path_matches(request_path: &str, cookie_path: &str) -> bool {
+    request_path
+        .strip_prefix(cookie_path)
+        .is_some_and(|rest| rest.is_empty() || cookie_path.ends_with('/') || rest.starts_with('/'))
+}
+
+/// Converts one cookie of `Storage.getCookies` to the cookie shape of the Playwright API.
+fn playwright_cookie_from_cdp(cookie: &Value) -> Value {
+    let mut copy = json!({
+        "name": cookie["name"],
+        "value": cookie["value"],
+        "domain": cookie["domain"],
+        "path": cookie["path"],
+        "expires": cookie["expires"],
+        "httpOnly": cookie["httpOnly"],
+        "secure": cookie["secure"],
+        // Chromium leaves `sameSite` out for a cookie that has no such attribute.
+        "sameSite": cookie["sameSite"].as_str().unwrap_or("Lax"),
+    });
+    if let Some(partition_key) = cookie.get("partitionKey").filter(|value| value.is_object()) {
+        copy["partitionKey"] = partition_key["topLevelSite"].clone();
+        copy["_crHasCrossSiteAncestor"] = partition_key["hasCrossSiteAncestor"].clone();
+    }
+    copy
+}
+
+/// Reports if a request to one of `urls` sends the cookie. With no URL, each cookie matches.
+/// The rule is `filterCookies` of Playwright 1.65. The Python package has its own filter
+/// with older rules.
+fn cookie_matches_urls(cookie: &Value, urls: &[reqwest::Url]) -> bool {
+    if urls.is_empty() {
+        return true;
+    }
+    let domain = cookie["domain"].as_str().unwrap_or_default();
+    let path = cookie["path"].as_str().unwrap_or_default();
+    let secure = cookie["secure"].as_bool().unwrap_or(false);
+    urls.iter().any(|url| {
+        let hostname = url.host_str().unwrap_or_default();
+        cookie_domain_matches(hostname, domain)
+            && cookie_path_matches(url.path(), path)
+            && !(secure && url.scheme() != "https" && !is_local_hostname(hostname))
+    })
+}
+
+/// The name that the JavaScript `typeof` operator gives a JSON value. The messages of the
+/// Playwright option checks use it.
+fn json_typeof(value: Option<&Value>) -> &'static str {
+    match value {
+        None => "undefined",
+        Some(Value::Bool(_)) => "boolean",
+        Some(Value::Number(_)) => "number",
+        Some(Value::String(_)) => "string",
+        Some(Value::Null | Value::Array(_) | Value::Object(_)) => "object",
+    }
+}
+
+/// Checks the cookies of `add_cookies` and converts them to the parameters of
+/// `Storage.setCookies`.
+fn cdp_cookie_params(cookies: &Value) -> RwResult<Vec<Value>> {
+    let cookies = cookies.as_array().ok_or_else(|| {
+        RwError::InvalidInput(format!(
+            "cookies: expected array, got {}",
+            json_typeof(Some(cookies))
+        ))
+    })?;
+    cookies
+        .iter()
+        .enumerate()
+        .map(|(index, cookie)| cdp_cookie_param(index, cookie))
+        .collect()
+}
+
+fn cdp_cookie_param(index: usize, cookie: &Value) -> RwResult<Value> {
+    let invalid = |message: &str| RwError::InvalidInput(message.to_string());
+    let wrong_type = |name: &str, expected: &str, got: Option<&Value>| {
+        RwError::InvalidInput(format!(
+            "cookies[{index}].{name}: expected {expected}, got {}",
+            json_typeof(got)
+        ))
+    };
+    let Some(object) = cookie.as_object() else {
+        return Err(RwError::InvalidInput(format!(
+            "cookies[{index}]: expected object, got {}",
+            json_typeof(Some(cookie))
+        )));
+    };
+    // An absent field and a `null` field are the same, as `undefined` and `null` in JavaScript.
+    let field = |name: &str| object.get(name).filter(|value| !value.is_null());
+    let string_field = |name: &str| match field(name) {
+        Some(Value::String(value)) => Ok(Some(value.as_str())),
+        None => Ok(None),
+        other => Err(wrong_type(name, "string", other)),
+    };
+    let bool_field = |name: &str| match field(name) {
+        Some(Value::Bool(value)) => Ok(Some(*value)),
+        None => Ok(None),
+        other => Err(wrong_type(name, "boolean", other)),
+    };
+
+    let name = string_field("name")?.ok_or_else(|| wrong_type("name", "string", None))?;
+    let value = string_field("value")?.ok_or_else(|| wrong_type("value", "string", None))?;
+    let url = string_field("url")?.filter(|url| !url.is_empty());
+    let domain = string_field("domain")?.filter(|domain| !domain.is_empty());
+    let path = string_field("path")?.filter(|path| !path.is_empty());
+    let expires = match field("expires") {
+        Some(Value::Number(number)) => number.as_f64(),
+        None => None,
+        other => return Err(wrong_type("expires", "number", other)),
+    };
+    let http_only = bool_field("httpOnly")?;
+    let secure = bool_field("secure")?;
+    let same_site = match string_field("sameSite")? {
+        Some(same_site @ ("Strict" | "Lax" | "None")) => Some(same_site),
+        None => None,
+        Some(_) => {
+            return Err(RwError::InvalidInput(format!(
+                "cookies[{index}].sameSite: expected one of (Strict|Lax|None)"
+            )))
+        }
+    };
+    let partition_key = string_field("partitionKey")?.filter(|key| !key.is_empty());
+
+    // The rules of `rewriteCookies` of Playwright 1.65, in its order.
+    if url.is_none() && !(domain.is_some() && path.is_some()) {
+        return Err(invalid("Cookie should have a url or a domain/path pair"));
+    }
+    if url.is_some() && domain.is_some() {
+        return Err(invalid("Cookie should have either url or domain"));
+    }
+    if url.is_some() && path.is_some() {
+        return Err(invalid("Cookie should have either url or path"));
+    }
+    if expires.is_some_and(|expires| {
+        (expires < 0.0 && expires != -1.0) || expires > MAX_COOKIE_EXPIRES_SECONDS
+    }) {
+        return Err(invalid(
+            "Cookie should have a valid expires, only -1 or a positive number for the unix timestamp in seconds is allowed",
+        ));
+    }
+
+    let mut param = json!({ "name": name, "value": value });
+    if let Some(url) = url {
+        if url == "about:blank" {
+            return Err(RwError::InvalidInput(format!(
+                "Blank page can not have cookie \"{name}\""
+            )));
+        }
+        if url.starts_with("data:") {
+            return Err(RwError::InvalidInput(format!(
+                "Data URL page can not have cookie \"{name}\""
+            )));
+        }
+        let parsed = reqwest::Url::parse(url).map_err(|_| {
+            RwError::InvalidInput(format!("cookies[{index}].url: invalid URL \"{url}\""))
+        })?;
+        // As `rewriteCookies`: the directory of the URL path, with its last `/`.
+        let url_path = parsed.path();
+        let directory = url_path.rfind('/').map_or("", |end| &url_path[..=end]);
+        param["url"] = json!(url);
+        param["domain"] = json!(parsed.host_str().unwrap_or_default());
+        param["path"] = json!(directory);
+        param["secure"] = json!(parsed.scheme() == "https");
+    } else {
+        param["domain"] = json!(domain);
+        param["path"] = json!(path);
+        if let Some(secure) = secure {
+            param["secure"] = json!(secure);
+        }
+    }
+    if let Some(expires) = expires {
+        param["expires"] = json!(expires);
+    }
+    if let Some(http_only) = http_only {
+        param["httpOnly"] = json!(http_only);
+    }
+    if let Some(same_site) = same_site {
+        param["sameSite"] = json!(same_site);
+    }
+    if let Some(partition_key) = partition_key {
+        let has_cross_site_ancestor = match field("_crHasCrossSiteAncestor") {
+            Some(Value::Bool(value)) => *value,
+            _ => true,
+        };
+        param["partitionKey"] = json!({
+            "topLevelSite": partition_key,
+            "hasCrossSiteAncestor": has_cross_site_ancestor,
+        });
+    }
+    Ok(param)
+}
+
 impl RustwrightPage {
     pub fn target_id(&self) -> String {
         self.inner.target_id.clone()
@@ -47598,6 +49758,20 @@ impl RustwrightPage {
             .resolve(explicit, navigation)
     }
 
+    /// The time limit of a navigation call (`reload`, a history move, a wait for a load state):
+    /// the given value, else the default navigation timeout of the page or of its context,
+    /// else their default timeout, else 30 seconds. A value of 0 or less means no limit.
+    pub fn navigation_timeout(&self, timeout_ms: Option<f64>) -> Duration {
+        BrowserInner::command_timeout(self.resolve_timeout(timeout_ms, true))
+    }
+
+    /// The time limit of a call that is not a navigation: the given value, else the default
+    /// timeout of the page or of its context, else 30 seconds. A value of 0 or less means no
+    /// limit.
+    pub fn action_timeout(&self, timeout_ms: Option<f64>) -> Duration {
+        BrowserInner::command_timeout(self.resolve_timeout(timeout_ms, false))
+    }
+
     /// Subscribe to typed page events through a bounded, drop-oldest queue.
     pub fn events(&self) -> RustwrightPageEventReceiver {
         let queue = Arc::new(NativePageEventQueue::new());
@@ -47644,6 +49818,9 @@ impl RustwrightPage {
     }
 
     /// Subscribe to additive main-frame navigation details.
+    ///
+    /// The receiver closes when no further navigation can come: the page closed or crashed,
+    /// or the connection to the browser ended.
     pub fn navigation_details(&self) -> RustwrightNavigationDetailReceiver {
         let queue = Arc::new(NativeNavigationDetailQueue::new());
         let page = Arc::downgrade(&self.inner);
@@ -47652,29 +49829,41 @@ impl RustwrightPage {
         let event_log = Arc::clone(&client.event_log);
         let task_queue = Arc::clone(&queue);
         let (close_tx, mut close_rx) = watch::channel(false);
+        let mut alive_rx = client.alive_tx.subscribe();
+        // A page that already ended sends no event that can end this receiver.
+        let ended_before = !*alive_rx.borrow() || self.inner.has_ended();
         self.inner.browser.runtime.handle().spawn(async move {
-            loop {
+            // Each exit of this loop ends the receiver.
+            while !ended_before {
                 let received = tokio::select! {
                     event = events.recv() => event,
                     changed = close_rx.changed() => {
                         if changed.is_err() || *close_rx.borrow() {
-                            task_queue.close();
+                            break;
+                        }
+                        continue;
+                    }
+                    changed = alive_rx.changed() => {
+                        if changed.is_err() || !*alive_rx.borrow() {
                             break;
                         }
                         continue;
                     }
                 };
-                match received {
-                    Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
-                    Err(broadcast::error::RecvError::Closed) => {
-                        task_queue.close();
-                        break;
-                    }
-                }
+                let received = match received {
+                    Ok(event) => Some(event),
+                    Err(broadcast::error::RecvError::Lagged(_)) => None,
+                    Err(broadcast::error::RecvError::Closed) => break,
+                };
                 let Some(page) = page.upgrade() else {
-                    task_queue.close();
                     break;
                 };
+                // The event itself tells that the page ended. After a lag the event can be
+                // missing, and then the flags that the listener of the page sets tell it.
+                let page_ended = received
+                    .as_ref()
+                    .is_some_and(|event| page_end_from_cdp(&page, event).is_some())
+                    || page.has_ended();
                 let (oldest_seq, entries) = {
                     let log = event_log.lock().unwrap();
                     (log.oldest_seq(), log.entries_since(cursor))
@@ -47697,7 +49886,12 @@ impl RustwrightPage {
                         task_queue.push_sequenced(sequence.saturating_add(1), detail);
                     }
                 }
+                // The navigations before the end of the page are in the queue now.
+                if page_ended {
+                    break;
+                }
             }
+            task_queue.close();
         });
         RustwrightNavigationDetailReceiver {
             queue,
@@ -48103,48 +50297,70 @@ impl RustwrightPage {
         self.wait_for_load_state_with_cancel(state, timeout, None)
     }
 
+    /// Waits until the document of the page has the load state. `commit` returns at once: a
+    /// page always has a committed document. `timeout` limits the whole wait.
     pub fn wait_for_load_state_with_cancel(
         &self,
         state: &str,
         timeout: Duration,
         cancel: Option<&CancelToken>,
     ) -> RwResult<()> {
-        validate_load_state(state)?;
+        if validate_navigation_wait_state(state).is_err() {
+            return Err(RwError::InvalidInput(
+                "load state must be load, domcontentloaded, networkidle, or commit".to_string(),
+            ));
+        }
+        if state == "commit" {
+            return Ok(());
+        }
         let page = Arc::clone(&self.inner);
         let state = state.to_string();
         let browser = Arc::clone(&page.browser);
         let client = Arc::clone(&browser.client);
         let session_id = page.session_id.clone();
-        browser.block_on_raw(cancelable(cancel.cloned(), async move {
-            let mut events = client.subscribe();
-            let ready_state = client
-                .send(
-                    "Runtime.evaluate",
-                    json!({
-                        "expression": "document.readyState",
-                        "returnByValue": true,
-                    }),
-                    Some(&session_id),
-                    timeout,
-                )
-                .await?
-                .pointer("/result/value")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            let already_reached = match state.as_str() {
-                "load" | "networkidle" => ready_state == "complete",
-                "domcontentloaded" => matches!(ready_state.as_str(), "interactive" | "complete"),
-                _ => false,
-            };
-            if already_reached {
-                if state == "networkidle" {
-                    tokio::time::sleep(Duration::from_millis(500)).await;
+        let deadline = OperationDeadline::new(timeout);
+        browser
+            .block_on_raw(cancelable(cancel.cloned(), async move {
+                let mut events = client.subscribe();
+                let ready_state = client
+                    .send(
+                        "Runtime.evaluate",
+                        json!({
+                            "expression": "document.readyState",
+                            "returnByValue": true,
+                        }),
+                        Some(&session_id),
+                        deadline.remaining()?,
+                    )
+                    .await?
+                    .pointer("/result/value")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                let already_reached = match state.as_str() {
+                    "load" | "networkidle" => ready_state == "complete",
+                    "domcontentloaded" => {
+                        matches!(ready_state.as_str(), "interactive" | "complete")
+                    }
+                    _ => false,
+                };
+                if !already_reached {
+                    return wait_for_load_state(
+                        &client,
+                        &mut events,
+                        &session_id,
+                        &state,
+                        deadline.remaining()?,
+                    )
+                    .await;
                 }
-                return Ok(());
-            }
-            wait_for_load_state(&client, &mut events, &session_id, &state, timeout).await
-        }))
+                if state == "networkidle" {
+                    wait_for_quiet_time_after_load(deadline).await?;
+                }
+                Ok(())
+            }))
+            // Each part has the time that is left. The error names the whole limit.
+            .map_err(|error| normalize_navigation_timeout(error, deadline))
     }
 
     pub fn title(&self, timeout_ms: Option<f64>) -> RwResult<String> {
@@ -48209,7 +50425,7 @@ impl RustwrightPage {
     ) -> RwResult<()> {
         let page = Arc::clone(&self.inner);
         let locator_json = locator_json.to_string();
-        let timeout = BrowserInner::command_timeout(timeout_ms);
+        let timeout = self.action_timeout(timeout_ms);
         let browser = Arc::clone(&page.browser);
         browser.block_on_raw(page_pointer_actionable_async(
             page,
@@ -48235,7 +50451,7 @@ impl RustwrightPage {
     ) -> RwResult<()> {
         let locator_json = selector_to_locator_json(selector)?;
         let page = Arc::clone(&self.inner);
-        let timeout = BrowserInner::command_timeout(timeout_ms);
+        let timeout = self.action_timeout(timeout_ms);
         let browser = Arc::clone(&page.browser);
         browser.block_on_raw(page_pointer_actionable_async(
             page,
@@ -48268,7 +50484,7 @@ impl RustwrightPage {
         let start_locator_json = selector_to_locator_json(start_selector)?;
         let end_locator_json = selector_to_locator_json(end_selector)?;
         let page = Arc::clone(&self.inner);
-        let timeout = BrowserInner::command_timeout(timeout_ms);
+        let timeout = self.action_timeout(timeout_ms);
         let browser = Arc::clone(&page.browser);
         browser.block_on_raw(page_drag_and_drop_actionable_async(
             page,
@@ -48594,7 +50810,7 @@ return JSON.stringify(Array.from(el.selectedOptions).map(option => option.value)
     ) -> RwResult<()> {
         let locator_json = selector_to_locator_json(selector)?;
         let page = Arc::clone(&self.inner);
-        let timeout = BrowserInner::command_timeout(timeout_ms);
+        let timeout = self.action_timeout(timeout_ms);
         let browser = Arc::clone(&page.browser);
         browser.block_on_raw(page_pointer_actionable_async(
             page,
@@ -48716,7 +50932,7 @@ return JSON.stringify(Array.from(el.selectedOptions).map(option => option.value)
     ) -> RwResult<()> {
         let locator_json = selector_to_locator_json(selector)?;
         let page = Arc::clone(&self.inner);
-        let timeout = BrowserInner::command_timeout(timeout_ms);
+        let timeout = self.action_timeout(timeout_ms);
         let browser = Arc::clone(&page.browser);
         browser.block_on_raw(cancelable(cancel.cloned(), async move {
             scroll_locator_into_view(&page, &locator_json, OperationDeadline::new(timeout)).await
@@ -48817,6 +51033,7 @@ return waitForScrollSettle();
                 image_type,
                 quality,
                 omit_background,
+                None,
             ),
         ))
     }
@@ -48855,7 +51072,7 @@ return waitForScrollSettle();
     ) -> RwResult<()> {
         let locator_json = selector_to_locator_json(selector)?;
         let page = Arc::clone(&self.inner);
-        let timeout = BrowserInner::command_timeout(timeout_ms);
+        let timeout = self.action_timeout(timeout_ms);
         let browser = Arc::clone(&page.browser);
         browser.block_on_raw(page_set_checked_actionable_async(
             page,
@@ -49200,31 +51417,14 @@ fn native_page_event_from_cdp(
                 false,
             ))
         }
-        "Target.targetCrashed"
-            if event.pointer("/params/targetId").and_then(Value::as_str)
-                == Some(page.target_id.as_str()) =>
-        {
-            Some((RustwrightPageEvent::PageCrashed, true))
-        }
-        "Inspector.targetCrashed" if event_session_id == Some(page.session_id.as_str()) => {
-            Some((RustwrightPageEvent::PageCrashed, true))
-        }
-        "Target.targetDestroyed"
-            if event.pointer("/params/targetId").and_then(Value::as_str)
-                == Some(page.target_id.as_str()) =>
-        {
-            Some((RustwrightPageEvent::Closed, true))
-        }
-        "Inspector.detached" if event_session_id == Some(page.session_id.as_str()) => {
-            Some((RustwrightPageEvent::Closed, true))
-        }
-        "Target.detachedFromTarget"
-            if event.pointer("/params/sessionId").and_then(Value::as_str)
-                == Some(page.session_id.as_str()) =>
-        {
-            Some((RustwrightPageEvent::Closed, true))
-        }
-        _ => None,
+        // The end of the page is the last event of the stream.
+        _ => page_end_from_cdp(page, event).map(|end| {
+            let event = match end {
+                PageEnd::Closed => RustwrightPageEvent::Closed,
+                PageEnd::Crashed => RustwrightPageEvent::PageCrashed,
+            };
+            (event, true)
+        }),
     }
 }
 
@@ -50513,16 +52713,6 @@ fn validate_navigation_wait_state(state: &str) -> RwResult<()> {
     }
 }
 
-fn validate_load_state(state: &str) -> RwResult<()> {
-    if matches!(state, "load" | "domcontentloaded" | "networkidle") {
-        Ok(())
-    } else {
-        Err(RwError::InvalidInput(
-            "load state must be load, domcontentloaded, or networkidle".to_string(),
-        ))
-    }
-}
-
 fn selector_to_locator_json(selector: &str) -> RwResult<String> {
     let value = selector;
     let spec = if let Some(text) = value.strip_prefix("text=") {
@@ -50957,21 +53147,54 @@ async fn enable_action_dispatch_binding_for_session(
     session_id: &str,
     timeout: Duration,
 ) -> RwResult<()> {
-    match client
-        .send(
+    enqueue_action_dispatch_binding(client, session_id, timeout)?
+        .wait()
+        .await
+}
+
+/// A registration of the action binding that the engine wrote and the browser did not answer
+/// yet. A caller that drops it without `wait()` loses the answer of the browser.
+#[must_use = "the answer of the browser arrives only through `wait()`"]
+struct ActionDispatchBindingRegistration(QueuedCdpCommand);
+
+impl ActionDispatchBindingRegistration {
+    async fn wait(self) -> RwResult<()> {
+        match self.0.wait().await {
+            Ok(_) => Ok(()),
+            Err(RwError::Cdp { message, .. }) if message.contains("already exists") => Ok(()),
+            // The browser rejected the registration. The action must not run without its
+            // binding.
+            Err(error @ RwError::Cdp { .. }) => Err(RwError::Message(format!(
+                "Rustwright action dispatch binding registration failed: {error}"
+            ))),
+            // Each other error keeps its type, as for each other command of the action. So a
+            // deadline that ends in this command is a timeout of the action, and a connection
+            // to the browser that drops is a closed browser. A page whose session is gone is
+            // not in this group: the browser answers the command with a protocol error, which
+            // is the rejection above.
+            Err(error) => Err(error),
+        }
+    }
+}
+
+/// Writes the registration of the action binding and returns before the browser answers.
+///
+/// The browser runs the commands of one session in the order of their arrival. So a command
+/// that the caller writes after this one finds the binding in each world that exists now, and
+/// the caller can wait for the two answers together.
+fn enqueue_action_dispatch_binding(
+    client: &CdpClient,
+    session_id: &str,
+    timeout: Duration,
+) -> RwResult<ActionDispatchBindingRegistration> {
+    client
+        .enqueue(
             "Runtime.addBinding",
             json!({ "name": ACTION_DISPATCH_BINDING_NAME }),
             Some(session_id),
             timeout,
         )
-        .await
-    {
-        Ok(_) => Ok(()),
-        Err(RwError::Cdp { message, .. }) if message.contains("already exists") => Ok(()),
-        Err(error) => Err(RwError::Message(format!(
-            "Rustwright action dispatch binding registration failed: {error}"
-        ))),
-    }
+        .map(ActionDispatchBindingRegistration)
 }
 
 async fn enable_file_chooser_intercept_for_session(
@@ -52882,21 +55105,38 @@ fn reset_page_history_after_unreplayable_locked(page: &PageInner, sequence: u64)
         .unwrap()
         .mark_all_frame_caches_dirty();
 }
-fn is_page_target_close_event(page: &PageInner, event: &Value) -> bool {
-    match event.get("method").and_then(Value::as_str) {
-        Some("Target.targetDestroyed") => {
-            event.pointer("/params/targetId").and_then(Value::as_str)
-                == Some(page.target_id.as_str())
+/// How an event ends a page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PageEnd {
+    Closed,
+    Crashed,
+}
+
+/// The end of the page that an event reports, if it reports one: the target of the page
+/// closed or crashed, or its session detached.
+fn page_end_from_cdp(page: &PageInner, event: &Value) -> Option<PageEnd> {
+    let targets_page = || {
+        event.pointer("/params/targetId").and_then(Value::as_str) == Some(page.target_id.as_str())
+    };
+    let from_page_session =
+        || event.get("sessionId").and_then(Value::as_str) == Some(page.session_id.as_str());
+    match event.get("method").and_then(Value::as_str)? {
+        "Target.targetDestroyed" if targets_page() => Some(PageEnd::Closed),
+        "Inspector.detached" if from_page_session() => Some(PageEnd::Closed),
+        "Target.detachedFromTarget"
+            if event.pointer("/params/sessionId").and_then(Value::as_str)
+                == Some(page.session_id.as_str()) =>
+        {
+            Some(PageEnd::Closed)
         }
-        Some("Inspector.detached") => {
-            event.get("sessionId").and_then(Value::as_str) == Some(page.session_id.as_str())
-        }
-        Some("Target.detachedFromTarget") => {
-            event.pointer("/params/sessionId").and_then(Value::as_str)
-                == Some(page.session_id.as_str())
-        }
-        _ => false,
+        "Target.targetCrashed" if targets_page() => Some(PageEnd::Crashed),
+        "Inspector.targetCrashed" if from_page_session() => Some(PageEnd::Crashed),
+        _ => None,
     }
+}
+
+fn is_page_target_close_event(page: &PageInner, event: &Value) -> bool {
+    page_end_from_cdp(page, event) == Some(PageEnd::Closed)
 }
 
 async fn handle_page_oopif_event(page: Arc<PageInner>, event: Value) {
@@ -56296,21 +58536,50 @@ fn should_retry_chromium_single_process(options: &LaunchOptions, error: &RwError
 /// the port, or a read of the `DevToolsActivePort` file.
 const LAUNCH_ENDPOINT_POLL_INTERVAL: Duration = Duration::from_millis(2);
 
-/// Reports if a local TCP port accepts a connection. A connect to a closed local port fails at
-/// once. The limit is for a host that drops the packets instead.
+/// The time that one connect to the debugging port can take.
+const LAUNCH_PORT_PROBE_TIMEOUT: Duration = Duration::from_millis(50);
+
+/// Reports if a local TCP port accepts a connection within `LAUNCH_PORT_PROBE_TIMEOUT`.
+///
+/// On Linux and macOS a connect to a closed local port fails at once. On Windows it does not
+/// fail at once: the system sends the request again after about 500 ms. A host can also drop
+/// the packets. The limit ends the connect in these cases.
 async fn local_port_is_open(port: u16) -> bool {
     let connect = tokio::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port));
     matches!(
-        tokio::time::timeout(Duration::from_millis(50), connect).await,
+        tokio::time::timeout(LAUNCH_PORT_PROBE_TIMEOUT, connect).await,
         Ok(Ok(_))
     )
+}
+
+/// Waits for the results of the port probes for at most `wait`.
+///
+/// Returns `true` when a probe finds the port open. Returns `false` after `wait` when no probe
+/// did, also if each probe failed before that time. A probe with no result stays in `probes`.
+async fn port_probe_found_open<F>(probes: &mut FuturesUnordered<F>, wait: Duration) -> bool
+where
+    F: Future<Output = bool>,
+{
+    let found_open = async {
+        while let Some(open) = probes.next().await {
+            if open {
+                return;
+            }
+        }
+        // No probe is left. Wait until `wait` ends, so that the caller keeps its interval.
+        std::future::pending::<()>().await
+    };
+    tokio::time::timeout(wait, found_open).await.is_ok()
 }
 
 /// Waits until the Chromium process of a launch answers on its debugging port, and returns the
 /// WebSocket endpoint of the browser.
 ///
-/// Chromium opens the port some tens of milliseconds after it starts. The wait checks the port
-/// at a short interval, which costs one refused connect for each check. The HTTP request for
+/// Chromium opens the port some tens of milliseconds after it starts. The wait starts a
+/// connect to the port (a probe) at a short interval, which costs one refused connect for each
+/// interval. A probe that started before Chromium listened can have no result until its limit
+/// (see `local_port_is_open`). The loop does not wait for that probe: the next probe starts
+/// one interval later. The port is open when one of the probes connects. The HTTP request for
 /// the endpoint costs much more, so it starts only when the port is open. Chromium answers
 /// that request when the browser is ready, so the launch ends at that moment and not at the
 /// next poll.
@@ -56324,6 +58593,11 @@ async fn poll_ws_endpoint(
     let version_url = format!("http://127.0.0.1:{port}/json/version");
     let deadline = tokio::time::Instant::now() + timeout;
     let mut last_error: Option<RwError> = None;
+    // The probes that have no result yet. Where a closed port refuses a connect at once, this
+    // holds one probe at a time. Where the connect gets no result, it holds about 25 probes:
+    // the probe limit divided by the interval. A late wake-up of the loop can add some more
+    // for a moment.
+    let mut probes = FuturesUnordered::new();
     loop {
         if launch_was_cancelled(cancelled.as_ref()) {
             return Err(RwError::Message("browser launch was cancelled".to_string()));
@@ -56343,12 +58617,14 @@ async fn poll_ws_endpoint(
                 stderr_path,
             )));
         }
-        if !local_port_is_open(port).await {
+        probes.push(local_port_is_open(port));
+        if !port_probe_found_open(&mut probes, LAUNCH_ENDPOINT_POLL_INTERVAL).await {
             // The same error as the endpoint request gives for a closed port.
             last_error = Some(RwError::RemoteDiscoveryFailed);
-            tokio::time::sleep(LAUNCH_ENDPOINT_POLL_INTERVAL).await;
             continue;
         }
+        // Drop the probes that have no result. They must not hold a socket during the request.
+        probes.clear();
         let request_timeout = std::cmp::min(Duration::from_secs(2), deadline - now);
         match resolve_ws_endpoint(
             &version_url,
@@ -56946,18 +59222,30 @@ async fn wait_for_load_state(
     state: &str,
     timeout: Duration,
 ) -> RwResult<()> {
-    match state {
-        "domcontentloaded" => {
-            wait_for_event(events, session_id, &["Page.domContentEventFired"], timeout).await
-        }
-        "networkidle" => {
-            wait_for_event(events, session_id, &["Page.loadEventFired"], timeout).await?;
-            tokio::time::sleep(Duration::from_millis(500)).await;
-            let _ = client;
-            Ok(())
-        }
-        _ => wait_for_event(events, session_id, &["Page.loadEventFired"], timeout).await,
+    let _ = client;
+    let deadline = OperationDeadline::new(timeout);
+    let event = if state == "domcontentloaded" {
+        "Page.domContentEventFired"
+    } else {
+        "Page.loadEventFired"
+    };
+    wait_for_event(events, session_id, &[event], timeout).await?;
+    if state == "networkidle" {
+        wait_for_quiet_time_after_load(deadline).await?;
     }
+    Ok(())
+}
+
+/// The quiet time of `networkidle` after the load: 500 ms. This wait does not look at the
+/// requests that are open. The quiet time is part of the wait, so the limit applies to it.
+async fn wait_for_quiet_time_after_load(deadline: OperationDeadline) -> RwResult<()> {
+    let quiet = Duration::from_millis(500);
+    let remaining = deadline.remaining()?;
+    tokio::time::sleep(remaining.min(quiet)).await;
+    if remaining < quiet {
+        return Err(navigation_timeout(deadline));
+    }
+    Ok(())
 }
 
 #[derive(Clone)]
@@ -59125,7 +61413,10 @@ fn list_pages_raw(
     let browser_for_task = Arc::clone(&browser);
     let client = Arc::clone(&browser.client);
     browser.block_on_raw(async move {
+        // One limit for the whole listing, not one for each command.
+        let deadline = OperationDeadline::new(timeout);
         let non_default_contexts = if context_id.is_none() {
+            let timeout = deadline.remaining()?;
             client
                 .send("Target.getBrowserContexts", json!({}), None, timeout)
                 .await?
@@ -59140,7 +61431,7 @@ fn list_pages_raw(
             HashSet::new()
         };
         let result = client
-            .send("Target.getTargets", json!({}), None, timeout)
+            .send("Target.getTargets", json!({}), None, deadline.remaining()?)
             .await?;
         let mut pages = Vec::new();
         for info in result
@@ -59169,15 +61460,19 @@ fn list_pages_raw(
                 .get("browserContextId")
                 .and_then(Value::as_str)
                 .map(ToString::to_string);
-            pages.push(
-                attach_existing_page(
-                    Arc::clone(&browser_for_task),
-                    target_id.to_string(),
-                    page_context_id,
-                    timeout,
-                )
-                .await?,
-            );
+            match attach_existing_page(
+                Arc::clone(&browser_for_task),
+                target_id.to_string(),
+                page_context_id,
+                deadline.remaining()?,
+            )
+            .await
+            {
+                Ok(page) => pages.push(page),
+                // The tab closed after the browser listed it. The other pages are valid.
+                Err(error) if reply_says_target_is_gone(&error) => {}
+                Err(error) => return Err(error),
+            }
         }
         Ok(pages)
     })
@@ -60214,6 +62509,163 @@ fn frame_tree_matches_navigation(
         .unwrap_or(false)
 }
 
+/// True when `frame`, a frame object of the protocol, is the frame of the navigation and has
+/// the document that `loader_id` names.
+fn frame_has_document(frame: &Value, expected_frame_id: Option<&str>, loader_id: &str) -> bool {
+    frame["loaderId"] == loader_id && expected_frame_id.is_none_or(|id| frame["id"] == id)
+}
+
+/// One question of a state probe. `None` means no answer: the browser did not answer in
+/// time, or the page has no document that can answer at this moment. The wait then
+/// continues, because no answer says nothing about the navigation.
+async fn navigation_probe_answer(
+    client: &CdpClient,
+    method: &str,
+    params: Value,
+    session_id: &str,
+    probe_deadline: OperationDeadline,
+) -> RwResult<Option<Value>> {
+    let Ok(remaining) = probe_deadline.remaining() else {
+        return Ok(None);
+    };
+    match client
+        .send(method, params, Some(session_id), remaining)
+        .await
+    {
+        Ok(answer) => Ok(Some(answer)),
+        Err(RwError::Timeout(_)) => Ok(None),
+        Err(error)
+            if is_locator_wait_context_loss(&error) || is_page_not_attached_error(&error) =>
+        {
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// The load state of the document, in the words of `document.readyState`. The ready state is
+/// `interactive` from the end of the parser, and the `DOMContentLoaded` event comes later,
+/// after the deferred scripts. So the answer is `interactive` only after that event.
+const GOTO_DOCUMENT_STATE_EXPRESSION: &str = r#"(() => {
+    const state = document.readyState;
+    if (state !== 'interactive') return state;
+    const [entry] = performance.getEntriesByType('navigation');
+    return entry && entry.domContentLoadedEventEnd > 0 ? state : 'loading';
+})()"#;
+
+/// Asks the browser if the main frame has the document that `loader_id` names, and if that
+/// document reached `state`. The answer is about the present state of the page, so it is
+/// correct also when the events of the document did not arrive.
+///
+/// The ready state counts only when the main frame has this document before and after the
+/// read. A document does not come back, so the ready state is then the one of this document,
+/// and not the one of the document before it or after it.
+async fn goto_document_reached_state(
+    client: &CdpClient,
+    session_id: &str,
+    state: &str,
+    expected_frame_id: Option<&str>,
+    loader_id: &str,
+    deadline: OperationDeadline,
+) -> RwResult<bool> {
+    // A wait for the network to be idle starts at the load event.
+    let lifecycle_state = match state {
+        "commit" | "domcontentloaded" => state,
+        _ => "load",
+    };
+    let probe_deadline = OperationDeadline {
+        at: tokio::time::Instant::now()
+            + deadline.remaining_capped(NAVIGATION_RECONCILIATION_MAX_BUDGET)?,
+        timeout: deadline.timeout,
+    };
+    let has_document = async || -> RwResult<bool> {
+        let frame_tree = navigation_probe_answer(
+            client,
+            "Page.getFrameTree",
+            json!({}),
+            session_id,
+            probe_deadline,
+        )
+        .await?;
+        Ok(frame_tree.is_some_and(|frame_tree| {
+            frame_tree
+                .pointer("/frameTree/frame")
+                .is_some_and(|frame| frame_has_document(frame, expected_frame_id, loader_id))
+        }))
+    };
+    if !has_document().await? {
+        return Ok(false);
+    }
+    if lifecycle_state == "commit" {
+        return Ok(true);
+    }
+    let ready_state = navigation_probe_answer(
+        client,
+        "Runtime.evaluate",
+        json!({
+            "expression": GOTO_DOCUMENT_STATE_EXPRESSION,
+            "returnByValue": true,
+        }),
+        session_id,
+        probe_deadline,
+    )
+    .await?;
+    let reached = ready_state.is_some_and(|ready_state| {
+        navigation_ready_state_satisfies(
+            lifecycle_state,
+            ready_state
+                .pointer("/result/value")
+                .and_then(Value::as_str)
+                .unwrap_or_default(),
+        )
+    });
+    Ok(reached && has_document().await?)
+}
+
+/// Asks the browser if the navigation reached `state`. A wait calls this when its events
+/// cannot show the state: near its deadline, and after it lost events.
+///
+/// After a `Page.goto` the page can still have the document before the navigation. So for a
+/// wait that knows its loader, the loader of the document is part of the question.
+async fn navigation_reached_state_now(
+    client: &CdpClient,
+    session_id: &str,
+    state: &str,
+    expected_frame_id: Option<&str>,
+    commit_loader: Option<&str>,
+    expected_url: Option<&str>,
+    deadline: OperationDeadline,
+) -> RwResult<bool> {
+    if state == "networkidle" {
+        // The browser cannot report that the network is idle.
+        return Ok(false);
+    }
+    match commit_loader {
+        Some(loader_id) => {
+            goto_document_reached_state(
+                client,
+                session_id,
+                state,
+                expected_frame_id,
+                loader_id,
+                deadline,
+            )
+            .await
+        }
+        None => {
+            reconcile_navigation_state(
+                client,
+                session_id,
+                state,
+                expected_frame_id,
+                expected_url,
+                deadline,
+            )
+            .await
+        }
+    }
+}
+
 async fn reconcile_navigation_state(
     client: &CdpClient,
     session_id: &str,
@@ -60382,6 +62834,91 @@ struct NavigationEventState {
     load_reached: bool,
     network_idle_deadline: Option<tokio::time::Instant>,
     state_reached_deadline: Option<tokio::time::Instant>,
+    /// True when the document of the navigation committed: the browser sent
+    /// `Page.frameNavigated` with the loader that `Page.navigate` returned. It stays false
+    /// for a wait that does not know its loader.
+    document_committed: bool,
+    /// Set when a lifecycle event arrived before the commit. If no commit event follows,
+    /// the wait asks the browser for the state of the document at this time.
+    lifecycle_before_commit_probe_at: Option<tokio::time::Instant>,
+}
+
+impl NavigationEventState {
+    /// True when the browser reported a document request of this navigation: a request of
+    /// type Document for the frame and the loader of the navigation, when they are known.
+    fn saw_document_request(
+        &self,
+        expected_frame_id: Option<&str>,
+        loader_id: Option<&str>,
+    ) -> bool {
+        self.requests.values().any(|request| {
+            request["resource_type"] == "Document"
+                && expected_frame_id.is_none_or(|id| request["frame_id"] == id)
+                && loader_id.is_none_or(|id| request["loader_id"] == id)
+        })
+    }
+}
+
+/// The loader of the document whose commit the wait can see, or `None`. Only `Page.goto` with
+/// a known loader qualifies: the session of a page keeps its main frame, so it gets the
+/// `Page.frameNavigated` of the new document. An iframe can move to another session when it
+/// navigates, and a wait without a loader cannot tell its commit from another one.
+///
+/// Such a wait accepts a lifecycle event only after the commit. A lifecycle event has no
+/// loader, and before the commit it is from the document that the navigation replaces.
+fn visible_commit_loader<'a>(method_label: &str, loader_id: Option<&'a str>) -> Option<&'a str> {
+    loader_id.filter(|_| method_label == "Page.goto")
+}
+
+/// How long a wait gives the commit event to arrive after a lifecycle event that came before
+/// it. Then the wait asks the browser for the state of the document.
+const LIFECYCLE_BEFORE_COMMIT_PROBE_DELAY: Duration = Duration::from_millis(250);
+
+/// The step after the lifecycle event that the wait is for: the end of the wait, or the
+/// state that ends it later (network idle, late response headers, a late response).
+fn finish_at_lifecycle(
+    matcher: &mut NavigationEventState,
+    wait_until: &str,
+    expected_frame_id: Option<&str>,
+    loader_id: Option<&str>,
+) -> Option<NavigationWaitResult> {
+    if wait_until == "networkidle" {
+        matcher.load_reached = true;
+        if matcher.active_requests.is_empty() {
+            matcher.network_idle_deadline =
+                Some(tokio::time::Instant::now() + Duration::from_millis(500));
+        }
+        return None;
+    }
+    if matcher.response.is_some() {
+        if matcher.response_extra_deadline.is_some() {
+            matcher.state_ready_to_return = true;
+            return None;
+        }
+        return Some(completed_navigation(matcher.response.take(), false));
+    }
+    if matcher.document_committed && !matcher.saw_document_request(expected_frame_id, loader_id) {
+        // The browser reports the request of a document before the document commits.
+        // This document committed without one, for example `about:blank`, so it has
+        // no response.
+        return Some(completed_navigation(None, false));
+    }
+    matcher.state_reached_deadline = Some(tokio::time::Instant::now() + Duration::from_millis(250));
+    None
+}
+
+/// True when `event` is the `Page.frameNavigated` of the document that `loader_id` names, in
+/// the frame of the navigation.
+fn is_commit_of_navigation(
+    event: &Value,
+    expected_frame_id: Option<&str>,
+    loader_id: Option<&str>,
+) -> bool {
+    let (Some(loader_id), Some(frame)) = (loader_id, event.pointer("/params/frame")) else {
+        return false;
+    };
+    event["method"] == "Page.frameNavigated"
+        && frame_has_document(frame, expected_frame_id, loader_id)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -60463,6 +63000,14 @@ fn process_navigation_event(
                 matcher.response_extra_deadline = None;
             }
             if wait_until == "commit" {
+                if visible_commit_loader(method_label, loader_id).is_some()
+                    && !matcher.document_committed
+                {
+                    // The response arrives before the document commits. Until the commit,
+                    // the page still has the old document and the old URL. The
+                    // `Page.frameNavigated` of this loader ends the wait.
+                    return Ok(None);
+                }
                 if matcher.response_extra_deadline.is_some() {
                     matcher.state_ready_to_return = true;
                     return Ok(None);
@@ -60525,14 +63070,24 @@ fn process_navigation_event(
         return Ok(None);
     }
 
-    if let Some(terminal_event) = navigation_terminal_event(
+    let commit_of_navigation = is_commit_of_navigation(event, expected_frame_id, loader_id);
+    if commit_of_navigation {
+        matcher.document_committed = true;
+        matcher.lifecycle_before_commit_probe_at = None;
+    }
+    let terminal_event = navigation_terminal_event(
         event,
         session_id,
         wait_until,
         expected_frame_id,
         expected_url,
         same_document_url,
-    ) {
+    )
+    .or_else(|| {
+        (commit_of_navigation && wait_until == "commit")
+            .then_some(NavigationTerminalEvent::Lifecycle)
+    });
+    if let Some(terminal_event) = terminal_event {
         if terminal_event == NavigationTerminalEvent::BackForwardCacheRestore
             && expected_frame_id.is_some()
             && matches!(method_label, "Page.go_back" | "Page.go_forward")
@@ -60541,6 +63096,17 @@ fn process_navigation_event(
                 .is_some_and(|(cursor, position)| position >= cursor)
         {
             return Ok(Some(completed_navigation(matcher.response.take(), false)));
+        }
+        if terminal_event == NavigationTerminalEvent::Lifecycle
+            && visible_commit_loader(method_label, loader_id).is_some()
+            && !matcher.document_committed
+        {
+            // The event is from the document that this navigation replaces, or the commit
+            // event is missing. The wait asks the browser if no commit event follows.
+            matcher
+                .lifecycle_before_commit_probe_at
+                .get_or_insert(tokio::time::Instant::now() + LIFECYCLE_BEFORE_COMMIT_PROBE_DELAY);
+            return Ok(None);
         }
         if navigation_terminal_lacks_owned_response(
             terminal_event,
@@ -60553,23 +63119,12 @@ fn process_navigation_event(
         if terminal_event == NavigationTerminalEvent::SameDocument {
             return Ok(Some(completed_navigation(matcher.response.take(), true)));
         }
-        if wait_until == "networkidle" {
-            matcher.load_reached = true;
-            if matcher.active_requests.is_empty() {
-                matcher.network_idle_deadline =
-                    Some(tokio::time::Instant::now() + Duration::from_millis(500));
-            }
-            return Ok(None);
-        }
-        if matcher.response.is_some() {
-            if matcher.response_extra_deadline.is_some() {
-                matcher.state_ready_to_return = true;
-                return Ok(None);
-            }
-            return Ok(Some(completed_navigation(matcher.response.take(), false)));
-        }
-        matcher.state_reached_deadline =
-            Some(tokio::time::Instant::now() + Duration::from_millis(250));
+        return Ok(finish_at_lifecycle(
+            matcher,
+            wait_until,
+            expected_frame_id,
+            loader_id,
+        ));
     }
     Ok(None)
 }
@@ -60596,6 +63151,7 @@ async fn wait_for_navigation(
         .min(initial_remaining);
     let reconciliation_at = deadline.at - reconciliation_budget;
     let mut deadline_reconciliation_attempted = false;
+    let commit_loader = visible_commit_loader(method_label, loader_id);
     let mut matcher = NavigationEventState::default();
     let mut replay_cursor = event_cursor;
     loop {
@@ -60605,28 +63161,50 @@ async fn wait_for_navigation(
         }
         if !deadline_reconciliation_attempted && now >= reconciliation_at {
             deadline_reconciliation_attempted = true;
-            if reconcile_navigation_state(
+            let reconciled = navigation_reached_state_now(
                 client,
                 session_id,
                 state,
                 expected_frame_id,
+                commit_loader,
                 expected_url,
                 deadline,
             )
-            .await?
-            {
+            .await?;
+            if reconciled {
                 return Ok(completed_navigation(matcher.response.take(), false));
             }
             continue;
         }
-        if state == "networkidle"
-            && matcher.load_reached
-            && matcher.response.is_some()
-            && matcher.active_requests.is_empty()
-            && matcher
-                .network_idle_deadline
-                .map(|idle| now >= idle)
-                .unwrap_or(false)
+        let probe_due = matcher
+            .lifecycle_before_commit_probe_at
+            .take_if(|probe_at| now >= *probe_at)
+            .is_some();
+        // Only a wait with a visible commit starts this timer.
+        if let Some(commit_loader) = commit_loader.filter(|_| probe_due) {
+            let reached = goto_document_reached_state(
+                client,
+                session_id,
+                state,
+                expected_frame_id,
+                commit_loader,
+                deadline,
+            )
+            .await?;
+            if reached {
+                if let Some(completed) =
+                    finish_at_lifecycle(&mut matcher, state, expected_frame_id, loader_id)
+                {
+                    return Ok(completed);
+                }
+            }
+            continue;
+        }
+        // The idle timer runs only after the load state, while no request is active. A
+        // document without a response, for example `about:blank`, also ends the wait here.
+        if matcher
+            .network_idle_deadline
+            .is_some_and(|idle| now >= idle)
         {
             return Ok(completed_navigation(matcher.response.take(), false));
         }
@@ -60663,6 +63241,9 @@ async fn wait_for_navigation(
         }
         if let Some(grace_deadline) = matcher.state_reached_deadline {
             remaining = remaining.min(grace_deadline - now);
+        }
+        if let Some(probe_at) = matcher.lifecycle_before_commit_probe_at {
+            remaining = remaining.min(probe_at - now);
         }
         if let Some(extra_deadline) = matcher.response_extra_deadline {
             remaining = remaining.min(extra_deadline - now);
@@ -60721,12 +63302,16 @@ async fn wait_for_navigation(
                         return Ok(completed);
                     }
                 }
+                // A positive answer ends the wait with no response. A commit wait does not
+                // end that way: the commit event after the lost events ends it.
                 if matcher.response.is_none()
-                    && reconcile_navigation_state(
+                    && state != "commit"
+                    && navigation_reached_state_now(
                         client,
                         session_id,
                         state,
                         expected_frame_id,
+                        commit_loader,
                         expected_url,
                         deadline,
                     )
@@ -60737,6 +63322,9 @@ async fn wait_for_navigation(
                 continue;
             }
             Ok(Err(_)) => return Err(RwError::Message("CDP event stream closed".to_string())),
+            // A timer of this loop is due, and not the deadline of the navigation. The start
+            // of the loop finds the timer and does its step.
+            Err(_) if tokio::time::Instant::now() < deadline.at => continue,
             Err(_) => {
                 if !deadline_reconciliation_attempted
                     && tokio::time::Instant::now() >= reconciliation_at

@@ -9,7 +9,8 @@ use memmap2::Mmap;
 use sha2::{Digest, Sha256};
 
 use super::IdListIds;
-use crate::portable_id_list_ef::packed as elias_fano;
+use crate::elias_fano::{BuildError, Builder, PreparedSet, packed as elias_fano};
+use crate::id_list_snapshot::{self, RECORD_BYTES, additions, decode, encode};
 
 const MAGIC: &[u8; 8] = b"STGIDLS\0";
 const VERSION: u32 = 2;
@@ -108,14 +109,38 @@ pub(crate) struct IdListImage {
     blob_start: usize,
 }
 
+fn split_canonical_keys(
+    keys: &mut Vec<[u8; 8]>,
+) -> io::Result<Option<(elias_fano::Ef, Vec<[u8; 8]>)>> {
+    let mut numbers = Vec::new();
+    keys.retain(|key| match decode(key) {
+        Some(rank) => {
+            numbers.push(rank.to_ne_bytes());
+            false
+        }
+        None => true,
+    });
+    if elias_fano::Ef::supports_count(numbers.len()) {
+        numbers.sort_unstable_by_key(|word| u64::from_ne_bytes(*word));
+        if let Some(ef) = elias_fano::Ef::for_sorted_ranks(&numbers)? {
+            return Ok(Some((ef, numbers)));
+        }
+    }
+    keys.extend(
+        numbers
+            .into_iter()
+            .map(|word| encode(u64::from_ne_bytes(word))),
+    );
+    Ok(None)
+}
+
 impl IdListImage {
     /// Adopt a fully validated portable EF section. It contains only canonical
     /// keys, so the local hash partitions are empty and no replay is needed.
     pub(super) fn from_ef_v1_snapshot(bytes: Vec<u8>, raw_end: u64) -> io::Result<Self> {
-        let ef = crate::portable_id_list_ef::validate_v1(&bytes)?;
-        if ef.count as u64 > raw_end / crate::portable_id_list_ef::RECORD_BYTES as u64 {
-            return Err(invalid("ID-list snapshot count exceeds its raw prefix"));
-        }
+        let ef = id_list_snapshot::decode_v1(&bytes, raw_end)
+            .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?
+            .into_layout();
         let (empty, end) = Table::new(bytes.len(), 0, 0, 8)?;
         Ok(Self {
             map: ImageBytes::Heap(bytes.into_boxed_slice()),
@@ -140,7 +165,7 @@ impl IdListImage {
         let map = unsafe { Mmap::map(&file)? };
         let view = Self::parse(ImageBytes::Mapped(map), namespace, name)?;
         if let Some(ef) = view.ef {
-            ef.walk(&view.map, |_| true)?;
+            ef.validate_blocks(&view.map)?;
         }
         let blob_len = view.map.len() - view.blob_start;
         view.validate_table(view.inline, true, blob_len)?;
@@ -151,10 +176,10 @@ impl IdListImage {
     pub(super) fn build_heap(
         namespace: &[u8; 32],
         name: &str,
-        ids: &IdListIds,
+        keys: (Vec<[u8; 8]>, Vec<&str>),
     ) -> io::Result<Self> {
         let mut bytes = Vec::new();
-        encode_image(&mut bytes, namespace, name, ids.collect_image_keys(), true)?;
+        encode_image(&mut bytes, namespace, name, keys, true)?;
         // The encoder just constructed these tables. Only external mappings
         // need the full walk and content digest before use.
         Self::parse(ImageBytes::Heap(bytes.into_boxed_slice()), namespace, name)
@@ -166,15 +191,28 @@ impl IdListImage {
         name: &str,
         body: Cow<'a, str>,
     ) -> Result<Self, Cow<'a, str>> {
-        const RECORD_BYTES: usize = 10; // '+' + eight Base64 bytes + LF
         const MIN_DIRECT_ADDS: usize = 1_000;
-        let (records, tail) = body.as_bytes().as_chunks::<RECORD_BYTES>();
-        let count = records.len();
-        // Check the whole stream before reordering anything: a later deletion must
-        // still see all earlier edits in their original order.
-        if count < MIN_DIRECT_ADDS || !tail.is_empty() || !records.iter().all(|record| {
-            matches!(record, [b'+', key @ .., b'\n'] if elias_fano::decode(key).is_some())
-        }) {
+        let count = body.len() / RECORD_BYTES;
+        if count < MIN_DIRECT_ADDS || !body.len().is_multiple_of(RECORD_BYTES) {
+            return Err(body);
+        }
+
+        // Owned logs already provide a sort buffer. For large borrowed logs,
+        // check the whole run while counting buckets, before allocating ranks.
+        if count > 1 << 21 && matches!(body, Cow::Borrowed(_)) {
+            let budget = (32 << 20).min(count * 6).max(Builder::narrow_bytes(count));
+            match Builder::new(budget).prepare(additions(body.as_bytes()), count) {
+                Err(BuildError::TooFewRanks) => return Err(body),
+                Ok(set) => {
+                    if let Some(image) = Self::pack_borrowed_adds(namespace, name, set) {
+                        return Ok(image);
+                    }
+                }
+                // Keep the ordinary density and size fallbacks below.
+                Err(_) => {}
+            }
+        }
+        if additions(body.as_bytes()).count() != count {
             return Err(body);
         }
         // Eight-byte ranks fit behind the next unread ten-byte record.
@@ -182,7 +220,7 @@ impl IdListImage {
         for i in 0..count {
             let start = i * RECORD_BYTES + 1;
             let key = bytes[start..start + 8].try_into().unwrap();
-            let rank = elias_fano::decode(key).expect("validated canonical key");
+            let rank = decode(key).expect("validated canonical key");
             bytes[i * 8..i * 8 + 8].copy_from_slice(&rank.to_ne_bytes());
         }
         let (numbers, _) = bytes[..count * 8].as_chunks_mut::<8>();
@@ -204,12 +242,20 @@ impl IdListImage {
             let rank = u64::from_ne_bytes(bytes[i * 8..i * 8 + 8].try_into().unwrap());
             let line = &mut bytes[i * RECORD_BYTES..(i + 1) * RECORD_BYTES];
             line[0] = b'+';
-            line[1..9].copy_from_slice(&elias_fano::encode(rank));
+            line[1..9].copy_from_slice(&encode(rank));
             line[9] = b'\n';
         }
         Err(Cow::Owned(
             String::from_utf8(bytes).expect("canonical add records"),
         ))
+    }
+
+    fn pack_borrowed_adds(namespace: &[u8; 32], name: &str, set: PreparedSet) -> Option<Self> {
+        let mut bytes = vec![0; HEADER_LEN.checked_add(set.encoded_len())?];
+        let (mut header, section) = bytes.split_at_mut(HEADER_LEN);
+        write_header(&mut header, namespace, name, COMPACT_VERSION, [0; 5]).ok()?;
+        set.encode_into_zeroed(section).ok()?;
+        Self::parse(ImageBytes::Heap(bytes.into_boxed_slice()), namespace, name).ok()
     }
 
     /// Compact a canonical private EF base using only the normalized edits as scratch.
@@ -228,7 +274,7 @@ impl IdListImage {
         let mut edits = Vec::new();
         edits.try_reserve_exact(changes.len()).ok()?;
         for (key, present) in changes {
-            edits.push(elias_fano::RankEdit::new(elias_fano::decode(key)?, present));
+            edits.push(elias_fano::RankEdit::new(decode(key)?, present));
         }
         edits.sort_unstable();
         if base.density_rejects_edits(&self.map, layout, &edits) {
@@ -279,7 +325,7 @@ impl IdListImage {
             // Use the ordinary v2 hash image when the EF density guard rejects the set.
             let keys = ranks
                 .iter()
-                .map(|word| elias_fano::encode(u64::from_ne_bytes(*word)))
+                .map(|word| encode(u64::from_ne_bytes(*word)))
                 .collect();
             encode_image(&mut map, namespace, name, (keys, Vec::new()), false)?;
         }
@@ -387,10 +433,7 @@ impl IdListImage {
                 }
             }
             let bytes = self.slot_bytes(table, slot, inline);
-            if inline
-                && self.ef.is_some()
-                && bytes.try_into().ok().and_then(elias_fano::decode).is_some()
-            {
+            if inline && self.ef.is_some() && bytes.try_into().ok().and_then(decode).is_some() {
                 return Err(invalid("canonical EF key found in raw-eight fallback"));
             }
             std::str::from_utf8(bytes).map_err(|_| invalid("invalid ID-list UTF-8"))?;
@@ -443,7 +486,7 @@ impl IdListImage {
         mut other: impl FnMut(&'a str) -> bool,
     ) -> bool {
         if self.ef.is_some_and(|ef| {
-            !ef.walk(&self.map, |v| inline(elias_fano::encode(v)))
+            !ef.walk(&self.map, |v| inline(encode(v)))
                 .expect("validated EF view")
         }) {
             return false;
@@ -473,7 +516,7 @@ impl IdListImage {
 
     fn compact_membership(&self, value: &str) -> Option<bool> {
         let ef = self.ef?;
-        let x = elias_fano::decode(value.as_bytes().try_into().ok()?)?;
+        let x = decode(value.as_bytes().try_into().ok()?)?;
         Some(ef.contains(&self.map, x))
     }
 
@@ -509,7 +552,7 @@ impl IdListImage {
                 let key = &self.iter_keys.get_or_init(|| {
                     let mut keys = Vec::with_capacity(ef.count);
                     ef.walk(&self.map, |v| {
-                        keys.push(elias_fano::encode(v));
+                        keys.push(encode(v));
                         true
                     })
                     .expect("validated EF view");
@@ -791,7 +834,7 @@ fn encode_image(
 ) -> io::Result<()> {
     let (mut inline, mut other) = keys;
     let packed = if compact {
-        elias_fano::Ef::prepare(&mut inline)?
+        split_canonical_keys(&mut inline)?
     } else {
         None
     };

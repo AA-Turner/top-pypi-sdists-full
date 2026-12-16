@@ -5,7 +5,7 @@ import json
 import time
 import asyncio
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 from ...typing import Messages, AsyncResult
 from ..template import OpenaiTemplate
@@ -27,7 +27,7 @@ class QwenCode(OpenaiTemplate):
     client = QwenContentGenerator(QwenOAuth2Client())
 
     @classmethod
-    async def get_quota(cls, api_key: Optional[str] = None, **kwargs) -> dict:
+    async def get_quota(cls, api_key: Optional[str] = None, **kwargs: Any) -> dict[str, Any]:
         creads = await cls.client.get_valid_token()
         del creads["token"]  # Remove token from quota response
         return creads
@@ -37,9 +37,9 @@ class QwenCode(OpenaiTemplate):
         cls,
         model: str,
         messages: Messages,
-        api_key: str = None,
-        base_url: str = None,
-        **kwargs,
+        api_key: Optional[str] = None,
+        base_url: Optional[str] = None,
+        **kwargs: Any,
     ) -> AsyncResult:
         try:
             creds = await cls.client.get_valid_token()
@@ -123,7 +123,7 @@ class QwenCode(OpenaiTemplate):
         return None
 
 
-async def main(args: Optional[list[str]] = None):
+async def main(args: Optional[list[str]] = None) -> None:
     """CLI entry point for QwenCode authentication."""
     import argparse
 
@@ -149,9 +149,9 @@ Examples:
     # Logout command
     subparsers.add_parser("logout", help="Remove saved credentials")
 
-    args = parser.parse_args(args)
+    options = parser.parse_args(args)
 
-    if args.command == "login":
+    if options.command == "login":
         try:
             await QwenCode.login()
         except KeyboardInterrupt:
@@ -161,12 +161,13 @@ Examples:
             print(f"\n❌ Login failed: {e}")
             sys.exit(1)
 
-    elif args.command == "status":
+    elif options.command == "status":
         print("\nQwenCode Authentication Status")
         print("=" * 40)
 
         if QwenCode.has_credentials():
             creds_path = QwenCode.get_credentials_path()
+            assert creds_path is not None  # has_credentials() checked it
             print(f"✓ Credentials found at: {creds_path}")
 
             try:
@@ -193,7 +194,7 @@ Examples:
 
         print()
 
-    elif args.command == "logout":
+    elif options.command == "logout":
         print("\nQwenCode Logout")
         print("=" * 40)
 
@@ -225,7 +226,7 @@ Examples:
         parser.print_help()
 
 
-def cli_main(args: Optional[list[str]] = None):
+def cli_main(args: Optional[list[str]] = None) -> None:
     """Synchronous CLI entry point for setup.py console_scripts."""
     asyncio.run(main(args))
 

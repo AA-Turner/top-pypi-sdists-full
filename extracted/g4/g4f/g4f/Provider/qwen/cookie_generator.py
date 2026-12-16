@@ -391,11 +391,11 @@ REFRESH_INTERVAL_SECONDS = 15 * 60
 
 # Async state
 _lock = asyncio.Lock()
-_task: Optional[asyncio.Task] = None
+_task: Optional[asyncio.Task[Any]] = None
 _stop_event = asyncio.Event()
 
 
-async def refresh_cookies():
+async def refresh_cookies() -> Dict[str, Any]:
     """Refresh SSXMOD cookies (async wrapper)."""
     global _current_cookies
     try:

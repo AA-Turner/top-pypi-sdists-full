@@ -26,6 +26,7 @@ import cmpnd
 from cmpnd import _http, cli, optimization, retry
 from cmpnd.cli import api_client
 from cmpnd_ingest import exporter_http
+from cmpnd_ingest.endpoints import Endpoints
 from tests import test_exporter
 
 MESSAGE = "The platform is down for a database upgrade until 15:30 UTC."
@@ -243,7 +244,14 @@ def test_the_optimize_poll_stops_with_the_downtime_message():
     client = _http.new_client(transport=httpx.MockTransport(lambda _request: _downtime_response()))
     with client, pytest.raises(cmpnd.PlatformDowntimeError) as exc_info:
         optimization._poll_until_terminal(
-            client, "http://serve.test", {"X-API-Key": "k"}, "d_1", "gepa", "o_1", 0.01, 600.0
+            client,
+            Endpoints("http://serve.test"),
+            {"X-API-Key": "k"},
+            "d_1",
+            "gepa",
+            "o_1",
+            0.01,
+            600.0,
         )
     assert MESSAGE in str(exc_info.value)
 

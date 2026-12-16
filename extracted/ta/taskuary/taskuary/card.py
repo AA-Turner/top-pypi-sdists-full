@@ -81,6 +81,26 @@ def press_failed(r: dict) -> bool:
         bool(r.get('ActError')) or r.get('DeliveryState') in ('failed', 'unknown'))
 
 
+def uncertain(r: dict) -> bool:
+    """A dispatched browser press with no receipt can already have affected the destination."""
+    from . import cardqueue
+    if r.get('DeliveryState') == 'unknown' or r.get('Post') in (cardqueue.NOT_SEEN, cardqueue.UNCONFIRMED): return True
+    if r.get('Kind') != 'action' or not r.get('DeliveryAttemptedAt'): return False
+    p = cardqueue._pressed(r)
+    return p.get('action') == 'browser_act' and (p.get('result') or {}).get('unconfirmed') is True
+
+
+CHECK_OUTCOME = 'Outcome unknown.'
+
+
+def result_state(r: dict) -> str:
+    """What happened to the action. A settled decision can still have no execution result."""
+    if uncertain(r): return 'unconfirmed'
+    state = state_of(r)
+    if state == 'done' and VERBS.get(r.get('Status')) == 'no': return 'declined'
+    return state
+
+
 def told_failed(store, rows) -> None:
     "Its agent was woken with what failed (ActTold): the card says so under its error, so he is not left wondering who moves next (_error)."
     for x in rows:
@@ -424,7 +444,7 @@ def view(store, r: dict, off=None) -> dict:
 # read "approved" over a "waiting for your input" pill - "not sure what it's doing??"): what it is now, read off its run (serve.state), rides
 # on the pressed card's view so the run's card is drawn whole at once - running with how far and how long, then how it ended. The pressed
 # card itself stays as he pressed it; the pill (taskstate) reads the same run.
-RUN_KEYS = ('run', 'phase', 'running', 'since', 'secs', 'ended', 'exit', 'stopped', 'url', 'tail', 'progress', 'command', 'log')
+RUN_KEYS = ('run', 'phase', 'running', 'since', 'secs', 'quiet_secs', 'ended', 'exit', 'stopped', 'url', 'tail', 'progress', 'command', 'log')
 def run_of(r: dict) -> dict | None:
     "The run his press on held step `r` started (serve.state, its tail cut for the card), else None."
     if (r or {}).get('Kind') != 'action' or r.get('Status') in ('pending', 'held'): return None
@@ -527,6 +547,10 @@ KEPT = ('row', 'was', 'card')            # ...what a settled card keeps beside i
 def kept_card(f: dict) -> dict | None: return (f or {}).get('card') or (p if isinstance(p := (f or {}).get('post'), dict) else None)
 def shown(f: dict) -> dict:
     "A kept card's view, as every view is sent."
+    # The approval is settled before its background command exits. Preserve the
+    # decision, but resolve the command from its run record, also for older chats.
+    if ((f or {}).get('run') or {}).get('running') and (st := run_of(f.get('row'))):
+        f = {**f, 'run': st}
     return {k: v for k, v in (f or {}).items() if k not in KEPT and not (k == 'post' and isinstance(v, dict))}
 SETTLED_RIDS = 'SELECT ReviewId FROM kept WHERE TaskId=?'        # ...the reviews whose card is over (chatlog.keep), by column
 def _kept(store, tid) -> dict:
@@ -803,8 +827,9 @@ def tie(store, tid, todo: str, since: float) -> list:
 def went(store, rv: dict) -> list:
     "His press on review `rv` went: -> the to-dos ticked, each one this card does with no other card for it still waiting or under way."
     tid, mine = rv.get('TaskId'), _todos(store, rv['ReviewId']) if rv.get('ReviewId') else set()
-    if not (tid and mine): return []
+    # Both callers pass the pre-press row. Only the persisted result can complete its checklist item.
+    if not (tid and mine) or result_state(store.get_review(rv['ReviewId']) or {}) != 'done': return []
     open_ = [r for r in store._rows("SELECT * FROM review WHERE TaskId=? AND ReviewId<>? AND Status IN ('pending','held','approved','edited')", (int(tid), rv['ReviewId']))
-             if r['Status'] in ('pending', 'held') or cq.handed(r)]
+             if r['Status'] in ('pending', 'held') or cq.handed(r) or uncertain(r)]
     left = set().union(*(_todos(store, r['ReviewId']) for r in open_)) if open_ else set()
     return [t for t in sorted(mine - left) if store.tick_checklist_item(int(tid), t, True, 'taskuary')]

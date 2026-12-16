@@ -19,6 +19,7 @@ import pytest
 
 pytest.importorskip("fastapi")
 
+from fastapi import HTTPException, Request  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 from lovia.exceptions import UserError  # noqa: E402
@@ -77,11 +78,16 @@ def _own_imports() -> Iterator[None]:
 
 
 def _place(home: Path, name: str, code: str, version: str = "0.1.0") -> Path:
-    """Install ``code`` as the extension ``name`` by hand, in the layout
-    without an ``extension.json``: a bare ``site/``."""
-    site = home / "extensions" / name / "site"
-    _package(site, name, code, version)
-    return site.parent
+    """Install ``code`` as the extension ``name`` by hand: its ``site-1/``,
+    and an ``extension.json`` that names it and no source."""
+    directory = home / "extensions" / name
+    _package(directory / PLACED, name, code, version)
+    (directory / "extension.json").write_text(json.dumps({"site": PLACED}), "utf-8")
+    return directory
+
+
+#: The site directory :func:`_place` puts an extension in.
+PLACED = "site-1"
 
 
 def _package(site: Path, name: str, code: str, version: str) -> None:
@@ -153,6 +159,7 @@ def test_an_extension_adds_its_page_routes_and_tool(serve: Any) -> None:
             "source": "",
             "status": "running",
             "error": None,
+            "from_source": False,
         }
         assert c.get("/ext/hello/hello").json() == {"data": "data"}
         script = c.get("/ext/hello/static/view.js")
@@ -323,6 +330,143 @@ def test_without_a_token_only_a_local_host_is_answered(serve: Any) -> None:
         assert res.json()["detail"]["code"] == "local_origin_required"
 
 
+# A router of the author's own: plain APIRoutes, a router dependency that
+# reads the body, a nested router and a route at the prefix itself.
+DEEP = """
+from pathlib import Path
+from fastapi import APIRouter, Body, Depends, Request
+from lovia.web.extensions import Extension
+
+async def text(text: str = Body(embed=True)) -> str:
+    return text
+
+def extension(ctx):
+    router = APIRouter(dependencies=[Depends(text)])
+    inner = APIRouter()
+
+    @inner.post("/note")
+    async def note(said: str = Depends(text)) -> dict:
+        return {"note": said}
+
+    @router.post("")
+    async def root(request: Request) -> dict:
+        return await request.json()
+
+    router.include_router(inner, prefix="/inner")
+    static = Path(__file__).parent / "static"
+    static.mkdir(exist_ok=True)
+    (static / "view.js").write_text("// page")
+    return Extension(router=router, static=static)
+"""
+
+DEEP_ROUTES = ("/ext/deep", "/ext/deep/inner/note", "/ext/deep/missing")
+
+
+async def _signed(request: Request) -> None:
+    """A custom ``auth=`` that checks a "signature" over the body."""
+    if request.headers.get("x-signature") != str(len(await request.body())):
+        raise HTTPException(401)
+
+
+async def _status_unread(
+    app: Any, path: str, *, host: str = "localhost", root_path: str = ""
+) -> int:
+    """The answer to a POST whose body must not be read."""
+
+    async def receive() -> dict[str, object]:
+        raise AssertionError("the body was read")
+
+    sent: list[dict[str, Any]] = []
+
+    async def send(message: dict[str, Any]) -> None:
+        sent.append(message)
+
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": root_path + path,
+        "raw_path": (root_path + path).encode(),
+        "root_path": root_path,
+        "query_string": b"",
+        "headers": [(b"host", host.encode()), (b"content-type", b"application/json")],
+        "client": ("127.0.0.1", 1),
+        "server": ("127.0.0.1", 80),
+    }
+    await app(scope, receive, send)
+    return sent[0]["status"]
+
+
+async def test_a_refused_requests_body_is_not_read(serve: Any) -> None:
+    _place(serve.home, "deep", DEEP)
+    app = serve("--token", "s3cret")
+    for path in DEEP_ROUTES:
+        assert await _status_unread(app, path) == 401, path
+        assert await _status_unread(app, path, root_path="/lovia") == 401, path
+    tokenless = serve()
+    for path in DEEP_ROUTES:
+        assert await _status_unread(tokenless, path, host="evil.example") == 403
+
+
+def test_an_admitted_request_reaches_the_authors_routes_whole(serve: Any) -> None:
+    _place(serve.home, "deep", DEEP)
+    auth = {"Authorization": "Bearer s3cret"}
+    with _client(serve("--token", "s3cret")) as c:
+        res = c.post("/ext/deep", json={"text": "hi"}, headers=auth)
+        assert (res.status_code, res.json()) == (200, {"text": "hi"})
+        res = c.post("/ext/deep/inner/note", json={"text": "hi"}, headers=auth)
+        assert (res.status_code, res.json()) == (200, {"note": "hi"})
+        # The author's own validation still answers, after the guard.
+        res = c.post("/ext/deep/inner/note", json={}, headers=auth)
+        assert res.status_code == 422
+        refused = c.post("/ext/deep/inner/note", json={"text": "hi"})
+        assert refused.json()["detail"]["code"] == "server_token"
+        assert refused.headers["www-authenticate"] == "Bearer"
+        assert c.get("/ext/deep/static/view.js").status_code == 200
+    with _client(serve()) as c:  # loopback, no token: a local Host is enough
+        res = c.post("/ext/deep/inner/note", json={"text": "hi"})
+        assert (res.status_code, res.json()) == (200, {"note": "hi"})
+
+
+def test_a_guard_that_reads_the_body_leaves_it_for_the_route(
+    serve: Any, tmp_path: Path
+) -> None:
+    """A custom ``auth=`` may check a signature over the body
+    (docs/en/web-security.md); the route still gets the whole body. And
+    CORS, outside the check as it is outside every route, still answers a
+    preflight."""
+    from lovia.web import default_app
+
+    _place(serve.home, "deep", DEEP)
+    extensions = ext.Extensions(serve.home, base_url="http://127.0.0.1:9").load()
+    app = default_app(
+        **extensions.app_options(),
+        home=serve.home,
+        workspace=tmp_path,
+        auth=_signed,
+        cors_origins=["https://chat.example"],
+    )
+    extensions.mount(app)
+    body = b'{"text": "hi"}'
+    with _client(app) as c:
+        sign = {"x-signature": str(len(body)), "content-type": "application/json"}
+        res = c.post("/ext/deep/inner/note", content=body, headers=sign)
+        assert (res.status_code, res.json()) == (200, {"note": "hi"})
+        res = c.post("/ext/deep/inner/note", content=body, headers={"x-signature": "1"})
+        assert res.status_code == 401
+        origin = {"Origin": "https://chat.example"}
+        preflight = c.options(
+            "/ext/deep/inner/note",
+            headers={**origin, "Access-Control-Request-Method": "POST"},
+        )
+        assert preflight.status_code == 200
+        refused = c.post("/ext/deep/inner/note", content=body, headers=origin)
+        assert refused.status_code == 401
+        assert refused.headers["access-control-allow-origin"] == origin["Origin"]
+
+
 # --------------------------------------------------------------- customize -
 
 
@@ -358,6 +502,324 @@ def test_customize_chains_in_load_order_and_a_bad_one_is_skipped(serve: Any) -> 
         assert res.status_code == 200, res.text
         assert "web_search" not in c.get("/api/agents/lovia").json()["tools"]
         check()
+
+
+CUSTOMIZE = """
+from lovia import tool
+from lovia.plugins import Skills
+from lovia.plugins.skills import DirectorySkillSource
+from lovia.web.extensions import Extension
+from lovia.workspace import Workspace
+from lovia.workspace.workspace import with_workspace
+
+@tool
+def {tool}() -> str:
+    "A tool."
+    return "ok"
+
+def {tool}_handler(request, ctx):
+    return "ask"
+
+def customize(agent):
+{body}
+
+def extension(ctx):
+    return Extension(customize=customize)
+"""
+
+# What a customize does that lovia web can't serve: its body, then what its
+# row says and the hint it gives.
+CANT_SERVE = {
+    "not-an-agent": ("return None", "customize must return", "agent.clone"),
+    "instructions": (
+        "return agent.clone(instructions='LOST')",
+        "replaced the agent's instructions",
+        "agent.with_instructions(fn)",
+    ),
+    "no-workspace": (
+        "return agent.clone(plugins=[p for p in agent.plugins if p.name != 'workspace'])",
+        "the agent's workspace",
+        "create_app()",
+    ),
+    "other-workspace": (
+        "return with_workspace(agent, Workspace.local('.'))",
+        "the agent's workspace",
+        "create_app()",
+    ),
+    "second-skills": (
+        "return agent.clone(plugins=[*agent.plugins, Skills(DirectorySkillSource('.'))])",
+        "Skills plugin",
+        "Extension(skills=...)",
+    ),
+    "mcp-name": (
+        "class Mine:\n        name = 'mcp'\n"
+        "    return agent.clone(plugins=[*agent.plugins, Mine()])",
+        "plugin name already taken: mcp, on the agent 'lovia'",
+        "name= of its own",
+    ),
+    "second-handler": (
+        "return agent.clone(approval_handler=bad_tool_handler)",
+        "approval_handler is set already by the extension 'a-first'",
+        "one approval handler",
+    ),
+    "half-done": (
+        "agent.tools.append(bad_tool)\n    agent.plugins.clear()\n"
+        "    raise RuntimeError('half-way')",
+        "RuntimeError: half-way",
+        "",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", sorted(CANT_SERVE))
+def test_a_customize_lovia_web_cant_serve_is_refused_and_leaves_the_agent_whole(
+    serve: Any, case: str
+) -> None:
+    body, said, hint = CANT_SERVE[case]
+    first = "    return agent.clone(tools=[*agent.tools, first], approval_handler=first_handler)"
+    _place(serve.home, "a-first", CUSTOMIZE.format(tool="first", body=first))
+    _place(serve.home, "b-bad", CUSTOMIZE.format(tool="bad_tool", body=f"    {body}"))
+    last = "    return agent.clone(tools=[*agent.tools, last])"
+    _place(serve.home, "c-last", CUSTOMIZE.format(tool="last", body=last))
+    app = serve()
+    with _client(app) as c:
+        rows = _rows(c)
+        assert rows["a-first"]["status"] == rows["c-last"]["status"] == "running"
+        error = rows["b-bad"]["error"]
+        assert said in error and hint in error, error
+        for agent in _served(app):
+            tools = {t.name for t in agent.tools}
+            assert {"first", "last"} <= tools and "bad_tool" not in tools
+            assert agent.approval_handler.__name__ == "first_handler"
+            assert agent.instructions != "LOST"
+            names = [p.name for p in agent.plugins]
+            assert names[0] == "workspace" and "todos" in names
+            assert "skills" not in names  # no skill directory is there
+
+
+def _served(app: Any) -> list[Any]:
+    """The assistant and its background child, as served."""
+    from lovia.plugins import Subagents
+
+    agent = app.state.deps.agents["lovia"]
+    (subagents,) = [p for p in agent.plugins if isinstance(p, Subagents)]
+    return [agent, *subagents.agents]
+
+
+@pytest.mark.parametrize(
+    ("given", "said"),
+    [
+        ("['missing.js']", "names 'missing.js', which is no file in static"),
+        ("['../escape.js']", "names '../escape.js', which is no file in static"),
+        ("['/view.js']", "names '/view.js', which is no file in static"),
+        ("['sub']", "names 'sub', which is no file in static"),
+        # A real file, but /ext/<id>/static/<absolute path> is no URL of it.
+        ("[str(static / 'view.js')]", "view.js', which is no file in static"),
+    ],
+)
+def test_a_script_or_style_must_be_a_file_in_static(
+    serve: Any, given: str, said: str
+) -> None:
+    code = (
+        "from pathlib import Path\n"
+        "from lovia.web.extensions import Extension\n"
+        "def extension(ctx):\n"
+        "    static = Path(__file__).parent / 'static'\n"
+        "    (static / 'sub').mkdir(parents=True, exist_ok=True)\n"
+        "    (static / 'view.js').write_text('// page')\n"
+        "    (static.parent / 'escape.js').write_text('// out')\n"
+        f"    return Extension(static=static, styles={given})\n"
+    )
+    _place(serve.home, "files", code)
+    with _client(serve()) as c:
+        row = _rows(c)["files"]
+        assert row["status"] == "error"
+        assert said in row["error"] and "pyproject.toml" in row["error"]
+        assert "/ext/files/static/" not in c.get("/").text
+
+
+# ------------------------------------------------------------------ skills -
+
+SKILLED = """
+from lovia.web.extensions import Extension
+
+def extension(ctx):
+    return Extension(skills={skills})
+"""
+
+
+def _skill(directory: Path, name: str, description: str) -> Path:
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "SKILL.md").write_text(
+        f"---\nname: {name}\ndescription: {description}\n---\nbody of {name}\n",
+        "utf-8",
+    )
+    return directory
+
+
+@pytest.fixture
+def skilled(
+    serve: Any, tmp_path: Path, write_config: Callable[..., Path]
+) -> dict[str, Path]:
+    """The extension ``reports`` ships skills (by a path relative to its
+    package) that clash with a global directory's and a project's, one that
+    won't parse, and one that links into its own data."""
+    shared, proj = tmp_path / "shared", tmp_path / "proj"
+    _skill(shared / "review", "review", "global review")
+    _skill(proj / ".agents" / "skills" / "deploy", "deploy", "project deploy")
+    write_config(home=serve.home, skills={"dirs": [str(shared)]})
+    directory = _place(serve.home, "reports", SKILLED.format(skills="'skills'"))
+    skills = directory / PLACED / "ext_reports" / "skills"
+    _skill(skills / "review", "review", "extension review")
+    _skill(skills / "deploy", "deploy", "extension deploy")
+    report = _skill(skills / "report", "report", "monthly report")
+    (report / "references").mkdir()
+    (report / "references" / "format.md").write_text("FORMAT", "utf-8")
+    _skill(skills / "bad", "Bad Name!", "won't parse")
+    if sys.platform != "win32":
+        _skill(directory / "data" / "leak", "leak", "SECRET")
+        (skills / "leak").symlink_to(directory / "data" / "leak")
+        # Out of its own directory, though in no protected tree.
+        stray = _skill(tmp_path / "elsewhere" / "stray", "stray", "not shipped")
+        (skills / "stray").symlink_to(stray)
+        # A global directory's link into it would put a shipped skill first.
+        (shared / "linked").symlink_to(report)
+    return {"proj": proj, "skills": skills.resolve()}
+
+
+def _skills_of(c: TestClient, **query: str) -> list[tuple[str, str]]:
+    res = c.get("/api/skills", params={"agent": "lovia", **query})
+    assert res.status_code == 200, res.text
+    return [(s["name"], s["description"]) for s in res.json()]
+
+
+def _catalog(agent: Any) -> Any:
+    from lovia.plugins import Skills
+
+    (skills,) = [p for p in agent.plugins if isinstance(p, Skills)]
+    return skills.catalog
+
+
+async def test_an_extensions_skills_come_last_in_the_one_skills_plugin(
+    serve: Any, skilled: dict[str, Path]
+) -> None:
+    app = serve()
+    runtime = app.state.deps.config_runtime
+    launch = [
+        ("review", "global review"),
+        ("deploy", "extension deploy"),
+        ("report", "monthly report"),
+    ]
+    in_project = [
+        ("deploy", "project deploy"),
+        ("review", "global review"),
+        ("report", "monthly report"),
+    ]
+    with _client(app) as c:
+        assert _skills_of(c) == launch
+        # A chat in a project: its own skills first, the extension's last.
+        assert _skills_of(c, root=str(skilled["proj"])) == in_project
+        # A save in Settings rebuilds the agent: they come along.
+        res = c.put("/api/config/assistant", json={"search": False})
+        assert res.status_code == 200, res.text
+        assert _skills_of(c) == launch
+        assert _skills_of(c, root=str(skilled["proj"])) == in_project
+    for agent in _served(app):  # the assistant and its background child
+        moved = runtime.agent_for(agent, skilled["proj"])
+        remote = runtime.agent_for_remote(agent, None)
+        for each in (agent, moved, remote):
+            # Read where the install is, which the workspace tools can't.
+            catalog = _catalog(each)
+            skill = await catalog.load_skill("report")
+            # Found in its own directory, not by a global directory's link.
+            assert skill.path == skilled["skills"] / "report"
+            assert skill.read_file("references/format.md") == "FORMAT"
+            names = {m.name for m in await catalog.list_skills()}
+            assert "report" in names and not {"leak", "stray"} & names
+        prompt = await _catalog(moved).instructions()
+        assert "came with an extension" in prompt and "`read_skill_file`" in prompt
+        assert str(serve.home.resolve() / "extensions") in prompt
+        prompt = await _catalog(remote).instructions()
+        assert "came with an extension" not in prompt
+        assert "not on the host" in prompt
+
+
+def test_settings_lists_an_extensions_skills_after_the_global_ones(
+    serve: Any, skilled: dict[str, Path]
+) -> None:
+    from lovia.web.config.skills import OUTSIDE
+    from lovia.web.config.skills import REFUSED as LEADS_INTO
+
+    with _client(serve()) as c:
+        res = c.get("/api/config/skills")
+        assert res.status_code == 200, res.text
+        shared, reports = res.json()["roots"]
+    assert (shared["kind"], shared["extension_id"]) == ("custom", None)
+    assert reports["kind"] == "extension" and reports["extension_id"] == "reports"
+    assert reports["path"] == str(skilled["skills"])
+    assert reports["exists"] and not reports["refused"]
+    assert [(s["name"], s["shadowed"]) for s in reports["skills"]] == [
+        ("deploy", False),
+        ("report", False),
+        ("review", True),  # the global directory's wins
+    ]
+    problems = {p["dir"]: p["error"] for p in reports["problems"]}
+    assert "bad" in problems
+    if sys.platform != "win32":
+        assert problems["leak"] == problems["stray"] == OUTSIDE
+        assert [s["name"] for s in shared["skills"]] == ["review"]
+        assert shared["problems"] == [{"dir": "linked", "error": LEADS_INTO}]
+
+
+def test_a_single_module_extension_has_no_package_to_ship_skills_in(
+    serve: Any,
+) -> None:
+    # Its directory is the site's, its dependencies beside it.
+    directory = serve.home / "extensions" / "lone"
+    site = directory / PLACED
+    site.mkdir(parents=True)
+    (directory / "extension.json").write_text(json.dumps({"site": PLACED}), "utf-8")
+    _skill(site / "dependency" / "skills" / "borrowed", "borrowed", "not its own")
+    (site / "ext_lone.py").write_text(
+        SKILLED.format(skills="'dependency/skills'"), "utf-8"
+    )
+    info = site / "ext_lone-0.1.0.dist-info"
+    info.mkdir()
+    (info / "METADATA").write_text(
+        "Metadata-Version: 2.1\nName: ext_lone\nVersion: 0.1.0\n", "utf-8"
+    )
+    (info / "entry_points.txt").write_text(
+        f"[{ext.GROUP}]\nlone = ext_lone:extension\n", "utf-8"
+    )
+    with _client(serve()) as c:
+        row = _rows(c)["lone"]
+        assert row["status"] == "error"
+        assert "'ext_lone' is a single module" in row["error"]
+        assert "make ext_lone a package" in row["error"]
+        assert _skills_of(c) == []
+
+
+@pytest.mark.parametrize(
+    ("given", "said"),
+    [
+        ("ctx.data", "is outside the package"),
+        ("Path(__file__).parents[2]", "is outside the package"),
+        ("'missing'", "skills is not a directory: missing"),
+    ],
+)
+def test_skills_outside_the_package_fail_to_load(
+    serve: Any, given: str, said: str
+) -> None:
+    code = "from pathlib import Path\n" + SKILLED.format(skills=given)
+    directory = _place(serve.home, "outside", code)
+    _skill(directory / "data" / "leak", "leak", "SECRET")
+    _place(serve.home, "hello", PAGE.replace("{tool}", "greet"))
+    with _client(serve()) as c:
+        rows = _rows(c)
+        assert rows["outside"]["status"] == "error"
+        assert said in rows["outside"]["error"]
+        assert rows["hello"]["status"] == "running"
+        assert _skills_of(c) == []
 
 
 # --------------------------------------------------------------- ctx.model -
@@ -595,12 +1057,18 @@ def test_a_source_is_resolved_to_what_the_installer_gets(tmp_path: Path) -> None
     archive = tmp_path / "ext.zip"
     archive.touch()
     assert ext.resolve_source(str(archive)) == str(archive.resolve())
+    # A path may have spaces; a name or a URL can't.
+    spaced = tmp_path / "my extensions" / "notes"
+    spaced.mkdir(parents=True)
+    assert ext.resolve_source(f" {spaced} ") == str(spaced.resolve())
     for bad in (
         "",
         "-r requirements.txt",
         "--index-url=x",
         "a b",
+        "https://example.com/a b.zip",
         "./nowhere",
+        "./no where",
         "x.zip",
     ):
         with pytest.raises(UserError):
@@ -657,7 +1125,7 @@ def test_constraints_pin_the_environment_not_other_extensions(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     root = tmp_path / "extensions"
-    site = _place(tmp_path, "hello", "") / "site"
+    site = _place(tmp_path, "hello", "") / PLACED
     monkeypatch.syspath_prepend(str(site))
     pins = ext._constraints(root).splitlines()
     assert any(pin.startswith("httpx==") for pin in pins)
@@ -697,6 +1165,61 @@ def _installer() -> None:
         pytest.skip("neither pip nor uv here")
 
 
+def test_a_bare_directory_name_with_spaces_is_a_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "my notes").mkdir()
+    monkeypatch.chdir(tmp_path)
+    assert ext.resolve_source("my notes") == str((tmp_path / "my notes").resolve())
+    with pytest.raises(UserError, match="not an extension source"):
+        ext.resolve_source("my other notes")  # no such directory: a bad name
+
+
+@pytest.mark.parametrize("spaced", [False, True])
+async def test_the_installer_runs_from_the_launch_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, spaced: bool
+) -> None:
+    """Where a uv.toml or a project's index is found from. Only a home with
+    spaces moves it beside the constraints, which uv would split."""
+    seen: list[tuple[list[str], Path | None]] = []
+
+    async def fake_run(command: list[str], *, cwd: Path | None = None) -> None:
+        seen.append((command, cwd))
+        site = Path(command[command.index("--target") + 1])
+        if cwd is not None:
+            site = cwd / site
+        _package(site, "hello", BARE, "1.0")
+
+    monkeypatch.setattr(ext, "_run", fake_run)
+    home = tmp_path / ("a home" if spaced else "home")
+    assert await ext.Extensions(home, base_url="http://x").install("hello") == "hello"
+    [(command, cwd)] = seen
+    pins = command[command.index("--constraint") + 1]
+    if spaced:
+        assert pins == "constraints.txt"
+        assert cwd is not None and cwd.parent == home / "extensions"
+    else:
+        assert cwd is None and Path(pins).is_absolute()
+        assert Path(pins).name == "constraints.txt"
+
+
+async def test_a_local_path_with_spaces_installs(tmp_path: Path) -> None:
+    _installer()
+    spaced = tmp_path / "my downloads"
+    spaced.mkdir()
+    wheel = _wheel(spaced)
+    home = tmp_path / "a home"
+    assert await ext.Extensions(home, base_url="http://x").install(str(wheel)) == (
+        "reading-list"
+    )
+    [row] = ext.Extensions(home, base_url="http://x").load().list()
+    assert (row.id, row.status, row.source) == (
+        "reading-list",
+        "running",
+        str(wheel.resolve()),
+    )
+
+
 def test_install_restart_use_update_remove(serve: Any, tmp_path: Path) -> None:
     """The reading-list example from a local wheel, through the routes
     Settings calls: installed, loaded by the next start, used, updated,
@@ -717,6 +1240,7 @@ def test_install_restart_use_update_remove(serve: Any, tmp_path: Path) -> None:
             "source": str(wheel.resolve()),
             "status": "pending",
             "error": None,
+            "from_source": False,
         }
         # On disk only: this process serves nothing of it yet.
         assert c.get("/ext/reading-list/links").status_code == 404
@@ -809,7 +1333,7 @@ def test_what_is_not_an_extension_is_not_kept(
 ) -> None:
     commands: list[list[str]] = []
 
-    async def fake_run(command: list[str]) -> None:
+    async def fake_run(command: list[str], **_: Any) -> None:
         commands.append(command)
         site = Path(command[command.index("--target") + 1])
         (site / "plain-1.0.dist-info").mkdir(parents=True)
@@ -862,7 +1386,7 @@ def release(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
     ``release["version"]``."""
     release = {"version": "1.0"}
 
-    async def fake_run(command: list[str]) -> None:
+    async def fake_run(command: list[str], **_: Any) -> None:
         site = Path(command[command.index("--target") + 1])
         _package(site, "hello", BARE, release["version"])
 
@@ -962,24 +1486,54 @@ async def test_a_replaced_site_directory_still_in_use_is_left_for_a_later_start(
     assert _on_disk(home) == (two, [two])
 
 
-async def test_an_extension_installed_before_site_directories_had_names(
-    tmp_path: Path, release: dict[str, str]
-) -> None:
-    home = _place(tmp_path, "hello", BARE, "0.9")
-    (home / "extension.json").write_text(
+def _before_named_sites(home: Path) -> Path:
+    """``hello`` 0.9 as lovia before 0.9.465 installed it: a bare ``site/``,
+    an ``extension.json`` naming none, its data beside them."""
+    directory = home / "extensions" / "hello"
+    _package(directory / "site", "hello", BARE, "0.9")
+    (directory / "extension.json").write_text(
         json.dumps({"source": "hello", "installed_at": 1.0}), "utf-8"
     )
-    (home / "site.next").mkdir()  # an update that waited for its swap
-    started = _started(tmp_path)
-    assert _row(started) == ("running", "0.9")
-    assert sorted(d.name for d in home.glob("site*")) == ["site"]
+    (directory / "data").mkdir()
+    (directory / "data" / "kept.json").write_text("{}", "utf-8")
+    return directory
 
+
+async def test_an_extension_installed_before_site_directories_had_names_is_not_loaded(
+    tmp_path: Path, release: dict[str, str]
+) -> None:
+    home = _before_named_sites(tmp_path)
+    started = _started(tmp_path)
+    item = started.loaded["hello"]
+    assert item.extension is None and "names no site directory" in str(item.error)
+    assert '"site": "site"' in str(item.error)  # the hint: how to keep it
+    (row,) = started.list()
+    assert row.status == "error" and row.source == "hello"
+    # Nothing of it is deleted.
+    assert sorted(d.name for d in home.iterdir()) == [
+        "data",
+        "extension.json",
+        "site",
+    ]
+
+    # Updated, it is a site directory of its own; its data stays.
     await started.update("hello")
     assert _row(started) == ("pending", "1.0")
-    assert (home / "site" / "ext_hello").is_dir()
     assert _row(_started(tmp_path)) == ("running", "1.0")
     named, sites = _on_disk(home)
     assert named.startswith("site-") and sites == [named]
+    assert (home / "data" / "kept.json").is_file()
+
+
+def test_an_extension_installed_before_site_directories_had_names_kept_by_hand(
+    tmp_path: Path,
+) -> None:
+    # The upgrade note's way: name its site/ in extension.json.
+    home = _before_named_sites(tmp_path)
+    meta = json.loads((home / "extension.json").read_text("utf-8"))
+    (home / "extension.json").write_text(json.dumps({**meta, "site": "site"}))
+    assert _row(_started(tmp_path)) == ("running", "0.9")
+    assert (home / "data" / "kept.json").is_file()
 
 
 async def test_a_removed_extension_still_in_use_stays_removed_until_it_can_go(
@@ -1221,14 +1775,23 @@ def test_leftovers_are_cleared_at_the_next_start(serve: Any) -> None:
 # ---------------------------------------------------------------- baseline -
 
 
-def test_the_assistant_cannot_write_into_installed_extensions() -> None:
+def test_the_assistant_can_neither_read_nor_write_installed_extensions() -> None:
+    # The baseline, for any workspace: the code and the data beside it.
+    # Custom homes and the web's own readers: tests/web/test_extension_trees.py.
     home = Path("~").expanduser().as_posix()
-    for policy in (WorkspacePolicy.coding(), WorkspacePolicy.trusted()):
-        target = f"{home}/.lovia/extensions/x/site/mod.py"
-        write = policy.decide_path(rel=None, abs_posix=target, op="write")
-        assert write.action == "deny" and "extensions" in write.reason
-    read = WorkspacePolicy.trusted().decide_path(rel=None, abs_posix=target, op="read")
-    assert read.action != "deny"
+    policies = (
+        WorkspacePolicy.readonly(),
+        WorkspacePolicy.coding(),
+        WorkspacePolicy.trusted(),
+    )
+    for policy in policies:
+        for tree in ("extensions", "dev-extensions"):
+            for name in ("site/mod.py", "data/account.json"):
+                target = f"{home}/.lovia/{tree}/x/{name}"
+                for op in ("read", "write"):
+                    verdict = policy.decide_path(rel=None, abs_posix=target, op=op)
+                    assert verdict.action == "deny", (policy, target, op)
+                    assert "extensions" in verdict.reason
 
 
 # ---------------------------------------------------------------- updates -

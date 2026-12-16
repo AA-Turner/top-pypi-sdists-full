@@ -73,7 +73,7 @@ from ...runtime.hosts.local.session import MovedTools
 from ...runtime.http_pool import HttpTransportPool
 from ...runtime.logging import get_logger, session_log_ids
 from ...runtime.observability import ObservabilitySink
-from ...runtime.processes import DEFAULT_BACKGROUND_PROCESS_LIMIT
+from ...runtime.processes import DEFAULT_BACKGROUND_PROCESS_LIMIT, BackgroundProcessGateway
 from ...runtime.session.commands import (
     AgentMessageAccepted,
     SessionCommand,
@@ -156,6 +156,7 @@ from .local_saved import (
     load_saved_journal,
     read_session_summary,
     saved_journal,
+    saved_running_turn_id,
     saved_tree,
     with_committed_config,
 )
@@ -352,7 +353,7 @@ class LocalSessionManager(SessionControlPlane):
         self._genai_trace_parents = genai_trace_parents
         self._completion_observation_contexts = completion_observation_contexts
         self._storage = (
-            SavedSessions(journal_factory, saved_sessions)
+            SavedSessions(journal_factory, saved_sessions, residency_policy.resident_history_bytes)
             if saved_sessions is not None
             else SessionStorage()
         )
@@ -635,7 +636,12 @@ class LocalSessionManager(SessionControlPlane):
         unrestored: LocalSessionBinding | None = None
         if parent is None:
             # Before the lock: only the process holding its tree takes a subagent's lock.
-            await asyncio.to_thread(check_saved_root, journal.path, session_id)
+            await asyncio.to_thread(
+                check_saved_root,
+                journal.path,
+                session_id,
+                self._residency_policy.resident_history_bytes,
+            )
         files = self._session_files(journal, session_id)
         # Locked first, so no other process changes the Session while it is read.
         snapshot = await files.lock(session_id)
@@ -781,7 +787,12 @@ class LocalSessionManager(SessionControlPlane):
             and str(child.session_id) not in self._sessions.records
         ]
         inspected = (
-            await asyncio.to_thread(inspect_unloaded_children, self._journal_factory, deferred)
+            await asyncio.to_thread(
+                inspect_unloaded_children,
+                self._journal_factory,
+                deferred,
+                self._residency_policy.resident_history_bytes,
+            )
             if deferred and not for_disposal
             else {}
         )
@@ -1962,17 +1973,21 @@ class LocalSessionManager(SessionControlPlane):
             for worker in (*(child.worker for child in reversed(children)), residence.worker)
             if worker is not None and worker is not running
         ]
+        old_workspace = residence.workspace
         old_resources = residence.session_resources
         previous_workdir = residence.definition.agent_config.workdir
         workdir = binding.definition.agent_config.workdir
         workspace = _root_workspace(binding)
         residence.definition = binding.definition
         residence.workspace = workspace
+        residence.process_gateway = _binding_process_gateway(binding, workspace)
         residence.session_resources = binding.session_resources
         residence.worker = running
         errors: list[BaseException] = []
         for child in children:
             child.workspace = workspace
+            if child.process_gateway is old_workspace.process_gateway:
+                child.process_gateway = workspace.process_gateway
             child.worker = None
             # A child that worked in its root's folder moves with it, and reloads there.
             if child.definition.agent_config.workdir == previous_workdir:
@@ -2094,7 +2109,10 @@ class LocalSessionManager(SessionControlPlane):
             return None
         try:
             session, _cached = await asyncio.to_thread(
-                read_session_summary, journal.path, session_id
+                read_session_summary,
+                journal.path,
+                session_id,
+                resident_history_bytes=self._residency_policy.resident_history_bytes,
             )
         except (OSError, SessionControlPlaneError):
             return None
@@ -2120,6 +2138,11 @@ class LocalSessionManager(SessionControlPlane):
                     continue
                 yield record, residence
                 return
+
+    async def saved_running_turn_id(self, session_id: str) -> str | None:
+        """Return a running Turn ID left in ``session_id`` or its saved tree, lock-free."""
+        self._ensure_open()
+        return await asyncio.to_thread(saved_running_turn_id, self._journal_factory, session_id)
 
     @asynccontextmanager
     async def following(
@@ -2898,7 +2921,7 @@ class LocalSessionManager(SessionControlPlane):
         try:
             if execution is not None and not execution.closed:
                 await execution.dispose()
-            elif residence.workspace.process_gateway is not None and residence.journal is not None:
+            elif residence.process_gateway is not None and residence.journal is not None:
                 journal = residence.journal
                 # Only its process records matter: the Core checkpoint stays unread.
                 state = (
@@ -2908,7 +2931,7 @@ class LocalSessionManager(SessionControlPlane):
                 )
                 if state is not None:
                     await BackgroundProcessSupervisor(
-                        residence.workspace.process_gateway, limit=state.process_limit
+                        residence.process_gateway, limit=state.process_limit
                     ).dispose(
                         session_id=session_id,
                         records=state.process_records,
@@ -3081,6 +3104,7 @@ class LocalSessionManager(SessionControlPlane):
         creation_order: int | None = None,
     ) -> None:
         workspace = root.workspace if root is not None else _root_workspace(binding)
+        process_gateway = _binding_process_gateway(binding, workspace)
         # An ended Session has no worker and no journal, so a command cannot reload it.
         # The caller makes the worker addressable, once the Runtime may run.
         residence = SessionResidency(
@@ -3089,6 +3113,7 @@ class LocalSessionManager(SessionControlPlane):
             journal=journal,
             workspace=workspace,
             session_resources=binding.session_resources,
+            process_gateway=process_gateway,
             worker=worker,
         )
         residence.released.set()
@@ -3252,6 +3277,7 @@ class LocalSessionManager(SessionControlPlane):
                     record, definition, residence.workspace, journal, reloading=True
                 )
             residence.definition = binding.definition
+            residence.process_gateway = _binding_process_gateway(binding, residence.workspace)
             residence.worker = worker
             worker.mark_addressable()
             self._log_residency("local_session_execution_loaded", record, reason="command")
@@ -3669,6 +3695,13 @@ def _moved_tools(workspace: LocalSessionWorkspace) -> MovedTools:
     """The built-in tools and file system a root that moves during a Turn takes from its new
     ``workspace``; its process tools stay with the process handler it runs."""
     return (workspace.runtime_builtin_tools, workspace.filesystem)
+
+
+def _binding_process_gateway(
+    binding: LocalSessionBinding, workspace: LocalSessionWorkspace
+) -> BackgroundProcessGateway | None:
+    handler = binding.background_process_handler
+    return handler.gateway if handler is not None else workspace.process_gateway
 
 
 def _root_workspace(binding: LocalSessionBinding) -> LocalSessionWorkspace:

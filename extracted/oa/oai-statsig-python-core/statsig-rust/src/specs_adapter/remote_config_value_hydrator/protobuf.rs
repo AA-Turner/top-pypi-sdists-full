@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet, VecDeque, hash_map::Entry};
 use std::sync::Arc;
 use std::time::Instant;
 
+use crate::specs_response::dynamic_config_load_mode::DynamicConfigLoadMode;
 use bytes::Buf;
 use futures::{FutureExt, StreamExt, future::BoxFuture, stream::FuturesUnordered};
 use prost::Message;
@@ -18,6 +19,7 @@ use std::io::Write;
 use crate::interned_string::InternedString;
 use crate::networking::ResponseData;
 use crate::specs_adapter::SpecsSyncTrigger;
+use crate::specs_response::proto_specs::VerifiedRemoteConfigValues;
 use crate::specs_response::proto_stream_reader::ProtoStreamReader;
 use crate::specs_response::specs_hash_map::{
     json_maps_have_remote_metadata, may_mention_remote_metadata,
@@ -34,10 +36,7 @@ use super::metadata::{
 };
 use super::telemetry::{HydrationOutcome, HydrationPhase, HydrationResult};
 use super::verified_values::{VerifiedRemoteValue, VerifiedRemoteValues};
-use super::{
-    DOWNLOAD_CONCURRENCY, HYDRATION_TIMEOUT, RemoteConfigValueHydrator, TAG,
-    cold_start_hydration_deadline,
-};
+use super::{RemoteConfigValueHydrator, TAG, cold_start_hydration_deadline};
 
 const REMOTE_METADATA_MARKER_WITHOUT_METADATA_TAG: &str = "proto::RemoteConfigMetadata";
 const REMOTE_METADATA_MARKER_WITHOUT_METADATA_MESSAGE: &str =
@@ -57,6 +56,15 @@ impl ProtobufResponseMode {
 
 type RemoteValueDownload<'a> = BoxFuture<'a, (String, Result<Arc<Vec<u8>>, StatsigErr>)>;
 
+impl RemoteConfigValueMetadata {
+    fn matches_proto(&self, wire: &pb::RemoteConfigValueMetadata) -> bool {
+        self.sha256.as_str() == wire.sha256
+            && self.byte_length == wire.byte_length
+            && self.content_type.as_str() == wire.content_type
+            && self.compression.as_str() == wire.compression
+    }
+}
+
 impl VerifiedRemoteValue {
     /// Identify the actual immutable value previously verified for this full
     /// metadata tuple without serializing it or trusting a value hash alone.
@@ -65,10 +73,7 @@ impl VerifiedRemoteValue {
         metadata: &pb::RemoteConfigValueMetadata,
         value: &DynamicReturnable,
     ) -> bool {
-        let Ok(metadata) = metadata_from_proto(metadata) else {
-            return false;
-        };
-        self.matches_metadata(&metadata) && self.matches_backing_value(value)
+        self.metadata().matches_proto(metadata) && self.matches_backing_value(value)
     }
 }
 
@@ -78,6 +83,43 @@ pub(crate) struct ResolvedSpecValues {
     pub(crate) provenance: VerifiedRemoteValues,
     pub(crate) unavailable_slots: HashSet<Option<usize>>,
     pub(crate) failed_blobs: HashMap<String, HydrationFailureReason>,
+}
+
+enum PreviousValues<'a> {
+    // Own the index so pending-config repair can update the snapshot before the session ends.
+    Owned(VerifiedRemoteValues),
+    Snapshot {
+        configs: &'a VerifiedRemoteConfigValues,
+        by_sha: Option<HashMap<&'a str, &'a Arc<VerifiedRemoteValue>>>,
+    },
+}
+
+impl PreviousValues<'_> {
+    fn get(
+        &mut self,
+        name: Option<&InternedString>,
+        sha: &str,
+    ) -> Option<&Arc<VerifiedRemoteValue>> {
+        match self {
+            Self::Owned(values) => values.get(sha),
+            Self::Snapshot { configs, by_sha } => {
+                if let Some(value) = name.and_then(|n| configs.get(n)?.get(sha)) {
+                    return Some(value);
+                }
+                // A renamed config or a new rule can refer to another config's value.
+                by_sha
+                    .get_or_insert_with(|| {
+                        configs
+                            .values()
+                            .flat_map(|values| values.iter())
+                            .map(|(sha, value)| (sha.as_str(), value))
+                            .collect()
+                    })
+                    .get(sha)
+                    .copied()
+            }
+        }
+    }
 }
 
 /// Tracks one protobuf store update while the parser pauses only at dynamic
@@ -96,7 +138,8 @@ pub(crate) struct ProtobufHydrationSession<'a> {
     verified_bodies: HashMap<String, Arc<Vec<u8>>>,
     // Previous snapshots share parsed values; their original bodies are not
     // retained. Registration validates each incoming reference before reuse.
-    previous_values: VerifiedRemoteValues,
+    previous_values: PreviousValues<'a>,
+    pub(crate) published_values: Option<&'a super::PublishedValueIndex<'a>>,
     pub(crate) pending_proofs: super::PendingBlobProofs<'a>,
     pending_by_metadata: HashMap<&'a RemoteConfigValueMetadata, &'a Arc<VerifiedRemoteValue>>,
     // The immutable project-wide mmap table can be much larger than a sparse
@@ -136,6 +179,13 @@ struct PreparedProtobufStream {
 
 enum PreparedProtobufEnvelope {
     Bytes(Vec<u8>),
+    Lazy(Vec<u8>),
+    // Two versions of just the header envelope, not the whole response.
+    // Keep both until later config envelopes determine the final marker.
+    TopLevel {
+        original: Vec<u8>,
+        hydrated: Vec<u8>,
+    },
     RemoteDynamicConfig {
         encoded: Vec<u8>,
         spec_data: Vec<u8>,
@@ -192,7 +242,8 @@ pub(super) fn begin_session<'a>(
         result: HydrationResult::new_with_trigger(hydrator, sync_trigger),
         references: HashMap::new(),
         verified_bodies: HashMap::new(),
-        previous_values: HashMap::new(),
+        previous_values: PreviousValues::Owned(HashMap::new()),
+        published_values: None,
         pending_proofs: super::PendingBlobProofs::default(),
         pending_by_metadata: HashMap::new(),
         previous_mmap_values: None,
@@ -358,9 +409,13 @@ impl RemoteConfigValueHydrator {
                             if rewritten.is_some() {
                                 marked_top_level = true;
                             }
-                            PreparedProtobufEnvelope::Bytes(
-                                rewritten.unwrap_or_else(|| encoded.to_vec()),
-                            )
+                            // The header arrives before the configs. A later lazy config
+                            // may retain remote references, so choosing the rewritten
+                            // marker=false header here would be premature.
+                            PreparedProtobufEnvelope::TopLevel {
+                                original: encoded.to_vec(),
+                                hydrated: rewritten.unwrap_or_else(|| encoded.to_vec()),
+                            }
                         }
                         _ => PreparedProtobufEnvelope::Bytes(encoded.to_vec()),
                     };
@@ -372,7 +427,11 @@ impl RemoteConfigValueHydrator {
                     }
                 }
 
-                if references.is_empty() {
+                if references.is_empty()
+                    && !envelopes
+                        .iter()
+                        .any(|envelope| matches!(envelope, PreparedProtobufEnvelope::Lazy(_)))
+                {
                     return Err(remote_metadata_marker_without_metadata_error());
                 }
 
@@ -391,9 +450,31 @@ impl RemoteConfigValueHydrator {
                 .inspect_err(|error| hydration_result.record_download_error(error))?;
             let started_at = Instant::now();
             let mut prepared = Vec::new();
+            // This path buffers envelopes, so it can choose the final header before
+            // assembling the uncompressed stream. Unlike the streaming datastore
+            // capture in proto_specs.rs, it does not need a second compression
+            // pass to correct an already-written header.
+            let has_lazy = envelopes
+                .iter()
+                .any(|envelope| matches!(envelope, PreparedProtobufEnvelope::Lazy(_)));
             for envelope in envelopes {
                 match envelope {
-                    PreparedProtobufEnvelope::Bytes(bytes) => prepared.extend_from_slice(&bytes),
+                    PreparedProtobufEnvelope::Bytes(bytes)
+                    | PreparedProtobufEnvelope::Lazy(bytes) => prepared.extend_from_slice(&bytes),
+                    PreparedProtobufEnvelope::TopLevel { original, hydrated } => {
+                        if has_lazy {
+                            // Keep deferred references visible to the next reader even
+                            // when other configs now contain downloaded inline values.
+                            let envelope = decode_protobuf_envelope(&original)?;
+                            prepared.extend_from_slice(
+                                &rewrite_top_level_envelope_with_remote_metadata(
+                                    &original, &envelope, true,
+                                )?,
+                            );
+                        } else {
+                            prepared.extend_from_slice(&hydrated);
+                        }
+                    }
                     PreparedProtobufEnvelope::RemoteDynamicConfig {
                         encoded,
                         spec_data,
@@ -462,6 +543,11 @@ impl RemoteConfigValueHydrator {
         };
         hydration_result.mark_remote_metadata();
 
+        if self.defer_lazy_dynamic_configs
+            && DynamicConfigLoadMode::from_protobuf_spec(&spec) == DynamicConfigLoadMode::Lazy
+        {
+            return Ok(Some(PreparedProtobufEnvelope::Lazy(encoded.to_vec())));
+        }
         collect_protobuf_spec_references(references, &spec, source_url)?;
         validate_reference_limits(references.values())?;
         Ok(Some(PreparedProtobufEnvelope::RemoteDynamicConfig {
@@ -473,6 +559,10 @@ impl RemoteConfigValueHydrator {
 }
 
 impl<'a> ProtobufHydrationSession<'a> {
+    pub(crate) fn source_url(&self) -> &str {
+        self.source_url
+    }
+
     pub(crate) fn set_response_type(&mut self, is_delta: bool) {
         self.result.set_response_type(is_delta);
     }
@@ -502,9 +592,9 @@ impl<'a> ProtobufHydrationSession<'a> {
 
     fn hydration_deadline(&self) -> TokioInstant {
         if self.allow_partial_hydration && self.partial_delta.is_none() {
-            cold_start_hydration_deadline(self.started_at)
+            cold_start_hydration_deadline(self.started_at, self.hydrator.hydration_timeout)
         } else {
-            TokioInstant::from_std(self.started_at + HYDRATION_TIMEOUT)
+            TokioInstant::from_std(self.started_at + self.hydrator.hydration_timeout)
         }
     }
 
@@ -522,10 +612,7 @@ impl<'a> ProtobufHydrationSession<'a> {
         spec: &pb::Spec,
         source_url: Option<&str>,
     ) -> Result<bool, StatsigErr> {
-        let pending = self
-            .partial_delta
-            .and_then(|refresh| refresh.previous_proofs(name));
-        self.register_spec_references_from(spec, source_url.unwrap_or(self.source_url), pending)
+        self.register_spec_references_from(spec, source_url.unwrap_or(self.source_url), Some(name))
     }
 
     #[cfg(test)]
@@ -537,7 +624,7 @@ impl<'a> ProtobufHydrationSession<'a> {
         &mut self,
         spec: &pb::Spec,
         source_url: &str,
-        pending: Option<&VerifiedRemoteValues>,
+        name: Option<&InternedString>,
     ) -> Result<bool, StatsigErr> {
         self.saw_remote_metadata = true;
         self.mark_remote_metadata();
@@ -545,11 +632,14 @@ impl<'a> ProtobufHydrationSession<'a> {
         let mut spec_references = HashMap::<String, RemoteValueReference>::new();
         collect_protobuf_spec_references(&mut spec_references, spec, source_url)?;
         let totals = self.validated_reference_totals(&spec_references)?;
+        let pending = self
+            .partial_delta
+            .and_then(|refresh| refresh.previous_proofs(name?));
         let mut ready = true;
         for (sha256, reference) in spec_references {
-            let previous = self
+            let mut previous = self
                 .previous_values
-                .get(&sha256)
+                .get(name, &sha256)
                 .or_else(|| {
                     self.previous_mmap_values
                         .and_then(|values| values.get(&sha256))
@@ -569,6 +659,9 @@ impl<'a> ProtobufHydrationSession<'a> {
                     entry.get_mut().occurrences = occurrences;
                 }
                 Entry::Vacant(entry) => {
+                    if let (Some(index), None) = (self.published_values, &previous) {
+                        previous = index.copy_value(&reference.metadata)?;
+                    }
                     entry.insert(reference);
                     if !self.download_deadline_expired {
                         self.download_queue.push_back(sha256.clone());
@@ -612,11 +705,20 @@ impl<'a> ProtobufHydrationSession<'a> {
         Ok(totals)
     }
 
-    /// Install previous candidates once before reading the response. Incoming
-    /// registration checks only the SHAs in that spec, avoiding a scan of the
-    /// previous snapshot for every dynamic config.
+    pub(crate) fn set_previous_configs(&mut self, configs: &'a VerifiedRemoteConfigValues) {
+        self.previous_values = PreviousValues::Snapshot {
+            configs,
+            by_sha: None,
+        };
+        self.index_pending_proofs();
+    }
+
     pub(crate) fn set_previous_values(&mut self, values: VerifiedRemoteValues) {
-        self.previous_values = values;
+        self.previous_values = PreviousValues::Owned(values);
+        self.index_pending_proofs();
+    }
+
+    fn index_pending_proofs(&mut self) {
         // A full refresh may reuse a pending blob under a different config name.
         self.pending_by_metadata = self
             .pending_proofs
@@ -790,7 +892,7 @@ impl<'a> ProtobufHydrationSession<'a> {
 
     fn start_available_downloads(&mut self) {
         let deadline = self.hydration_deadline();
-        while self.in_flight_downloads.len() < DOWNLOAD_CONCURRENCY {
+        while self.in_flight_downloads.len() < self.hydrator.download_concurrency {
             let Some((sha256, reference)) = self.next_unstarted_reference() else {
                 break;
             };
@@ -1046,7 +1148,7 @@ impl<'a> ProtobufHydrationSession<'a> {
             return Ok(Some(Arc::clone(value)));
         }
         let body = hydrated_value(&self.verified_bodies, sha)?;
-        match VerifiedRemoteValue::from_verified_body(registered, body) {
+        match VerifiedRemoteValue::from_verified_body(registered.clone(), body) {
             Ok(value) => {
                 let value = Arc::new(value);
                 self.parsed_values.insert(sha.clone(), Arc::clone(&value));
@@ -1067,19 +1169,17 @@ impl<'a> ProtobufHydrationSession<'a> {
     fn registered_metadata(
         &self,
         metadata: &pb::RemoteConfigValueMetadata,
-    ) -> Result<RemoteConfigValueMetadata, StatsigErr> {
-        let metadata = metadata_from_proto(metadata)?;
-        if self
-            .references
-            .get(metadata.sha256.as_str())
-            .is_none_or(|reference| reference.metadata != metadata)
-        {
-            return Err(hydration_error(
-                HydrationFailureReason::MetadataConflict,
-                "remote value metadata was not registered with the same tuple",
-            ));
-        }
-        Ok(metadata)
+    ) -> Result<&RemoteConfigValueMetadata, StatsigErr> {
+        self.references
+            .get(&metadata.sha256)
+            .map(|reference| &reference.metadata)
+            .filter(|registered| registered.matches_proto(metadata))
+            .ok_or_else(|| {
+                hydration_error(
+                    HydrationFailureReason::MetadataConflict,
+                    "remote value metadata was not registered with the same tuple",
+                )
+            })
     }
 
     /// Materialize only this frame's semantic JSON for an offline datastore
@@ -1264,6 +1364,14 @@ pub(crate) fn rewrite_top_level_envelope(
     encoded: &[u8],
     envelope: &pb::SpecsEnvelope,
 ) -> Result<Vec<u8>, StatsigErr> {
+    rewrite_top_level_envelope_with_remote_metadata(encoded, envelope, false)
+}
+
+pub(crate) fn rewrite_top_level_envelope_with_remote_metadata(
+    encoded: &[u8],
+    envelope: &pb::SpecsEnvelope,
+    has_remote_metadata: bool,
+) -> Result<Vec<u8>, StatsigErr> {
     let mut top_level_data = envelope.data.clone().ok_or_else(|| {
         hydration_error(
             HydrationFailureReason::MissingProtoData,
@@ -1271,10 +1379,12 @@ pub(crate) fn rewrite_top_level_envelope(
         )
     })?;
 
-    // Preserve the producer's original `true` field and append `false`.
-    // Ordinary protobuf readers use the final value and see an offline-ready
-    // response with no metadata. The integrated parser also recognizes the
-    // true-then-false history as hydration provenance before reusing mmap.
+    // Append marker fields instead of erasing the producer's marker. Readers
+    // of this singular protobuf field use the last value: false when fully
+    // hydrated, or true when remote references remain. The earlier true->false
+    // transition also identifies an SDK-rewritten response. Producer checksums
+    // stay unchanged, so a checksum match alone cannot prove that an older
+    // mmap/current pointer contains the newly inlined values.
     top_level_data.extend_from_slice(
         &RemoteMetadataProbeTopLevel {
             may_have_remote_config_metadata: Some(false),
@@ -1282,6 +1392,14 @@ pub(crate) fn rewrite_top_level_envelope(
         .encode_to_vec(),
     );
 
+    if has_remote_metadata {
+        top_level_data.extend_from_slice(
+            &RemoteMetadataProbeTopLevel {
+                may_have_remote_config_metadata: Some(true),
+            }
+            .encode_to_vec(),
+        );
+    }
     let envelope_data = delimited_protobuf_message(encoded)?;
     let patched_envelope =
         replace_length_delimited_field(envelope_data, ENVELOPE_DATA_TAG, &top_level_data)?;
@@ -1506,6 +1624,18 @@ fn protobuf_return_value_raw(
     }
 }
 
+pub(super) fn full_response_has_remote_marker(data: &mut ResponseData) -> Result<bool, StatsigErr> {
+    data.rewind()?;
+    let frame = ProtoStreamReader::new_for_response(data)?.read_next_delimited_proto()?;
+    data.rewind()?;
+    let envelope = decode_protobuf_envelope(&frame)?;
+    Ok(
+        decode_protobuf_envelope_kind(&envelope)? == pb::SpecsEnvelopeKind::TopLevel
+            && protobuf_top_level_hint_for_mode(ProtobufResponseMode::Full, &envelope)?
+                == Some(true),
+    )
+}
+
 fn protobuf_top_level_hint_for_mode(
     response_mode: ProtobufResponseMode,
     top_level: &pb::SpecsEnvelope,
@@ -1538,11 +1668,12 @@ pub(crate) fn protobuf_top_level_has_hydrated_sidecar_provenance(
 ) -> Result<bool, StatsigErr> {
     let history = RemoteMetadataMarkerHistory::decode(data)
         .map_err(|error| StatsigErr::ProtobufParseError(TAG.to_string(), error.to_string()))?;
-    let Some((last, previous)) = history.may_have_remote_config_metadata.split_last() else {
-        return Ok(false);
-    };
-
-    Ok(!last && previous.contains(&true))
+    // Mixed snapshots end in true because some references remain. Look for
+    // the earlier hydration transition rather than requiring a final false.
+    Ok(history
+        .may_have_remote_config_metadata
+        .windows(2)
+        .any(|pair| pair == [true, false]))
 }
 
 /// A missing or false hydration hint does not make an inline-only declaration valid.

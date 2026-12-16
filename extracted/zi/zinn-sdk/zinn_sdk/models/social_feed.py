@@ -9,6 +9,7 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..models.social_feed_mode import SocialFeedMode
+from ..models.social_feed_source_kind import SocialFeedSourceKind
 
 T = TypeVar("T", bound="SocialFeed")
 
@@ -20,6 +21,13 @@ class SocialFeed:
         id (UUID):
         org_id (UUID):
         url (str):
+        site_id (None | UUID): The organisation's hosting site this source was found on (`detectSocialFeedSources`).
+        source_kind (SocialFeedSourceKind): What the feed address is: an RSS / Atom feed, a JSON Feed, the WordPress
+            posts API, the
+            WooCommerce Store API products, a `/products.json` store catalogue, or an XML sitemap (a
+            new address is a new item; its first path segment is its section).
+        categories (list[str]): Only items in one of these categories / sections are posted (values from detection,
+            lower-cased). Empty = everything.
         name (str):
         connection_ids (list[UUID]):
         mode (SocialFeedMode):
@@ -36,6 +44,9 @@ class SocialFeed:
     id: UUID
     org_id: UUID
     url: str
+    site_id: None | UUID
+    source_kind: SocialFeedSourceKind
+    categories: list[str]
     name: str
     connection_ids: list[UUID]
     mode: SocialFeedMode
@@ -54,6 +65,16 @@ class SocialFeed:
         org_id = str(self.org_id)
 
         url = self.url
+
+        site_id: None | str
+        if isinstance(self.site_id, UUID):
+            site_id = str(self.site_id)
+        else:
+            site_id = self.site_id
+
+        source_kind = self.source_kind.value
+
+        categories = self.categories
 
         name = self.name
 
@@ -97,6 +118,9 @@ class SocialFeed:
                 "id": id,
                 "org_id": org_id,
                 "url": url,
+                "site_id": site_id,
+                "source_kind": source_kind,
+                "categories": categories,
                 "name": name,
                 "connection_ids": connection_ids,
                 "mode": mode,
@@ -120,6 +144,25 @@ class SocialFeed:
         org_id = UUID(d.pop("org_id"))
 
         url = d.pop("url")
+
+        def _parse_site_id(data: object) -> None | UUID:
+            if data is None:
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                site_id_type_0 = UUID(data)
+
+                return site_id_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | UUID, data)
+
+        site_id = _parse_site_id(d.pop("site_id"))
+
+        source_kind = SocialFeedSourceKind(d.pop("source_kind"))
+
+        categories = cast(list[str], d.pop("categories"))
 
         name = d.pop("name")
 
@@ -189,6 +232,9 @@ class SocialFeed:
             id=id,
             org_id=org_id,
             url=url,
+            site_id=site_id,
+            source_kind=source_kind,
+            categories=categories,
             name=name,
             connection_ids=connection_ids,
             mode=mode,

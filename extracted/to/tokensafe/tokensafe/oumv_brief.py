@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 from typing import Any, Dict, List, Optional
 
 from tokensafe.graph_engine import GraphEngine
@@ -376,6 +377,70 @@ _COMPACT_SKELETON_CHARS = 5000
 _COMPACT_BRIEF_BYTES = 8400
 
 
+_DYNAMIC_DISPATCH_RE = re.compile(r"\b(?:getattr|setattr|importlib\.import_module|eval|exec|__import__)\s*\(")
+_UNTYPED_PY_DEF_RE = re.compile(r"^\s*(?:async\s+)?def\s+([A-Za-z_]\w*)\s*\(([^)]*)\)\s*:")
+_ANY_HINT_RE = re.compile(r"\bAny\b|:\s*any\b")
+
+
+def _detect_static_unknowns(
+    code: str,
+    ext: str,
+    symbols: List[Dict[str, Any]],
+    call_sites: Dict[str, Any],
+    impact: Dict[str, Any],
+) -> List[Dict[str, str]]:
+    """List semantic facts static graph inspection cannot establish on its own."""
+    unknowns: List[Dict[str, str]] = []
+    if code and _DYNAMIC_DISPATCH_RE.search(code):
+        unknowns.append({
+            "area": "dynamic_dispatch",
+            "reason": "Dynamic attribute/module dispatch present; static call graph cannot prove all edges.",
+            "requires": "live_runtime",
+        })
+    if ext == ".py" and code:
+        untyped = [
+            m.group(1)
+            for line in code.splitlines()
+            for m in (_UNTYPED_PY_DEF_RE.match(line),)
+            if m and not m.group(1).startswith("_")
+        ]
+        if untyped:
+            unknowns.append({
+                "area": "return_types",
+                "reason": f"{len(untyped)} public function(s) lack return annotations (e.g. {untyped[0]}).",
+                "requires": "review_or_test",
+            })
+    if code and _ANY_HINT_RE.search(code):
+        unknowns.append({
+            "area": "type_erasure",
+            "reason": "`Any`/`any` annotations leave runtime payload shapes unverified by static signatures.",
+            "requires": "live_runtime",
+        })
+    if not call_sites.get("graph") and call_sites.get("textLevel"):
+        unknowns.append({
+            "area": "caller_resolution",
+            "reason": "Call sites resolved only via text-level scan; import/call edges are unconfirmed.",
+            "requires": "live_runtime",
+        })
+    if (impact.get("textLevelCoverage") or {}).get("partial"):
+        unknowns.append({
+            "area": "bounded_call_scan",
+            "reason": "Text-level caller scan hit coverage cap; additional callers may exist.",
+            "requires": "full_search",
+        })
+    try:
+        from tokensafe.file_kinds import contains_async_work_markers
+        if code and contains_async_work_markers(code):
+            unknowns.append({
+                "area": "async_side_effects",
+                "reason": "Async/background task markers present; execution timing and side effects are unknown statically.",
+                "requires": "live_runtime",
+            })
+    except Exception:
+        pass
+    return unknowns
+
+
 def _compact_brief(brief: Dict[str, Any]) -> Dict[str, Any]:
     """Keeps the brief under the MCP transport cap before the guard sees it.
 
@@ -399,9 +464,20 @@ def _compact_brief(brief: Dict[str, Any]) -> Dict[str, Any]:
     if len(skeleton) > _COMPACT_SKELETON_CHARS:
         skeleton = skeleton[:_COMPACT_SKELETON_CHARS] + "\n// [brief: skeleton truncated; pass verbose=true for the full view]"
         brief["skeleton"] = skeleton
-    while len(json.dumps(brief, ensure_ascii=False)) > _COMPACT_BRIEF_BYTES and len(brief.get("skeleton") or "") > 1000:
+    suffix = "\n// [brief: skeleton truncated]"
+    for _ in range(16):
+        raw_json = json.dumps(brief, ensure_ascii=False)
+        if len(raw_json) <= _COMPACT_BRIEF_BYTES:
+            break
         current = str(brief.get("skeleton") or "")
-        brief["skeleton"] = current[:max(1000, len(current) - 1000)] + "\n// [brief: skeleton truncated]"
+        if len(current) <= 1000:
+            break
+        over = len(raw_json) - _COMPACT_BRIEF_BYTES
+        keep = max(200, len(current) - max(over, 1000) - len(suffix))
+        candidate = current[:keep] + suffix
+        if len(candidate) >= len(current):
+            break
+        brief["skeleton"] = candidate
     return brief
 
 
@@ -412,6 +488,103 @@ def _runtime_live(workspace: str) -> bool:
         return bool(OUMVGateway.get_live_ports(workspace))
     except Exception:
         return False
+
+
+def _enrich_live_brief(workspace: str, brief: Dict[str, Any], timeout: float = 0.6) -> None:
+    """Attach compact live runtime facts to `brief` under a strict time budget."""
+    started = time.monotonic()
+    rel = str(brief.get("target") or "")
+    ext = os.path.splitext(rel)[1].lower()
+    is_fe = ext in (".tsx", ".jsx", ".vue", ".svelte")
+    is_js_ts = ext in (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs")
+    runtime_hint = "frontend" if is_fe else ("auto" if is_js_ts else "backend")
+    try:
+        from tokensafe.oumv_gateway import OUMVGateway
+        fe, be = OUMVGateway.get_endpoints(workspace_dir=workspace)
+        if runtime_hint == "auto":
+            runtime_hint = "frontend" if fe and not be else ("backend" if be and not fe else "frontend")
+        target_url = (fe if runtime_hint == "frontend" else be) or fe or be
+        if not target_url or not target_url.get("url"):
+            return
+        if (time.monotonic() - started) > timeout:
+            brief.setdefault("evidence", {})["liveSkippedReason"] = "timeout"
+            return
+
+        endpoint_url = target_url["url"]
+        token = target_url.get("authToken") or target_url.get("sessionToken")
+        params: Dict[str, Any] = {"level": "surface"}
+        if brief.get("symbol"):
+            params["target"] = str(brief["symbol"])
+        surface = OUMVGateway._rpc_call(
+            endpoint_url, "oumv/observe", params, timeout=max(0.15, timeout - (time.monotonic() - started)), token=token
+        )
+        if not isinstance(surface, dict):
+            return
+        data = surface.get("data") if isinstance(surface.get("data"), dict) else surface
+        live_info: Dict[str, Any] = {}
+        export_names = {str(e.get("name") or "") for e in (brief.get("exports") or []) if isinstance(e, dict)}
+        if brief.get("symbol"):
+            export_names.add(str(brief["symbol"]))
+
+        if runtime_hint == "frontend":
+            comps = data.get("components") or data.get("nodes") or []
+            matched = []
+            if isinstance(comps, list):
+                for comp in comps:
+                    if not isinstance(comp, dict):
+                        continue
+                    cname = str(comp.get("name") or comp.get("component") or "")
+                    cfile = str(comp.get("file") or comp.get("source") or "")
+                    if (cname and cname in export_names) or (cfile and rel and rel.endswith(cfile.lstrip("./"))):
+                        matched.append(comp)
+            if matched:
+                first = matched[0]
+                props_val = first.get("props") if "props" in first else first.get("signals")
+                live_info["mounted"] = bool(first.get("mounted", True))
+                if props_val is not None:
+                    live_info["activeProps"] = json.dumps(props_val, ensure_ascii=False)[:512]
+            route_val = data.get("route") or data.get("url") or surface.get("route")
+            if route_val:
+                live_info["renderedRoute"] = str(route_val)[:200]
+        else:
+            endpoints = data.get("endpoints") or []
+            matched_routes = []
+            if isinstance(endpoints, list):
+                for ep in endpoints:
+                    if not isinstance(ep, dict):
+                        continue
+                    efile = str(ep.get("file") or ep.get("handlerFile") or "")
+                    ehandler = str(ep.get("handler") or ep.get("symbol") or "")
+                    if (efile and rel and rel.endswith(efile.lstrip("./"))) or (ehandler and any(n in ehandler for n in export_names if n)):
+                        matched_routes.append(
+                            {
+                                "method": ep.get("method"),
+                                "path": ep.get("path"),
+                                "middleware": (ep.get("middleware") or [])[:6],
+                            }
+                        )
+            if matched_routes:
+                live_info["matchedRoutes"] = matched_routes[:5]
+                mws = matched_routes[0].get("middleware") or []
+                if mws:
+                    live_info["middleware"] = mws[:8]
+            traces = data.get("traces") or data.get("recentTraces") or []
+            if isinstance(traces, list) and traces and isinstance(traces[0], dict):
+                t0 = traces[0]
+                live_info["lastTrace"] = {
+                    k: t0.get(k)
+                    for k in ("status", "latencyMs", "sqlCount", "error")
+                    if k in t0
+                }
+
+        if live_info:
+            brief["live"] = live_info
+            ev = brief.setdefault("evidence", {})
+            ev["provenance"] = "hybrid"
+            sections = ev.setdefault("sections", {})
+            sections["live"] = "runtime-confirmed"
+    except Exception as exc:
+        brief.setdefault("evidence", {})["liveSkippedReason"] = type(exc).__name__
 
 
 def build_brief(workspace: str, target: str, symbol: Optional[str] = None,
@@ -453,6 +626,12 @@ def build_brief(workspace: str, target: str, symbol: Optional[str] = None,
     # The brief is static either way; this says whether a live dev server was
     # reachable, so the caller knows a runtime-confirmed answer exists.
     brief["runtime"] = "LIVE" if _runtime_live(workspace) else "STATIC"
+    if (
+        brief["runtime"] == "LIVE"
+        and brief.get("targetResolved")
+        and os.environ.get("TOKENSAFE_OUMV_BRIEF_LIVE", "1").strip().lower() not in ("0", "false", "no")
+    ):
+        _enrich_live_brief(workspace, brief, timeout=0.6)
     return brief if verbose else _compact_brief(brief)
 
 
@@ -537,6 +716,8 @@ def _build_brief_from_graph(graph: Any, raw: str, symbol: Optional[str], evidenc
     if impact.get("textLevelCoverage", {}).get("partial"):
         warnings.append("text-level call-site scan was bounded")
 
+    unknowns = _detect_static_unknowns(code, ext, symbols, call_sites, impact)
+
     brief: Dict[str, Any] = {
         "target": rel,
         "targetResolved": True,
@@ -547,6 +728,7 @@ def _build_brief_from_graph(graph: Any, raw: str, symbol: Optional[str], evidenc
         "moduleState": module_state,
         "skeleton": skeleton,
         "callSites": call_sites,
+        "unknowns": unknowns,
         "warnings": warnings + impact.get("warnings", []),
         "coverage": {
             "textLevel": impact.get("textLevelCoverage"),

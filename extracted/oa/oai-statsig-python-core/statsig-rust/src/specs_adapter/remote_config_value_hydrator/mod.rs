@@ -15,7 +15,7 @@ use crate::specs_adapter::response_format::{
     SpecsResponseFormat, get_specs_response_format, is_legacy_json_no_update_under_protobuf_headers,
 };
 use crate::specs_response::proto_specs::VerifiedRemoteConfigValues;
-use crate::specs_response::spec_types::UnavailableValues;
+use crate::specs_response::spec_types::{SpecsResponseFull, UnavailableValues};
 
 mod download;
 mod errors;
@@ -46,10 +46,12 @@ pub(crate) use protobuf::{
     protobuf_spec_has_remote_metadata as protobuf_spec_bytes_have_remote_metadata,
     protobuf_top_level_has_hydrated_sidecar_provenance,
     remote_metadata_marker_without_metadata_error, rewrite_decoded_dynamic_config_envelope,
-    rewrite_top_level_envelope,
+    rewrite_top_level_envelope, rewrite_top_level_envelope_with_remote_metadata,
 };
 pub(crate) use telemetry::HydrationPhase;
-pub(crate) use verified_values::{MmapRemoteValueProof, VerifiedRemoteValue, VerifiedRemoteValues};
+pub(crate) use verified_values::{
+    MmapRemoteValueProof, PublishedValueIndex, VerifiedRemoteValue, VerifiedRemoteValues,
+};
 
 const TAG: &str = "RemoteConfigValueHydrator";
 const HYDRATION_TIMEOUT: Duration = Duration::from_secs(30);
@@ -57,8 +59,8 @@ const HYDRATION_TIMEOUT: Duration = Duration::from_secs(30);
 // so the remaining snapshot can still be parsed and published.
 const COLD_START_PUBLICATION_RESERVE: Duration = Duration::from_millis(100);
 
-pub(crate) fn cold_start_hydration_deadline(started_at: Instant) -> tokio::time::Instant {
-    let session_deadline = tokio::time::Instant::from_std(started_at + HYDRATION_TIMEOUT);
+fn cold_start_hydration_deadline(started_at: Instant, timeout: Duration) -> tokio::time::Instant {
+    let session_deadline = tokio::time::Instant::from_std(started_at + timeout);
     crate::networking::retry::INITIALIZATION_DEADLINE
         .try_with(|deadline| {
             let budget = deadline.saturating_duration_since(started_at.into());
@@ -87,11 +89,25 @@ impl PartialHydration {
     }
 }
 
+/// A writer can prepare its local index before starting the hydration deadline.
+/// This is only a hint. Hydration still validates every reference.
+pub(crate) fn full_response_may_have_remote_values(
+    data: &mut ResponseData,
+) -> Result<bool, StatsigErr> {
+    if crate::specs_response::proto_compression::is_compressed_protobuf_response(data) {
+        protobuf::full_response_has_remote_marker(data)
+    } else {
+        json::response_may_contain_remote_metadata(data)
+    }
+}
+
 /// Shared settings for hydrating a store update. Source URL and project scope
 /// are required; telemetry tagging and additional output are opt-in.
 #[derive(Clone, Copy)]
 pub(crate) struct StoreHydrationOptions<'a> {
     pub(crate) source_url: &'a str,
+    pub(crate) json_snapshot: Option<&'a Arc<SpecsResponseFull>>,
+    pub(crate) published_values: Option<&'a PublishedValueIndex<'a>>,
     pub(crate) pending_proofs: PendingBlobProofs<'a>,
     pub(crate) mmap_project_id: MmapProjectId,
     pub(crate) sync_trigger: Option<SpecsSyncTrigger>,
@@ -101,9 +117,16 @@ pub(crate) struct StoreHydrationOptions<'a> {
 }
 
 impl<'a> StoreHydrationOptions<'a> {
+    pub(crate) fn with_lazy_dynamic_configs(mut self, enabled: bool) -> Self {
+        self.parse_options = self.parse_options.with_lazy_dynamic_configs(enabled);
+        self
+    }
+
     pub(crate) fn new(source_url: &'a str, mmap_project_id: MmapProjectId) -> Self {
         Self {
             source_url,
+            json_snapshot: None,
+            published_values: None,
             pending_proofs: PendingBlobProofs::default(),
             mmap_project_id,
             sync_trigger: None,
@@ -141,9 +164,44 @@ pub(crate) struct RemoteConfigValueHydrator {
     ops_stats: Arc<OpsStatsForInstance>,
     in_flight: OnceLock<DashMap<SharedDownloadKey, Arc<SharedDownload>>>,
     response_budget: Arc<ResponseHydrationBudget>,
+    hydration_timeout: Duration,
+    download_concurrency: usize,
+    defer_lazy_dynamic_configs: bool,
+    // Enabled by the opt-in lazy resolver; ordinary eager hydration keeps its
+    // existing retry timing. This controls HTTP retries, not config cooldowns.
+    retry_jitter: bool,
 }
 
 impl RemoteConfigValueHydrator {
+    pub(crate) fn with_retry_jitter(mut self) -> Self {
+        self.retry_jitter = true;
+        self
+    }
+
+    pub(crate) fn with_options(mut self, options: &crate::StatsigOptions) -> Self {
+        self.defer_lazy_dynamic_configs = options.lazy_dynamic_configs_enabled();
+        if let Some(values) = options.dynamic_values {
+            let concurrency = values.download_concurrency.unwrap_or(DOWNLOAD_CONCURRENCY);
+            let timeout = values
+                .hydration_timeout_ms
+                .map(Duration::from_millis)
+                .unwrap_or(HYDRATION_TIMEOUT);
+            if (1..=download::MAX_DOWNLOAD_CONCURRENCY).contains(&concurrency)
+                && !timeout.is_zero()
+                && timeout <= Duration::from_secs(60)
+            {
+                self.download_concurrency = concurrency;
+                self.hydration_timeout = timeout;
+            } else {
+                crate::log_w!(
+                    TAG,
+                    "Invalid dynamic_values options. Using default hydration limits."
+                );
+            }
+        }
+        self
+    }
+
     pub(crate) fn new_with_ops_stats(
         network: Arc<NetworkClient>,
         ops_stats: Arc<OpsStatsForInstance>,
@@ -152,6 +210,10 @@ impl RemoteConfigValueHydrator {
             network,
             ops_stats,
             in_flight: OnceLock::new(),
+            hydration_timeout: HYDRATION_TIMEOUT,
+            download_concurrency: DOWNLOAD_CONCURRENCY,
+            defer_lazy_dynamic_configs: false,
+            retry_jitter: false,
             response_budget: Arc::clone(GLOBAL_RESPONSE_HYDRATION_BUDGET.get_or_init(|| {
                 Arc::new(ResponseHydrationBudget::new(
                     MAX_ACTIVE_RESPONSE_RESERVATION_BYTES / 2,
@@ -245,7 +307,7 @@ impl RemoteConfigValueHydrator {
         let started_at = Instant::now();
         let mut hydration_result = HydrationResult::new_with_trigger(self, sync_trigger);
         let result = timeout(
-            HYDRATION_TIMEOUT,
+            self.hydration_timeout,
             self.hydrate_response_within_timeout(data, source_url, &mut hydration_result),
         )
         .await

@@ -16,7 +16,8 @@ from cmpnd import _http
 from cmpnd.cli import credentials
 from cmpnd.cli.api_client import CliError
 from cmpnd.cli.commands import login
-from cmpnd_ingest import user_agent
+from cmpnd_ingest import endpoints, user_agent
+from cmpnd_ingest.endpoints import Endpoints
 
 
 @pytest.fixture
@@ -118,11 +119,21 @@ class Clock:
         return self.now
 
 
-def run(server: Server, clock: Clock | None = None, **kwargs) -> login.SignedIn:
+def polls_without_sleeping(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make every login poll at once.
+
+    poll_for_key took ``time.sleep`` as its default when it was defined, so
+    patching ``time.sleep`` leaves the polls sleeping for real.
+    """
+    poll = login.poll_for_key
+    monkeypatch.setattr(login, "poll_for_key", lambda *a, **kw: poll(*a, **{**kw, "sleep": lambda _s: None}))
+
+
+def run(server: Server, clock: Clock | None = None, endpoints: Endpoints | None = None, **kwargs) -> login.SignedIn:
     clock = clock or Clock()
     out = io.StringIO()
     kwargs.setdefault("stdout", out)
-    return login.run_device_sign_in(ENDPOINT, sleep=clock.sleep, clock=clock, **kwargs)
+    return login.run_device_sign_in(endpoints or Endpoints(ENDPOINT), sleep=clock.sleep, clock=clock, **kwargs)
 
 
 class TestStart:
@@ -148,6 +159,53 @@ class TestStart:
         out = io.StringIO()
         run(server, stdout=out)
         assert "Link: http://localhost:3000/cli/auth?code=BCDF-GHJK\n" in out.getvalue()
+
+    def test_the_hosted_sign_in_runs_on_the_api_and_links_to_the_app(self, server, config_dir):
+        body = json.loads(server.start.content)
+        body["verification_uri_complete"] = "/cli/auth?code=BCDF-GHJK"
+        server.start = httpx.Response(201, json=body)
+        server.polls = [granted()]
+        out = io.StringIO()
+        clock = Clock()
+        login.run_device_sign_in(
+            Endpoints("https://platform.cmpnd.ai"),
+            sleep=clock.sleep,
+            clock=clock,
+            stdout=out,
+            environ={},
+        )
+        assert [str(r.url) for r in server.requests] == [
+            "https://api.cmpnd.ai/api/v1/auth/device-sign-ins",
+            "https://api.cmpnd.ai/api/v1/auth/cli/exchange",
+        ]
+        assert "Link: https://platform.cmpnd.ai/cli/auth?code=BCDF-GHJK\n" in out.getvalue()
+
+    def test_a_self_hosted_sign_in_runs_on_the_api_the_platform_states(self, server, config_dir, monkeypatch):
+        split = endpoints.Addresses(app=ENDPOINT, api="http://localhost:4000", ingest="http://localhost:5000")
+        monkeypatch.setattr(endpoints, "_discover", lambda app, api_key: split)
+        body = json.loads(server.start.content)
+        body["verification_uri_complete"] = "/cli/auth?code=BCDF-GHJK"
+        server.start = httpx.Response(201, json=body)
+        server.polls = [granted()]
+        out = io.StringIO()
+        run(server, stdout=out)
+        assert {r.url.host + ":" + str(r.url.port) for r in server.requests} == {"localhost:4000"}
+        assert "Link: http://localhost:3000/cli/auth?code=BCDF-GHJK\n" in out.getvalue()
+
+    def test_the_endpoint_flag_beats_cmpnd_endpoint(self, server, config_dir, monkeypatch):
+        polls_without_sleeping(monkeypatch)
+        monkeypatch.setenv("CMPND_ENDPOINT", "http://localhost:4000")
+        server.polls = [granted()]
+        login.handle_login(None, login_args(endpoint=ENDPOINT))
+        assert {f"{r.url.host}:{r.url.port}" for r in server.requests} == {"localhost:3000"}
+        assert credentials.load(ENDPOINT) == "ck_minted"
+
+    def test_a_hosted_login_is_stored_under_the_platform_address(self, server, config_dir, monkeypatch):
+        polls_without_sleeping(monkeypatch)
+        server.polls = [granted()]
+        login.handle_login(None, login_args(endpoint="https://platform.cmpnd.ai"))
+        assert credentials.load("https://platform.cmpnd.ai") == "ck_minted"
+        assert credentials.load("https://api.cmpnd.ai") is None
 
     def test_a_refused_start_names_its_code(self, server, config_dir):
         server.start = httpx.Response(
@@ -268,7 +326,7 @@ def login_args(**kwargs) -> Namespace:
 class TestHandleDeviceLogin:
     @pytest.fixture(autouse=True)
     def no_sleep(self, monkeypatch):
-        monkeypatch.setattr(login.time, "sleep", lambda _s: None)
+        polls_without_sleeping(monkeypatch)
 
     def test_text_output_is_stable_lines_and_the_key_is_stored(self, server, config_dir, capsys):
         server.polls = [pending(), granted()]
@@ -344,6 +402,18 @@ class TestHandleDeviceLogin:
         assert lines[-1]["error_code"] == "credentials_not_saved"
         assert lines[-1]["error"] == str(err.value)
         assert err.value._cmpnd_json_reported
+
+    def test_json_reports_a_platform_whose_addresses_cannot_be_learned(self, server, config_dir, capsys, monkeypatch):
+        def unreachable(app, api_key):
+            raise endpoints.PlatformAddressesUnavailable(f"could not ask the Cmpnd server at {app} for its addresses")
+
+        monkeypatch.setattr(endpoints, "_discover", unreachable)
+        with pytest.raises(CliError, match="Could not start the sign-in: could not ask") as err:
+            login.handle_login(None, login_args(json=True))
+        lines = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+        assert lines == [{"status": "failed", "error": str(err.value), "error_code": None}]
+        assert err.value._cmpnd_json_reported
+        assert server.requests == []
 
     def test_json_with_token_on_a_terminal_refuses_and_never_prompts(self, config_dir, capsys, monkeypatch):
         monkeypatch.setattr("sys.stdin.isatty", lambda: True)

@@ -678,7 +678,11 @@ fn apply_completion_event(
                     active.text_tool_call_retries,
                     active.output_type.is_some(),
                 ),
-                CandidateHooks::new(post_llm_hook_binding_ids, post_agent_hook_binding_ids),
+                CandidateHooks::new(
+                    post_llm_hook_binding_ids,
+                    post_agent_hook_binding_ids,
+                    state,
+                ),
                 tools,
                 determinism,
             ),

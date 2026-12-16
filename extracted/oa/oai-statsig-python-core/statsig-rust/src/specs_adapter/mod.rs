@@ -14,6 +14,10 @@ pub use statsig_http_specs_adapter::{SpecsSyncTrigger, StatsigHttpSpecsAdapter};
 pub use statsig_local_file_specs_adapter::StatsigLocalFileSpecsAdapter;
 
 mod config_spec_background_sync_metrics;
+#[cfg(all(test, feature = "with_grpc"))]
+pub(crate) mod grpc_delta_apply;
+#[cfg(all(test, feature = "with_grpc"))]
+mod grpc_delta_payload;
 pub(crate) mod remote_config_value_hydrator;
 mod response_format;
 mod scoped_source_specs_adapter;

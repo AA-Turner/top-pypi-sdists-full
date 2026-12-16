@@ -1,9 +1,6 @@
-
-
-from itertools import chain
+from itertools import chain, filterfalse
 from operator import attrgetter
 
-from .._compat import ffilter
 from ._summarizer import AbstractSummarizer
 
 
@@ -24,7 +21,7 @@ class EdmundsonLocationMethod(AbstractSummarizer):
 
         significant_words = chain(*map(attrgetter("words"), headings))
         significant_words = map(self.stem_word, significant_words)
-        significant_words = ffilter(self._is_null_word, significant_words)
+        significant_words = filterfalse(self._is_null_word, significant_words)
 
         return frozenset(significant_words)
 
@@ -43,12 +40,12 @@ class EdmundsonLocationMethod(AbstractSummarizer):
 
                 if paragraph_order == 0:
                     rating += w_p1
-                elif paragraph_order == len(paragraphs) - 1:
+                if paragraph_order == len(paragraphs) - 1:
                     rating += w_p2
 
                 if sentence_order == 0:
                     rating += w_s1
-                elif sentence_order == len(sentences) - 1:
+                if sentence_order == len(sentences) - 1:
                     rating += w_s2
 
                 rated_sentences[sentence] = rating

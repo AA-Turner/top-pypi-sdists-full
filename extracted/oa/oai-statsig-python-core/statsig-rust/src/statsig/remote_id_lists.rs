@@ -97,6 +97,7 @@ impl RemoteIdListResolver {
             deadline,
             cache: OnceLock::new(),
             unconfirmed: Vec::new(),
+            async_wait: false,
         }
     }
 
@@ -163,6 +164,14 @@ struct MembershipCacheEntry {
     answer: OnceLock<Option<CompletedMembership>>,
     wait_lock: Mutex<()>,
     completed: Condvar,
+    async_completed: tokio::sync::Notify,
+}
+
+/// Answers retained only across hydration attempts within one async getter.
+#[derive(Default)]
+pub(crate) struct RemoteIdListAnswers {
+    entries: Vec<(Arc<MembershipCacheEntry>, Option<bool>)>,
+    deadline: Option<Instant>,
 }
 
 /// All conditions in one evaluation share its requests and answers.
@@ -172,9 +181,78 @@ pub(crate) struct RemoteIdListSession<'a> {
     cache: OnceLock<Arc<RemoteIdListCache>>,
     // Only a pending or uncorroborated reply needs evaluation-local retention.
     unconfirmed: Vec<(Arc<MembershipCacheEntry>, Option<bool>)>,
+    async_wait: bool,
 }
 
 impl RemoteIdListSession<'_> {
+    pub(crate) fn enable_async_wait(&mut self) {
+        self.async_wait = true;
+        // Lazy config downloads can precede the first membership lookup. Start
+        // this evaluation's membership budget at that lookup, not at FFI entry.
+        self.deadline = None;
+    }
+
+    pub(crate) fn restore_answers(&mut self, mut answers: RemoteIdListAnswers) {
+        answers
+            .entries
+            .retain(|(entry, _)| match self.client.revisions.get(&entry.list) {
+                Some(ObservedList::Remote(Some(current))) => entry
+                    .observed_revision
+                    .as_ref()
+                    .is_some_and(|previous| Arc::ptr_eq(previous, &current)),
+                _ => false,
+            });
+        // A timeout is an observation too. A late reply may warm another getter,
+        // but must not change this getter after a config hydration retry.
+        self.unconfirmed = answers.entries;
+        self.deadline = answers.deadline;
+    }
+
+    pub(crate) fn into_answers(self) -> RemoteIdListAnswers {
+        RemoteIdListAnswers {
+            entries: self.unconfirmed,
+            deadline: self.deadline,
+        }
+    }
+
+    pub(crate) fn has_pending(&self) -> bool {
+        let Some(deadline) = self.deadline else {
+            return false;
+        };
+        self.unconfirmed.iter().any(|(entry, answer)| {
+            answer.is_none()
+                && match entry.answer.get() {
+                    None => Instant::now() < deadline,
+                    Some(Some(reply)) => reply.completed_at <= deadline,
+                    Some(None) => false,
+                }
+        })
+    }
+
+    pub(crate) async fn resolve_pending(&mut self) {
+        let Some(deadline) = self.deadline else {
+            return;
+        };
+        for (entry, answer) in &mut self.unconfirmed {
+            if answer.is_some() {
+                continue;
+            }
+            let notified = entry.async_completed.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if entry.answer.get().is_none() {
+                let _ = tokio::time::timeout_at(deadline.into(), notified).await;
+            }
+            if let Some(Some(reply)) = entry.answer.get() {
+                if reply.completed_at <= deadline {
+                    // Keep uncacheable answers too: they are authoritative for
+                    // this evaluation even when the next call must fetch again.
+                    *answer = Some(reply.is_member);
+                }
+            }
+        }
+    }
+
     fn cache_for(&self, user: &StatsigUserInternal<'_, '_>) -> &Arc<RemoteIdListCache> {
         self.cache
             .get_or_init(|| RemoteIdListCache::for_user(user, self.client))
@@ -253,6 +331,10 @@ impl RemoteIdListSession<'_> {
             .map(|handle| handle.id());
         // Never wait on the reactor that must submit and complete this request.
         let (lock_deadline, deadline) = match (current, self.client.io_id.get()) {
+            _ if self.async_wait => {
+                let now = Instant::now();
+                (now, now)
+            }
             (Some(id), Some(io)) if id == *io => {
                 let now = Instant::now();
                 (now, now)
@@ -363,6 +445,7 @@ impl RemoteIdListCache {
                 answer: OnceLock::new(),
                 wait_lock: Mutex::default(),
                 completed: Condvar::new(),
+                async_completed: tokio::sync::Notify::new(),
             });
             // The writer that publishes the pending entry owns starting its request.
             let mut next = (**lists).clone();
@@ -451,6 +534,7 @@ impl MembershipCacheEntry {
         }
         drop(guard);
         self.completed.notify_all();
+        self.async_completed.notify_waiters();
     }
 }
 
@@ -477,6 +561,18 @@ impl Statsig {
         if let Some(resolver) = &self.remote_id_list_resolver {
             let _ = resolver.wait_with_binding.set(wait);
         }
+    }
+
+    /// Preserve a standard user's membership slot before an async binding owns its clone.
+    #[doc(hidden)]
+    pub fn clone_statsig_user_for_evaluation(
+        &self,
+        user: &crate::StatsigUser,
+    ) -> crate::StatsigUser {
+        if self.remote_id_list_resolver.is_some() {
+            user.memberships.get_or_init(Default::default);
+        }
+        user.clone()
     }
 
     /// Share membership lookups between a binding's original user and its evaluation clone.

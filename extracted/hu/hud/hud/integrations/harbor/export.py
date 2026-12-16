@@ -12,13 +12,14 @@ from typing import TYPE_CHECKING, Any
 from hud.environment import load_environment
 from hud.environment.server import DEFAULT_PORT, TaskRunner
 from hud.eval.taskset import Taskset
+from hud.utils.deprecation import warn_deprecated
 from hud.utils.naming import normalize_environment_name
 
 if TYPE_CHECKING:
     from hud.environment.env import Environment
     from hud.eval.task import Task
 
-ALLOWED_PROTOCOLS = ("ssh", "mcp")
+ALLOWED_PROTOCOLS = ("ssh", "mcp", "rua")
 DEFAULT_ANSWER_FILE = "/workspace/answer.txt"
 BUILD_CONTEXT_IGNORE = shutil.ignore_patterns(
     "__pycache__", "*.pyc", ".git", ".venv", "venv", "*.egg-info", ".pytest_cache"
@@ -68,6 +69,7 @@ async def export(
     authored environment and Dockerfile. Each task becomes one self-contained
     Harbor task folder.
     """
+    warn_deprecated("`hud.integrations.harbor.export`", "it has no replacement")
     src = await asyncio.to_thread(Path(source).resolve)
     source_dir = src.parent if src.is_file() else src
     out = await asyncio.to_thread(Path(out_dir).resolve)

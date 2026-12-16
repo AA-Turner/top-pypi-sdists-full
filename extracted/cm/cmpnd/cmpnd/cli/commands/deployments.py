@@ -85,7 +85,7 @@ def register(subparsers: _SubParsersAction[ArgumentParser]) -> None:
         help="Reverse the order: asc lists the oldest first, desc lists model names Z to A",
     )
     add_program_arg(ls)
-    pagination.add_args(ls, with_page_aliases=True, default_limit=50)
+    pagination.add_cursor_args(ls, with_page_aliases=True, default_limit=50)
     ls.set_defaults(func=handle_list)
 
     def _id_arg(p: ArgumentParser) -> None:
@@ -230,7 +230,10 @@ def register(subparsers: _SubParsersAction[ArgumentParser]) -> None:
 
 
 def handle_list(client: api_client.ApiClient, args: Any) -> Any:
-    params: dict[str, str] = pagination.wire(args, "per_page", as_str=True)
+    # The list pages by cursor: --limit is the page's size and --cursor the
+    # next_cursor of the page before. The deprecated --offset and --page still
+    # read a page by number.
+    params: dict[str, str] = pagination.cursor_wire(args, size_field="per_page", as_str=True)
     if args.status:
         params["status"] = args.status
     if args.since:
@@ -526,11 +529,11 @@ def submit_cli_run(
     if isinstance(target, versions.ProgramAddress):
         # A lookup the address needs spends the run's budget, not the client's own timeout.
         lookups = api_client.ApiClient(
-            client._api_key, client._endpoint, timeout=deployment_runs.lookup_timeout(deadline)
+            client._api_key, client.endpoints, timeout=deployment_runs.lookup_timeout(deadline)
         )
         path = versions.run_path(lookups, target)
     try:
-        with deployment_runs._RunClient(client._endpoint, client._api_key) as runs:
+        with deployment_runs._RunClient(client.endpoints, client._api_key) as runs:
             accepted = runs.submit(deployment_id, request, deadline, wait=not asynchronous, path=path)
             accepted_id: str = accepted["deployment_run_id"]
             run_id = accepted_id
@@ -607,7 +610,7 @@ def handle_runs_result(client: api_client.ApiClient, args: Any) -> Any:
 def handle_runs_wait(client: api_client.ApiClient, args: Any) -> Any:
     deadline = local_budget(client, getattr(args, "timeout", None))
     try:
-        with deployment_runs._RunClient(client._endpoint, client._api_key) as runs:
+        with deployment_runs._RunClient(client.endpoints, client._api_key) as runs:
             settled = runs.wait(args.id, deadline)
     except KeyboardInterrupt:
         deployment_runs.report_interrupt(None, args.id)

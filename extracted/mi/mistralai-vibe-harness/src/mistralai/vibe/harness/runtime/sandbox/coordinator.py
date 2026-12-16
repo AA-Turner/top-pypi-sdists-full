@@ -16,7 +16,7 @@ from ..session.commands import (
     SteerTurnCommand,
 )
 from ..session.conditions import SessionConditionWaiter
-from .checkpoints import SandboxDurability, SandboxSessionActivity, sandbox_idle
+from .checkpoints import SandboxCheckpoints, SandboxDurability, SandboxSessionActivity, sandbox_idle
 from .definitions import (
     SandboxReplacementReason,
     UnprovisionedSandbox,
@@ -77,10 +77,12 @@ class SandboxCoordinator:
             sandbox.on_loss(self._sandbox_lost)
 
     def close(self) -> None:
-        """Stop hearing the sandbox's losses, so another coordinator can."""
+        """Stop hearing the sandbox's losses and release its Session binding."""
 
         if self._sandbox is not None:
             self._sandbox.remove_loss_listener(self._sandbox_lost)
+        if isinstance(self._lifecycle, SandboxCheckpoints):
+            self._lifecycle.unbind_session(self._session)
 
     def command_received(self, *, starts_turn: bool = False) -> None:
         """Invalidate a checkpoint. Call it when a command arrives, before any input lock or wait.
@@ -90,12 +92,35 @@ class SandboxCoordinator:
         does one while a child works in the shared sandbox.
         """
 
-        # Every command counts, also without a lifecycle: the idle sandbox release reads it too.
+        self._record_activity(replaces_expired=starts_turn)
+
+    def app_call_received(self) -> None:
+        """Count an MCP App's tool call, as `command_received` counts a command.
+
+        An App's call reaches the Runtime through its own Workflow Update, never through command
+        admission, so `command_received` never sees it. Without this, a Session its user drives
+        from a View alone looks unused, and the idle sandbox release deletes the sandbox the
+        View's next call needs.
+
+        It never replaces a sandbox whose lease nears its end, as a command does when no Turn runs
+        and no child Session works. A lease counts as expired inside its margin, so that sandbox
+        still runs, and the replacement notice reaches the model only through a Turn: with the next
+        client Turn input, or steered into a Turn that already runs, before its next model call. A
+        Session its user drives from a View alone starts no Turn, so the call would discard the
+        sandbox's changes since the last idle checkpoint without a word. The operation that meets a
+        lease that did run out reports the loss itself.
+        """
+
+        self._record_activity(replaces_expired=False)
+
+    def _record_activity(self, *, replaces_expired: bool) -> None:
+        # Every command and every App's call counts, also without a lifecycle: the idle sandbox
+        # release reads this count too.
         self._activity_generation += 1
         if self._lifecycle is None:
             return
         if (
-            starts_turn
+            replaces_expired
             and self._session.inspection.active_turn_id is None
             and not self._session.children_working
         ):

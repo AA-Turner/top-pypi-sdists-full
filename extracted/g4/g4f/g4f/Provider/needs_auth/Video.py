@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from typing import Optional
+from typing import Any, Optional
 from aiohttp import ClientSession, ClientTimeout
 from urllib.parse import quote
 from urllib.parse import quote
@@ -37,6 +37,7 @@ class RequestConfig:
             found_urls = await cls.search_flim(prompt)
             if found_urls:
                 return VideoResponse(found_urls, prompt)
+        return None
 
     @classmethod
     async def translate_prompt(cls, prompt: str) -> str:
@@ -102,7 +103,7 @@ class RequestConfig:
             "order_by": "",
             "number_per_pages": 100,
         }
-        urls = []
+        urls: list[str] = []
         try:
             async with ClientSession(headers=FLIM_HEADERS) as session:
                 async with session.post(
@@ -138,7 +139,7 @@ class Video(AsyncGeneratorProvider, ProviderModelMixin):
 
     @classmethod
     async def create_async_generator(
-        cls, model: str, messages: Messages, prompt: str = None, **kwargs
+        cls, model: str, messages: Messages, prompt: Optional[str] = None, **kwargs: Any
     ) -> AsyncResult:
         if not model:
             model = cls.default_model

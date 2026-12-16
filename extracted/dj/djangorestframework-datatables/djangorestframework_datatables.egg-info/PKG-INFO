@@ -1,6 +1,6 @@
-Metadata-Version: 2.1
+Metadata-Version: 2.4
 Name: djangorestframework-datatables
-Version: 0.7.2
+Version: 0.8.0
 Summary: Seamless integration between Django REST framework and Datatables (https://datatables.net)
 Home-page: https://github.com/izimobil/django-rest-framework-datatables
 Author: David Jean Louis
@@ -13,6 +13,10 @@ Classifier: Framework :: Django :: 3.2
 Classifier: Framework :: Django :: 4.1
 Classifier: Framework :: Django :: 4.2
 Classifier: Framework :: Django :: 5.0
+Classifier: Framework :: Django :: 5.1
+Classifier: Framework :: Django :: 5.2
+Classifier: Framework :: Django :: 6.0
+Classifier: Framework :: Django :: 6.1
 Classifier: Intended Audience :: Developers
 Classifier: License :: OSI Approved :: MIT License
 Classifier: Operating System :: OS Independent
@@ -23,9 +27,20 @@ Classifier: Programming Language :: Python :: 3.9
 Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
+Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
 Classifier: Topic :: Internet :: WWW/HTTP
 License-File: LICENSE
 Requires-Dist: djangorestframework>=3.14.0
+Dynamic: author
+Dynamic: author-email
+Dynamic: classifier
+Dynamic: description
+Dynamic: home-page
+Dynamic: license
+Dynamic: license-file
+Dynamic: requires-dist
+Dynamic: summary
 
 django-rest-framework-datatables
 ================================
@@ -49,11 +64,13 @@ You can play with a demo of the example app on `Python Anywhere <https://izimobi
 Requirements
 ------------
 
-- Python (3.8, 3.9, 3.10, 3.11, 3.12)
-- Django (3.2, 4.1, 4.2)
-- Django REST Framework (3.14)
+- Python (3.8, 3.9, 3.10, 3.11, 3.12, 3.13, 3.14)
+- Django (3.2, 4.1, 4.2, 5.0, 5.1, 5.2, 6.0, 6.1)
+- Django REST Framework (3.14 and later)
 
 We highly recommend and only officially support the latest patch release of each Python, Django and Django Rest Framework series.
+
+The test suite runs on every pull request and every push to master, against each Python version that each of those Django releases supports, with the newest Django REST Framework and django-filter releases that support that Django, and once more with the oldest supported releases of both on Django 3.2. A scheduled workflow also runs it against Django's ``main`` branch.
 
 Quickstart
 ----------
@@ -161,6 +178,20 @@ An example of Datatable
     </body>
     </html>
 
+Allowed lookups
+~~~~~~~~~~~~~~~
+
+The builtin filter backend only filters and orders on lookups matching the readable fields of your serializer. Other lookups, for example ``genres__name`` when ``genres`` is a ``SerializerMethodField``, must be allowed in the ``datatables_lookup_fields`` attribute of your view:
+
+.. code:: python
+
+    class AlbumViewSet(viewsets.ModelViewSet):
+        queryset = Album.objects.all().order_by('rank')
+        serializer_class = AlbumSerializer
+        datatables_lookup_fields = ('genres__name',)
+
+See the `documentation <https://django-rest-framework-datatables.readthedocs.io/en/latest/tutorial.html#allowed-lookups>`_ for details.
+
 Example project
 ---------------
 
@@ -225,9 +256,9 @@ To build the documentation:
 
 .. _tox: http://tox.readthedocs.org/en/latest/
 
-.. |build-status-image| image:: https://api.travis-ci.com/izimobil/django-rest-framework-datatables.svg?branch=master
-   :target: https://app.travis-ci.com/github/izimobil/django-rest-framework-datatables
-   :alt: Travis build
+.. |build-status-image| image:: https://github.com/izimobil/django-rest-framework-datatables/actions/workflows/main.yml/badge.svg?branch=master
+   :target: https://github.com/izimobil/django-rest-framework-datatables/actions/workflows/main.yml
+   :alt: CI status
 
 .. |codecov-image| image:: https://codecov.io/gh/izimobil/django-rest-framework-datatables/branch/master/graph/badge.svg
   :target: https://codecov.io/gh/izimobil/django-rest-framework-datatables
@@ -251,6 +282,17 @@ To build the documentation:
 
 Changelog
 =========
+
+Version 0.8.0 (2026-12-15):
+---------------------------
+
+**This release fixes a high severity vulnerability (CVE-2026-127144, GHSA-hv6c-v6mv-rj44) allowing clients to infer the values of fields not exposed by the API. All users are strongly encouraged to upgrade.**
+
+- Security fix (GHSA-hv6c-v6mv-rj44): the builtin ``DatatablesFilterBackend`` only filters and orders on lookups matching the readable fields of the view's serializer. Columns using other lookups are ignored and a warning is logged.
+- New view attribute ``datatables_lookup_fields`` to allow additional lookups, or every lookup with ``'__all__'``.
+- New setting ``REST_FRAMEWORK_DATATABLES = {'LOOKUP_FIELDS': '__all__'}`` to restore the previous behaviour for all views (not recommended).
+
+**Upgrading**: if a column using a lookup that is not a serializer field (for example a ``name`` pointing to a ``SerializerMethodField`` or to a non serialized field) stops being searchable or orderable, add its lookup to ``datatables_lookup_fields``.
 
 Version 0.7.2 (2024-06-14):
 ---------------------------

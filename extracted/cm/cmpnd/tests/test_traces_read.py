@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import warnings
 from unittest import mock
 
 import pytest
@@ -64,10 +65,25 @@ class TestCredentialResolution:
 
 
 class TestList:
-    def test_minimal_list_sends_pagination_only(self, fake_http):
+    def test_minimal_list_sends_the_page_size_only(self, fake_http):
         fake_http.post.return_value = {"traces": [], "total": 0}
         cmpnd._traces.list()
-        fake_http.post.assert_called_once_with("/api/v1/traces/search", json={"page": 1, "page_size": 50})
+        fake_http.post.assert_called_once_with("/api/v1/traces/search", json={"page_size": 50})
+
+    def test_a_cursor_continues_after_the_page_before(self, fake_http):
+        fake_http.post.return_value = {"traces": [], "next_cursor": None}
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            cmpnd._traces.list(limit=25, cursor="2026-08-01T00:00:00Z~00000000-0000-4000-8000-000000000001")
+        fake_http.post.assert_called_once_with(
+            "/api/v1/traces/search",
+            json={"page_size": 25, "cursor": "2026-08-01T00:00:00Z~00000000-0000-4000-8000-000000000001"},
+        )
+
+    def test_a_cursor_beside_an_offset_is_refused(self, fake_http):
+        with pytest.raises(ValueError, match="cursor or offset"):
+            cmpnd._traces.list(limit=50, offset=50, cursor="c")
+        fake_http.post.assert_not_called()
 
     def test_cli_vocabulary_filters_fold_into_the_wire_body(self, fake_http):
         # The argument names match the `cmpnd traces list` flags; each maps to the
@@ -85,12 +101,10 @@ class TestList:
             since="2026-08-01T00:00:00Z",
             until="2026-08-31T23:59:59Z",
             limit=25,
-            offset=0,
         )
         fake_http.post.assert_called_once_with(
             "/api/v1/traces/search",
             json={
-                "page": 1,
                 "page_size": 25,
                 "status": "error",
                 "q": "timeout",
@@ -158,9 +172,10 @@ class TestList:
         assert body["start_time_from"] == "2026-07-15T00:00:00Z"
         assert body["start_time_to"] == "2026-07-15T23:59:59Z"
 
-    def test_offset_maps_to_page(self, fake_http):
+    def test_offset_is_deprecated_and_maps_to_page(self, fake_http):
         fake_http.post.return_value = {}
-        cmpnd._traces.list(limit=50, offset=100)
+        with pytest.warns(DeprecationWarning, match="offset is deprecated.*cursor"):
+            cmpnd._traces.list(limit=50, offset=100)
         body = fake_http.post.call_args.kwargs["json"]
         assert body["page"] == 3
         assert body["page_size"] == 50
@@ -171,7 +186,7 @@ class TestList:
         assert fake_http.post.call_args.kwargs["json"]["max_window"] is True
 
     def test_offset_not_multiple_of_limit_raises(self):
-        with pytest.raises(_http.ApiError, match="multiple of limit"):
+        with pytest.warns(DeprecationWarning), pytest.raises(_http.ApiError, match="multiple of limit"):
             cmpnd._traces.list(limit=50, offset=10, api_key="ct_test")
 
     def test_non_positive_limit_raises(self):

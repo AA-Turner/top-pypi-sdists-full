@@ -104,7 +104,7 @@ pub(crate) fn get_dynamic_config_evaluations(
         );
         let eval = factory("autotune", &hashed_name, context);
         if options.previous_response_hash.is_some() {
-            cmab_hashes.push(eval.create_hash(&name));
+            cmab_hashes.push(eval.create_hash(&name, false));
         }
         result.insert(hashed_name, eval);
     }
@@ -202,7 +202,7 @@ pub(crate) fn get_dynamic_config_evaluations_with_plan(
             factory("autotune", hashed_name, context)
         });
         if options.previous_response_hash.is_some() {
-            cmab_hashes.push(eval.create_hash(&planned.name));
+            cmab_hashes.push(eval.create_hash(&planned.name, false));
         }
         gcir_time!("cmab.result_insert", {
             result.insert(hashed_name.clone(), eval)

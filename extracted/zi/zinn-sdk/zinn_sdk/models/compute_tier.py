@@ -96,6 +96,11 @@ class ComputeTier:
         product_line (str | Unset): The `ProductLine.code` this tier's plan belongs to. A machine paid for by a
             subscription resizes only within its plan's product line; a move across lines is a new purchase and is refused,
             so a resize picker offers only this line's plans.
+        panel_zone_prices (list[ComputeZonePrice] | Unset): ⚖️ BUILD-CLOUD r299 (owner 2026-12-15): what this size costs
+            WITH the Zinn® panel in each data centre where that is not the `zone_prices` figure. A panel box there is built
+            on a faster machine with the same cores and memory, sold at its own price (about $4 a month more). An order with
+            the panel in one of these data centres is charged this figure; a bare order, and every data centre absent here,
+            is charged `zone_prices`. Empty on every other size.
         cart_prices (list[ComputeTierCartPricesItem] | Unset): What a term cart in the requested `?currency=` charges
             for this size, per cadence, from the same price source the cart reads. Empty when no currency was requested, on
             a size priced per data centre (the cart holds those in USD and refuses another currency), or when the cart has
@@ -127,6 +132,7 @@ class ComputeTier:
     sold_out_zones: list[str]
     alternative: ComputeTierAlternativeType0 | None
     product_line: str | Unset = UNSET
+    panel_zone_prices: list[ComputeZonePrice] | Unset = UNSET
     cart_prices: list[ComputeTierCartPricesItem] | Unset = UNSET
     setup_fee_by_zone: list[ComputeTierSetupFeeByZoneItem] | Unset = UNSET
 
@@ -196,6 +202,13 @@ class ComputeTier:
 
         product_line = self.product_line
 
+        panel_zone_prices: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.panel_zone_prices, Unset):
+            panel_zone_prices = []
+            for panel_zone_prices_item_data in self.panel_zone_prices:
+                panel_zone_prices_item = panel_zone_prices_item_data.to_dict()
+                panel_zone_prices.append(panel_zone_prices_item)
+
         cart_prices: list[dict[str, Any]] | Unset = UNSET
         if not isinstance(self.cart_prices, Unset):
             cart_prices = []
@@ -238,6 +251,8 @@ class ComputeTier:
         )
         if product_line is not UNSET:
             field_dict["product_line"] = product_line
+        if panel_zone_prices is not UNSET:
+            field_dict["panel_zone_prices"] = panel_zone_prices
         if cart_prices is not UNSET:
             field_dict["cart_prices"] = cart_prices
         if setup_fee_by_zone is not UNSET:
@@ -356,6 +371,15 @@ class ComputeTier:
 
         product_line = d.pop("product_line", UNSET)
 
+        _panel_zone_prices = d.pop("panel_zone_prices", UNSET)
+        panel_zone_prices: list[ComputeZonePrice] | Unset = UNSET
+        if _panel_zone_prices is not UNSET:
+            panel_zone_prices = []
+            for panel_zone_prices_item_data in _panel_zone_prices:
+                panel_zone_prices_item = ComputeZonePrice.from_dict(panel_zone_prices_item_data)
+
+                panel_zone_prices.append(panel_zone_prices_item)
+
         _cart_prices = d.pop("cart_prices", UNSET)
         cart_prices: list[ComputeTierCartPricesItem] | Unset = UNSET
         if _cart_prices is not UNSET:
@@ -396,6 +420,7 @@ class ComputeTier:
             sold_out_zones=sold_out_zones,
             alternative=alternative,
             product_line=product_line,
+            panel_zone_prices=panel_zone_prices,
             cart_prices=cart_prices,
             setup_fee_by_zone=setup_fee_by_zone,
         )

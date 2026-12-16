@@ -1,14 +1,14 @@
 Metadata-Version: 2.4
 Name: rdflib-turbo
-Version: 0.2.0a71
+Version: 0.2.1
 Requires-Dist: rdflib>=7.3,<8
 Requires-Dist: packaging>=26.3 ; extra == 'test'
 Requires-Dist: owlrl==7.6.2 ; extra == 'test'
-Requires-Dist: pyshacl-turbo>=0.5.0 ; extra == 'test'
+Requires-Dist: pyshacl-turbo>=0.10.25,<0.11 ; extra == 'test'
 Requires-Dist: pytest>=8,<10 ; extra == 'test'
 Requires-Dist: pytest-cov>=7.1,<8 ; extra == 'test'
 Requires-Dist: ruff>=0.12 ; extra == 'test'
-Requires-Dist: owlrl-turbo>=0.2.0a1,<0.3 ; extra == 'test'
+Requires-Dist: owlrl-turbo>=0.2.0a13,<0.3 ; extra == 'test'
 Provides-Extra: test
 License-File: LICENSE-MIT
 License-File: LICENSE-APACHE
@@ -267,6 +267,30 @@ execution are not provided. RDFLib conversions
 copy data and explicitly preserve caller blank-node identifiers. Query results are
 eagerly materialized. Performance results apply to their recorded versions and
 workloads; complete conformance is not claimed.
+
+## Command line
+
+rdflib-turbo ships native-backed counterparts of RDFLib's utility scripts:
+`rdfpipe-turbo`, `sparqlquery-turbo`, `csv2rdf-turbo`, `rdf2dot-turbo`,
+`rdfs2dot-turbo` and `rdfgraphisomorphism-turbo`. They take the same arguments
+as the RDFLib originals.
+
+Run one in an isolated [uv tool environment](https://docs.astral.sh/uv/guides/tools/):
+
+```sh
+uv tool run --from rdflib-turbo rdfpipe-turbo -i nt -o turtle data.nt
+```
+
+Or install them all on your `PATH`:
+
+```sh
+uv tool install rdflib-turbo
+rdfpipe-turbo -i nt -o turtle data.nt
+```
+
+If the commands are not found, run `uv tool update-shell` and restart your
+shell. Tool environments are isolated: the drop-in import redirect below applies
+only inside that environment, so use `uv add` for Python imports in your project.
 
 ## Drop-in for `import rdflib`
 
@@ -566,6 +590,13 @@ and commit only after success when inplace=True is requested. See
 [the SHACL ownership ADR](docs/adr/0004-dataset-owned-shacl.md),
 [the runtime ADR](docs/adr/0001-shared-native-runtime.md) and
 [source provenance](vendor/README.md).
+
+`sh:uniqueValuesFor` accepts a property IRI or a list of property IRIs. It checks
+exact, complete property-value sets against the shape's declared targets, including
+nested validation and explicitly supplied focus nodes. Nodes with no values for
+any listed property are exempt. Each duplicate produces one result per constraint;
+malformed property declarations fail during compilation. Validation uses bound
+property/object reads against the borrowed input and retains its graph scope.
 
 Shape-level `sh:condition` declarations remain annotations in the pySHACL
 compatibility profile: they do not suppress validation of the shape's constraints.

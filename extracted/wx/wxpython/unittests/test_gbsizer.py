@@ -75,6 +75,12 @@ class gbsizer_Tests(wtc.WidgetTestCase):
         s1[1] = 6
         self.assertTrue((s1.rowspan, s1.colspan) == (5,6))
 
+    def test_gbsizer_floatSeqTruncated(self):
+        gbs = wx.GridBagSizer()
+        item = gbs.Add(wx.Panel(self.frame), (1.9, 2.5), (1.5, 2.9))
+        self.assertEqual(item.GetPos().Get(), (1, 2))
+        self.assertEqual(item.GetSpan().Get(), (1, 2))
+
 
 
     def test_gbsizer_sizer1(self):
@@ -104,6 +110,43 @@ class gbsizer_Tests(wtc.WidgetTestCase):
         self.assertTrue(items[1].IsSizer())
         self.assertTrue(items[2].IsSpacer())
         self.assertTrue(items[0].Border == 5)
+
+
+    # Sizer items are deleted by wx, and their wrappers must know about it.
+    # See https://github.com/wxWidgets/Phoenix/issues/2931
+
+    def test_gbsizer_itemsDeleted(self):
+        gbs = wx.GridBagSizer()
+        btn = wx.Button(self.frame)
+        items = [
+            gbs.Add(btn, (0, 0)),
+            gbs.Add(wx.BoxSizer(), (0, 1), (1, 2), wx.ALL, 2),
+            gbs.Add(5, 10, (1, 0)),
+            gbs.Add((5, 10), (1, 1), userData=dict(a=1)),
+            gbs.Add(wx.GBSizerItem(wx.Button(self.frame), (2, 0))),
+            ]
+        for item in items:
+            self.assertIsInstance(item, wx.GBSizerItem)
+        self.assertEqual(items[1].GetSpan(), (1, 2))
+        self.assertEqual(items[3].GetUserData(), dict(a=1))
+        self.assertIs(gbs.FindItem(btn), items[0])
+        gbs.Detach(btn)
+        self.assertTrue(wx.siplib.isdeleted(items[0]))
+        gbs.Clear(delete_windows=True)
+        for item in items:
+            self.assertTrue(wx.siplib.isdeleted(item))
+
+    def test_gbsizer_occupiedPosition(self):
+        gbs = wx.GridBagSizer()
+        gbs.Add(5, 5, (0, 0))
+        item = wx.GBSizerItem(5, 5, (0, 0))
+        with self.assertRaises(wx.wxAssertionError):
+            gbs.Add(5, 5, (0, 0))
+        with self.assertRaises(wx.wxAssertionError):
+            gbs.Add(item)
+        self.assertEqual(len(gbs.GetChildren()), 1)
+        # Ownership stays with Python when the sizer doesn't accept the item
+        self.assertTrue(wx.siplib.ispyowned(item))
 
 
     def test_GetIM_position(self):

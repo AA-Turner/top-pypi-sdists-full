@@ -19,12 +19,48 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _list_over_http(*flags: str) -> httpx.Request:
+    """Run ``deployments list`` through a real client and return the request it sent."""
+    sent: list[httpx.Request] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        return httpx.Response(200, json={"deployments": []})
+
+    args = _build_parser().parse_args(["deployments", "list", *flags])
+    real = httpx.Client
+    with mock.patch("httpx.Client", lambda **kwargs: real(**kwargs, transport=httpx.MockTransport(handle))):
+        deployments.handle_list(ApiClient(api_key="k", endpoint="http://serve.test"), args)
+    assert len(sent) == 1
+    return sent[0]
+
+
 class TestList:
     def test_no_filters(self, mock_client):
         mock_client.get.return_value = {"deployments": [], "total": 0}
         args = argparse.Namespace(status=None, since=None, limit=50, offset=0)
         deployments.handle_list(mock_client, args)
-        mock_client.get.assert_called_once_with("/api/v1/deployments", params={"page": "1", "per_page": "50"})
+        mock_client.get.assert_called_once_with("/api/v1/deployments", params={"per_page": "50"})
+
+    def test_a_cursor_continues_after_the_page_before(self, capsys):
+        # A model name in a cursor may hold characters a query string escapes.
+        cursor = "model.asc~a+b/c&d~2026-12-14T16:46:00Z~d_1"
+        request = _list_over_http("--limit", "10", "--cursor", cursor)
+        assert (request.method, request.url.path) == ("GET", "/api/v1/deployments")
+        assert dict(request.url.params) == {"per_page": "10", "cursor": cursor}
+        assert capsys.readouterr().err == ""
+
+    def test_an_offset_warns_and_still_reads_its_page(self, capsys):
+        request = _list_over_http("--limit", "10", "--offset", "20")
+        assert (request.method, request.url.path) == ("GET", "/api/v1/deployments")
+        assert dict(request.url.params) == {"page": "3", "per_page": "10"}
+        assert "'--offset' is deprecated; use '--cursor' instead." in capsys.readouterr().err
+
+    def test_a_cursor_beside_an_offset_is_refused(self, mock_client):
+        args = _build_parser().parse_args(["deployments", "list", "--cursor", "c", "--offset", "50"])
+        with pytest.raises(CliError, match="--cursor"):
+            deployments.handle_list(mock_client, args)
+        mock_client.get.assert_not_called()
 
     def test_status_filter(self, mock_client):
         mock_client.get.return_value = {"deployments": []}

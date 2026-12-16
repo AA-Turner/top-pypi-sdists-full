@@ -8,7 +8,6 @@ use wiremock::{
 
 fn options_with_remote_id_lists() -> StatsigOptions {
     StatsigOptions {
-        enable_id_lists: Some(true),
         experimental_flags: Some(["remote_id_lists".into()].into()),
         ..Default::default()
     }
@@ -98,13 +97,17 @@ fn only_builtin_http_adapter_supports_remote_lists() {
     }
     assert!(has_resolver(enabled.clone()));
 
-    let mut disabled = enabled.clone();
-    disabled.enable_id_lists = Some(false);
-    assert!(!has_resolver(disabled));
+    let mut custom_specs = enabled.clone();
+    custom_specs.specs_adapter = Some(Arc::new(crate::StatsigHttpSpecsAdapter::new(
+        "secret-test",
+        None,
+        None,
+    )));
+    assert!(has_resolver(custom_specs));
 
     let mut offline = enabled.clone();
     offline.disable_network = Some(true);
-    assert!(has_resolver(offline));
+    assert!(!has_resolver(offline));
 
     let mut custom = enabled;
     custom.id_lists_adapter = Some(Arc::new(crate::StatsigHttpIdListsAdapter::new(
@@ -341,7 +344,6 @@ async fn remote_workers_skip_the_shared_file_and_respect_revision_expiry() {
         let options = StatsigOptions {
             shared_id_lists_dir: shared.then(|| directory.path().to_str().unwrap().to_owned()),
             id_lists_url: Some(format!("{}/v1/get_id_lists", proxy.uri())),
-            enable_id_lists: Some(true),
             ..options
         };
         Statsig::new("secret-test", Some(Arc::new(options)))
@@ -407,6 +409,37 @@ fn a_late_reply_only_warms_the_next_evaluation() {
     assert_eq!(lookup_user(&mut evaluation, &internal, "qa", "id"), None);
     let mut next = client.session(None);
     assert_eq!(lookup_user(&mut next, &internal, "qa", "id"), Some(true));
+}
+
+#[test]
+fn hydration_preserves_the_deadline_and_timed_out_revision() {
+    for changed in [false, true] {
+        let client = test_resolver();
+        let deadline = Instant::now();
+        let mut evaluation = client.session(Some(deadline));
+        let user = StatsigUser::with_user_id("id");
+        let internal = StatsigUserInternal::new(&user, None);
+        let entry = pending_entry(&client, evaluation.cache_for(&internal), "qa", "id");
+        assert_eq!(lookup_user(&mut evaluation, &internal, "qa", "id"), None);
+        let answers = evaluation.into_answers();
+        finish_matching(&entry, true);
+        if changed {
+            client.observe_manifest_poll(Some(&test_manifest(20)), None);
+        }
+        let mut resumed = client.session(None);
+        resumed.enable_async_wait();
+        resumed.restore_answers(answers);
+        assert_eq!(resumed.deadline, Some(deadline));
+        assert_eq!(resumed.unconfirmed.is_empty(), changed);
+        if !changed {
+            assert_eq!(lookup_user(&mut resumed, &internal, "qa", "id"), None);
+            assert!(!resumed.has_pending());
+            assert_eq!(
+                lookup_user(&mut client.session(None), &internal, "qa", "id"),
+                Some(true)
+            );
+        }
+    }
 }
 
 #[test]
@@ -480,6 +513,54 @@ fn manifest_changes_invalidate_only_the_affected_entries() {
 }
 
 #[test]
+fn hydration_retains_answers_only_while_the_observed_revision_survives() {
+    for change in ["unchanged", "other", "changed", "removed", "expired"] {
+        let client = test_resolver();
+        let user = StatsigUser::with_user_id("id");
+        let internal = StatsigUserInternal::new(&user, None);
+        let mut session = client.session(None);
+        let cache = Arc::clone(session.cache_for(&internal));
+        let entry = pending_entry(&client, &cache, "qa", "id");
+        entry.finish(Some(MembershipAnswer {
+            is_member: true,
+            revision: None,
+        }));
+        // A completed non-cacheable answer is still authoritative for this getter.
+        session.unconfirmed.push((entry, Some(true)));
+        let retained = session.into_answers();
+        let mut manifest = test_manifest(10);
+        match change {
+            "other" => {
+                manifest.remove("remote");
+            }
+            "changed" => {
+                manifest = test_manifest(20);
+            }
+            "removed" => client.observe_manifest_poll(Some(&Default::default()), None),
+            _ => {}
+        }
+        client.observe_manifest_poll(Some(&manifest), None);
+        if change == "expired" {
+            client.revisions.expire();
+        } else {
+            // A separate evaluation may have populated a newer answer meanwhile.
+            finish_matching(&pending_entry(&client, &cache, "qa", "id"), false);
+        }
+        let mut resumed = client.session(None);
+        resumed.restore_answers(retained);
+        if change == "expired" {
+            assert!(resumed.unconfirmed.is_empty());
+        } else {
+            assert_eq!(
+                lookup_user(&mut resumed, &internal, "qa", "id"),
+                Some(matches!(change, "unchanged" | "other")),
+                "{change}"
+            );
+        }
+    }
+}
+
+#[test]
 fn cached_answers_require_matching_revisions_and_identities() {
     let client = test_resolver();
     let cache = RemoteIdListCache::new(&client);
@@ -505,4 +586,142 @@ fn cached_answers_require_matching_revisions_and_identities() {
         CachedLookup::Ready(true)
     ));
     pending_entry(&client, &cache, "qa", "changed-id");
+}
+
+impl Statsig {
+    pub(crate) fn set_test_id_list_mode(&self, name: &str, mode: &str) {
+        let manifest = serde_json::from_value(serde_json::json!({
+            (name): {"name": name, "fileID": name, "creationTime": 1, "size": 10,
+                     "url": "https://example.com/list", "lookupMode": mode}
+        }))
+        .unwrap();
+        self.remote_id_list_resolver
+            .as_ref()
+            .unwrap()
+            .observe_manifest_poll(Some(&manifest), None);
+    }
+}
+
+async fn assignment_sdk(options: StatsigOptions) -> Statsig {
+    use crate::{SpecsAdapter, StatsigBootstrapSpecsAdapter};
+    use serde_json::json;
+
+    let specs = json!({
+        "time": 1, "has_updates": true, "feature_gates": {}, "experiment_to_layer": {"E": "L"},
+        "condition_map": {
+            "member": {"type":"unit_id","operator":"in_segment_list","targetValue":"A","idType":"userID"},
+            "public": {"type":"public","idType":"userID"}
+        },
+        "dynamic_configs": {"E": {
+            "type":"dynamic_config","entity":"experiment","salt":"E","idType":"userID",
+            "enabled":true,"isActive":true,"defaultValue":{},"rules":[
+                {"name":"A","id":"A","conditions":["member"],"idType":"userID","passPercentage":0,"returnValue":{}},
+                {"name":"B","id":"B","conditions":["public"],"idType":"userID","passPercentage":100,"isExperimentGroup":true,"returnValue":{}}
+            ]
+        }},
+        "layer_configs": {"L": {
+            "type":"dynamic_config","entity":"layer","salt":"L","idType":"userID",
+            "enabled":true,"defaultValue":{},"rules":[
+                {"name":"delegate","id":"delegate","conditions":["public"],"idType":"userID",
+                 "passPercentage":100,"configDelegate":"E","returnValue":{}}
+            ]
+        }}
+    });
+    let sdk = Statsig::new(
+        "secret-test",
+        Some(Arc::new(StatsigOptions {
+            disable_all_logging: Some(true),
+            ..options
+        })),
+    );
+    let adapter = Arc::new(StatsigBootstrapSpecsAdapter::new(specs.to_string()));
+    adapter.initialize(sdk.spec_store.clone());
+    adapter.start(&sdk.statsig_runtime).await.unwrap();
+    sdk
+}
+
+#[tokio::test]
+async fn only_confirmed_remote_lists_require_a_membership_answer() {
+    // The fixture starts only its bootstrap adapter; no membership endpoint is
+    // configured. Keep the resolver present without starting network requests.
+    let sdk = assignment_sdk(options_with_remote_id_lists()).await;
+    let user = StatsigUser::with_user_id("user");
+    let check = |expected: &str| {
+        assert_eq!(sdk.get_experiment(&user, "E").rule_id, expected);
+        assert_eq!(sdk.get_layer(&user, "L").rule_id, expected);
+    };
+    check("B");
+    sdk.set_test_id_list_mode("A", "local");
+    check("B");
+    sdk.set_test_id_list_mode("A", "remote");
+    assert_eq!(
+        sdk.get_experiment(&user, "E").details.reason,
+        "Bootstrap:Unavailable"
+    );
+    assert_eq!(
+        sdk.get_layer(&user, "L").details.reason,
+        "Bootstrap:Unavailable"
+    );
+    sdk.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn unlisted_exclusion_does_not_make_the_fallback_sticky() {
+    use crate::{
+        ExperimentEvaluationOptions, PersistentStorage, StickyValues, UserPersistedValues,
+    };
+
+    #[derive(Default)]
+    struct Storage(Mutex<HashMap<String, UserPersistedValues>>);
+    impl PersistentStorage for Storage {
+        fn load(&self, key: String) -> Option<UserPersistedValues> {
+            Some(self.0.lock().get(&key).cloned().unwrap_or_default())
+        }
+        fn save(&self, key: &str, name: &str, value: StickyValues) {
+            self.0
+                .lock()
+                .entry(key.into())
+                .or_default()
+                .insert(name.into(), value);
+        }
+        fn delete(&self, key: &str, name: &str) {
+            if let Some(values) = self.0.lock().get_mut(key) {
+                values.remove(name);
+            }
+        }
+    }
+
+    let storage = Arc::new(Storage::default());
+    let sdk = assignment_sdk(StatsigOptions {
+        persistent_storage: Some(storage.clone()),
+        id_lists_url: Some("http://127.0.0.1/v1/get_id_lists".into()),
+        ..options_with_remote_id_lists()
+    })
+    .await;
+    let get = |user: &StatsigUser| {
+        sdk.get_experiment_with_options(
+            user,
+            "E",
+            ExperimentEvaluationOptions {
+                user_persisted_values: storage.get_values_for_user(user, "userID"),
+                ..Default::default()
+            },
+        )
+    };
+    let member = StatsigUser::with_user_id("member");
+    assert_eq!(get(&member).rule_id, "B");
+    assert!(storage.0.lock().is_empty());
+
+    // Seed matching SFP answers without waiting on a network round trip.
+    sdk.set_test_id_list_mode("A", "remote");
+    let resolver = sdk.remote_id_list_resolver.as_ref().unwrap();
+    let other = StatsigUser::with_user_id("other");
+    for (user, id, answer) in [(&member, "member", true), (&other, "other", false)] {
+        let cache = RemoteIdListCache::for_user(&sdk.internalize_user(user), resolver);
+        finish_matching(&pending_entry(resolver, &cache, "A", id), answer);
+    }
+    assert_eq!(get(&member).rule_id, "A");
+    assert_eq!(get(&other).rule_id, "B");
+    assert_eq!(get(&other).details.reason, "Persisted");
+    sdk.shutdown().await.unwrap();
 }

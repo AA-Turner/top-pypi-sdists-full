@@ -182,7 +182,7 @@ def handle_push(client: api_client.ApiClient, args: Any) -> Any:
     try:
         if args.source == "-":
             prepared = authored.prepare_eval_stdin(
-                sys.stdin.buffer.read(), api_key=client._api_key, endpoint=client._endpoint
+                sys.stdin.buffer.read(), api_key=client._api_key, endpoint=client.endpoints
             )
         else:
             prepared = authored.prepare_eval_file(
@@ -190,12 +190,12 @@ def handle_push(client: api_client.ApiClient, args: Any) -> Any:
                 source_root=Path(args.source_root) if args.source_root else None,
                 includes=[Path(item) for item in args.include],
                 api_key=client._api_key,
-                endpoint=client._endpoint,
+                endpoint=client.endpoints,
             )
         facts = prepared.facts
         judges = _with_providers(facts.judges, providers)
         pushed = program_evals.publish(
-            _http.ApiClient(client._api_key, client._endpoint),
+            _http.ApiClient(client._api_key, client.endpoints),
             program_id,
             args.name,
             bundle=prepared.eval_bundle,
@@ -205,7 +205,6 @@ def handle_push(client: api_client.ApiClient, args: Any) -> Any:
             judges=judges,
             failure_score=facts.failure_score,
             api_key=client._api_key,
-            endpoint=client._endpoint,
         )
     except (OSError, ValueError) as exc:
         raise api_client.CliError(str(exc)) from exc
@@ -254,7 +253,7 @@ def handle_pushed(client: api_client.ApiClient, args: Any) -> Any:
     from . import top
 
     program_id, _ = programs.resolve(client, args.program_name)
-    found = program_evals.list_evals(_http.ApiClient(client._api_key, client._endpoint), program_id)
+    found = program_evals.list_evals(_http.ApiClient(client._api_key, client.endpoints), program_id)
     rows = [dataclasses.asdict(each) for each in found]
     if not getattr(args, "text", False):
         return rows
@@ -279,7 +278,7 @@ def handle_run(client: api_client.ApiClient, args: Any) -> Any:
     """Start the eval on the deployment ``--deployment`` names or ``--tag`` resolves to."""
     from ... import _http, program_evals, versions
 
-    api = _http.ApiClient(client._api_key, client._endpoint)
+    api = _http.ApiClient(client._api_key, client.endpoints)
     program_id, _ = programs.resolve(client, args.program_name)
     if args.deployment is not None:
         if not args.deployment.startswith("d_"):

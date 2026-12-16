@@ -115,8 +115,6 @@ def _shown(value: Any) -> str:
 
 #: What a Reference card carries so an agent can call the write tools: ``id`` is the expectedCurrentVersionId, ``updatedAt`` (also ``revision``) is the
 #: expectedRevision, and the Cyclotron's prediction says how likely the newsroom is to accept it (PPY-f02343).
-MAXIMUM_LINEAGE_VERSION_PAGES = 50
-
 REFERENCE_FIELDS = ("id lineageId tenantId versionNumber versionState title sourceUri curationStatus starRating updatedAt "
                     "predictedAcceptProbability predictionDecidedAt curationSectionId captureState "
                     "curationStatusUpdatedBy curationStatusUpdatedAt curationStatusReason curationActorKind curationDelegation")
@@ -144,7 +142,7 @@ def _version_fields(row: dict) -> dict:
 
 
 def _editorial_fields(row: dict) -> dict:
-    """The editorial metadata an editor or agent reads before deciding anything about a Story (PPY-08e5a6): its address, dek, subtitle, blurb, authors, front matter."""
+    """The editorial metadata an editor or agent reads before deciding anything about a Story (PPY-08e5a6): its address, dek, blurb, authors, front matter."""
     from .item_front_matter import dek_from_front_matter, front_matter, parse_object
 
     front = front_matter(row)
@@ -153,7 +151,7 @@ def _editorial_fields(row: dict) -> dict:
     if isinstance(authors, str):
         authors = [authors]
     fields = {"slug": row.get("slug"), "section": row.get("section"), "publishedAt": row.get("publishedAt"),
-              "dek": row.get("deck") or dek_from_front_matter(front), "subtitle": front.get("subtitle"), "blurb": front.get("blurb"),
+              "dek": row.get("deck") or dek_from_front_matter(front), "blurb": front.get("blurb"),
               "authors": authors or [], "frontMatter": text if isinstance(text, str) and text.strip() else None}
     if row.get("lineageId") or row.get("id"):
         from .console_links import story_newsroom_path
@@ -200,6 +198,10 @@ def _validate(schema: dict, args: Any) -> None:
     for key, value in args.items():
         rule = schema["properties"][key]
         kind = rule["type"]
+        if rule.get("repeatable") and isinstance(value, list):   # a flag the CLI lets be given again arrives as a list
+            for each in value:
+                _validate({"properties": {key: {**rule, "repeatable": False}}, "required": []}, {key: each})
+            continue
         if ((kind == "string" and (not isinstance(value, str) or len(value) < rule.get("minLength", 0)))
             or (kind == "integer" and (type(value) is not int or value < rule.get("minimum", value) or value > rule.get("maximum", value)))
             or (kind == "number" and (isinstance(value, bool) or not isinstance(value, (int, float)) or value < rule.get("minimum", value) or value > rule.get("maximum", value)))
@@ -449,23 +451,26 @@ class StaffReads(
         return {"rating": result["setReferenceStars"], **self.reference_get(principal, lineageId=lineage_id)}
 
     def _every_page_of_lineage_versions(self, operation: str, list_field: str, lineage_id: str, *, kind: str) -> list[dict]:
-        """Every version row of one lineage, following the index's pages: the store ends a page at a size limit, so a lineage with long bodies spans several pages well before it reaches the row limit. Past a fixed number of pages the read is refused rather than left unbounded."""
+        """Every version row of one lineage, following the index's pages until the store has no more: the store ends a page at a size limit, so a lineage with long bodies spans several pages well before it reaches the row limit. A page token seen twice is a loop and is refused."""
         rows: list[dict] = []
         next_token = None
-        for _ in range(MAXIMUM_LINEAGE_VERSION_PAGES):
+        seen_tokens: set[str] = set()
+        while True:
             page = self.client.graphql(operation, {"lineageId": lineage_id, "limit": 100, "nextToken": next_token}).get(list_field) or {}
             rows.extend(row for row in page.get("items", []) if row)
             next_token = page.get("nextToken")
             if not next_token:
                 return rows
-        raise ValueError(f"{kind} has too many versions to resolve safely.")
+            if next_token in seen_tokens:
+                raise ValueError(f"{kind}'s version index repeated a page token, so it cannot be read to the end.")
+            seen_tokens.add(next_token)
 
     def _story_versions(self, lineage_id: str, *, ignore_other_tenants: bool = False) -> list[dict]:
         """Every saved version of a Story. A row of another tenant is refused as a mismatch, or with ``ignore_other_tenants`` is left out (so the Story reads as not there)."""
         from .editorial_context import _check_tenant
         operation = """query StoryVersions($lineageId: ID!, $limit: Int!, $nextToken: String) {
           listItemsByLineageAndVersion(lineageId: $lineageId, limit: $limit, nextToken: $nextToken) {
-            items { id lineageId versionNumber versionState versionCreatedAt versionCreatedBy changeReason updatedAt publishedAt tenantId slug title headline deck byline type section stage status bodyMarkus metadata starRating starRevision starRatedBy starRatedAt }
+            items { id lineageId versionNumber versionState versionCreatedAt versionCreatedBy changeReason updatedAt publishedAt tenantId slug title headline deck byline type section stage status bodyMarkus metadata starRating starRevision starRatedBy starRatedAt language languageGroupId }
             nextToken
           }
         }"""
@@ -551,8 +556,7 @@ class StaffReads(
                     title = None   # the link names a Reference that no longer has a current version: listed by id
                 references.append({"referenceLineageId": target, "title": title, "role": metadata.get("role", "consulted"), "citationKey": metadata.get("citationKey")})
             elif relation.get("objectKind") == "semanticNode" and relation.get("predicate") in CONCEPT_LINK_PREDICATES:
-                page = self._concept_page({"and": [{"lineageId": {"eq": target}}, {"versionState": {"eq": "current"}}]}, 100, None)
-                node = next(iter(page.get("items", [])), None) or {}
+                node = next((row for row in self.client.list_by_index("semanticNodesByLineage", target) if row.get("versionState", "current") == "current"), {})
                 concepts.append({"conceptLineageId": target, "name": node.get("displayName"), "kind": node.get("nodeKind"), "relation": relation["predicate"]})
         return {"links": {"references": references, "concepts": concepts}}
 
@@ -654,6 +658,15 @@ class StaffReads(
                             "stylesheets": drawn["stylesheets"], "bodyClass": drawn.get("bodyClass", ""), "origin": drawn["origin"],
                             **({"consoleUrl": console} if console else {})}}
 
+    def story_preview_link(self, principal: Principal, *, lineageId: str) -> dict:
+        """Where to send a person to read a Story before it is published: its public draft-preview address, or why it has none (``preview_link``)."""
+        _identity(principal)
+        if principal.kind != "staff":
+            raise ToolForbidden("Only the site's staff can make a preview link.")
+        if not self._story_versions(lineageId, ignore_other_tenants=True):
+            raise NotFound(f"Story {_shown(lineageId)} was not found.")
+        return {"previewLink": self._story_operation(principal, "preview_link", {"lineageId": lineageId})}
+
     def story_evidence_list(self, principal: Principal, *, lineageId: str, limit: int = 20, nextToken: str | None = None) -> dict:
         self._story_current(principal, lineageId=lineageId)
         if self._rows_lack_owner():
@@ -679,7 +692,7 @@ class StaffReads(
 
     #: The papyrus command (grammar words) that does what a procedure step asks, where there is one; offered only where the site's available commands
     #: include it. Any other step is done by a person or on the Papyrus command line.
-    _STEP_COMMANDS = {"coverage": "stories coverage", "draft": "stories save-revision", "rated": "stories set-rating", "publish": "stories request-publish"}
+    _STEP_COMMANDS = {"coverage": "stories coverage", "draft": "stories save-revision", "rated": "stories set-rating", "publish": "stories publish"}
 
     def story_procedure_show(self, principal: Principal, *, lineageId: str, verbose: bool = False) -> dict:
         from .item_stars import item_stars
@@ -712,6 +725,9 @@ class StaffReads(
             from .newsroom_process import _text_fingerprints
 
             facts["textFingerprints"] = _text_fingerprints(versions)
+            from .newsroom_process import _rewrite_versions
+
+            facts["rewrites"] = _rewrite_versions(versions)
             assessment = resolve(assessment, stored, facts)
         offered = getattr(self, "available_commands", ())
 
@@ -723,17 +739,39 @@ class StaffReads(
                 result.update(role=row["role"], status=row["status"], manual=row["manual"], versioned=row["versioned"])
             return result
 
+        from .newsroom_process import CLOSED_STATES
         from .story_next_commands import hint_facts, next_stage_after
 
+        open_steps = [{"key": row["key"], **({"historic": True} if row.get("historic") else {})} for row in assessment["steps"]
+                      if row["status"] == "live" and not row["optional"] and row["key"] != "publish" and row["state"] not in CLOSED_STATES]
         return {"procedure": {"stage": assessment["stage"], "next": brief(assessment["next"]) if assessment["next"] else None,
+                              "openSteps": open_steps, "publishing": self._publishing_judgement(current, lineageId, open_steps),
                               "skipped": [brief(row) for row in assessment["skipped"]], "steps": [brief(row) for row in assessment["steps"]],
                               "note": "A step with no command is done by a person or on the Papyrus command line; this server cannot run it.",
                               **hint_facts(lineageId, current, assessment["steps"], next_stage=next_stage_after(assessment["stage"]))}}   # the next-step hints read these
 
+    def _publishing_judgement(self, current: dict, lineage: str, open_steps: list[dict]) -> dict:
+        """How publishing the Story's current version would be judged and which open steps would block it (``story_checklist.publication_kind``): a tweak of a Story
+        that is public now is held only by what it changed (its cover, a changed cited sentence); a first publication, a rewrite and a Story that is not public meet every
+        open required step. Reads only."""
+        from .newsroom_process import procedure_of as site_procedure
+        from .story_checklist import NOT_PUBLIC, TWEAK, _tweak_problems, publication_kind
+
+        try:
+            kind, live = publication_kind(self.client, current, lineage)
+            if kind == TWEAK:
+                blocked = [key for key, _, _ in _tweak_problems(self.client, current, live, lineage, site_procedure(self.client))]
+                words = "a tweak of the live Story: only what it changed is judged"
+            else:
+                blocked = [row["key"] for row in open_steps]
+                words = ("not public now (a first publication, or unpublished or retired): the whole checklist applies" if kind == NOT_PUBLIC
+                         else "a rewrite of the live Story: the whole checklist applies")
+        except Exception as error:   # noqa: BLE001 - say that it could not be judged, never guess
+            return {"judgedAs": None, "blockedBy": None, "note": f"Not computed: {str(error)[:160]}"}
+        return {"judgedAs": kind, "blockedBy": blocked, "note": words}
+
     def _story_checklist(self, lineage_id: str) -> list[dict]:
-        """The Story's stored checklist (one index read by parent), or nothing: a backend that holds more than one publication's rows has no tenant key on them."""
-        if getattr(self.client, "tenant_id", None):
-            return []
+        """The Story's stored checklist (one index read by parent). A tenant's client reads its own rows: every sub-task carries the tenant key, so a shared backend shows the stored steps, not the records' guess."""
         from .story_checklist import read_steps
 
         try:
@@ -786,21 +824,26 @@ class StaffReads(
                 and (queue is None or row.get("queueKey") == queue) and (section is None or assignment_section_key(row) == section)]
         return {"assignments": [self._assignment(row) for row in rows], "nextToken": page.get("nextToken")}
 
-    def knowledge_concept_show(self, principal: Principal, *, id: str) -> dict:
-        self._reference_scope()  # SemanticNode, like Reference, has no tenant key.
-        page = self._concept_page({"and": [{"lineageId": {"eq": id}}, {"versionState": {"eq": "current"}}]}, 100, None)
-        if page.get("nextToken") or len(page.get("items", [])) != 1:
-            raise NotFound(f"Concept {_shown(id)} was not found.")
-        return {"concept": page["items"][0]}
+    CONCEPT_SHOW_FIELDS = ("id", "lineageId", "versionNumber", "versionState", "nodeKey", "nodeKind", "displayName", "status", "updatedAt")
 
-    def _concept_page(self, filter_: dict, limit: int, token: str | None) -> dict:
-        operation = """query Concepts($limit: Int!, $nextToken: String, $filter: ModelSemanticNodeFilterInput) {
-          listSemanticNodes(limit: $limit, nextToken: $nextToken, filter: $filter) {
-            items { id lineageId versionNumber versionState nodeKey nodeKind displayName status updatedAt }
-            nextToken
-          }
-        }"""
-        return self.client.graphql(operation, {"limit": limit, "nextToken": token, "filter": filter_}).get("listSemanticNodes") or {}
+    def _current_concepts(self, identifier: str) -> list[dict]:
+        """The current Concept rows a record id, node key or lineage id names: a get and two index queries, never a list of the concept table."""
+        found: dict[str, dict] = {}
+        row = self.client.get_record("SemanticNode", identifier)
+        for candidate in ([row] if row else []) + list(self.client.list_by_index("semanticNodesByNodeKey", identifier)) + list(self.client.list_by_index("semanticNodesByLineage", identifier)):
+            if candidate.get("versionState", "current") == "current":
+                found[candidate["id"]] = candidate
+        return list(found.values())
+
+    def knowledge_concept_show(self, principal: Principal, *, id: str) -> dict:
+        """One Concept, named by any id the other commands print: its node key (``editor_concept--privacy``), its lineage id or its record id."""
+        self._reference_scope()  # SemanticNode, like Reference, has no tenant key.
+        rows = self._current_concepts(id)
+        if not rows:
+            raise NotFound(f"Concept {_shown(id)} was not found.")
+        if len(rows) > 1:
+            raise InvalidArgument(f"{_shown(id)} names more than one Concept; use its node key.", field="id")
+        return {"concept": {name: rows[0].get(name) for name in self.CONCEPT_SHOW_FIELDS}}
 
     def knowledge_concept_search(self, principal: Principal, *, query: str | None = None, limit: int | None = None, nextToken: str | None = None, list: bool = False) -> dict:
         """Accepted Concepts by name, and by meaning where the site has an embedding index; with ``list`` every accepted Concept, alphabetically."""
@@ -880,9 +923,6 @@ class StaffReads(
         if not row or row.get("state") != "open" or row.get("updatedAt") != expectedRevision:
             raise StaleRevision("The review changed. Read it again and retry.")
         self._scope_review(principal, row)
-        from .publish_gate import RAISED_BY as PUBLISH_GATE_RAISER
-        if row.get("raisedBy") == PUBLISH_GATE_RAISER:
-            raise ToolForbidden("Publish approval requires a person.")
         result = answer_review(ConditionalReviewClient(), id, decision=decision, by=f"agent:{principal.subject}" if principal.is_agent else principal.subject, feedback=feedback, steer=steer, roles=["editor"])
         return {"review": {key: result[key] for key in ("id", "subject", "mode", "reason", "ask", "raisedBy", "raisedAt", "deadline", "state", "answer", "updatedAt", "outcome")}}
 

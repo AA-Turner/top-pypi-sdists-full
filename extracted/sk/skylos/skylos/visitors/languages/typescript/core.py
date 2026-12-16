@@ -4,15 +4,20 @@ import os
 import posixpath
 import re
 from bisect import bisect_right
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
 import tree_sitter_typescript as tsts
 from tree_sitter import Language, Node, Parser, Query, QueryCursor
 
-from skylos.core.js_ast import first_call_argument
+from skylos.core.js_ast import call_arguments, first_call_argument, string_literal_value
 from skylos.core.source_encoding import decode_ecmascript_source
 from skylos.visitors.base import Definition
+from skylos.visitors.languages.typescript.eager_effects import (
+    assigned_value,
+    has_eager_effect,
+)
 from skylos.visitors.languages.typescript.grammar_gaps import (
     is_typescript_path,
     repair_typescript_grammar_gaps,
@@ -245,6 +250,9 @@ _JSDOC_TYPE_TAG_RE = re.compile(
 )
 _JSDOC_TAG_RE = re.compile(r"(?:(?<=/\*\*)|(?<=\s))(?P<tag>@[A-Za-z][\w-]*)")
 _JSDOC_LINK_TAG_RE = re.compile(r"\{@(?:link|linkcode|linkplain)\b")
+_JSDOC_NAMESPACE_TYPE_RE = re.compile(
+    r"(?:^|[<,|&(:?!{])\s*([A-Za-z_$][\w$]*)\.([A-Za-z_$][\w$]*)"
+)
 _JSDOC_IMPORT_TYPE_RE = re.compile(
     r"(?:[\s({\[<>|&,:?!]|(?<=\.\.\.)|^)"
     r"(?P<keyword>import)\s*\(\s*(?P<quote>['\"])"
@@ -561,8 +569,10 @@ class TypeScriptCore:
         self._self_ref_index: (
             dict[str, tuple[tuple[int, ...], tuple[int, ...]]] | None
         ) = None
+        self._bundler_plugin_objects: dict[int, bool] = {}
         self._dependency_bindings: set[str] | None = None
         self._path_bindings: tuple[set[str], set[str]] | None = None
+        self._module_patterns = None
         self._class_bases: dict[str, str] | None = None
         self._import_bindings: tuple[set[str], set[str], set[str]] | None = None
 
@@ -781,6 +791,8 @@ class TypeScriptCore:
             member = declared.setdefault(name, _PrivateMember(name_node, kind))
             if kind == "method" and any(part.type == "set" for part in child.children):
                 member.has_setter = True
+            elif kind == "variable" and has_eager_effect(child.child_by_field_name("value")):
+                member.used = True
         return declared
 
     def _private_member_name(self, node: Node) -> str:
@@ -799,7 +811,11 @@ class TypeScriptCore:
         bindings = active.get(self._private_member_name(node))
         if bindings:
             member = bindings[-1]
-            if member.has_setter or not _private_member_write(node):
+            if (
+                member.has_setter
+                or not _private_member_write(node)
+                or has_eager_effect(assigned_value(node.parent))
+            ):
                 member.used = True
 
     def _emit_unused_private_members(
@@ -845,11 +861,59 @@ class TypeScriptCore:
             ):
                 definition.confidence_factors.append("default_export")
 
+    def _is_automation_handler(self, name: Node) -> bool:
+        """JavaScript for Automation calls the script's global run function."""
+        if self._suffix != ".js" or self._get_text(name) != "run":
+            return False
+        declaration = name.parent
+        if (
+            declaration is None
+            or declaration.type != "function_declaration"
+            or declaration.parent != self.root_node
+        ):
+            return False
+        statements = self.root_node.named_children
+        if any(s.type in {"import_statement", "export_statement"} for s in statements):
+            return False
+        if re.match(
+            rb"^#![ \t]*/usr/bin/osascript[ \t]+-l[ \t]+JavaScript[ \t]*\r?\n",
+            self.source,
+        ):
+            return True
+        return (
+            str(self.file_path).endswith(".jxa.js") and self._uses_automation_bridge()
+        )
+
+    def _uses_automation_bridge(self) -> bool:
+        bridge = False
+        for node in self._iter_nodes(self.root_node):
+            if node.type not in {"identifier", "shorthand_property_identifier_pattern"}:
+                continue
+            if self._get_text(node) != "ObjC":
+                continue
+            member = node.parent
+            if member is None or member.type != "member_expression":
+                # A binding or assignment could replace the global bridge.
+                return False
+            call = member.parent
+            if (
+                call is not None
+                and call.type == "call_expression"
+                and call.child_by_field_name("function") == member
+                and call.parent.type == "expression_statement"
+                and call.parent.parent == self.root_node
+                and self._get_text(member) == "ObjC.import"
+            ):
+                bridge = True
+        return bridge
+
     def _scan_defs(self) -> None:
         c = self._defs_captures
 
         for node in c.get("func_def", []):
             self._add_def(node, "function")
+            if self._is_automation_handler(node):
+                self._add_ref_forced(node)
 
         for node in c.get("class_def", []):
             self._add_def(node, "class")
@@ -1378,6 +1442,13 @@ class TypeScriptCore:
         return None
 
     def _is_bundler_plugin_object(self, object_node) -> bool:
+        known = self._bundler_plugin_objects.get(object_node.id)
+        if known is None:
+            known = self._names_a_bundler_plugin(object_node)
+            self._bundler_plugin_objects[object_node.id] = known
+        return known
+
+    def _names_a_bundler_plugin(self, object_node) -> bool:
         has_name = False
         has_hook = False
 
@@ -1437,8 +1508,56 @@ class TypeScriptCore:
             current = current.parent
         return False
 
+    def _unread_test_specifiers(self) -> set[int]:
+        """Only mark unmentioned names when a called sibling keeps the import."""
+        if (
+            self.root_node.has_error
+            or self._suffix not in {".ts", ".mts", ".cts", ".js", ".mjs", ".cjs"}
+            or not Path(self.file_path).stem.endswith((".test", ".spec"))
+            or b"\\u" in self.source
+            or b"@jsx" in self.source
+            or b"eval" in self.source
+            or b"Function(" in self.source
+            or (self._uses_jsx_parser and b"<" in self.source)
+        ):
+            return set()
+        calls = {
+            self._get_text(ref)
+            for ref in self._refs_captures.get("ref", ())
+            if ref.parent.type == "call_expression"
+            and ref.parent.child_by_field_name("function") == ref
+        }
+        if not calls:
+            return set()
+        tokens = Counter(re.findall(rb"[a-zA-Z0-9_$]+", self.source))
+        unread = set()
+        for stmt in self.root_node.named_children:
+            if stmt.type != "import_statement":
+                continue
+            names = self._local_value_specifiers(stmt)
+            if any(self._get_text(node) in calls for node in names):
+                unread.update(node.id for node in names if tokens[node.text] == 1)
+        return unread
+
+    def _local_value_specifiers(self, stmt: Node) -> list[Node]:
+        source = stmt.child_by_field_name("source")
+        if source is None or not self._get_text(source)[1:].startswith(("./", "../")):
+            return []
+        if any(child.type == "type" for child in stmt.children):
+            return []
+        names = []
+        for node in self._iter_nodes(stmt):
+            if node.type != "import_specifier":
+                continue
+            name = node.child_by_field_name("name")
+            if name is None or name.type != "identifier" or len(node.children) != 1:
+                continue
+            names.append(name)
+        return names
+
     def _scan_imports(self) -> None:
         c = self._imports_captures
+        unread = self._unread_test_specifiers() if c.get("import_name") else set()
 
         for node in c.get("import_name", []):
             if self._is_aliased_import_original(node):
@@ -1446,6 +1565,8 @@ class TypeScriptCore:
             name = self._get_text(node)
             line = node.start_point[0] + 1
             d = Definition(name, "import", self.file_path, line)
+            if node.id in unread:
+                d.confidence_factors.append("unread_named_test_import")
             self.defs.append(d)
             self.imports.append(
                 {"name": name, "file": str(self.file_path), "line": line}
@@ -1511,6 +1632,7 @@ class TypeScriptCore:
                         (node.start_byte, self._get_text(node))
                     )
 
+        namespace_sources = {}
         for src_node in sources.get("import_src", []):
             source_path = self._get_text(src_node).strip("'\"")
             import_stmt = src_node.parent
@@ -1522,6 +1644,9 @@ class TypeScriptCore:
                     "line": src_node.start_point[0] + 1,
                     "import_kind": "import",
                 }
+                if "?" in source_path:
+                    # ``./page.js?raw`` is the text or address of the whole file.
+                    raw_import["consume_all_exports"] = True
                 if _statement_is_type_only(import_stmt):
                     raw_import["type_import"] = True
                 clause = next(
@@ -1556,6 +1681,7 @@ class TypeScriptCore:
                         raw_import["consume_all_exports"] = True
                     for namespace_name in namespace_names:
                         local = namespace_name.split(" as ", 1)[1]
+                        namespace_sources[local] = source_path
                         members = namespace_reads.get(local)
                         if members is None:
                             raw_import["consume_all_exports"] = True
@@ -1620,7 +1746,7 @@ class TypeScriptCore:
                 self.raw_imports.append(raw_import)
 
         self._scan_dynamic_raw_imports()
-        self._scan_jsdoc_raw_imports()
+        self._scan_jsdoc_raw_imports(namespace_sources)
         if any(
             statement.type == "export_statement"
             and statement.child_by_field_name("source") is None
@@ -1675,6 +1801,15 @@ class TypeScriptCore:
             )
         return self._namespace_reads
 
+    def _module_export_name(self, node) -> str:
+        # ModuleExportName accepts quoted identifiers. Preserve arbitrary
+        # strings that would collide with the graph's "*" or " as " syntax.
+        if node.type == "string":
+            name = string_literal_value(self.source, node)
+            if name and name.replace("$", "_").isidentifier():
+                return name
+        return self._get_text(node)
+
     def _extract_import_names_from_stmt(self, import_stmt) -> list[str]:
         names = []
         for child in import_stmt.children:
@@ -1686,9 +1821,9 @@ class TypeScriptCore:
                                 name_node = spec.child_by_field_name("name")
                                 alias_node = spec.child_by_field_name("alias")
                                 if name_node:
-                                    name_text = self._get_text(name_node)
+                                    name_text = self._module_export_name(name_node)
                                     if alias_node:
-                                        alias_text = self._get_text(alias_node)
+                                        alias_text = self._module_export_name(alias_node)
                                         names.append(f"{name_text} as {alias_text}")
                                     else:
                                         names.append(name_text)
@@ -1729,9 +1864,9 @@ class TypeScriptCore:
                         name_node = spec.child_by_field_name("name")
                         alias_node = spec.child_by_field_name("alias")
                         if name_node:
-                            name_text = self._get_text(name_node)
+                            name_text = self._module_export_name(name_node)
                             if alias_node:
-                                alias_text = self._get_text(alias_node)
+                                alias_text = self._module_export_name(alias_node)
                                 names.append(f"{name_text} as {alias_text}")
                             else:
                                 names.append(name_text)
@@ -2035,7 +2170,45 @@ class TypeScriptCore:
             names.append(specifier.group("name"))
         return names, False
 
-    def _scan_jsdoc_raw_imports(self) -> None:
+    def _jsdoc_namespace_owner(self, node, text, tags):
+        # Only a module-level annotation has the same scope as the import.
+        if node.parent != self.root_node or node.next_named_sibling is None:
+            return False
+        line_start = self.source.rfind(b"\n", 0, node.start_byte) + 1
+        if self.source[line_start : node.start_byte].strip() or "```" in text:
+            return False
+        for tag in tags:
+            if tag.group("tag") in {"@example", "@template", "@import"}:
+                return False
+            start = tag.start("tag")
+            if text[max(3, text.rfind("\n", 0, start) + 1) : start].strip():
+                return False
+        declaration = node.next_named_sibling
+        if declaration.type == "export_statement":
+            declaration = declaration.child_by_field_name("declaration")
+        return declaration is not None and declaration.type in {
+            "lexical_declaration",
+            "variable_declaration",
+            "function_declaration",
+        }
+
+    def _jsdoc_namespace_types(self, node, text, ranges, offsets, sources):
+        for start, end in ranges:
+            for match in _JSDOC_NAMESPACE_TYPE_RE.finditer(text[start:end]):
+                local, member = match.groups()
+                source = sources.get(local)
+                if source:
+                    line = (
+                        node.start_point[0]
+                        + 1
+                        + bisect_right(offsets, start + match.start(1))
+                    )
+                    self._append_raw_import(
+                        source, line, names=[member], type_only=True
+                    )
+                    self.refs.append((local, self.file_path))
+
+    def _scan_jsdoc_raw_imports(self, namespace_sources=None) -> None:
         if self._suffix not in _JSDOC_EXTENSIONS or not self.root_node:
             return
 
@@ -2058,6 +2231,18 @@ class TypeScriptCore:
             )
             range_index = 0
             newline_offsets = [match.start() for match in re.finditer("\n", comment)]
+            if (
+                namespace_sources
+                and type_ranges
+                and self._jsdoc_namespace_owner(node, normalized_comment, tags)
+            ):
+                self._jsdoc_namespace_types(
+                    node,
+                    normalized_comment,
+                    type_ranges,
+                    newline_offsets,
+                    namespace_sources,
+                )
             for match in _JSDOC_IMPORT_TYPE_RE.finditer(normalized_comment):
                 while (
                     range_index < len(type_ranges)
@@ -2310,7 +2495,8 @@ class TypeScriptCore:
                 literal = first_arg.type == "string" and not _inside_type_context(
                     node
                 )
-                for source_path in self._string_sources_from_node(first_arg):
+                found = self._string_sources_from_node(first_arg)
+                for source_path in found:
                     self._append_raw_import(
                         source_path,
                         line,
@@ -2319,6 +2505,8 @@ class TypeScriptCore:
                         call_node=node if literal else None,
                         import_kind="dynamic",
                     )
+                if not found:
+                    self._append_pattern_import(first_arg, line)
                 continue
 
             if (
@@ -2326,7 +2514,8 @@ class TypeScriptCore:
                 and self._get_text(function_node) == "require"
             ):
                 literal = first_arg.type == "string"
-                for source_path in self._string_sources_from_node(first_arg):
+                found = self._string_sources_from_node(first_arg)
+                for source_path in found:
                     self._append_raw_import(
                         source_path,
                         line,
@@ -2334,6 +2523,8 @@ class TypeScriptCore:
                         call_node=node if literal else None,
                         import_kind="require",
                     )
+                if not found:
+                    self._append_pattern_import(first_arg, line)
                 continue
 
             if function_node.type != "member_expression":
@@ -2349,8 +2540,11 @@ class TypeScriptCore:
             if (
                 object_node.type == "identifier"
                 and self._get_text(object_node) == "require"
-                and property_name == "resolve"
+                and property_name in {"context", "resolve"}
             ):
+                if property_name == "context":
+                    self._append_context_import(arguments_node, line)
+                    continue
                 for source_path in self._string_sources_from_node(first_arg):
                     self._append_raw_import(source_path, line, consume_all_exports=True)
                 continue
@@ -2369,8 +2563,52 @@ class TypeScriptCore:
                 options = first_arg.next_named_sibling
                 while options is not None and options.type == "comment":
                     options = options.next_named_sibling
-                for source_path in self._glob_import_sources(first_arg, options):
+                found = self._glob_import_sources(first_arg, options)
+                for source_path in found:
                     self._append_raw_import(source_path, line, consume_all_exports=True)
+                self._append_glob_patterns(first_arg, options, line, bool(found))
+
+    def _append_glob_patterns(self, node, options, line: int, found: bool) -> None:
+        from skylos.deadcode.component_imports import COMPONENT_SUFFIXES
+
+        patterns = self._string_sources_from_node(node)
+        excludes = [value[1:] for value in patterns if value.startswith("!")]
+        for pattern in patterns:
+            if pattern.startswith("!"):
+                continue
+            # The file glob above only enumerates JS and TS. Components are
+            # discovered separately and carry their own script imports.
+            if pattern.endswith(tuple(COMPONENT_SUFFIXES)):
+                if options is not None and re.search(
+                    r"""\bquery['"]?\s*:\s*['"]\?(?:raw|url)\b""", self._get_text(options)
+                ):
+                    continue
+            elif found or pattern.startswith("./"):
+                continue
+            self._append_pattern(
+                {"pattern": pattern, "is_glob": True, "glob_excludes": excludes}, line
+            )
+
+    def _append_pattern_import(self, node, line: int) -> None:
+        """``import(`./pages/${name}.js`)``: the analyzer finds the files."""
+        from .computed_names import ModulePatterns
+
+        if self._module_patterns is None:
+            self._module_patterns = ModulePatterns(self.source, self.root_node)
+        pattern = self._module_patterns.pattern(node)
+        if pattern is not None:
+            self._append_pattern({"pattern": pattern}, line)
+
+    def _append_context_import(self, arguments_node, line: int) -> None:
+        from .computed_names import context_pattern
+
+        found = context_pattern(self.source, call_arguments(arguments_node))
+        if found is not None:
+            self._append_pattern({**found, "is_glob": True}, line)
+
+    def _append_pattern(self, found: dict, line: int) -> None:
+        entry = {"source": found["pattern"], "names": ["*"], "line": line}
+        self.raw_imports.append({**entry, "consume_all_exports": True, **found})
 
     def _build_call_graph(self) -> None:
         self.call_pairs: list[tuple[str, str]] = []

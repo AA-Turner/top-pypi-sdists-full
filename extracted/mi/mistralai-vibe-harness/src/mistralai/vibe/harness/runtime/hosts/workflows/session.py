@@ -36,7 +36,6 @@ from ...completion.route_catalogue import (
     catalogue_lookups_enabled,
     completion_catalogue_endpoint,
     resolve_completion_catalogues,
-    reusable_snapshot,
 )
 from ...completion.route_profile import log_completion_warning
 from ...completion.state import CompletionCatalogueSnapshot
@@ -84,13 +83,18 @@ from ...session.processes import (
     ProcessWatcherPolicy,
 )
 from ...session.program_sleep import SleepToolHandler
-from ...session.programs import DEFAULT_PROGRAM_EXECUTION_POLICY, ProgramExecutionPolicy
+from ...session.programs import (
+    DEFAULT_PROGRAM_EXECUTION_POLICY,
+    WORKFLOW_ROUND_DEADLINE_MS,
+    ProgramExecutionPolicy,
+)
 from ...session.runtime import (
     SessionRuntime,
     _require_completed_turn,
 )
 from ...session.state import RuntimeSessionState
 from ...session.turn_policy import DEFAULT_TURN_EXECUTION_POLICY, TurnExecutionPolicy
+from ...session.turn_times import TurnTimes
 from ...session.turns import NeverRequestTurnContinuation, TurnContinuationPolicy, TurnRunResult
 from ...telemetry_metrics_sink import HarnessMetricsSink
 from ...tools.handler import BuiltinToolHandler, FilesystemHandler
@@ -176,13 +180,25 @@ class _FirstRunSink:
         self._sink.emit(event)
 
 
+def _host_sink(
+    sink: ObservabilitySink | None, replay_sink: ObservabilitySink | None
+) -> ObservabilitySink | None:
+    first_run = None if sink is None else _FirstRunSink(sink)
+    # The replay sink goes first, so a `sink` exporter that reads the replay sink's state
+    # sees this event applied.
+    return fan_out(replay_sink, first_run)
+
+
 class WorkflowSessionHost:
     """Open Mistral Workflow Sessions from AgentConfig and registered activities.
 
     `sink` receives the agent and tool events, in deterministic Workflow code:
     its `emit` must return at once, without network, filesystem, or other
     blocking I/O. The host drops every event while Workflow code replays its
-    history, so the sink sees each event once. Model events come from the
+    history, so the sink sees each event once. `replay_sink` receives the same
+    events, replay included. Its `emit` must also return at once. Use it for
+    Workflow state rebuilt from events, such as per-Turn counts. It must not export
+    anything, because it sees each event again on replay. Model events come from the
     completion activity: install their sink at worker startup with
     `add_workflow_activity_sink()`. `on_model_call_scheduled` is called with the
     Turn id and the call's purpose in Workflow code just before each model call is
@@ -244,6 +260,7 @@ class WorkflowSessionHost:
         completion_policy: CompletionRequestPolicy = DEFAULT_COMPLETION_REQUEST_POLICY,
         completion_notice_policy: CompletionNoticePolicy = CompletionNoticePolicy.ALL,
         sink: ObservabilitySink | None = None,
+        replay_sink: ObservabilitySink | None = None,
         completion_observation_context: CompletionObservationContext | None = None,
         background_process_handler: BackgroundProcessToolHandler | None = None,
         runtime_state_commit_sink: Callable[[RuntimeSessionState], None] | None = None,
@@ -306,7 +323,7 @@ class WorkflowSessionHost:
         self._active_turn_command_bindings = active_turn_command_bindings
         self._condition_waiter = condition_waiter
         self._intake_limits = intake_limits
-        self._program_policy = program_policy
+        self._program_policy = program_policy.with_default_max_round_ms(WORKFLOW_ROUND_DEADLINE_MS)
         self._wait_policy = wait_policy
         self._turn_policy = turn_policy
         self._notification_policy = notification_policy
@@ -330,9 +347,11 @@ class WorkflowSessionHost:
             )
         self._completion_policy = completion_policy
         # The Harness always records its API metrics next to the Host's own sink; like
-        # every event, they are dropped on replay.
+        # every event on `sink`, they are dropped on replay.
         sink = fan_out(sink, HarnessMetricsSink(harness_host="workflow"))
-        self._sink = None if sink is None else _FirstRunSink(sink)
+        # Ahead of the replay filter, so it rebuilds each Turn's intervals on replay.
+        self._turn_times = TurnTimes(determinism.time_unix_ms)
+        self._sink = fan_out(self._turn_times, _host_sink(sink, replay_sink))
         self._completion_observation_context = completion_observation_context
         self._background_process_handler = background_process_handler
         self._runtime_state_commit_sink = runtime_state_commit_sink
@@ -780,6 +799,7 @@ class WorkflowSessionHost:
                 completion_policy=self._completion_policy,
                 compaction=compaction_route,
                 on_model_call_scheduled=self._on_model_call_scheduled,
+                on_model_call_returned=self._turn_times.model_call_returned,
             ),
             event_publisher=self._event_publisher,
             determinism=self._determinism,
@@ -795,6 +815,7 @@ class WorkflowSessionHost:
                 plugin_catalog=self._plugin_catalog,
             ),
             sink=self._sink,
+            turn_times=self._turn_times,
             start_new_actions=start_new_actions,
             background_process_handler=(
                 self._background_process_handler
@@ -1043,13 +1064,9 @@ class WorkflowSessionHost:
         return public_completion_warnings(warnings, self._completion_notice_policy)
 
     async def _catalogue_snapshot(
-        self,
-        config: CompletionConfig,
-        saved: CompletionCatalogueSnapshot | None,
+        self, config: CompletionConfig
     ) -> CompletionCatalogueSnapshot | None:
-        """Reuse the saved snapshot for this model, or ask the catalogue activity once."""
-        if (reused := reusable_snapshot(config, saved)) is not None:
-            return reused
+        """Ask the catalogue activity once."""
         if (endpoint := completion_catalogue_endpoint(config)) is None:
             return None
         lookup = self._completion_catalogue
@@ -1104,6 +1121,7 @@ class WorkflowSessionHost:
             event_publisher=self._event_publisher,
             time_unix_ms=self._determinism.time_unix_ms,
             public_callback_id=self._public_callback_id,
+            sink=self._sink,
         )
 
     def _build_callable_adapter(

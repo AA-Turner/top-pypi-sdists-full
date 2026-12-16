@@ -449,7 +449,11 @@ def describe_callback_tool(
 ) -> CallbackTool:
     """Describe a tool by its stable id from the first capability revision that has it.
 
-    A tool no revision lists still has the kind of its namespace: a namespace keeps one
+    Built-ins in always-reserved namespaces come first so no caller can shadow them.
+    For unreserved namespaces (deprecated `subagent` and conditional `sessions`), a listed
+    tool or an owned namespace comes before the built-ins: while the session tools are
+    disabled, Core leaves `sessions` to the caller, so a caller's `sessions.list` (including
+    a plugin's or one dropped by a later refresh) is not the built-in. A namespace keeps one
     source for the whole Session, and every revision keeps the owners of the earlier ones.
 
     Raises:
@@ -457,8 +461,11 @@ def describe_callback_tool(
             revisions. Every provided tool's namespace has one, so this is a Runtime bug;
             the tool gets no made-up kind.
     """
-
-    if tool_id in core_protocol.RUNTIME_BUILTIN_TOOL_NAMES:
+    namespace = tool_id.partition(".")[0]
+    if (
+        namespace in core_protocol.ALWAYS_RESERVED_TOOL_NAMESPACES
+        and tool_id in core_protocol.RUNTIME_BUILTIN_TOOL_NAMES
+    ):
         return CallbackTool(kind="builtin")
     for materialization in materializations:
         for group in materialization.core_capabilities.tool_groups:
@@ -475,16 +482,17 @@ def describe_callback_tool(
                     description=tool.description or None,
                     input_schema=_object_schema(tool.input_schema),
                     output_schema=_object_schema(tool.output_schema),
-                    annotations=route.annotations if route is not None else None,
+                    annotations=route.declared_annotations if route is not None else None,
                     definition=(
                         _approval_definition(listed_tool) if listed_tool is not None else None
                     ),
                     source=source.name if source is not None else None,
                 )
-    namespace = tool_id.partition(".")[0]
     for materialization in materializations:
         if namespace in materialization.namespace_owners:
             return CallbackTool(kind=namespace_kind(materialization, namespace))
+    if tool_id in core_protocol.RUNTIME_BUILTIN_TOOL_NAMES:
+        return CallbackTool(kind="builtin")
     raise LookupError(f"no capability revision has an owner for the tool {tool_id!r}")
 
 

@@ -7,6 +7,7 @@ from ..base_provider import AsyncProvider, ProviderModelMixin
 from ...typing import AsyncResult, Messages
 from ...requests.raise_for_status import raise_for_status
 from ...requests import StreamSession
+from typing import Any, Optional
 
 
 class PhindAi(AsyncProvider, ProviderModelMixin):
@@ -28,7 +29,7 @@ class PhindAi(AsyncProvider, ProviderModelMixin):
 
     @classmethod
     async def create_async(
-        cls, model: str, messages: Messages, proxy: str = None, **kwargs
+        cls, model: str, messages: Messages, proxy: Optional[str] = None, **kwargs: Any
     ) -> str:
         # Extract the last user message as the query
         prompt = messages[-1]["content"]
@@ -70,5 +71,5 @@ class PhindAi(AsyncProvider, ProviderModelMixin):
                 if not data.get("success"):
                     raise RuntimeError(f"PhindAi API returned success=False: {data}")
 
-                response_text = data.get("data", {}).get("response", "")
+                response_text: str = data.get("data", {}).get("response", "")
                 return response_text

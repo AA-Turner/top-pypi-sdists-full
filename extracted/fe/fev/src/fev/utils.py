@@ -1,3 +1,4 @@
+import math
 import reprlib
 import warnings
 
@@ -9,6 +10,9 @@ import pyarrow.compute as pc
 
 from .constants import DEFAULT_NUM_PROC
 
+# Records per worker process when validating a dataset in parallel.
+MIN_RECORDS_PER_PROC = 2000
+
 __all__ = [
     "maybe_cache_from_s3",
     "convert_long_df_to_hf_dataset",
@@ -19,6 +23,13 @@ __all__ = [
     "combine_univariate_predictions_to_multivariate",
     "past_future_split",
 ]
+
+
+def _flatten_indices(dataset: datasets.Dataset) -> datasets.Dataset:
+    """Materialize lazy indices (from `.select`, `.sort`, `.filter`, ...) so that `dataset.data.table` matches row order."""
+    if dataset._indices is not None:
+        dataset = dataset.flatten_indices()
+    return dataset
 
 
 def validate_time_series_dataset(
@@ -84,15 +95,17 @@ def validate_time_series_dataset(
     if num_records_to_validate is not None:
         dataset = dataset.select(range(num_records_to_validate))
 
+    # Starting a worker pool costs ~0.5s, more than validating a few thousand records in one process.
     dataset.map(
         _validate_frequency,
-        num_proc=min(num_proc, len(dataset)),
+        num_proc=max(1, min(num_proc, math.ceil(len(dataset) / MIN_RECORDS_PER_PROC))),
         desc="Validating dataset format",
         batched=True,
         input_columns=[timestamp_column],
     )
 
     # Ensure that for each row all entries in columns of type Sequence have the same length
+    dataset = _flatten_indices(dataset)
     table = dataset.data.table
     expected_lengths = pc.list_value_length(table[timestamp_column])
     for col in dynamic_columns:
@@ -146,14 +159,6 @@ def infer_column_types(
     return dynamic_columns, static_columns
 
 
-class PatchedDownloadConfig(datasets.DownloadConfig):
-    # Fixes a bug that prevents `load_dataset` from loading datasets from S3.
-    # See https://github.com/huggingface/datasets/issues/6598
-    def __post_init__(self, use_auth_token):
-        if use_auth_token != "deprecated":
-            self.token = use_auth_token
-
-
 def convert_long_df_to_hf_dataset(
     df: pd.DataFrame,
     id_column: str = "id",
@@ -177,8 +182,12 @@ def convert_long_df_to_hf_dataset(
     static_columns
         Names of columns that contain static (time-independent) features.
     """
-    df[id_column] = df[id_column].astype(str)
-    df[timestamp_column] = pd.to_datetime(df[timestamp_column])
+    df = df.assign(
+        **{
+            id_column: df[id_column].astype(str),
+            timestamp_column: pd.to_datetime(df[timestamp_column]),
+        }
+    )
     table = pa.Table.from_pandas(df, preserve_index=False)
     return convert_long_table_to_hf_dataset(
         table,
@@ -303,9 +312,7 @@ def generate_univariate_targets_from_multivariate(
     num_proc
         Number of processes for parallel processing.
     """
-    if getattr(dataset, "_indices", None) is not None:
-        dataset = dataset.flatten_indices()
-
+    dataset = _flatten_indices(dataset)
     table = dataset.data.table
     N = table.num_rows
     D = len(generate_univariate_targets_from)
@@ -325,7 +332,9 @@ def generate_univariate_targets_from_multivariate(
 
     # Interleave target columns: for row i we want [target_0[i], target_1[i], ..., target_D[i]]
     # Stack as [D, N] then transpose+flatten to get [N*D] in interleaved order
-    stacked = pa.concat_arrays([table.column(col).combine_chunks() for col in generate_univariate_targets_from])
+    # Promote compatible target types (e.g. float32 and float64) before interleaving them.
+    target_tables = [pa.table({new_target_column: table.column(col)}) for col in generate_univariate_targets_from]
+    stacked = pa.concat_tables(target_tables, promote_options="permissive").column(new_target_column)
     interleave_idx = np.arange(D * N).reshape(D, N).T.ravel()
     new_columns[new_target_column] = stacked.take(interleave_idx)
 
@@ -405,6 +414,7 @@ def combine_univariate_predictions_to_multivariate(
     assert len(predictions) % len(target_columns) == 0, (
         "Number of predictions must be divisible by the number of target columns"
     )
+    predictions = _flatten_indices(predictions)
     table = predictions.data.table
     prediction_dict = {}
     for i, col in enumerate(target_columns):
@@ -531,11 +541,7 @@ def past_future_split(
     tuple[datasets.Dataset, datasets.Dataset]
         Tuple of (past_data, future_data) with sequence columns sliced appropriately.
     """
-    # Flatten indices if dataset has been sorted/filtered, so row order in dataset
-    # matches the physical order in the underlying Arrow table
-    if getattr(dataset, "_indices", None) is not None:
-        dataset = dataset.flatten_indices()
-
+    dataset = _flatten_indices(dataset)
     table = dataset.data.table
     timestamps_col = table[timestamp_column].combine_chunks()
     sequence_columns = [col for col, feat in dataset.features.items() if isinstance(feat, datasets.Sequence)]

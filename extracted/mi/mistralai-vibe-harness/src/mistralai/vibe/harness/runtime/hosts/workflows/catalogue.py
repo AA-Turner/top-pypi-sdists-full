@@ -2,9 +2,10 @@
 
 `completion_catalogue()` is registered as the `harness_completion_catalogue` activity.
 A Workflow cannot do network I/O, so the Session asks the provider's catalogue here
-once, when it opens or switches model, and saves the snapshot in its state. A
-restored Session reuses the saved snapshot and schedules nothing. The lookup never
-fails: a slow or broken catalogue returns an empty snapshot and a warning.
+when it opens, restores, refreshes or switches model, and saves the snapshot in its
+state. A restored Session keeps the saved facts and takes only the image limit from
+the new answer. The lookup never fails: a slow or broken catalogue returns an empty
+snapshot and a warning.
 """
 
 from datetime import timedelta

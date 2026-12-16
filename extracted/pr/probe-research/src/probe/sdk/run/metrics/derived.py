@@ -2,6 +2,7 @@
 server-side reads of its metrics."""
 
 from __future__ import annotations
+import json
 from typing import Any
 from ....models import (
     DerivedProvenance,
@@ -9,6 +10,16 @@ from ....models import (
     MetricPointIn)
 from probe.sdk.routes import WriteOp, path_for
 from probe.sdk.guard import iter_callers
+from ....foundation.safe_warn import safe_warn as _diagnostics
+
+#: Points one metrics POST carries at most: the server's MAX_METRIC_POINTS_PER_REQUEST, read off the generated
+#: `MetricBatch` so the two never drift. A bigger batch fails its validation, so a call is split, never dropped (S12).
+MAX_POINTS_PER_REQUEST: int = next(
+    rule.max_length for rule in MetricBatch.model_fields["points"].metadata if hasattr(rule, "max_length")
+)
+#: JSON bytes of points one metrics POST carries at most: well under the server's 32 MiB body limit
+#: (`MAX_CONTENT_BYTES`, app/core/security/security.py), so long keys or labels never make a part it refuses whole.
+MAX_BODY_BYTES = 8 * 1024 * 1024
 
 
 def _metric_batch_body(
@@ -36,6 +47,107 @@ def _metric_batch_body(
             mode="json", exclude_none=True, exclude_defaults=True
         )
     return body
+
+
+def _send_metric_points(
+    run: Any, points: list[MetricPointIn], *, provenance: DerivedProvenance | None = None, is_strict: bool | None
+):
+    """Write `points` as metrics POSTs of at most `MAX_POINTS_PER_REQUEST` points and `MAX_BODY_BYTES`, in order.
+
+    Each POST is an ordinary metric op (its own op id, retried and dead-lettered alone); the server keeps one point
+    per series and step, so a resent part is never stored twice. Under `is_strict` a failed part raises and the
+    parts after it are not sent: the ones before it are stored. Returns the one answer for a single POST; for
+    several, None when any was queued (harbor.py reads None as "spooled"), else the answers merged."""
+    answers = [  # the route inline: test_queued_routes_are_keyed reads it from here
+        run._client.write("POST", path_for(WriteOp.METRICS, run.id), run._stamp_writer(body), strict=is_strict)
+        for start in range(0, len(points), MAX_POINTS_PER_REQUEST)
+        for body in _split_by_bytes(
+            _metric_batch_body(points[start : start + MAX_POINTS_PER_REQUEST], provenance=provenance)
+        )
+    ]
+    if len(answers) <= 1:
+        return answers[0] if answers else None
+    if any(answer is None for answer in answers):
+        return None
+    return _merge_answers(answers)
+
+
+def _split_by_bytes(body: dict) -> list[dict]:
+    """`body` as parts whose points fit `MAX_BODY_BYTES` as JSON (an over-count: non-ASCII is escaped); one part
+    when they fit, which is every ordinary call."""
+    wire = body["points"]
+    if len(wire) < 2 or len(json.dumps(wire)) <= MAX_BODY_BYTES:
+        return [body]
+    parts: list[dict] = []
+    part: list[dict] = []
+    size = 2  # the list's brackets
+    for point in wire:
+        weight = len(json.dumps(point)) + 2  # its ", " (the first point's is spare)
+        if part and size + weight > MAX_BODY_BYTES:
+            parts.append({**body, "points": part})
+            part, size = [], 2
+        part.append(point)
+        size += weight
+    parts.append({**body, "points": part})
+    return parts
+
+
+#: The counts in a metrics answer (`MetricInsertResult`, or the queued door's 202) that add up over parts, and its
+#: lists that join.
+_SUMMED_FIELDS = ("inserted", "deduped", "ignored_existing_steps", "accepted")
+_JOINED_FIELDS = ("messages",)
+
+
+def _merge_answers(answers: list[Any]) -> Any:
+    """Several parts' answers as one: the counts add up, the lists join, `ignored_existing` is one entry a series
+    (as the server's `merge_ignored_series`), anything else (the run's `series_count`) is the last part's. Only
+    the caller's return value: each part's own answer is read for its ignored-points warning as it lands
+    (`delivery/ops/ignored_points.py`)."""
+    if not all(isinstance(answer, dict) for answer in answers):
+        return answers[-1]
+    merged = dict(answers[-1])
+    for name in _SUMMED_FIELDS:
+        values = [answer.get(name) for answer in answers]
+        if all(type(value) is int for value in values):
+            merged[name] = sum(values)
+    for name in _JOINED_FIELDS:
+        lists = [answer.get(name) for answer in answers]
+        if all(isinstance(value, list) for value in lists):
+            merged[name] = [entry for entries in lists for entry in entries]
+    ignored = [answer.get("ignored_existing") for answer in answers]
+    if all(isinstance(entries, list) for entries in ignored):
+        merged["ignored_existing"] = _merge_ignored_series(entry for entries in ignored for entry in entries)
+    return merged
+
+
+def _merge_ignored_series(entries: Any) -> list[dict]:
+    """One `IgnoredSeries` a (kind, key): counts add, the step range widens; most points first."""
+    by_series: dict[tuple, dict] = {}
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        known = by_series.setdefault((entry.get("kind"), entry.get("key")), {**entry, "count": 0})
+        known["count"] += int(entry.get("count") or 0)
+        for name, pick in (("first_step", min), ("last_step", max)):
+            if isinstance(entry.get(name), int) and isinstance(known.get(name), int):
+                known[name] = pick(known[name], entry[name])
+    return sorted(by_series.values(), key=lambda entry: (-entry["count"], str(entry.get("kind")), str(entry.get("key"))))
+
+
+def _keep_first_steps(key: str, rows: list[MetricPointIn], provenance: DerivedProvenance) -> list[MetricPointIn]:
+    """`rows` as sent: whole when they go as one request, where the server keeps a repeated step's first value and
+    reports the others as conflicts. A curve sent as several requests keeps only each step's first point, with a
+    warning naming what it left out, so a retried earlier part cannot change which value is stored (S12 review)."""
+    firsts: dict[int, MetricPointIn] = {}
+    for row in rows:
+        firsts.setdefault(row.step_index, row)
+    if len(firsts) == len(rows):
+        return rows
+    if len(rows) <= MAX_POINTS_PER_REQUEST and len(_split_by_bytes(_metric_batch_body(rows, provenance=provenance))) == 1:
+        return rows
+    _diagnostics.warn(f"probe: log_derived_series({key!r}) left out {len(rows) - len(firsts)} repeated step value(s): "
+                      "a curve this long goes as several requests, and only a step's first value is ever stored.")
+    return list(firsts.values())
 
 
 def _derived_provenance(
@@ -124,14 +236,13 @@ class DerivedMetricsMixin:
             )
             for key, value in numeric.items()
         ]
-        body = _metric_batch_body(
+        return _send_metric_points(
+            self,
             points,
             provenance=_derived_provenance(
                 producer=producer, note=note, inputs=inputs, code_ref=code_ref, kind=kind
             ),
-        )
-        return self._client.write(
-            "POST", path_for(WriteOp.METRICS, self.id), self._stamp_writer(body), strict=strict
+            is_strict=strict,
         )
 
     def log_derived_series(
@@ -151,9 +262,10 @@ class DerivedMetricsMixin:
         """Push a whole derived CURVE in one request — the usual backfill shape.
 
         ``points`` is either a ``{step: value}`` mapping or an iterable of
-        ``(step, value)`` pairs. One batch, one request: a 3000-step backfill
-        through :meth:`log_derived` would be 3000 round trips, which is the
-        difference between tooling and a demo.
+        ``(step, value)`` pairs. One batch, one request per
+        ``MAX_POINTS_PER_REQUEST`` points: a 3000-step backfill through
+        :meth:`log_derived` would be 3000 round trips, which is the difference
+        between tooling and a demo.
 
         Provenance arguments mean exactly what they do on :meth:`log_derived`.
         """
@@ -171,15 +283,9 @@ class DerivedMetricsMixin:
         ]
         if not rows:
             return None
-        body = _metric_batch_body(
-            rows,
-            provenance=_derived_provenance(
-                producer=producer, note=note, inputs=inputs, code_ref=code_ref, kind=kind
-            ),
-        )
-        return self._client.write(
-            "POST", path_for(WriteOp.METRICS, self.id), self._stamp_writer(body), strict=strict
-        )
+        provenance = _derived_provenance(producer=producer, note=note, inputs=inputs, code_ref=code_ref, kind=kind)
+        return _send_metric_points(self, _keep_first_steps(key, rows, provenance), provenance=provenance,
+                                   is_strict=strict)
 
     # -- expression views (read-time computed panels, research-os 0088) -----
     def views(self) -> list[dict]:

@@ -1,5 +1,5 @@
 use crate::safe_gil::SafeGil;
-use pyo3::exceptions::PyRuntimeError;
+use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::pyclass;
 use pyo3::pymethods;
@@ -9,11 +9,12 @@ use pyo3::types::PyType;
 use pyo3_stub_gen::derive::*;
 
 use statsig_rust::interned_values::{
-    InternedStore, MmapPreloadOptions, MmapPreloadReport as RustMmapPreloadReport,
-    MmapReaderMemorySnapshot,
+    InternedStore, MmapPreloadFormat, MmapPreloadOptions,
+    MmapPreloadReport as RustMmapPreloadReport, MmapReaderMemorySnapshot,
 };
 use statsig_rust::log_e;
-use statsig_rust::{StatsigErr, StatsigRuntime};
+use statsig_rust::{MmapSpecs, StatsigErr, StatsigRuntime};
+use std::time::Duration;
 
 const TAG: &str = stringify!(InternStorePy);
 
@@ -61,12 +62,32 @@ pub struct MmapPreloadReportPy {
 
     #[pyo3(get)]
     pub skipped_optional_indexes: Vec<usize>,
+
+    /// "v2" or "v3" for each required key, in input order.
+    #[pyo3(get)]
+    pub required_formats: Vec<&'static str>,
+
+    /// "v2", "v3", or None for a skipped optional key, in input order.
+    #[pyo3(get)]
+    pub optional_formats: Vec<Option<&'static str>>,
 }
 
 impl From<RustMmapPreloadReport> for MmapPreloadReportPy {
     fn from(report: RustMmapPreloadReport) -> Self {
+        fn name(format: MmapPreloadFormat) -> &'static str {
+            match format {
+                MmapPreloadFormat::V2 => "v2",
+                MmapPreloadFormat::V3 => "v3",
+            }
+        }
         Self {
             loaded: report.loaded,
+            required_formats: report.required_formats.into_iter().map(name).collect(),
+            optional_formats: report
+                .optional_formats
+                .into_iter()
+                .map(|format| format.map(name))
+                .collect(),
             skipped_optional_indexes: report
                 .skipped_optional
                 .into_iter()
@@ -164,8 +185,16 @@ impl InternedStorePy {
         })
     }
 
+    /// The default "interned" mode warms the interned store. With
+    /// STATSIG_ENABLE_MMAP_SPECS=1, "worker_bootstrap" loads evaluator
+    /// snapshots in a single-threaded parent before fork. Eligible workers using
+    /// the same SDK key can evaluate before initialize() performs their
+    /// first refresh. max_age_seconds limits snapshot age at preload and attachment.
+    /// None accepts any age. Required keys use V2 only when the manifest omits V3.
+    /// V2 workers need full specs during initialization. An invalid required snapshot
+    /// fails the batch. The report lists formats in input order and skipped optional indexes.
     #[classmethod]
-    #[pyo3(signature = (required=None, *, optional=None, precompute_returnable_stable_hashes=false))]
+    #[pyo3(signature = (required=None, *, optional=None, precompute_returnable_stable_hashes=false, mode="interned", max_age_seconds=None))]
     pub fn preload_mmap(
         cls: &Bound<'_, PyType>,
         #[gen_stub(override_type(
@@ -177,16 +206,51 @@ impl InternedStorePy {
         ))]
         optional: Option<&Bound<'_, PyAny>>,
         precompute_returnable_stable_hashes: bool,
+        #[gen_stub(override_type(type_repr = "typing.Literal['interned', 'worker_bootstrap']"))]
+        mode: &str,
+        max_age_seconds: Option<u64>,
     ) -> PyResult<MmapPreloadReportPy> {
         let required_keys = extract_sdk_keys(required)?;
         let optional_keys = extract_sdk_keys(optional)?;
         let required = required_keys.iter().map(String::as_str).collect::<Vec<_>>();
         let optional = optional_keys.iter().map(String::as_str).collect::<Vec<_>>();
 
-        let options = MmapPreloadOptions {
-            precompute_returnable_stable_hashes,
+        let result = match mode {
+            "interned" => {
+                if max_age_seconds.is_some() {
+                    return Err(PyValueError::new_err(
+                        "max_age_seconds requires mode='worker_bootstrap'",
+                    ));
+                }
+                InternedStore::preload_mmap(
+                    &required,
+                    &optional,
+                    &MmapPreloadOptions {
+                        precompute_returnable_stable_hashes,
+                    },
+                )
+            }
+            "worker_bootstrap" => {
+                if precompute_returnable_stable_hashes {
+                    return Err(PyValueError::new_err(
+                        "precompute_returnable_stable_hashes requires mode='interned'",
+                    ));
+                }
+                cls.py().detach(|| {
+                    MmapSpecs::preload(
+                        &required,
+                        &optional,
+                        max_age_seconds.map(Duration::from_secs),
+                    )
+                })
+            }
+            _ => {
+                return Err(PyValueError::new_err(
+                    "mode must be 'interned' or 'worker_bootstrap'",
+                ));
+            }
         };
-        match InternedStore::preload_mmap(&required, &optional, &options) {
+        match result {
             Ok(report) => Ok(report.into()),
             Err(error) => {
                 log_e!(TAG, "Failed to load mmap data: {}", error);

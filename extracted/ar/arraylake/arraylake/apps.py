@@ -199,12 +199,13 @@ async def set_thumbnail(api: AppsHttpClient, org: str, app: str, source: Path) -
 
 
 # What an app's pages may do as the viewer. write:data: commit to repos the viewer can write;
-# run:compute: run zax queries on the org's service, through the gateway.
-APP_SCOPES = ("read:data", "write:data", "run:compute")
+# read:compute: find the org's compute services; run:compute: use them, which reading from its Flux
+# services (EDR, tiles, ..., with read:compute) and running zax queries take. Both through the gateway.
+APP_SCOPES = ("read:data", "write:data", "read:compute", "run:compute")
 
 
 def parse_scopes(value: str | None) -> dict[str, Any]:
-    """``read:data``, plus ``write:data`` and ``run:compute``, as the API's scopes field."""
+    """``read:data``, plus ``write:data``, ``read:compute`` and ``run:compute``, as the API's scopes field."""
     if value is None:
         return {}
     scopes = sorted({s.strip() for s in value.split(",") if s.strip()} | {"read:data"})

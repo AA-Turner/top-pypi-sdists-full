@@ -75,6 +75,10 @@ class _CloudAnthropicSettings(RuntimeModel, ModelFactSettings):
     def configured_reasoning(self) -> str | None:
         return self.thinking
 
+    def with_reasoning(self, setting: str) -> Self:
+        """Copy with standard reasoning `setting` written; inverse of `configured_reasoning`."""
+        return self.model_copy(deep=True, update={"thinking": setting})
+
     def pinned_max_tokens(self) -> int | None:
         return self.max_tokens
 

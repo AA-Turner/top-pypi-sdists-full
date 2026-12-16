@@ -128,6 +128,8 @@ _HOMES = {
     "CREDENTIAL_QUEUE_IDLE_SECONDS": "probe.sdk.delivery.journal.paths",
     "_last_prune": "probe.sdk.delivery.journal.paths",
     "prune_credential_queues": "probe.sdk.delivery.journal.paths",
+    "prune_rank_queues": "probe.sdk.delivery.journal.paths",
+    "prune_every_rank_queue": "probe.sdk.delivery.journal.paths",
     # probe.sdk.delivery.journal.producers
     "_GAPS_KEPT": "probe.sdk.delivery.journal.producers",
     # probe.sdk.delivery.journal.receipts.index

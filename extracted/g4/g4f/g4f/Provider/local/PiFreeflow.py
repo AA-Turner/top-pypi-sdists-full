@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 from urllib.parse import urlsplit
 
 from ..template import OpenaiTemplate
+from ...typing import AsyncResult, Messages
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = "28180"
@@ -87,7 +88,7 @@ class PiFreeflow(OpenaiTemplate):
 
     @classmethod
     def get_models(
-        cls, api_key: str = None, base_url: str = None, timeout: int = 2, **kwargs
+        cls, api_key: Optional[str] = None, base_url: Optional[str] = None, timeout: Optional[int] = 2, **kwargs: Any
     ) -> list[str]:
         if cls.models:
             return list(cls.models)
@@ -113,11 +114,11 @@ class PiFreeflow(OpenaiTemplate):
     async def create_async_generator(
         cls,
         model: str,
-        messages,
-        api_key: str = None,
-        base_url: str = None,
-        **kwargs,
-    ):
+        messages: Messages,
+        api_key: Optional[str] = None,
+        base_url: Optional[str] = None,
+        **kwargs: Any,
+    ) -> AsyncResult:
         if api_key is None:
             api_key = get_api_key()
         if base_url is None:
@@ -132,7 +133,7 @@ class PiFreeflow(OpenaiTemplate):
             yield chunk
 
     @classmethod
-    async def get_health(cls, api_key: str = None, **kwargs) -> dict:
+    async def get_health(cls, api_key: Optional[str] = None, **kwargs: Any) -> dict[str, Any]:
         if api_key is None:
             api_key = get_api_key()
         return await cls.probe_health(f"{get_base_url()}/models", api_key)

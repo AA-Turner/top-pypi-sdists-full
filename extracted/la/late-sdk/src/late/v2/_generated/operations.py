@@ -176,6 +176,9 @@ OPERATIONS: dict[str, OperationSpec] = {
         method="GET", path="/connections/wechat/ip-allowlist"
     ),
     "getConnection": OperationSpec(method="GET", path="/connections/{connectionId}"),
+    "listConnectionOptions": OperationSpec(
+        method="GET", path="/connections/{connectionId}/options", cursor="query"
+    ),
     "completeConnection": OperationSpec(
         method="POST", path="/connections/{connectionId}/complete"
     ),
@@ -798,6 +801,9 @@ OPERATIONS: dict[str, OperationSpec] = {
         idempotency_required=True,
         job=True,
     ),
+    "listAdAccountAdSets": OperationSpec(
+        method="GET", path="/ad-accounts/{adAccountId}/ad-sets", cursor="query"
+    ),
     "createCampaignResultsUpload": OperationSpec(
         method="POST", path="/campaign-results", idempotency_required=True
     ),
@@ -1311,6 +1317,15 @@ OPERATIONS: dict[str, OperationSpec] = {
     "validateAdAccountAd": OperationSpec(
         method="POST", path="/ad-accounts/{adAccountId}/ads/validations"
     ),
+    "createAdAccountCreativeTest": OperationSpec(
+        method="POST",
+        path="/ad-accounts/{adAccountId}/creative-tests",
+        idempotency_required=True,
+        job=True,
+    ),
+    "getAdAccountCreativeTest": OperationSpec(
+        method="GET", path="/ad-accounts/{adAccountId}/creative-tests/{testId}"
+    ),
     "createAdAccountBoost": OperationSpec(
         method="POST",
         path="/ad-accounts/{adAccountId}/boosts",
@@ -1331,6 +1346,12 @@ OPERATIONS: dict[str, OperationSpec] = {
     ),
     "listConnectionAdAccounts": OperationSpec(
         method="GET", path="/accounts/{accountId}/ad-accounts"
+    ),
+    "getConnectionMetaCampaign": OperationSpec(
+        method="GET", path="/accounts/{accountId}/meta-campaigns/{campaignId}"
+    ),
+    "getConnectionMetaAdSet": OperationSpec(
+        method="GET", path="/accounts/{accountId}/meta-ad-sets/{adSetId}"
     ),
     "validateAdAccount": OperationSpec(method="POST", path="/ad-accounts/validations"),
     "listBusinesses": OperationSpec(
@@ -1483,6 +1504,9 @@ OPERATIONS: dict[str, OperationSpec] = {
     "getCampaign": OperationSpec(method="GET", path="/campaigns/{campaignId}"),
     "updateCampaign": OperationSpec(method="PATCH", path="/campaigns/{campaignId}"),
     "deleteCampaign": OperationSpec(method="DELETE", path="/campaigns/{campaignId}"),
+    "getCampaignLiveStatus": OperationSpec(
+        method="GET", path="/campaigns/{campaignId}/live-status"
+    ),
     "getCampaignTargeting": OperationSpec(
         method="GET", path="/campaigns/{campaignId}/targeting"
     ),
@@ -1565,6 +1589,9 @@ OPERATIONS: dict[str, OperationSpec] = {
     "getAdSet": OperationSpec(method="GET", path="/ad-sets/{adSetId}"),
     "updateAdSet": OperationSpec(method="PATCH", path="/ad-sets/{adSetId}"),
     "deleteAdSet": OperationSpec(method="DELETE", path="/ad-sets/{adSetId}"),
+    "getAdSetLiveStatus": OperationSpec(
+        method="GET", path="/ad-sets/{adSetId}/live-status"
+    ),
     "getAdSetTargeting": OperationSpec(
         method="GET", path="/ad-sets/{adSetId}/targeting"
     ),
@@ -2150,6 +2177,9 @@ OPERATIONS: dict[str, OperationSpec] = {
         method="GET", path="/phone-numbers/availability"
     ),
     "searchPhoneNumbers": OperationSpec(method="GET", path="/phone-numbers/search"),
+    "searchMaskedPhoneNumbers": OperationSpec(
+        method="GET", path="/phone-numbers/masked-search"
+    ),
     "listPhoneNumberPortIns": OperationSpec(
         method="GET", path="/phone-numbers/port-ins"
     ),
@@ -2470,6 +2500,9 @@ OPERATIONS: dict[str, OperationSpec] = {
     ),
     "createMentionReply": OperationSpec(
         method="POST", path="/mentions/{mentionId}/replies", idempotency_required=True
+    ),
+    "createMediaMentionReply": OperationSpec(
+        method="POST", path="/mentions/replies", idempotency_required=True
     ),
     "listReviews": OperationSpec(method="GET", path="/reviews", cursor="query"),
     "getReview": OperationSpec(method="GET", path="/reviews/{reviewId}"),
@@ -2796,6 +2829,9 @@ OPERATIONS: dict[str, OperationSpec] = {
     ),
     "createContactOptOut": OperationSpec(method="POST", path="/contacts/opt-outs"),
     "deleteContactOptOut": OperationSpec(method="DELETE", path="/contacts/opt-outs"),
+    "exportContactOptOuts": OperationSpec(
+        method="GET", path="/contacts/opt-outs/export"
+    ),
     "getContact": OperationSpec(method="GET", path="/contacts/{contactId}"),
     "updateContact": OperationSpec(method="PATCH", path="/contacts/{contactId}"),
     "deleteContact": OperationSpec(method="DELETE", path="/contacts/{contactId}"),
@@ -3181,6 +3217,9 @@ OPERATIONS: dict[str, OperationSpec] = {
     "getBalanceTopUpReceipt": OperationSpec(
         method="GET", path="/balance/top-ups/{topupId}/receipt"
     ),
+    "downloadBalanceTopUpReceipt": OperationSpec(
+        method="GET", path="/balance/top-ups/{topupId}/receipt/pdf", binary=True
+    ),
     "getBalanceAutoRecharge": OperationSpec(
         method="GET", path="/balance/auto-recharge"
     ),
@@ -3273,6 +3312,7 @@ OPERATIONS: dict[str, OperationSpec] = {
     "createLogExport": OperationSpec(
         method="POST", path="/log-exports", idempotency_required=True, job=True
     ),
+    "exportLogs": OperationSpec(method="GET", path="/logs/export"),
     "getLogExportLink": OperationSpec(method="GET", path="/log-exports/{jobId}/link"),
     "verifyAuth": OperationSpec(method="GET", path="/auth/verify"),
     "listTeamMembers": OperationSpec(
@@ -3317,6 +3357,8 @@ OPERATIONS: dict[str, OperationSpec] = {
         path="/team/join-requests/{requestId}/decline",
         idempotency_required=True,
     ),
+    "getContentRetention": OperationSpec(method="GET", path="/content-retention"),
+    "updateContentRetention": OperationSpec(method="PATCH", path="/content-retention"),
     "listApiKeys": OperationSpec(method="GET", path="/api-keys", cursor="query"),
     "createApiKey": OperationSpec(method="POST", path="/api-keys"),
     "getApiKey": OperationSpec(method="GET", path="/api-keys/{keyId}"),

@@ -171,6 +171,10 @@ class UnparsedToolCall(TypedDict):
 
     raw_text: str
     error: str
+    # ``[start, end]`` character ranges of ``raw_text`` that were control
+    # tokens, set by parsers that read structure by token id. A renderer
+    # writes the block back with exactly these as control tokens.
+    control_spans: NotRequired[list[list[int]]]
 
 
 class ToolSpec(TypedDict):
@@ -610,6 +614,16 @@ class Renderer(ABC):
     def get_stop_strings(self) -> list[str]:
         """Return stop strings for model.sample(stop=...)."""
         ...
+
+    def get_sampler_stop_strings(self) -> list[str]:
+        """Stop strings to send to the sampler; :meth:`get_stop_strings` by default.
+
+        River's sampler ends every generation on the model's EOS token and also
+        matches each stop string as text. A format whose stop is the EOS
+        control token, and whose replies may spell it as ordinary text,
+        returns fewer here so that text does not end the reply.
+        """
+        return self.get_stop_strings()
 
     @abstractmethod
     def parse_response(

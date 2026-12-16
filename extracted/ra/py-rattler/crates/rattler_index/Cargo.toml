@@ -1,7 +1,7 @@
 [package]
 exclude = ["tests/**"]
 name = "rattler_index"
-version = "0.34.13"
+version = "0.34.15"
 edition.workspace = true
 authors = []
 description = "A crate to index conda channels and create a repodata.json file."
@@ -24,7 +24,7 @@ rustls = [
   "rattler_package_streaming/rustls",
   "rattler_networking/rustls",
   "rattler_s3?/rustls",
-  "opendal/reqwest-rustls-tls",
+  "opendal/http-transport-reqwest",
 ]
 s3 = ["opendal/services-s3", "dep:rattler_s3", "rattler_s3/opendal"]
 

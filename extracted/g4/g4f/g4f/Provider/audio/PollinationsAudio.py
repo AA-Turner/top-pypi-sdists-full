@@ -17,6 +17,7 @@ from ..helper import filter_none, format_media_prompt
 from ..free.Pollinations import Pollinations
 from ...tools.auth import AuthManager
 from ... import debug
+from typing import Any, Optional
 
 
 class PollinationsAudio(AsyncGeneratorProvider, ProviderModelMixin):
@@ -84,7 +85,7 @@ class PollinationsAudio(AsyncGeneratorProvider, ProviderModelMixin):
     ]
 
     @classmethod
-    def get_models(cls, **kwargs) -> list[str]:
+    def get_models(cls, **kwargs: Any) -> Any:
         if not cls.models:
             try:
                 response = requests.get(
@@ -94,13 +95,13 @@ class PollinationsAudio(AsyncGeneratorProvider, ProviderModelMixin):
                 )
                 response.raise_for_status()
                 models = response.json()
-                cls.models = {
+                cls.models = {  # type: ignore[assignment]  # model details keyed by id
                     data.get("name"): {"id": data.get("name"), **data}
                     for data in models
                 }
             except Exception as e:
                 debug.error(e)
-                cls.models = {
+                cls.models = {  # type: ignore[assignment]
                     model: {"id": model} for model in cls.documented_audio_models
                 }
         return cls.models
@@ -109,7 +110,7 @@ class PollinationsAudio(AsyncGeneratorProvider, ProviderModelMixin):
     def _get_audio_voices(cls) -> list[str]:
         for model in cls.get_models().values():
             if "voices" in model:
-                return model["voices"]
+                return list(model["voices"])
         return cls.available_voices
 
     @classmethod
@@ -126,13 +127,13 @@ class PollinationsAudio(AsyncGeneratorProvider, ProviderModelMixin):
         cls,
         model: str,
         messages: Messages,
-        media: MediaListType = None,
-        proxy: str = None,
-        api_key: str = None,
-        prompt: str = None,
-        audio: dict = None,
+        media: Optional[MediaListType] = None,
+        proxy: Optional[str] = None,
+        api_key: Optional[str] = None,
+        prompt: Optional[str] = None,
+        audio: Optional[dict[str, Any]] = None,
         stream: bool = False,
-        **kwargs,
+        **kwargs: Any,
     ) -> AsyncResult:
         api_key = (
             api_key
@@ -147,10 +148,11 @@ class PollinationsAudio(AsyncGeneratorProvider, ProviderModelMixin):
 
         # Any audio media input is treated as a transcription request.
         media = (
-            list(merge_media(media, messages)) if model != cls.default_model else media
+            list(merge_media(media or [], messages)) if model != cls.default_model else media
         )
         if media and any(
-            is_data_an_audio(media_data, filename) for media_data, filename in media
+            is_data_an_audio(media_data if isinstance(media_data, str) else None, filename)
+            for media_data, filename in media
         ):
             async for chunk in cls._create_transcription(
                 media=media,
@@ -179,11 +181,11 @@ class PollinationsAudio(AsyncGeneratorProvider, ProviderModelMixin):
         cls,
         model: str,
         messages: Messages,
-        prompt: str,
+        prompt: Optional[str],
         api_key: str,
-        proxy: str,
-        audio: dict,
-        **kwargs,
+        proxy: Optional[str],
+        audio: dict[str, Any],
+        **kwargs: Any,
     ) -> AsyncResult:
         text = format_media_prompt(messages, prompt)
         voice = audio.get("voice") or kwargs.get("voice")
@@ -207,6 +209,7 @@ class PollinationsAudio(AsyncGeneratorProvider, ProviderModelMixin):
             else kwargs.get("instruct"),
         )
 
+        headers = {"authorization": f"Bearer {api_key}"}
         if not kwargs.get("download_media", True) and api_key.startswith("pk_"):
             encoded_text = quote(text[:4096])
             query = "&".join(
@@ -225,14 +228,13 @@ class PollinationsAudio(AsyncGeneratorProvider, ProviderModelMixin):
             )
             return
 
-        headers = {"authorization": f"Bearer {api_key}"}
         async with ClientSession(
             headers={**Pollinations.get_headers(), **headers},
             connector=get_connector(proxy=proxy),
         ) as session:
             async with session.post(cls.speech_api_endpoint, json=payload) as response:
                 await raise_for_status(response)
-                async for chunk in save_response_media(response, text, [model, voice]):
+                async for chunk in save_response_media(response, text, [model, voice or ""]):
                     yield chunk
 
     @classmethod
@@ -240,9 +242,9 @@ class PollinationsAudio(AsyncGeneratorProvider, ProviderModelMixin):
         cls,
         media: MediaListType,
         api_key: str,
-        proxy: str,
-        model: str = None,
-        **kwargs,
+        proxy: Optional[str],
+        model: Optional[str] = None,
+        **kwargs: Any,
     ) -> AsyncResult:
         media_data, filename = media[0]
         file_bytes = to_bytes(media_data)

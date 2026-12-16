@@ -14,6 +14,8 @@ from datetime import UTC, datetime
 from typing import Any
 
 from muxtower.agents.home import AgentHome
+from muxtower.hooks.events import apply_event
+from muxtower.hooks.file_events import FILE_HOOKS, read_events
 from muxtower.infra.bus import EventBus
 from muxtower.runtimes.models import AgentState, Queue
 from muxtower.runtimes.spec import Classification
@@ -135,7 +137,9 @@ class Monitor(Reconciler):
             if record.interrupted_at:
                 continue
             pane = self._panes.get((record.pane.socket, record.pane.pane_id))
-            if self._unchanged(record.id, pane, now):
+            runtime = svc.runtime_of(record)
+            local = runtime is not None and runtime.config.hooks in FILE_HOOKS
+            if not local and self._unchanged(record.id, pane, now):
                 continue
             text = svc.tmux.capture(record.pane)
             if text is None:
@@ -145,7 +149,16 @@ class Monitor(Reconciler):
             first_sight = live.screen is None
             before = svc.effective(record)
 
-            runtime = svc.runtime_of(record)
+            if local:
+                live.event_offset, events = read_events(svc.hook_files / f"{record.id}.events", live.event_offset)
+                for event in events:
+                    if svc.helper_transcript(record, event.transcript_path):
+                        continue
+                    if event.transcript_path:
+                        live.hook_transcript = event.transcript_path
+                    live.hook = apply_event(live.hook, event)
+                if events and live.hook:
+                    svc.repo.save_hook_state(record.id, live.hook.dump())
             classification = runtime.classify(text) if runtime else Classification(AgentState.UNKNOWN, None)
             if classification.slowest and (slowest is None or classification.slowest[1] > slowest[2]):
                 slowest = (record.id, classification.slowest[0], classification.slowest[1])
@@ -157,7 +170,7 @@ class Monitor(Reconciler):
                 ansi = svc.tmux.capture(record.pane, ansi=True, history=max(wanted))
                 if ansi is not None and (previous is None or previous.ansi != ansi):
                     result.screens[record.id] = ansi
-            live.screen = ScreenState(classification, text, since, ansi)
+            live.screen = ScreenState(classification, text, since, ansi, dialog_authoritative=local)
             if runtime is not None and self._suggest(record, live, runtime, classification, text, ansi):
                 result.sessions_changed = True
             queue = runtime.queue_of(text) if runtime else Queue.NONE
@@ -188,6 +201,8 @@ class Monitor(Reconciler):
                     named = None
                 if hook_transcript and (account is None or not home.contains(hook_transcript)):
                     hook_transcript = None
+            if svc.helper_transcript(record, hook_transcript):
+                live.hook_transcript = hook_transcript = None
             transcript = newest(hook_transcript, named)
             if transcript != live.transcript and named and transcript != named:
                 logger.info("session %s: following %s, written to since %s", record.id, transcript, named)

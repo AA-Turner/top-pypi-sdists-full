@@ -664,23 +664,76 @@ LAUNCH_SPEC_FIELDS: tuple[tuple[str, ...], ...] = (
 )
 
 
+def _is_directive(entry: Any) -> bool:
+    """Whether a list entry is a directive of composition (`!replace`, `!remove <ref>`)."""
+    from agentspecs.compose import REMOVE_PREFIX, REPLACE_MARKER
+
+    return isinstance(entry, str) and (
+        entry == REPLACE_MARKER or entry.startswith(REMOVE_PREFIX)
+    )
+
+
+def _says_a_directive(value: Any) -> bool:
+    """Whether a value, at any depth, holds a directive of composition."""
+    if isinstance(value, list):
+        return any(_is_directive(entry) or _says_a_directive(entry) for entry in value)
+    if isinstance(value, Mapping):
+        return any(_says_a_directive(inner) for inner in value.values())
+    return False
+
+
+def launch_spec_flat(launch_spec: Mapping[str, Any]) -> Mapping[str, Any]:
+    """A launch's spec as the agent it describes: flat. One written as an agent/v1
+    document is written (the Operator's definition of an agent: the catalogue's
+    file, an Operator-declared agent's, the Studio's YAML) can extend another
+    (`extends`), include fragments (`includes`) and open a list with a directive
+    of composition (`!replace`, `!remove <ref>`): resolved by agentspecs
+    (`resolve_agent`) as the library resolves its own, never read as a value.
+    A spec that composes nothing is itself; one that does not resolve is
+    refused (422) in agentspecs' sentence.
+    """
+    if not (
+        launch_spec.get("extends")
+        or launch_spec.get("includes")
+        or _says_a_directive(dict(launch_spec))
+    ):
+        return launch_spec
+    from agentspecs.agents import AgentError, resolve_agent
+
+    try:
+        flat = resolve_agent(dict(launch_spec))
+    except AgentError as wrong:
+        raise HTTPException(
+            status_code=422,
+            detail=f"The launch's agent spec does not resolve: {wrong}",
+        ) from None
+    return flat.model_dump(mode="json", by_alias=True, exclude_unset=True)
+
+
 def launch_over_library(
     library_spec: Any, launch_spec: Mapping[str, Any] | None
 ) -> Any:
     """The spec an agent is made from: the launch's where it says one of
-    `LAUNCH_SPEC_FIELDS`, the library's otherwise; the library's alone when the
-    launch sent no spec. A field the launch says in a form the spec does not take
-    is refused (422), naming it: never read as the library's.
+    `LAUNCH_SPEC_FIELDS` otherwise than the library, the library's otherwise; the
+    library's alone when the launch sent no spec, or says each as the library
+    does. The launch's spec is read flat (`launch_spec_flat`): an agent/v1
+    document as written says what it resolves to. A field the launch says in a
+    form the spec does not take is refused (422), naming it: never read as the
+    library's.
     """
     if not launch_spec:
         return library_spec
     from pydantic import ValidationError
 
+    launch_spec = launch_spec_flat(launch_spec)
+    library_said = library_spec.model_dump(mode="json", by_alias=False)
     said: dict[str, Any] = {}
     for keys in LAUNCH_SPEC_FIELDS:
         for key in keys:
             if key in launch_spec and launch_spec[key] is not None:
-                said[keys[0]] = launch_spec[key]
+                # Said as the library says it, it is the library's: not said.
+                if launch_spec[key] != library_said.get(keys[0]):
+                    said[keys[0]] = launch_spec[key]
                 break
     if not said:
         return library_spec
@@ -1502,10 +1555,13 @@ class CreateAgentRequest(BaseModel):
         default=None,
         alias="agentUid",
         description=(
-            "The agent's ULID, what its sessions are addressed under: the one "
-            "recorded for it (the Operator resuming a paused runtime passes it, "
-            "so addresses survive the pause); unsaid, a new one on a cloud "
-            "runtime, the one its agentspec keeps on this machine."
+            "The agent's ULID, what its sessions are addressed under: the "
+            "Operator Agent's own uid for an agent launched for one (its "
+            "deployment's payload names it), or the one recorded for it (the "
+            "Operator resuming a paused runtime passes it, so addresses survive "
+            "the pause); unsaid, a new one on a cloud runtime, the one its "
+            "agentspec keeps on this machine. One ULID names one agent of a "
+            "runtime: another agent holding it is a 409."
         ),
     )
 
@@ -1626,8 +1682,9 @@ async def _as_deployed(
         {key: instance[key] for key in _INSTANCE_THE_CALLER_SAYS if key in instance}
     )
     # The ULID the create names is the agent's address, nothing it runs: the
-    # Operator relaunching an always-on agent names the recorded one,
-    # so the agent keeps it and its sessions their addresses.
+    # payload names the Operator Agent's own uid; the Operator relaunching an
+    # always-on agent names the recorded one, so the agent keeps it and its
+    # sessions their addresses.
     if str(request.agent_uid or "").strip():
         payload["agent_uid"] = str(request.agent_uid).strip()
     return CreateAgentRequest(**payload), answer
@@ -1696,14 +1753,33 @@ async def _harness_agent_of(
     return agent
 
 
+def _held_by_another(agent_id: str, agent_uid: str) -> None:
+    """A 409 when another agent of this runtime is addressed under ``agent_uid``:
+    one ULID names one agent, its sessions' addresses would name two."""
+    from agent_runtimes.sessions import agent_id_of
+
+    holder = agent_id_of(agent_uid) if agent_uid else None
+    if holder is not None and holder != agent_id:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"The agent {holder} of this runtime is addressed under "
+                f"{agent_uid.upper()} already: one ULID names one agent."
+            ),
+        )
+
+
 def _sessions_of_new_agent(agent_id: str, request: "CreateAgentRequest") -> Any:
     """The sessions capability of an agent being made, whatever runs it — a
-    Pydantic AI agent or a harness: under the ULID the create names (a
-    resume), else its agentspec's kept on this machine, else a new one (a
-    cloud runtime). A ULID that is none is a 422 in a sentence.
+    Pydantic AI agent or a harness: under the ULID the create names (the
+    Operator Agent's own uid, or the one recorded for a resume), else its
+    agentspec's kept on this machine, else a new one (a cloud runtime). A
+    ULID that is none is a 422 in a sentence; one another agent here holds,
+    a 409.
     """
     from agent_runtimes.sessions import NotAnAddress, new_sessions
 
+    _held_by_another(agent_id, str(request.agent_uid or "").strip())
     try:
         return new_sessions(
             agent_id,
@@ -1740,6 +1816,7 @@ async def _under_its_recorded_uid(
     if sessions.agent_uid != wanted:
         if await sessions.list(limit=1):
             return None
+        _held_by_another(agent_id, wanted)
         logger.info(
             "Agent %s is now addressed under %s, the ULID recorded for it (was %s).",
             agent_id,
@@ -1893,7 +1970,15 @@ async def _create_agent(
 
         # Normalize optional UI-forwarded spec payload to make applying defaults easier.
         # This accepts both camelCase and snake_case keys.
-        forwarded_spec = request.agent_spec or {}
+        # Read flat: an agent/v1 document as written says what it resolves to
+        # (`launch_spec_flat`), never its directives of composition as values.
+        # Kept flat on the request too: its creation record is read again
+        # (`_declared_for_agents`, the spec it serves).
+        forwarded_spec = (
+            launch_spec_flat(request.agent_spec) if request.agent_spec else {}
+        )
+        if request.agent_spec:
+            request.agent_spec = dict(forwarded_spec)
         # What it declares is read before anything is made of it.
         declared_by_it = declared_secrets(
             get_library_agent_spec(request.agent_spec_id)
@@ -6133,7 +6218,9 @@ class ConfigureFromSpecRequest(BaseModel):
     the Operator: declared with this spec, so its agent made later finds its
     connections' secrets. Not the agent's own ``agentspec``."""
     launch_agentspec_instance: dict[str, Any] | None = None
-    """Where that agent runs: its agentspec_uid and deployment_uid."""
+    """Where that agent runs: its agentspec_uid and deployment_uid. Its
+    ``agentspec_uid``, the Operator Agent's uid, is the ULID the default
+    agent is made under."""
     owner_uid: str | None = None
     """Who the runtime is assigned to, named by its companion alone, once: its
     agent's memories are kept under them (`_take_owner`)."""
@@ -6267,7 +6354,9 @@ async def declared_secrets_endpoint(body: DeclaredSecretsRequest) -> dict[str, A
             )
         declared = declared_secrets(
             spec,
-            forwarded_spec=body.agent_spec,
+            forwarded_spec=launch_spec_flat(body.agent_spec)
+            if body.agent_spec
+            else None,
             resolve_agent=get_library_agent_spec,
         ).merged(launched())
     else:
@@ -6401,7 +6490,7 @@ async def configure_from_spec_endpoint(
     _note_launched_app(body.launch_agentspec, body.launch_agentspec_instance)
     declared = declared_secrets(
         spec,
-        forwarded_spec=body.agent_spec,
+        forwarded_spec=launch_spec_flat(body.agent_spec) if body.agent_spec else None,
         agentspec=body.agentspec,
         agentspec_instance=body.agentspec_instance,
         resolve_agent=get_library_agent_spec,
@@ -6508,8 +6597,17 @@ async def configure_from_spec_endpoint(
     served_on = body.transport or (
         "ag-ui" if get_agui_adapter(target_agent_name) is not None else None
     )
+    # The agent the runtime was launched for (its default one) is made under
+    # the Operator Agent's own uid, as the launch names it: one id names it
+    # on the Agent, the Runtime and its sessions' addresses.
+    launched_uid = (
+        str((body.launch_agentspec_instance or {}).get("agentspec_uid") or "").strip()
+        if target_agent_name == "default"
+        else ""
+    )
     create_request = CreateAgentRequest(
         name=target_agent_name,
+        **({"agent_uid": launched_uid} if launched_uid else {}),
         **({"transport": served_on} if served_on else {}),
         agent_spec_id=body.agent_spec_id,
         agent_spec=body.agent_spec,

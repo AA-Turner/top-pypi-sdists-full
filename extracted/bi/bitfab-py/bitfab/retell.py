@@ -27,6 +27,7 @@ import re
 import time
 from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, NamedTuple, Union
 from zoneinfo import ZoneInfo
@@ -34,6 +35,7 @@ from zoneinfo import ZoneInfo
 from bitfab.client import get_current_span, get_current_trace
 from bitfab.constants import INTEGRATION_FIXTURES_KEY, _replay_context
 from bitfab.integration_fixture import create_integration_fixture_context
+from bitfab.shared_span_content import SharedSpanContent
 from bitfab.stable_ids import stable_ids, stable_uuid
 from bitfab.stream_finalization import StreamFinalizationError
 from bitfab.unrecorded_tools import (
@@ -88,6 +90,7 @@ _MOCKED_TOOL_TYPES = frozenset(
         "book_appointment_cal",
     }
 )
+_EXECUTION_MESSAGE_ARGUMENT = "execution_message"
 _TRANSFER_TOOL_TYPES = frozenset({"transfer_call", "bridge_transfer"})
 MOCKED_WITH_OTHER_ARGUMENTS_KEY = "retell.mocked_with_other_arguments"
 CALL_ENDED_KEY = "retell.call_ended"
@@ -336,6 +339,61 @@ def argument_variables_by_tool(prompt: Any) -> dict[str, dict[str, str]]:
 
     walk(prompt)
     return found
+
+
+def unchosen_arguments_by_tool(prompt: Any) -> dict[str, list[str]]:
+    """Each tool's arguments the agent does not choose, by tool name.
+
+    These are the arguments fixed to a dynamic variable (``"const":
+    "{{variable}}"``), and the ``execution_message`` Retell has the model write
+    while the tool runs, unless the tool declares a parameter of that name
+    itself.
+    """
+    tools: set[str] = set()
+    declaring_message: set[str] = set()
+
+    def walk(value: Any) -> None:
+        if isinstance(value, list):
+            for item in value:
+                walk(item)
+            return
+        if not isinstance(value, Mapping):
+            return
+        name = value.get("name")
+        parameters = value.get("parameters")
+        properties = (
+            parameters.get("properties") if isinstance(parameters, Mapping) else None
+        )
+        declares = isinstance(properties, Mapping)
+        tool_type = value.get("type")
+        if isinstance(name, str) and (
+            declares or (isinstance(tool_type, str) and tool_type in _MOCKED_TOOL_TYPES)
+        ):
+            tools.add(name)
+            if declares and _EXECUTION_MESSAGE_ARGUMENT in properties:
+                declaring_message.add(name)
+        for item in value.values():
+            walk(item)
+
+    walk(prompt)
+    argument_variables = argument_variables_by_tool(prompt)
+    return {
+        name: [
+            *argument_variables.get(name, {}),
+            *([] if name in declaring_message else [_EXECUTION_MESSAGE_ARGUMENT]),
+        ]
+        for name in tools
+    }
+
+
+def _chosen_arguments(
+    result: Mapping[str, Any], unchosen_arguments: Mapping[str, list[str]] | None
+) -> Any:
+    arguments = result.get("arguments")
+    unchosen = (unchosen_arguments or {}).get(str(result.get("name")))
+    if unchosen is None or not isinstance(arguments, Mapping):
+        return arguments
+    return {k: v for k, v in arguments.items() if k not in unchosen}
 
 
 def _variables_filled_into(
@@ -1324,12 +1382,15 @@ def whole_call_state(call: Any) -> dict[str, Any]:
 def tool_mocks_for(
     tool_results: list[dict[str, Any]],
     mock_tools: MockToolsOnReplay = True,
+    unchosen_arguments: Mapping[str, list[str]] | None = None,
 ) -> list[dict[str, Any]]:
     """Playground tool mocks that answer tool calls from the recording.
 
     For each mocked tool: one mock per recorded call matching its arguments,
-    then one answering any arguments with that tool's first recorded result,
-    or with :data:`UNRECORDED_TOOL_OUTPUT` when the call never used it.
+    leaving out ``unchosen_arguments`` (argument names by tool name) and put
+    from most to fewest arguments, since Retell uses the first mock that
+    matches, then one answering any arguments with that tool's first recorded
+    result, or with :data:`UNRECORDED_TOOL_OUTPUT` when the call never used it.
     ``mock_tools=True`` mocks every tool and ends with a catch-all for tools
     the call never used; ``"recorded-or-placeholder"`` does the same, but the
     catch-all answers with :data:`PLACEHOLDER_TOOL_RESULT`; ``False`` returns
@@ -1339,24 +1400,28 @@ def tool_mocks_for(
     if mock_tools is False:
         return []
     named = set(mock_tools) if isinstance(mock_tools, (list, tuple)) else None
-    mocks: list[dict[str, Any]] = []
+    matched: list[dict[str, Any]] = []
     first_result_by_tool: dict[str, dict[str, Any]] = {}
     for result in tool_results:
         name = result.get("name")
         if not name or (named is not None and name not in named):
             continue
         first_result_by_tool.setdefault(name, result)
-        if isinstance(result.get("arguments"), Mapping):
-            mocks.append(
+        arguments = _chosen_arguments(result, unchosen_arguments)
+        if isinstance(arguments, Mapping):
+            matched.append(
                 {
                     "tool_name": name,
                     "input_match_rule": {
                         "type": "partial_match",
-                        "args": result["arguments"],
+                        "args": arguments,
                     },
                     "output": result.get("output", ""),
                 }
             )
+    mocks = sorted(
+        matched, key=lambda mock: len(mock["input_match_rule"]["args"]), reverse=True
+    )
     for name, result in first_result_by_tool.items():
         mocks.append(
             {
@@ -1502,6 +1567,24 @@ def _label_call_trace(
     trace.set_metadata(metadata)
 
 
+@dataclass(frozen=True)
+class _TurnContent:
+    turn: SharedSpanContent
+    tool_calls: list[SharedSpanContent]
+
+    @classmethod
+    def of(cls, turn: dict[str, Any]) -> _TurnContent:
+        return cls(
+            SharedSpanContent(), [SharedSpanContent() for _ in turn["tool_calls"]]
+        )
+
+
+def _share_span_content(content: SharedSpanContent) -> None:
+    context = getattr(get_current_span(), "_context", None)
+    if context is not None:
+        context["sharedContent"] = content
+
+
 def _turn_root_output(turn: dict[str, Any]) -> Any:
     def finalize(output: Any) -> Any:
         if turn.get("failure"):
@@ -1521,20 +1604,24 @@ def tools_mocked_with_other_arguments(
     produced: list[dict[str, Any]],
     tool_results: list[dict[str, Any]],
     mock_tools: MockToolsOnReplay = True,
+    unchosen_arguments: Mapping[str, list[str]] | None = None,
 ) -> list[str]:
     """Tools a replay called with arguments no recorded call of that tool had.
 
     The playground answers such a call with the tool's first recorded result,
-    which was recorded for other arguments. Retell's own actions (ending or
-    transferring the call, extracting variables) are never mocked, so they
-    are left out.
+    which was recorded for other arguments. Differences in
+    ``unchosen_arguments`` (argument names by tool name) do not count. Retell's
+    own actions (ending or transferring the call, extracting variables) are
+    never mocked, so they are left out.
     """
     if mock_tools is False:
         return []
     named = set(mock_tools) if isinstance(mock_tools, (list, tuple)) else None
     recorded: dict[str, list[Any]] = {}
     for result in tool_results:
-        recorded.setdefault(str(result.get("name")), []).append(result.get("arguments"))
+        recorded.setdefault(str(result.get("name")), []).append(
+            _chosen_arguments(result, unchosen_arguments)
+        )
     names: set[str] = set()
     for m in produced:
         name = m.get("name")
@@ -1629,11 +1716,12 @@ class _AgentSettings(NamedTuple):
     other_zones: list[str]
     response_variables: dict[str, dict[str, str]]
     argument_variables: dict[str, dict[str, str]]
+    unchosen_arguments: dict[str, list[str]]
     response_engine: dict[str, Any] | None = None
     uses_mcp: bool = False
 
 
-_UNREAD_AGENT = _AgentSettings(DEFAULT_TIME_ZONE, [], {}, {})
+_UNREAD_AGENT = _AgentSettings(DEFAULT_TIME_ZONE, [], {}, {}, {})
 
 
 def _uses_mcp(value: Any) -> bool:
@@ -1833,11 +1921,14 @@ class BitfabRetellIntegration:
         except Exception as error:
             self._warn_recording_failed(error)
             return 0
+        contents = [_TurnContent.of(turn) for turn in turns]
         recorded = sum(
-            1 for turn in turns if self._recorded(self._record_turn_once, turn)
+            1
+            for turn, content in zip(turns, contents)
+            if self._recorded(self._record_turn_once, turn, content)
         )
         if has_transcript:
-            self._recorded(self._record_call_once, data, turns)
+            self._recorded(self._record_call_once, data, turns, contents)
         return recorded
 
     def _recorded(self, record: Callable[..., None], *args: Any) -> bool:
@@ -1858,11 +1949,14 @@ class BitfabRetellIntegration:
         )
 
     def _record_call_once(
-        self, data: dict[str, Any], turns: list[dict[str, Any]]
+        self,
+        data: dict[str, Any],
+        turns: list[dict[str, Any]],
+        contents: list[_TurnContent],
     ) -> None:
         call_id = data.get("call_id")
         if not isinstance(call_id, str) or not call_id:
-            self._record_whole_call(data, turns)
+            self._record_whole_call(data, turns, contents)
             return
         trace_id = stable_uuid(
             "retell-call",
@@ -1871,10 +1965,13 @@ class BitfabRetellIntegration:
             call_id,
         )
         with stable_ids(trace_id):
-            self._record_whole_call(data, turns)
+            self._record_whole_call(data, turns, contents)
 
     def _record_whole_call(
-        self, data: dict[str, Any], turns: list[dict[str, Any]]
+        self,
+        data: dict[str, Any],
+        turns: list[dict[str, Any]],
+        contents: list[_TurnContent],
     ) -> None:
         key = call_trace_function_key(self._trace_function_key)
         record = call_record(data)
@@ -1890,8 +1987,8 @@ class BitfabRetellIntegration:
         def whole_call(_started_with: dict[str, Any]) -> dict[str, Any]:
             _label_call_trace(data, record, turns)
             self._record_whole_call_state(data)
-            for turn in turns:
-                self._record_turn_span(key, turn)
+            for turn, content in zip(turns, contents):
+                self._record_turn_span(key, turn, content)
             return record["output"]
 
         whole_call(record["input"])
@@ -1917,7 +2014,9 @@ class BitfabRetellIntegration:
             )
         )
 
-    def _record_turn_span(self, key: str, turn: dict[str, Any]) -> None:
+    def _record_turn_span(
+        self, key: str, turn: dict[str, Any], content: _TurnContent
+    ) -> None:
         @self._client._integration_span(
             key,
             name=f"turn {turn['index']}",
@@ -1927,16 +2026,17 @@ class BitfabRetellIntegration:
             instrumentation=INSTRUMENTATION,
         )
         def call_turn(_user_input: str) -> dict[str, Any]:
-            for tool_call in turn["tool_calls"]:
-                self._record_tool_call(tool_call, key)
+            _share_span_content(content.turn)
+            for tool_call, shared in zip(turn["tool_calls"], content.tool_calls):
+                self._record_tool_call(tool_call, key, shared_content=shared)
             return turn["output"]
 
         call_turn(turn["user_input"])
 
-    def _record_turn_once(self, turn: dict[str, Any]) -> None:
+    def _record_turn_once(self, turn: dict[str, Any], content: _TurnContent) -> None:
         call_id = turn["state"].get("call_id")
         if not isinstance(call_id, str) or not call_id:
-            self._record_turn(turn)
+            self._record_turn(turn, content)
             return
         trace_id = stable_uuid(
             "retell",
@@ -1946,9 +2046,9 @@ class BitfabRetellIntegration:
             str(turn["index"]),
         )
         with stable_ids(trace_id):
-            self._record_turn(turn)
+            self._record_turn(turn, content)
 
-    def _record_turn(self, turn: dict[str, Any]) -> None:
+    def _record_turn(self, turn: dict[str, Any], content: _TurnContent) -> None:
         key = self._trace_function_key
 
         @self._client._integration_span(
@@ -1959,10 +2059,11 @@ class BitfabRetellIntegration:
             instrumentation=INSTRUMENTATION,
         )
         def turn_root(_user_input: str) -> dict[str, Any]:
+            _share_span_content(content.turn)
             _label_trace(turn)
             _record_state(key, turn)
-            for tool_call in turn["tool_calls"]:
-                self._record_tool_call(tool_call)
+            for tool_call, shared in zip(turn["tool_calls"], content.tool_calls):
+                self._record_tool_call(tool_call, shared_content=shared)
             return turn["output"]
 
         turn_root(turn["user_input"])
@@ -1972,6 +2073,7 @@ class BitfabRetellIntegration:
         tool_call: dict[str, Any],
         key: str | None = None,
         placeholder: bool = False,
+        shared_content: SharedSpanContent | None = None,
     ) -> None:
         name = str(tool_call.get("name") or "tool")
 
@@ -1989,6 +2091,8 @@ class BitfabRetellIntegration:
             instrumentation=INSTRUMENTATION,
         )
         def recorded_tool_call(_arguments: Any) -> Any:
+            if shared_content is not None:
+                _share_span_content(shared_content)
             if placeholder:
                 get_current_span().set_metadata({PLACEHOLDER_SPAN_KEY: True})
             return tool_call.get("output", "")
@@ -2069,6 +2173,7 @@ class BitfabRetellIntegration:
                 sorted(set(_ZONE_VARIABLE.findall(text))),
                 _response_variables_by_tool(readable),
                 argument_variables_by_tool(readable),
+                unchosen_arguments_by_tool(readable),
                 _simulated_engine(engine),
                 _uses_mcp(readable),
             )
@@ -2185,6 +2290,7 @@ class BitfabRetellIntegration:
         messages: list[dict[str, Any]],
         position: Mapping[str, Any],
         tool_results: list[dict[str, Any]],
+        unchosen_arguments: Mapping[str, list[str]],
         agent_version: int | str | None,
         dynamic_variables: dict[str, str],
     ) -> dict[str, Any]:
@@ -2192,7 +2298,7 @@ class BitfabRetellIntegration:
             "messages": messages,
             "dynamic_variables": dynamic_variables,
         }
-        mocks = tool_mocks_for(tool_results, self._mock_tools())
+        mocks = tool_mocks_for(tool_results, self._mock_tools(), unchosen_arguments)
         if mocks:
             request["tool_mocks"] = mocks
         if agent_version is not None:
@@ -2217,6 +2323,7 @@ class BitfabRetellIntegration:
         produced: list[dict[str, Any]],
         answer: Mapping[str, Any],
         recorded_tools: list[dict[str, Any]],
+        unchosen_arguments: Mapping[str, list[str]],
         key: str | None = None,
     ) -> tuple[set[str], list[str]]:
         retrieved = answer.get("knowledge_base_retrieved_contents")
@@ -2233,7 +2340,7 @@ class BitfabRetellIntegration:
             self._record_tool_call(tool_call, key, placeholder=placeholder)
         _refuse_unrecorded_tool_calls(produced)
         return placeholders, tools_mocked_with_other_arguments(
-            produced, recorded_tools, mock_tools
+            produced, recorded_tools, mock_tools, unchosen_arguments
         )
 
     def run_turn(
@@ -2322,12 +2429,17 @@ class BitfabRetellIntegration:
                 [*(state.get("messages") or []), caller],
                 state,
                 _mocked_results(state, settings),
+                settings.unchosen_arguments,
                 version,
                 integration._replayed_variables(state, settings),
             )
             produced, answer = await integration._completion(target, request)
             placeholders, other_arguments = integration._record_replayed_reply(
-                user_input, produced, answer, recorded_tools
+                user_input,
+                produced,
+                answer,
+                recorded_tools,
+                settings.unchosen_arguments,
             )
             metadata = _replay_metadata(
                 set(other_arguments), placeholders, bool(answer.get("call_ended"))
@@ -2706,12 +2818,18 @@ class BitfabRetellIntegration:
             list(conversation),
             _where_the_agent_was(conversation),
             _mocked_results(state, settings, _results_before(start, recorded_tools)),
+            settings.unchosen_arguments,
             version,
             self._replayed_variables(turn_state, settings),
         )
         produced, answer = await self._completion(target, request)
         placeholders, other_arguments = self._record_replayed_call_turn(
-            index, _caller_words(caller_turn), produced, answer, recorded_tools
+            index,
+            _caller_words(caller_turn),
+            produced,
+            answer,
+            recorded_tools,
+            settings.unchosen_arguments,
         )
         return {
             "replied": _playground_messages(produced),
@@ -2727,6 +2845,7 @@ class BitfabRetellIntegration:
         produced: list[dict[str, Any]],
         answer: Mapping[str, Any],
         recorded_tools: list[dict[str, Any]],
+        unchosen_arguments: Mapping[str, list[str]],
     ) -> tuple[set[str], list[str]]:
         key = self.call_trace_function_key
         recorded: list[tuple[set[str], list[str]]] = []
@@ -2741,7 +2860,12 @@ class BitfabRetellIntegration:
         def replayed_turn(_user_input: str) -> dict[str, Any]:
             recorded.append(
                 self._record_replayed_reply(
-                    caller_words, produced, answer, recorded_tools, key
+                    caller_words,
+                    produced,
+                    answer,
+                    recorded_tools,
+                    unchosen_arguments,
+                    key,
                 )
             )
             return _output_of(produced)
@@ -2759,7 +2883,9 @@ class BitfabRetellIntegration:
     ) -> dict[str, Any]:
         trace = get_current_trace()
         trace.set_metadata({SIMULATED_CALLER_KEY: True})
-        run = await self._simulated_run(state, target, version, caller_model)
+        run, unchosen_arguments = await self._simulated_run(
+            state, target, version, caller_model
+        )
         snapshot = _as_dict(run.get("transcript_snapshot") or {})
         explanation = str(run.get("result_explanation") or "no reason given")
         failed = run.get("status") == "error"
@@ -2785,6 +2911,7 @@ class BitfabRetellIntegration:
                     entries[start:end],
                     {},
                     recorded_tools,
+                    unchosen_arguments,
                 )
                 placeholders |= turn_placeholders
                 other_arguments |= set(turn_arguments)
@@ -2811,7 +2938,7 @@ class BitfabRetellIntegration:
         target: str,
         version: int | str | None,
         caller_model: str | None,
-    ) -> dict[str, Any]:
+    ) -> tuple[dict[str, Any], dict[str, list[str]]]:
         caller_turns = state.get("caller_turns") or []
         if not any(_spoken_by("user", t["messages"]) for t in caller_turns):
             raise ValueError(
@@ -2843,7 +2970,11 @@ class BitfabRetellIntegration:
             "user_prompt": simulated_caller_prompt(state),
             "metrics": [SIMULATION_METRIC],
             "dynamic_variables": self._replayed_variables(first_turn, settings),
-            "tool_mocks": tool_mocks_for(_mocked_results(state, settings), mock_tools),
+            "tool_mocks": tool_mocks_for(
+                _mocked_results(state, settings),
+                mock_tools,
+                settings.unchosen_arguments,
+            ),
         }
         if caller_model is not None:
             test_case["llm_model"] = caller_model
@@ -2865,7 +2996,8 @@ class BitfabRetellIntegration:
                     )
                 )
             )
-            return await self._finished_run(tests, batch["test_case_batch_job_id"])
+            run = await self._finished_run(tests, batch["test_case_batch_job_id"])
+            return run, settings.unchosen_arguments
         finally:
             await self._delete_test_case(tests, test_case_id)
 

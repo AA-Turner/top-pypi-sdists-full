@@ -76,6 +76,7 @@ import uncountable.types.api.ml.get_suggest_results as get_suggest_results_t
 import uncountable.types.api.entity.grant_entity_permissions as grant_entity_permissions_t
 from uncountable.types import id_source_t
 from uncountable.types import identifier_t
+import uncountable.types.api.process_operations.insert_process_operation as insert_process_operation_t
 import uncountable.types.api.config_transfer.inspect_config_transfer_package as inspect_config_transfer_package_t
 from uncountable.types import integrations_t
 import uncountable.types.api.data_pipeline.invoke_data_pipeline as invoke_data_pipeline_t
@@ -1601,6 +1602,33 @@ class ClientMethods(ABC):
             request_options=_request_options,
         )
         return self.do_request(api_request=api_request, return_type=grant_entity_permissions_t.Data)
+
+    def insert_process_operation_api_call(
+        self,
+        *,
+        process_operation_key: identifier_t.IdentifierKey,
+        recipe_key: identifier_t.IdentifierKey,
+        insert_after_recipe_workflow_step_identifier: recipe_workflow_steps_t.RecipeWorkflowStepIdentifier | None = None,
+        _request_options: client_config_t.RequestOptions | None = None,
+    ) -> insert_process_operation_t.Data:
+        """Inserts a process operation into a recipe by copying its template steps and values. Archived process operations are rejected.
+
+        :param process_operation_key: The process operation to insert.
+        :param recipe_key: The recipe that receives the process operation.
+        :param insert_after_recipe_workflow_step_identifier: The recipe workflow step of the recipe that the inserted steps follow. When omitted, the steps are added at the end of the recipe.
+        """
+        args = insert_process_operation_t.Arguments(
+            process_operation_key=process_operation_key,
+            recipe_key=recipe_key,
+            insert_after_recipe_workflow_step_identifier=insert_after_recipe_workflow_step_identifier,
+        )
+        api_request = APIRequest(
+            method=insert_process_operation_t.ENDPOINT_METHOD,
+            endpoint=insert_process_operation_t.ENDPOINT_PATH,
+            args=args,
+            request_options=_request_options,
+        )
+        return self.do_request(api_request=api_request, return_type=insert_process_operation_t.Data)
 
     def inspect_config_transfer_package(
         self,

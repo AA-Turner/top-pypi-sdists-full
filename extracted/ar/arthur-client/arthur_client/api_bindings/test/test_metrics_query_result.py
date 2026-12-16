@@ -36,13 +36,13 @@ class TestMetricsQueryResult(unittest.TestCase):
         if include_optional:
             return MetricsQueryResult(
                 results = [
-                    arthur_client.api_bindings.models.data_schema.data_schema()
+                    arthur_client.api_bindings.models.config.config()
                     ]
             )
         else:
             return MetricsQueryResult(
                 results = [
-                    arthur_client.api_bindings.models.data_schema.data_schema()
+                    arthur_client.api_bindings.models.config.config()
                     ],
         )
         """

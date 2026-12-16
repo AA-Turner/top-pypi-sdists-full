@@ -1,3 +1,25 @@
+# Copyright (C) 2022 - 2026 Synopsys, Inc. and ANSYS, Inc. All rights reserved.
+# SPDX-License-Identifier: MIT
+#
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
 """Defines container which gives additional information for RPC methods."""
 
 
@@ -137,6 +159,8 @@ rpc_information = {
         "SetHfssExtentInfo": _RpcInfo(buffer=True),
         "GetTemperatureSettings": _RpcInfo(cache=True),
         "SetTemperatureSettings": _RpcInfo(buffer=True),
+        "GetTouchstoneExportSettings": _RpcInfo(cache=True),
+        "SetTouchstoneExportSettings": _RpcInfo(buffer=True),
         "GetProductPropertyIds": _RpcInfo(cache=True),
         "GetProductProperty": _RpcInfo(cache=True),
         "SetProductProperty": _RpcInfo(buffer=True),
@@ -145,6 +169,7 @@ rpc_information = {
         "StreamSimulationSetups": _RpcInfo(read_no_cache=True),
         "GenerateAutoHFSSRegions": _RpcInfo(buffer=True),
         "GenerateViaSmartBox": _RpcInfo(cache=True),
+        "ApplyTechnology": _RpcInfo(buffer=True),
     },
     "ansys.api.edb.v1.CellInstanceService": {
         "Create": _RpcInfo(buffer=True, returns_future=True),
@@ -402,6 +427,8 @@ rpc_information = {
         "SetUseMaxRefinement": _RpcInfo(buffer=True),
         "GetBasisFunctionOrder": _RpcInfo(cache=True),
         "SetBasisFunctionOrder": _RpcInfo(buffer=True),
+        "GetSolveInsideMetalBasis": _RpcInfo(cache=True),
+        "SetSolveInsideMetalBasis": _RpcInfo(buffer=True),
         "GetSolverTypeOrder": _RpcInfo(cache=True),
         "SetSolverTypeOrder": _RpcInfo(buffer=True),
         "GetRelativeResidual": _RpcInfo(cache=True),
@@ -609,9 +636,7 @@ rpc_information = {
         "IsNegative": _RpcInfo(cache=True),
         "GetPolygonData": _RpcInfo(cache=True),
     },
-    "ansys.api.edb.v1.LayoutObjInstance3DGeometryService": {
-        "GetTesselationData": _RpcInfo(cache=True)
-    },
+    "ansys.api.edb.v1.LayoutObjInstance3DGeometryService": {"GetTesselationData": _RpcInfo(cache=True)},
     "ansys.api.edb.v1.LayoutObjInstanceGeometryService": {
         "GetMaterial": _RpcInfo(cache=True),
         "GetColor": _RpcInfo(cache=True),
@@ -1147,11 +1172,11 @@ rpc_information = {
         "GetUseLoopResForPerPin": _RpcInfo(cache=True),
         "SetUseLoopResForPerPin": _RpcInfo(buffer=True),
     },
-    "ansys.api.edb.v1.SIwavePSIGeneralSettingsService": {
+    "ansys.api.edb.v1.SIWavePSIGeneralSettingsService": {
         "GetPISliderPos": _RpcInfo(cache=True),
         "SetPISliderPos": _RpcInfo(buffer=True),
-        "GetSIwavePSIModelType": _RpcInfo(cache=True),
-        "SetSIwavePSIModelType": _RpcInfo(buffer=True),
+        "GetSIWavePSIModelType": _RpcInfo(cache=True),
+        "SetSIWavePSIModelType": _RpcInfo(buffer=True),
         "GetMinPlaneAreaToMesh": _RpcInfo(cache=True),
         "SetMinPlaneAreaToMesh": _RpcInfo(buffer=True),
         "GetMinVoidAreaToMesh": _RpcInfo(cache=True),
@@ -1167,7 +1192,7 @@ rpc_information = {
         "GetPerformERC": _RpcInfo(cache=True),
         "SetPerformERC": _RpcInfo(buffer=True),
     },
-    "ansys.api.edb.v1.SIwavePSINetProcessingSettingsService": {
+    "ansys.api.edb.v1.SIWavePSINetProcessingSettingsService": {
         "GetAutoSelectNetsForSimulation": _RpcInfo(cache=True),
         "SetAutoSelectNetsForSimulation": _RpcInfo(buffer=True),
         "GetIgnoreDummyNetsForSelectedNets": _RpcInfo(cache=True),
@@ -1175,7 +1200,7 @@ rpc_information = {
         "GetIncludeNets": _RpcInfo(cache=True),
         "SetIncludeNets": _RpcInfo(buffer=True),
     },
-    "ansys.api.edb.v1.SIwavePSIPowerGroundNetsService": {
+    "ansys.api.edb.v1.SIWavePSIPowerGroundNetsService": {
         "GetImprovedLossModel": _RpcInfo(cache=True),
         "SetImprovedLossModel": _RpcInfo(buffer=True),
         "GetAutoDetectIgnoreSmallHolesMinDiameter": _RpcInfo(cache=True),
@@ -1183,7 +1208,7 @@ rpc_information = {
         "GetIgnoreSmallHolesMinDiameter": _RpcInfo(cache=True),
         "SetIgnoreSmallHolesMinDiameter": _RpcInfo(buffer=True),
     },
-    "ansys.api.edb.v1.SIwavePSISignalNetsSettingsService": {
+    "ansys.api.edb.v1.SIWavePSISignalNetsSettingsService": {
         "GetSignalNetsErrorTolerance": _RpcInfo(cache=True),
         "SetSignalNetsErrorTolerance": _RpcInfo(buffer=True),
         "GetSignalNetsConductorModeling": _RpcInfo(cache=True),
@@ -1366,6 +1391,16 @@ rpc_information = {
         "SetComponentModelName": _RpcInfo(buffer=True),
         "SetReferenceNet": _RpcInfo(buffer=True),
     },
+    "ansys.api.edb.v1.TechnologyDefService": {
+        "Create": _RpcInfo(buffer=True, returns_future=True),
+        "FindByName": _RpcInfo(cache=True),
+        "Delete": _RpcInfo(buffer=True),
+        "GetTechFile": _RpcInfo(cache=True),
+        "GetGFDFile": _RpcInfo(cache=True),
+        "GetLayerFile": _RpcInfo(cache=True),
+        "GetName": _RpcInfo(cache=True),
+        "GetIsCreateBackplane": _RpcInfo(cache=True),
+    },
     "ansys.api.edb.v1.TerminalService": {
         "FindByName": _RpcInfo(buffer=True, returns_future=True),
         "GetParams": _RpcInfo(cache=True),
@@ -1408,34 +1443,16 @@ rpc_information = {
         "TransformPolygon": _RpcInfo(cache=True),
     },
     "ansys.api.edb.v1.Transform3DService": {
-        "CreateIdentity": _RpcInfo(
-            buffer=True, returns_future=True, write_no_cache_invalidation=True
-        ),
+        "CreateIdentity": _RpcInfo(buffer=True, returns_future=True, write_no_cache_invalidation=True),
         "CreateCopy": _RpcInfo(buffer=True, returns_future=True, write_no_cache_invalidation=True),
-        "CreateOffset": _RpcInfo(
-            buffer=True, returns_future=True, write_no_cache_invalidation=True
-        ),
-        "CreateCenterScale": _RpcInfo(
-            buffer=True, returns_future=True, write_no_cache_invalidation=True
-        ),
-        "CreateRotationFromAngle": _RpcInfo(
-            buffer=True, returns_future=True, write_no_cache_invalidation=True
-        ),
-        "CreateRotationFromAxis": _RpcInfo(
-            buffer=True, returns_future=True, write_no_cache_invalidation=True
-        ),
-        "CreateRotationFromAxisAndAngle": _RpcInfo(
-            buffer=True, returns_future=True, write_no_cache_invalidation=True
-        ),
-        "CreateRotationFromToAxis": _RpcInfo(
-            buffer=True, returns_future=True, write_no_cache_invalidation=True
-        ),
-        "CreateTransform2D": _RpcInfo(
-            buffer=True, returns_future=True, write_no_cache_invalidation=True
-        ),
-        "OperatorPlus": _RpcInfo(
-            buffer=True, returns_future=True, write_no_cache_invalidation=True
-        ),
+        "CreateOffset": _RpcInfo(buffer=True, returns_future=True, write_no_cache_invalidation=True),
+        "CreateCenterScale": _RpcInfo(buffer=True, returns_future=True, write_no_cache_invalidation=True),
+        "CreateRotationFromAngle": _RpcInfo(buffer=True, returns_future=True, write_no_cache_invalidation=True),
+        "CreateRotationFromAxis": _RpcInfo(buffer=True, returns_future=True, write_no_cache_invalidation=True),
+        "CreateRotationFromAxisAndAngle": _RpcInfo(buffer=True, returns_future=True, write_no_cache_invalidation=True),
+        "CreateRotationFromToAxis": _RpcInfo(buffer=True, returns_future=True, write_no_cache_invalidation=True),
+        "CreateTransform2D": _RpcInfo(buffer=True, returns_future=True, write_no_cache_invalidation=True),
+        "OperatorPlus": _RpcInfo(buffer=True, returns_future=True, write_no_cache_invalidation=True),
         "TransformPoint": _RpcInfo(cache=True),
         "GetZYXRotation": _RpcInfo(cache=True),
         "GetAxis": _RpcInfo(cache=True),

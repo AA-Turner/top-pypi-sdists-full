@@ -32,7 +32,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Callable
 
-from .. import _traces
+from .. import _account, _traces
 from . import api_client, commands, credentials, trace_render, verbs
 from .commands import feedback as feedback_commands
 
@@ -497,8 +497,6 @@ def _make_namespace(client: api_client.ApiClient, endpoint: str) -> dict[str, An
         entrypoint: str = "program",
         source_root: str | None = None,
         include: list[str] | None = None,
-        # Deprecated program id input: refused, and goes when the deprecated inputs are stripped out.
-        program_id: str | None = None,
         program: str | None = None,
     ) -> Deployment:
         """Deploy authored Python from a file or ``"-"`` for stdin.
@@ -513,13 +511,13 @@ def _make_namespace(client: api_client.ApiClient, endpoint: str) -> dict[str, An
         """
         from .. import authored, deployment
 
-        program_name = commands.top._program_args(_args(program_name=program, program_id=program_id), "deploy")
+        program_name = commands.top._program_args(_args(program_name=program), "deploy")
         if source in ("-", None):
             prepared = authored.prepare_stdin(
                 sys.stdin.buffer.read(),
                 entrypoint=entrypoint,
                 api_key=client._api_key,
-                endpoint=client._endpoint,
+                endpoint=client.endpoints,
             )
         else:
             prepared = authored.prepare_file(
@@ -528,7 +526,7 @@ def _make_namespace(client: api_client.ApiClient, endpoint: str) -> dict[str, An
                 source_root=Path(source_root).expanduser() if source_root else None,
                 includes=[Path(item).expanduser() for item in include or []],
                 api_key=client._api_key,
-                endpoint=client._endpoint,
+                endpoint=client.endpoints,
             )
         sys.stderr.write(_c("deploying…\n", "dim"))
         sys.stderr.flush()
@@ -548,8 +546,6 @@ def _make_namespace(client: api_client.ApiClient, endpoint: str) -> dict[str, An
         source_root: str | None = None,
         include: list[str] | None = None,
         seed: int = 0,
-        # Deprecated program id input: refused, and goes when the deprecated inputs are stripped out.
-        program_id: str | None = None,
         program: str | None = None,
         labels: dict[str, str | list[str]] | None = None,
     ) -> Deployment:
@@ -574,7 +570,6 @@ def _make_namespace(client: api_client.ApiClient, endpoint: str) -> dict[str, An
                 source=source,
                 optimizer=optimizer,
                 deployment_id=deployment_id,
-                program_id=program_id,
                 program_name=program,
                 reflection_model=reflection_model,
                 source_root=source_root,
@@ -712,7 +707,9 @@ def launch(api_key: str | None = None, endpoint: str | None = None) -> None:
     # `deps.d_xxx.run({...})` instead of `cmpnd run d_xxx '{...}'`.
     commands.top._SHELL_MODE = True
 
-    endpoint = endpoint or os.environ.get("CMPND_ENDPOINT", "https://platform.cmpnd.ai")
+    # --endpoint wins over the API and ingest overrides; CMPND_ENDPOINT or the default takes them.
+    addresses = _account.endpoints(endpoint)
+    endpoint = addresses.app
     # Mirror resolve_config's precedence so `cmpnd login` carries into the
     # REPL: flag → env → stored credentials keyed by endpoint. Without the
     # credentials fallback, a stale CMPND_API_KEY env from another context
@@ -728,7 +725,7 @@ def launch(api_key: str | None = None, endpoint: str | None = None) -> None:
         _launch_repl({}, _logged_out_banner(endpoint))
         return
 
-    client = api_client.ApiClient(api_client.scope_key(api_key, endpoint), endpoint)
+    client = api_client.ApiClient(api_client.scope_key(api_key, endpoint), addresses)
     namespace = _make_namespace(client, endpoint)
     banner = _short_banner(endpoint) if _tips_dismissed() else _tips_banner(endpoint)
     _launch_repl(namespace, banner)

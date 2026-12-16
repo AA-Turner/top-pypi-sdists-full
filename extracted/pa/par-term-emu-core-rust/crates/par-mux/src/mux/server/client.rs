@@ -204,6 +204,7 @@ pub(super) fn handle_client(
     config: Option<Arc<Mutex<EffectiveConfig>>>,
     output_epoch: OutputEpoch,
     layouts_dir: Option<PathBuf>,
+    in_flight: Option<Arc<AtomicUsize>>,
 ) {
     use interprocess::local_socket::traits::Stream as _;
 
@@ -257,18 +258,16 @@ pub(super) fn handle_client(
         live_pane_output: true,
     };
 
-    if spawn_writer(
+    let Ok(writer_join) = spawn_writer(
         &stream,
         rx,
         evict_rx,
         Arc::clone(&queued),
         Arc::clone(&evicted),
         (Arc::clone(&clients), client_id),
-    )
-    .is_err()
-    {
+    ) else {
         return;
-    }
+    };
 
     // A polled reader only reads after `poll(2)` says its socket can be
     // read, so it needs no recv timeout; without a wake pipe the connection
@@ -279,8 +278,15 @@ pub(super) fn handle_client(
     }
     #[cfg(not(unix))]
     let _ = stream.set_recv_timeout(Some(EVICTION_POLL));
+    #[cfg(unix)]
+    let client_fd = socket_raw_fd(&stream);
     let mut reader = BufReader::new(stream);
     let mut connection = Connection {
+        in_flight,
+        #[cfg(unix)]
+        client_fd,
+        #[cfg(not(unix))]
+        client_fd: None,
         client_id,
         tree,
         clients,
@@ -307,16 +313,30 @@ pub(super) fn handle_client(
     // A connection with a wake pipe reads its socket itself, through the
     // buffer's handle on it; any other reads through the buffer.
     #[cfg(unix)]
-    if let Some((socket, wake)) = connection.poll_input.take() {
+    let flow = if let Some((socket, wake)) = connection.poll_input.take() {
         let mut lines = PolledLines::new();
-        connection.serve_polled(reader.get_mut(), &mut lines, socket, &wake);
+        connection.serve_polled(reader.get_mut(), &mut lines, socket, &wake)
     } else {
-        connection.serve(&mut reader);
-    }
+        connection.serve(&mut reader)
+    };
     #[cfg(not(unix))]
-    connection.serve(&mut reader);
+    let flow = connection.serve(&mut reader);
+    connection.drain_writer(writer_join, flow);
     connection.teardown();
 }
+
+/// The content of the sentinel item [`Connection::drain_writer`] queues at
+/// close: an empty line. The writer's final-item branch ignores the write
+/// result, so the sentinel writes no bytes — the client sees only what was
+/// queued ahead of it — and just ends the writer.
+const CLOSE_SENTINEL: &str = "";
+
+/// How long [`Connection::drain_writer`] waits for the writer to flush the
+/// queue before the teardown proceeds without it. A healthy peer drains in
+/// microseconds; the bound is for a peer that half-closed and never reads,
+/// whose writes never complete (the writer's own send timeout is
+/// [`EVICTION_POLL`]).
+const CLOSE_JOIN_BOUND: Duration = Duration::from_secs(2);
 
 /// The accepted socket's descriptor, for `poll(2)`.
 #[cfg(unix)]
@@ -362,7 +382,9 @@ impl BuilderStackSize for std::thread::Builder {
 /// eviction flag and aborts the connection's blocked I/O through its
 /// registry entry (`owner`), so the reader wakes and the connection tears
 /// down without waiting for the client to hang up. Fails only when the
-/// socket cannot be cloned.
+/// socket cannot be cloned. The handle returns so the close path can join
+/// the writer ([`Connection::drain_writer`]) before the teardown removes
+/// the registry entry the writer's exit paths read.
 fn spawn_writer(
     stream: &LocalStream,
     rx: ClientRx,
@@ -370,7 +392,7 @@ fn spawn_writer(
     queued: Arc<AtomicUsize>,
     evicted: Arc<AtomicBool>,
     owner: (Clients, u64),
-) -> std::io::Result<()> {
+) -> std::io::Result<std::thread::JoinHandle<()>> {
     use interprocess::local_socket::traits::Stream as _;
 
     let mut writer = stream.try_clone()?;
@@ -378,8 +400,7 @@ fn spawn_writer(
     std::thread::Builder::new()
         .stack_size_opt(CLIENT_WRITER_STACK)
         .name("par-mux-client-writer".into())
-        .spawn(move || write_client_queue(&mut writer, rx, evict, queued, evicted, owner))?;
-    Ok(())
+        .spawn(move || write_client_queue(&mut writer, rx, evict, queued, evicted, owner))
 }
 
 /// A connection's writer loop: it drains the client's queue to `writer`
@@ -388,6 +409,70 @@ fn spawn_writer(
 /// aborts the connection's blocked I/O through its registry entry
 /// (`owner`), so the reader wakes and the connection tears down without
 /// waiting for the client to hang up.
+/// Write one queued item to the client: the counter arithmetic, the
+/// stream marker, the final marker, and the write itself. Returns whether
+/// the writer loop keeps going — false where it would have broken (an
+/// eviction flag raised under it, a failed write, or the final item
+/// written).
+fn write_queued_item(
+    writer: &mut LocalStream,
+    line: String,
+    evicted: &AtomicBool,
+    queued: &AtomicUsize,
+    stream_pane: &mut Option<String>,
+    owner: &(Clients, u64),
+) -> bool {
+    if evicted.load(Ordering::Relaxed) {
+        return false;
+    }
+    // Every line that leaves the queue passes here while the entry is
+    // live; the counter is the fan-out's queued-byte estimate (broadcast
+    // pushes add the line's bytes; replies and replays are uncounted), so
+    // a drain subtracts only what may have been counted — clamped at
+    // zero. The clamp biases the stall counter low for draining clients,
+    // the approximation the stall bound affords: a stalled client never
+    // drains, so its counter climbs monotonically toward eviction.
+    let drained = line.len();
+    let current = queued.load(Ordering::Relaxed);
+    if current > 0 {
+        if drained >= current {
+            queued.store(0, Ordering::Relaxed);
+        } else {
+            queued.fetch_sub(drained, Ordering::Relaxed);
+        }
+    }
+    let (last, line) = take_final_marker(line);
+    let line = match take_stream_marker(line) {
+        (Some(pane), rest) => {
+            *stream_pane = Some(pane);
+            rest
+        }
+        (None, line) => line,
+    };
+    let passes = stream_pane
+        .as_deref()
+        .is_none_or(|pane| pane_stream_passes(&line, pane));
+    let wrote = if passes {
+        write_line(writer, &line, evicted)
+    } else {
+        Ok(())
+    };
+    // The cancel waits until the final line is written: it aborts every
+    // pending call on the pipe, the writer's own `WriteFile` included.
+    // The eviction flag goes up HERE, after the bytes are on the wire —
+    // `end_connection_with` left it down while the line was only queued,
+    // so the writer's poll boundaries (the eviction check at the top of
+    // the loop, write_line's wake-abort on an earlier line) could not
+    // abandon the queue and drop the %exit (card 01a1a5c2: the flag going
+    // up at queue time lost the notification under load).
+    if last {
+        evicted.store(true, Ordering::Relaxed);
+        cancel_connection_io(&owner.0, owner.1);
+        return false;
+    }
+    wrote.is_ok()
+}
+
 pub(super) fn write_client_queue(
     writer: &mut LocalStream,
     rx: ClientRx,
@@ -417,67 +502,49 @@ pub(super) fn write_client_queue(
         crossbeam_channel::select! {
         recv(rx) -> next => match next {
             Ok(line) => {
-                if evicted.load(Ordering::Relaxed) {
-                    break;
-                }
-                // Every line that leaves the queue passes here while the
-                // entry is live; the counter is the fan-out's queued-byte
-                // estimate (broadcast pushes add the line's bytes; replies
-                // and replays are uncounted), so a drain subtracts only
-                // what may have been counted — clamped at zero. The clamp
-                // biases the stall counter low for draining clients, the
-                // approximation the stall bound affords: a stalled client
-                // never drains, so its counter climbs monotonically
-                // toward eviction.
-                let drained = line.len();
-                let current = queued.load(Ordering::Relaxed);
-                if current > 0 {
-                    if drained >= current {
-                        queued.store(0, Ordering::Relaxed);
-                    } else {
-                        queued.fetch_sub(drained, Ordering::Relaxed);
-                    }
-                }
-                let (last, line) = take_final_marker(line);
-                let line = match take_stream_marker(line) {
-                    (Some(pane), rest) => {
-                        stream_pane = Some(pane);
-                        rest
-                    }
-                    (None, line) => line,
-                };
-                let passes = stream_pane
-                    .as_deref()
-                    .is_none_or(|pane| pane_stream_passes(&line, pane));
-                let wrote = if passes {
-                    write_line(writer, &line, &evicted)
-                } else {
-                    Ok(())
-                };
-                // The cancel waits until the final line is written: it
-                // aborts every pending call on the pipe, the writer's own
-                // `WriteFile` included. The eviction flag goes up HERE,
-                // after the bytes are on the wire — `end_connection_with`
-                // left it down while the line was only queued, so the
-                // writer's poll boundaries (the eviction check at the top of
-                // the loop, write_line's wake-abort on an earlier line) could not
-                // abandon the queue and drop the %exit (card 01a1a5c2: the
-                // flag going up at queue time lost the notification under
-                // load).
-                if last {
-                    evicted.store(true, Ordering::Relaxed);
-                    cancel_connection_io(&owner.0, owner.1);
-                    break;
-                }
-                if wrote.is_err() {
+                if !write_queued_item(
+                    writer,
+                    line,
+                    &evicted,
+                    &queued,
+                    &mut stream_pane,
+                    &owner,
+                ) {
                     break;
                 }
             }
-            // Every sender is gone.
+            // Every sender is gone (crossbeam delivers the lines still
+            // buffered before this error).
             Err(crossbeam_channel::RecvError) => break,
         },
-        // Evicted: the flag is up and the evictor signalled.
-        recv(evict) -> _ => break,
+        recv(evict) -> signalled => match signalled {
+            // Evicted: the flag is up and the evictor signalled — queued
+            // lines are dropped on purpose.
+            Ok(()) => break,
+            // The evict SENDER was dropped without a signal: an
+            // unregistered connection's frame ended (a hook reporter never
+            // registers, so its abort handle — holding this sender — drops
+            // with the frame). This is the connection ending, not an
+            // eviction, so the queue must still drain: the latch contract
+            // ends the connection once its refusal has been SENT, and a
+            // random arm pick here could drop the queued refusal the frame
+            // is still owed. Deliver what is queued, then exit.
+            Err(crossbeam_channel::RecvError) => {
+                while let Ok(line) = rx.try_recv() {
+                    if !write_queued_item(
+                        writer,
+                        line,
+                        &evicted,
+                        &queued,
+                        &mut stream_pane,
+                        &owner,
+                    ) {
+                        break;
+                    }
+                }
+                break;
+            }
+        },
         }
     }
 }
@@ -487,6 +554,7 @@ pub(super) fn write_client_queue(
 enum Flow {
     Continue,
     Close,
+    FinalQueued,
 }
 
 impl Flow {
@@ -741,12 +809,21 @@ struct Connection {
     output_epoch: OutputEpoch,
     /// What the transport said about the peer at accept (card 01a1b228).
     peer: Option<PeerAttribution>,
+    /// The daemon's in-flight dispatch counter (PM-013): raised around
+    /// each command this connection dispatches, read by the shutdown
+    /// save's ordering and the mutating-command fence.
+    in_flight: Option<Arc<AtomicUsize>>,
+    /// The client socket's raw fd (PM-015): a parked wait-output probes
+    /// it for the client's hang-up. `None` on fd-less transports. Unread
+    /// on Windows, where the probe has no fd to peek.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    client_fd: Option<i32>,
 }
 
 impl Connection {
     /// The read loop: classify each line read and hand it to its handler
     /// until the connection closes or a handler ends it.
-    fn serve<R: BufRead>(&mut self, reader: &mut R) {
+    fn serve<R: BufRead>(&mut self, reader: &mut R) -> Flow {
         loop {
             self.watch_stream_if_due();
             // A fresh handle: the wake callback borrows the rest of this
@@ -758,10 +835,12 @@ impl Connection {
                 ControlLine::Line(line) => self.on_line(line),
                 ControlLine::Closed => Flow::Close,
                 ControlLine::Oversize => self.on_oversize(),
-                ControlLine::Undecodable(undecodable_len) => self.on_undecodable(undecodable_len),
+                ControlLine::Undecodable(undecodable_len, first) => {
+                    self.on_undecodable(undecodable_len, first)
+                }
             };
-            if flow == Flow::Close {
-                break;
+            if flow != Flow::Continue {
+                return flow;
             }
         }
     }
@@ -777,7 +856,7 @@ impl Connection {
         lines: &mut PolledLines,
         socket_fd: std::os::fd::RawFd,
         wake: &WakePipe,
-    ) {
+    ) -> Flow {
         loop {
             self.watch_stream_if_due();
             let evicted = Arc::clone(&self.evicted);
@@ -806,10 +885,12 @@ impl Connection {
                 ControlLine::Line(line) => self.on_line(line),
                 ControlLine::Closed => Flow::Close,
                 ControlLine::Oversize => self.on_oversize(),
-                ControlLine::Undecodable(undecodable_len) => self.on_undecodable(undecodable_len),
+                ControlLine::Undecodable(undecodable_len, first) => {
+                    self.on_undecodable(undecodable_len, first)
+                }
             };
-            if flow == Flow::Close {
-                break;
+            if flow != Flow::Continue {
+                return flow;
             }
         }
     }
@@ -891,20 +972,28 @@ impl Connection {
     /// command and the connection is closed, whether the line is complete
     /// or still unterminated.
     fn on_oversize(&mut self) -> Flow {
+        // PM-021: a JSON-latched connection reads its refusal as one JSON
+        // line — a hook reporter parses its one reply — and the latch
+        // contract closes on refused lines.
+        if self.hook_only {
+            let _ = self.enqueue("{\"error\":\"line exceeds 1 MiB budget\"}\n".to_string());
+            return Flow::Close;
+        }
         let command_number = self.next_command();
-        let _ = self.enqueue(emit_block(
+        self.enqueue_final(&emit_block(
             command_number,
             "line exceeds 1 MiB budget, closing connection",
             false,
-        ));
-        Flow::Close
+        ))
     }
 
     /// A non-UTF-8 line (e.g. send-keys -l carrying Latin-1 bytes) was read
     /// through its newline, so the stream stays line-framed, but its
     /// contents are unusable. Answer it like a parse error — a numbered
-    /// %error block — instead of dropping the whole client.
-    fn on_undecodable(&mut self, undecodable_len: usize) -> Flow {
+    /// %error block — instead of dropping the whole client. A JSON-latched
+    /// connection gets the refusal as one JSON line instead (PM-021) and
+    /// is closed like any other refused line.
+    fn on_undecodable(&mut self, undecodable_len: usize, first_byte: Option<u8>) -> Flow {
         let command_number = self.next_command();
         par_term_emu_core::debug_error!(
             "MUX",
@@ -913,6 +1002,19 @@ impl Connection {
             self.client_id,
             undecodable_len
         );
+        if self.hook_only {
+            let _ = self.enqueue("{\"error\":\"line is not valid UTF-8\"}\n".to_string());
+            return Flow::Close;
+        }
+        // PM-021: a first frame that looked like JSON ({ ... }) is a hook
+        // reporter too — its refusal reads as one JSON line, and the
+        // connection stays open (it has not latched yet).
+        if first_byte == Some(b'{') {
+            return Flow::after_send(
+                self.tx
+                    .send("{\"error\":\"line is not valid UTF-8\"}\n".to_string()),
+            );
+        }
         Flow::after_send(
             self.tx
                 .send(emit_block(command_number, "line is not valid UTF-8", false)),
@@ -933,38 +1035,51 @@ impl Connection {
         while line.ends_with('\n') || line.ends_with('\r') {
             line.pop();
         }
+        // PM-039: reporters prepend a UTF-8 BOM (U+FEFF) surprisingly
+        // often; classified verbatim, the frame became the control error
+        // 'unknown command: \u{feff}{...}' and the report was lost. Strip
+        // ONE leading BOM before grammar classification.
+        if let Some(stripped) = line.strip_prefix('\u{feff}') {
+            line = stripped.to_string();
+        }
         if !line.trim_start().starts_with('{') {
             if self.hook_only {
-                let _ = self.enqueue(HOOK_ONLY_LINE.to_string());
-                return Flow::Close;
+                return self.enqueue_final(HOOK_ONLY_LINE);
             }
             return match parse_line(&line) {
-                Ok(Line::Hook(report)) => self.on_hook(&report),
+                Ok(Line::Hook(report)) => self.on_hook(&report, false),
                 Ok(Line::Control(command)) => self.on_control(command, &line),
                 Err(err) => self.on_parse_error(&err, &line),
             };
         }
         self.hook_only = true;
-        let whole = serde_json::from_str::<serde_json::Value>(&line).is_ok();
-        let flow = self.on_hook(&line);
-        if whole {
-            flow
-        } else {
-            Flow::Close
+        let malformed = serde_json::from_str::<serde_json::Value>(&line).is_err();
+        self.on_hook(&line, malformed)
+    }
+
+    fn enqueue_final(&self, reply: &str) -> Flow {
+        match self.enqueue(final_item(reply)) {
+            Ok(()) => Flow::FinalQueued,
+            Err(()) => Flow::Close,
         }
     }
 
-    fn on_hook(&mut self, report: &str) -> Flow {
+    fn on_hook(&mut self, report: &str, malformed: bool) -> Flow {
         // A hook frame is a command like any other: a read-only stream
         // refuses it, as a numbered block so the stream filter delivers
         // the refusal.
         if self.stream.is_some_and(|mode| !mode.control) {
             let command_number = self.next_command();
-            return Flow::after_send(self.tx.send(emit_block(
+            let reply = emit_block(
                 command_number,
                 "observe-pane: this connection is a read-only pane stream",
                 false,
-            )));
+            );
+            return if malformed {
+                self.enqueue_final(&reply)
+            } else {
+                Flow::after_send(self.tx.send(reply))
+            };
         }
         let (reply, broadcast) = crate::mux::hooks::handle_report(report, &self.tree);
         if let Some(notification) = broadcast {
@@ -979,8 +1094,13 @@ impl Connection {
         // accumulates past the budget.
         let reply_bytes = reply.len();
         let queued = self.queued.fetch_add(reply_bytes, Ordering::Relaxed) + reply_bytes;
-        if self.enqueue(reply).is_err() {
-            return Flow::Close;
+        let flow = if malformed {
+            self.enqueue_final(&reply)
+        } else {
+            Flow::after_send(self.enqueue(reply))
+        };
+        if flow == Flow::Close {
+            return flow;
         }
         if queued >= HOOK_QUEUE_BYTES {
             log::warn!(
@@ -991,7 +1111,7 @@ impl Connection {
             self.evicted.store(true, Ordering::Relaxed);
             return Flow::Close;
         }
-        Flow::Continue
+        flow
     }
 
     fn on_control(&mut self, command: crate::mux::command::MuxCommand, line: &str) -> Flow {
@@ -1048,6 +1168,8 @@ impl Connection {
             client_id: Some(client_id),
             layouts_dir: self.layouts_dir.as_deref(),
             output_epoch: &self.output_epoch,
+            in_flight: self.in_flight.as_deref(),
+            client_fd: self.client_fd,
         };
         let dispatch_started = std::time::Instant::now();
         let reply = dispatch_contained(command, &ctx, self.persist.as_ref(), Some(&self.tx));
@@ -1248,6 +1370,8 @@ impl Connection {
             client_id: Some(self.client_id),
             layouts_dir: self.layouts_dir.as_deref(),
             output_epoch: &self.output_epoch,
+            in_flight: self.in_flight.as_deref(),
+            client_fd: self.client_fd,
         };
         // The epoch baseline is sampled BEFORE the export (the observe-pane
         // seed's lesson: sampling after only covers the lock-acquisition
@@ -1327,6 +1451,22 @@ impl Connection {
             err
         );
         Flow::after_send(self.enqueue(emit_block(command_number, err, false)))
+    }
+
+    /// Keep the abort sender alive until the writer consumes the final item.
+    /// Dropping it first can wake the writer's evict arm ahead of queued replies.
+    fn drain_writer(&self, writer: std::thread::JoinHandle<()>, flow: Flow) {
+        if flow != Flow::FinalQueued && !self.evicted.load(Ordering::Relaxed) {
+            let _ = self.tx.send(final_item(CLOSE_SENTINEL));
+        }
+        if !join_bounded(writer, CLOSE_JOIN_BOUND) {
+            self.evicted.store(true, Ordering::Relaxed);
+            if let Some(abort) = &self.registration.abort {
+                abort.cancel_blocked_io();
+            } else {
+                cancel_connection_io(&self.clients, self.client_id);
+            }
+        }
     }
 
     /// Every registered connection ends here — a clean disconnect, a socket
@@ -1597,6 +1737,10 @@ mod output_subscription_tests {
                 hook_only: false,
                 output_epoch: Arc::clone(&epoch),
                 peer: None,
+
+                in_flight: None,
+
+                client_fd: None,
             };
             (connection, rx)
         };
@@ -1716,5 +1860,82 @@ mod seed_export_tests {
             "three off-lock retries then the lock-held fallback"
         );
         assert_eq!(value, format!("v{}", MAX_SEED_EXPORT_RETRIES + 1));
+    }
+}
+
+/// The writer must drain a connection's queue when the connection ends by
+/// sender-drop rather than an eviction signal: a hook reporter never
+/// registers, so its abort handle — holding the evict channel's sender —
+/// drops with the frame, and a writer that picked the ready evict arm over
+/// the ready queue arm dropped the queued refusal the client was still
+/// owed (the split-frame suite test flaked on exactly this). The loop
+/// compounds one dice roll per iteration: any dropped refusal fails the
+/// test, so a regressed writer cannot pass 25 rounds by luck.
+#[cfg(all(test, unix))]
+mod writer_queue_tests {
+    use super::*;
+
+    #[test]
+    fn the_writer_drains_a_refusal_whose_evict_sender_dropped() {
+        use crate::mux::ipc::{accept_connection, bind_local_listener, connect_local_stream};
+        use interprocess::local_socket::traits::Stream as _;
+        const ROUNDS: usize = 25;
+        for round in 0..ROUNDS {
+            let dir = tempfile::Builder::new()
+                .prefix("par-mux-writer-drain-")
+                .tempdir()
+                .expect("tempdir");
+            let path = dir.path().join("w.sock");
+            let listener = bind_local_listener(&path).expect("bind");
+            let client = connect_local_stream(&path).expect("connect");
+            let (mut server, _abort) = accept_connection(&listener).expect("accept");
+            drop(listener);
+
+            let refusal = "{\"error\":\"invalid JSON: EOF while parsing\"}\n".to_string();
+            let (tx, rx) = crossbeam_channel::unbounded::<String>();
+            tx.send(refusal.clone()).expect("queue the refusal");
+            // The hook-connection-end shape: the queue's sender and the
+            // evict sender both drop before the writer starts, so its
+            // first select sees both arms ready.
+            drop(tx);
+            let (evict_tx, evict_rx) = crossbeam_channel::bounded::<()>(1);
+            drop(evict_tx);
+            let evicted = Arc::new(AtomicBool::new(false));
+
+            // The read timeout installs BEFORE the writer spawns: the
+            // writer can flush and tear the socket down mid-round under
+            // load, and a setsockopt on a hung-up peer returns EINVAL.
+            client
+                .set_recv_timeout(Some(std::time::Duration::from_secs(5)))
+                .expect("timeout installs");
+            let evicted_for_writer = Arc::clone(&evicted);
+            let writer = std::thread::spawn(move || {
+                write_client_queue(
+                    &mut server,
+                    rx,
+                    evict_rx,
+                    Arc::new(AtomicUsize::new(0)),
+                    evicted_for_writer,
+                    (Arc::default(), 1),
+                );
+            });
+
+            let mut got = String::new();
+            {
+                use std::io::Read as _;
+                (&client)
+                    .read_to_string(&mut got)
+                    .expect("read to the writer's end");
+            }
+            assert_eq!(
+                got, refusal,
+                "round {round}: the queued refusal must reach the client before the socket closes"
+            );
+            writer.join().expect("the writer exits");
+            assert!(
+                !evicted.load(Ordering::Relaxed),
+                "round {round}: a drain is not an eviction — the flag stays down"
+            );
+        }
     }
 }

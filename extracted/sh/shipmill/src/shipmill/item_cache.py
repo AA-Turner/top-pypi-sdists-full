@@ -1,0 +1,946 @@
+"""Spec 158: the item cache, `model.ItemSource` over SQLite (an Adapter, `docs/domain-inventory.md`).
+
+`items-v<N>.db` sits in the gate's state folder, `<git common dir>/shipmill`, which every worktree
+of a clone shares. It holds GitHub's facts per item (`model.ItemFacts`) and nothing derived: a
+reader derives state, holder and chain on read with `model.derive`. GitHub stays the source:
+deleting the file loses nothing a read can't rebuild (N-2).
+
+A signal that a row may be stale deletes it, and a missing row is read: the list read deletes the
+rows whose `updatedAt`, head or check rollup moved, the rows of items that left the open set, and
+the rows of issues whose blocker closed since the last list read; an operation's `forget` deletes
+the rows it wrote on, leaving a tombstone. A row read longer than `max_age` ago is missing.
+
+Only this module reads or writes a row: its codec turns a `model.ItemFacts` into an `items` row and
+its `links` rows and back, parsing every column with its type's own parser. No class of it is
+imported by another module; the CLI's entry point builds a `Cache` and hands it on as a
+`model.ItemSource`.
+"""
+
+import datetime as dt
+import json
+import os
+import re
+import sqlite3
+import subprocess
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass, fields
+from enum import StrEnum
+from pathlib import Path
+from typing import Any, Protocol
+
+from shipmill import item_list, model
+from shipmill.errors import ReleaseError
+from shipmill.model import ItemFacts, ItemRef, Known, LinkKind, Unread
+
+SCHEMA = 11  # S-158-4: raised by any change to model.ItemFacts' fields or to a marker's extraction
+NAME = f"items-v{SCHEMA}.db"
+FILE = re.compile(r"items-v(?P<schema>[1-9]\d*)\.db")
+BUSY_MS = 5000  # S-158-1: a writer waits this long for another's lock
+KEEP_OLD = dt.timedelta(days=7)  # S-158-10: another schema's file not written for this long is deleted
+CURSOR_OVERLAP = dt.timedelta(minutes=5)  # walk.CURSOR_OVERLAP: an update GitHub indexed late is listed again
+# S-158-13: file systems WAL's locks don't hold on, by the type `mount` or /proc/mounts names
+NETWORK = frozenset({"nfs", "nfs4", "smbfs", "cifs", "smb3", "afpfs", "webdav", "fuse.sshfs", "9p"})
+# S-158-13: folders a sync client keeps (iCloud Drive, a File Provider, Dropbox, OneDrive)
+SYNCED = re.compile(r"/(?:Library/Mobile Documents|Library/CloudStorage|Dropbox|OneDrive)(?:/|$)")
+
+
+class Mode(StrEnum):
+    """How the cache opened: for writing, read-only (`mode=ro`), or not at all, every read then
+    going to GitHub without a write (S-158-12)"""
+
+    WRITE = "write"
+    READ_ONLY = "read-only"
+    NONE = "none"
+
+
+class Reads(Protocol):
+    """What the cache reads GitHub through: a repo's list read (spec 123) and one item's full
+    read, its facts; a full read GitHub can't give raises a ReleaseError naming why"""
+
+    def listing(self, repo: str) -> item_list.Listing: ...
+
+    def item(self, ref: ItemRef) -> ItemFacts: ...
+
+
+def now() -> dt.datetime:
+    return dt.datetime.now(dt.UTC)
+
+
+def state_folder(cwd: Path) -> Path | None:
+    """The gate's state folder of the clone cwd is in, `<git common dir>/shipmill`; None outside a
+    git checkout, where there is no cache to write"""
+    proc = subprocess.run(
+        ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return Path(proc.stdout.strip()) / "shipmill" if proc.returncode == 0 and proc.stdout.strip() else None
+
+
+def mount_type(path: Path, mounts: str) -> str | None:
+    """The file system type of the mount path sits on, from `mount`'s lines (`dev on /x (apfs,
+    local)`) or /proc/mounts' (`dev /x ext4 rw`): the longest mount point that holds it"""
+    best: tuple[int, str] | None = None
+    target = str(path.resolve())
+    for line in mounts.splitlines():
+        darwin = re.fullmatch(r".+? on (?P<point>/.*?) \((?P<type>[^,)]+)[,)].*", line)
+        linux = re.fullmatch(r"\S+ (?P<point>/\S*) (?P<type>\S+) .*", line)
+        found = darwin or linux
+        if found is None:
+            continue
+        point = found["point"].replace("\\040", " ")
+        inside = target == point or target.startswith(point.rstrip("/") + "/")
+        if inside and (best is None or len(point) > best[0]):
+            best = (len(point), found["type"])
+    return None if best is None else best[1]
+
+
+MOUNT = "/sbin/mount"  # by its path: macOS and the BSDs keep it in /sbin, which a launchd PATH may lack
+
+
+def mounts() -> str:
+    """The host's mounts: /proc/mounts on Linux, `/sbin/mount`'s lines elsewhere, whatever PATH holds"""
+    proc_mounts = Path("/proc/mounts")
+    if proc_mounts.exists():
+        return proc_mounts.read_text(encoding="utf-8")
+    return subprocess.run([MOUNT], capture_output=True, text=True, check=True).stdout
+
+
+def synced(path: Path, listed: str | None = None) -> str | None:
+    """S-158-13: why WAL's locks don't hold where path sits (a network file system, or a folder a
+    sync client keeps); None on a local disk. listed stands in for the host's mounts"""
+    resolved = str(path.resolve())
+    if SYNCED.search(resolved) is not None:
+        return f"{resolved} is in a synced folder"
+    kind = mount_type(path, mounts() if listed is None else listed)
+    if kind is not None and kind.lower() in NETWORK:
+        return f"{resolved} is on a network file system ({kind})"
+    return None
+
+
+# The codec: one items row and its links rows per model.ItemFacts, and back. Every column is
+# written from its model type and parsed back by that type's own parser, refusing what it refuses
+
+
+def stamp(at: dt.datetime) -> str:
+    """A time as a column holds it, ISO in UTC; a time without a zone is refused"""
+    if at.utcoffset() is None:
+        raise ReleaseError(f"the item cache writes times with a zone, got {at.isoformat()}")
+    return at.astimezone(dt.UTC).isoformat()
+
+
+def moment(text: object, what: str) -> dt.datetime:
+    if not isinstance(text, str):
+        raise ReleaseError(f"the item cache's {what} is no time: {text!r}")
+    found = dt.datetime.fromisoformat(text)
+    if found.utcoffset() != dt.timedelta(0):
+        raise ReleaseError(f"the item cache's {what} is no time in UTC: {text!r}")
+    return found
+
+
+def key(ref: ItemRef) -> str:
+    """A row's key: its ItemRef's one string form, the repo folded as ItemRef compares it"""
+    return f"{ref.key[0]}#{ref.key[1]}"
+
+
+def relations(facts: ItemFacts) -> list[tuple[LinkKind, ItemRef]]:
+    """S-158-25: an item's links, from its relation fields alone, in their order"""
+    found = [(LinkKind.WAITS_ON, r) for r in facts.waits_on]
+    found += [] if facts.parent is None else [(LinkKind.PARENT, facts.parent)]
+    found += [(LinkKind.CHILD, r) for r in facts.children]
+    found += [(LinkKind.CLOSES, r) for r in facts.closes]
+    return found
+
+
+def author_record(author: model.Author) -> list[object]:
+    return [author.login, author.association.value, author.bot]
+
+
+def author_of(record: object) -> model.Author:
+    if not isinstance(record, list) or len(record) != 3:
+        raise ReleaseError(f"the item cache holds an author that is no [login, association, bot]: {record!r}")
+    login, association, bot = record
+    return model.Author(login, model.Association(association), bool_of(bot, "bot"))
+
+
+def depends_of(record: object) -> model.DependsLines:
+    if not isinstance(record, dict) or set(record) != {"refs", "malformed", "unfilled"}:
+        raise ReleaseError(f"the item cache holds Depends on lines that are no record: {record!r}")
+    return model.DependsLines(
+        tuple(ItemRef.parse(r) for r in record["refs"]), tuple(record["malformed"]), tuple(record["unfilled"])
+    )
+
+
+def remark_record(remark: model.Remark) -> dict[str, object]:
+    return {
+        "author": author_record(remark.author),
+        "at": stamp(remark.at),
+        "agent": remark.agent,
+        "mark": None if remark.mark is None else remark.mark.value,
+        "verdict": None
+        if remark.verdict is None
+        else {
+            "word": remark.verdict.word,
+            "implement": remark.verdict.implement,
+            "serves": [g.goal for g in remark.verdict.serves],
+            "plan": remark.verdict.plan,
+            "revisit": None
+            if remark.verdict.revisit is None
+            else {"paths": list(remark.verdict.revisit.paths), "readable": remark.verdict.revisit.readable},
+            "lead": [g.goal for g in remark.verdict.lead],
+            "hits": remark.verdict.hits,
+            "grouped": [str(r) for r in remark.verdict.grouped],
+        },
+        "decision": None
+        if remark.decision is None
+        else {"by": remark.decision.by, "choice": remark.decision.choice, "until": remark.decision.until},
+        "handoff": None if remark.handoff is None else remark.handoff.step,
+        "holds": [str(r) for r in remark.holds],
+        "relay": None
+        if remark.relay is None
+        else {"by": remark.relay.by, "veto": remark.relay.veto, "refusals": list(remark.relay.refusals)},
+        "reverted": None if remark.reverted is None else [remark.reverted.pr, remark.reverted.revert],
+        "done": remark.done,
+        "check": None
+        if remark.check is None
+        else {
+            "kind": remark.check.kind.value,
+            "after": None if remark.check.after is None else stamp(remark.check.after),
+            "who": remark.check.who,
+        },
+    }
+
+
+def remark_of(record: object) -> model.Remark:
+    if not isinstance(record, dict):
+        raise ReleaseError(f"the item cache holds a comment that is no record: {record!r}")
+    verdict, decision, handoff, relay = record["verdict"], record["decision"], record["handoff"], record["relay"]
+    reverted = record["reverted"]
+    check = record["check"]
+    return model.Remark(
+        author_of(record["author"]),
+        moment(record["at"], "comment time"),
+        bool_of(record["agent"], "agent"),
+        None if record["mark"] is None else model.CommentMark(record["mark"]),
+        None
+        if verdict is None
+        else model.TriageVerdict(
+            verdict["word"],
+            bool_of(verdict["implement"], "implement"),
+            tuple(model.GoalRef.parse(g) for g in verdict["serves"]),
+            bool_of(verdict["plan"], "plan"),
+            revisit_of(verdict["revisit"]),
+            tuple(model.GoalRef.parse(g) for g in verdict["lead"]),
+            verdict["hits"],
+            tuple(ItemRef.parse(r) for r in verdict["grouped"]),
+        ),
+        None if decision is None else model.DecisionNote(decision["by"], decision["choice"], decision["until"]),
+        None if handoff is None else model.HandOff(handoff),
+        tuple(ItemRef.parse(r) for r in record["holds"]),
+        None
+        if relay is None
+        else model.RelayMark(relay["by"], bool_of(relay["veto"], "relay veto"), tuple(relay["refusals"])),
+        None if reverted is None else model.RevertMark(*reverted),
+        bool_of(record["done"], "done"),
+        None
+        if check is None
+        else model.CheckMark(
+            model.CheckKind(check["kind"]),
+            None if check["after"] is None else moment(check["after"], "check-after time"),
+            check["who"],
+        ),
+    )
+
+
+def pull_record(pull: model.LinkedPull) -> dict[str, object]:
+    return {
+        "number": pull.number,
+        "state": pull.state.value,
+        "link": None if pull.link is None else pull.link.value,
+        "spec": pull.spec,
+        "author": None if pull.author is None else author_record(pull.author),
+        "draft": pull.draft,
+        "labels": list(pull.labels.names),
+        "merged_at": pull.merged_at,
+        "closed_at": pull.closed_at,
+    }
+
+
+def pull_of(record: object) -> model.LinkedPull:
+    if not isinstance(record, dict):
+        raise ReleaseError(f"the item cache holds a linked pull request that is no record: {record!r}")
+    link, author = record["link"], record["author"]
+    return model.LinkedPull(
+        record["number"],
+        model.PullState(record["state"]),
+        None if link is None else model.PullLink(link),
+        bool_of(record["spec"], "spec"),
+        None if author is None else author_of(author),
+        bool_of(record["draft"], "draft"),
+        model.Labels.of(model.LabelName(n) for n in record["labels"]),
+        record["merged_at"],
+        record["closed_at"],
+    )
+
+
+def close_record(close: model.CloseEvent) -> dict[str, object]:
+    return {
+        "at": None if close.at is None else stamp(close.at),
+        "actor": close.actor,
+        "pull": close.pull,
+        "commit": close.commit,
+    }
+
+
+def close_of(record: object) -> model.CloseEvent | None:
+    if record is None:
+        return None
+    if not isinstance(record, dict) or set(record) != {"at", "actor", "pull", "commit"}:
+        raise ReleaseError(f"the item cache holds a close that is no record: {record!r}")
+    at = None if record["at"] is None else moment(record["at"], "close time")
+    return model.CloseEvent(at, record["actor"], record["pull"], record["commit"])
+
+
+def revisit_of(record: object) -> model.RevisitLine | None:
+    if record is None:
+        return None
+    if not isinstance(record, dict) or set(record) != {"paths", "readable"} or not isinstance(record["paths"], list):
+        raise ReleaseError(f"the item cache holds Revisit on lines that are no record: {record!r}")
+    return model.RevisitLine(tuple(record["paths"]), bool_of(record["readable"], "revisit readable"))
+
+
+def bool_of(value: object, what: str) -> bool:
+    if not isinstance(value, bool):
+        raise ReleaseError(f"the item cache's {what} is no true or false: {value!r}")
+    return value
+
+
+def encode(facts: ItemFacts, read_at: dt.datetime) -> tuple[dict[str, object], list[tuple[str, str, str, int, str]]]:
+    """Spec 158: an item's facts as its items row (flat columns for what readers select on, and
+    `facts`, the rest) and its links rows (src, dst, kind, its place among its kind, dst as read)"""
+    pull = facts.pull
+    rest = {
+        "ref": str(facts.ref),
+        "labels": list(facts.labels.names),
+        "author": None if facts.author is None else author_record(facts.author),
+        "upgrade": facts.upgrade,
+        "closed_as": None if facts.closed_as is None else facts.closed_as.value,
+        "check": facts.check,
+        "close": None if facts.close is None else close_record(facts.close),
+        "child_count": facts.child_count,
+        "builds": facts.builds,
+        "evidence": [str(r) for r in facts.evidence],
+        "blocked_by": [str(r) for r in facts.blocked_by],
+        "depends": {
+            "refs": [str(r) for r in facts.depends.refs],
+            "malformed": list(facts.depends.malformed),
+            "unfilled": list(facts.depends.unfilled),
+        },
+        "pulls": [pull_record(p) for p in facts.pulls],
+        "assignees": list(facts.assignees),
+        "milestone": facts.milestone,
+        "comments": [remark_record(c) for c in facts.comments],
+        "pull": None
+        if pull is None
+        else {
+            "head": pull.head,
+            "base": pull.base,
+            "draft": pull.draft,
+            "merge": pull.merge.value,
+            "rollup": None if pull.rollup is None else pull.rollup.value,
+            "fork": pull.fork,
+        },
+    }
+    row: dict[str, object] = {
+        "key": key(facts.ref),
+        "repo": facts.ref.repo.casefold(),
+        "kind": facts.kind.value,
+        "open": int(facts.open),
+        "title": facts.title,
+        "updated_at": facts.updated_at,
+        "closed_at": facts.closed_at,
+        "goal": None if facts.goal is None else facts.goal.goal,
+        "project": None if facts.project is None else str(facts.project),
+        "read_at": stamp(read_at),
+        "facts": json.dumps(rest, sort_keys=True),
+    }
+    seen: dict[LinkKind, int] = {}
+    links = []
+    for kind, ref in relations(facts):
+        seen[kind] = seen.get(kind, -1) + 1
+        links.append((key(facts.ref), key(ref), kind.value, seen[kind], str(ref)))
+    return row, links
+
+
+def decode(row: Mapping[str, Any], links: Sequence[Mapping[str, Any]]) -> Known:
+    """Spec 158: an items row and its links rows back into the same facts, every column parsed by
+    its type's parser: a value the type refuses is refused, as a ReleaseError naming the row"""
+    try:
+        return parsed(row, links)
+    except (ValueError, KeyError, TypeError) as error:
+        raise ReleaseError(f"the item cache's row {row.get('key')} doesn't parse: {error!r}") from error
+
+
+def parsed(row: Mapping[str, Any], links: Sequence[Mapping[str, Any]]) -> Known:
+    rest = json.loads(row["facts"])
+    ref = ItemRef.parse(rest["ref"])
+    if key(ref) != row["key"]:
+        raise ReleaseError(f"the item cache's row {row['key']} holds the facts of {ref}")
+    by_kind: dict[LinkKind, list[tuple[int, ItemRef]]] = {k: [] for k in LinkKind}
+    for link in links:
+        target = ItemRef.parse(link["dst_ref"])
+        if key(target) != link["dst"]:
+            raise ReleaseError(f"the item cache's link to {link['dst']} names {target}")
+        by_kind[LinkKind(link["kind"])].append((int(link["seq"]), target))
+    ordered = {k: tuple(r for _, r in sorted(v, key=lambda p: p[0])) for k, v in by_kind.items()}
+    if len(ordered[LinkKind.PARENT]) > 1:
+        raise ReleaseError(f"the item cache holds two parents of {ref}")
+    pull = rest["pull"]
+    author = rest["author"]
+    facts = ItemFacts(
+        ref,
+        model.Kind(row["kind"]),
+        open=bool_of(bool(row["open"]) if row["open"] in (0, 1) else row["open"], "open"),
+        title=row["title"],
+        updated_at=row["updated_at"],
+        closed_at=row["closed_at"],
+        goal=None if row["goal"] is None else model.GoalRef.parse(row["goal"]),
+        project=None if row["project"] is None else ItemRef.parse(row["project"]),
+        waits_on=ordered[LinkKind.WAITS_ON],
+        parent=ordered[LinkKind.PARENT][0] if ordered[LinkKind.PARENT] else None,
+        children=ordered[LinkKind.CHILD],
+        closes=ordered[LinkKind.CLOSES],
+        labels=model.Labels.of(model.LabelName(n) for n in rest["labels"]),
+        author=None if author is None else author_of(author),
+        comments=tuple(remark_of(c) for c in rest["comments"]),
+        pull=None
+        if pull is None
+        else model.PullFacts(
+            pull["head"],
+            pull["base"],
+            bool_of(pull["draft"], "draft"),
+            model.MergeState(pull["merge"]),
+            None if pull["rollup"] is None else model.Rollup(pull["rollup"]),
+            bool_of(pull["fork"], "fork"),
+        ),
+        upgrade=rest["upgrade"],
+        blocked_by=tuple(ItemRef.parse(r) for r in rest["blocked_by"]),
+        depends=depends_of(rest["depends"]),
+        pulls=tuple(pull_of(p) for p in rest["pulls"]),
+        assignees=tuple(rest["assignees"]),
+        milestone=rest["milestone"],
+        closed_as=None if rest["closed_as"] is None else model.Closed(rest["closed_as"]),
+        check=bool_of(rest["check"], "check"),
+        close=close_of(rest["close"]),
+        child_count=rest["child_count"],
+        builds=rest["builds"],
+        evidence=tuple(ItemRef.parse(r) for r in rest["evidence"]),
+    )
+    return Known(facts, moment(row["read_at"], "read_at"))
+
+
+def fingerprint() -> list[str]:
+    """S-158-4: the shape a row's facts take, each record's fields and their types, nested: a
+    test pins it to SCHEMA, so a change fails until SCHEMA is raised"""
+    found: list[str] = []
+    todo: list[type] = [ItemFacts]
+    seen: set[type] = set()
+    while todo:
+        record = todo.pop(0)
+        if record in seen:
+            continue
+        seen.add(record)
+        for f in fields(record):
+            found.append(f"{record.__name__}.{f.name}: {f.type}")
+            for name in re.findall(r"[A-Z]\w+", str(f.type)):
+                nested = getattr(model, name, None)
+                if isinstance(nested, type) and hasattr(nested, "__dataclass_fields__"):
+                    todo.append(nested)
+                elif isinstance(nested, type) and issubclass(nested, StrEnum):
+                    found.append(f"{name}: {sorted(v.value for v in nested)}")
+    return sorted(set(found))
+
+
+TABLES = (
+    "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS items (key TEXT PRIMARY KEY, repo TEXT NOT NULL, kind TEXT NOT NULL,"
+    " open INTEGER NOT NULL, title TEXT, updated_at TEXT, closed_at TEXT, goal TEXT, project TEXT,"
+    " read_at TEXT NOT NULL, facts TEXT NOT NULL)",
+    "CREATE INDEX IF NOT EXISTS items_repo ON items (repo, open)",
+    "CREATE TABLE IF NOT EXISTS links (src TEXT NOT NULL, dst TEXT NOT NULL, kind TEXT NOT NULL,"
+    " seq INTEGER NOT NULL, dst_ref TEXT NOT NULL, PRIMARY KEY (src, kind, seq))",
+    "CREATE INDEX IF NOT EXISTS links_src ON links (src, kind)",
+    "CREATE INDEX IF NOT EXISTS links_dst ON links (dst, kind)",
+    "CREATE TABLE IF NOT EXISTS lists (repo TEXT PRIMARY KEY, listed_at TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS forgotten (key TEXT PRIMARY KEY, repo TEXT NOT NULL, at TEXT NOT NULL)",
+    # #2939: GitHub's answers to the triage rules' repo reads (tags, compares, decided pull requests,
+    # the direction), keyed by the query or command, as read; no item's facts
+    "CREATE TABLE IF NOT EXISTS answers (key TEXT PRIMARY KEY, read_at TEXT NOT NULL, answer TEXT NOT NULL)",
+)
+
+
+# S-158-14: `items show`'s drill, one recursive query over links: down the links that keep an item
+# open (waits_on, child, closes) to a depth bound, through open items alone (a closed item keeps
+# nothing open), then one level up (its parent, and what waits on it)
+DRILL = (
+    "WITH RECURSIVE down(key, ref, depth) AS ("
+    " SELECT :root, NULL, 0"
+    " UNION"
+    " SELECT l.dst, l.dst_ref, d.depth + 1 FROM down d"
+    " JOIN items i ON i.key = d.key AND i.open = 1 JOIN links l ON l.src = d.key"
+    f" WHERE l.kind IN ('{LinkKind.WAITS_ON}', '{LinkKind.CHILD}', '{LinkKind.CLOSES}') AND d.depth < :depth"
+    ")"
+    " SELECT ref, MIN(depth) AS depth FROM ("
+    " SELECT ref, depth FROM down WHERE ref IS NOT NULL"
+    f" UNION ALL SELECT dst_ref, 1 FROM links WHERE src = :root AND kind = '{LinkKind.PARENT}'"
+    " UNION ALL SELECT json_extract(i.facts, '$.ref'), 1 FROM links l JOIN items i ON i.key = l.src"
+    f" WHERE l.dst = :root AND l.kind = '{LinkKind.WAITS_ON}'"
+    ") GROUP BY ref ORDER BY depth, ref"
+)
+
+
+@dataclass(frozen=True, slots=True)
+class Opened:
+    """How the cache opened: its mode, its connection (None when it didn't open), why it didn't
+    open for writing, and its journal mode"""
+
+    mode: Mode
+    db: sqlite3.Connection | None
+    why: str | None
+    journal: str | None
+
+
+def sweep(folder: Path, at: dt.datetime) -> None:
+    """S-158-10: delete another schema's items-v<M>.db, with its -wal and -shm, not written for
+    KEEP_OLD; keep one written since, which a gate or session on that version still uses"""
+    for path in folder.glob("items-v*.db"):
+        found = FILE.fullmatch(path.name)
+        if found is None or int(found["schema"]) == SCHEMA:
+            continue
+        written = max(
+            dt.datetime.fromtimestamp(p.stat().st_mtime, dt.UTC)
+            for p in (path, path.with_name(path.name + "-wal"), path.with_name(path.name + "-shm"))
+            if p.exists()
+        )
+        if at - written >= KEEP_OLD:
+            for p in (path, path.with_name(path.name + "-wal"), path.with_name(path.name + "-shm")):
+                p.unlink(missing_ok=True)
+
+
+def connect(path: Path, journal: str) -> sqlite3.Connection:
+    db = sqlite3.connect(path, timeout=BUSY_MS / 1000, isolation_level=None)
+    db.row_factory = sqlite3.Row
+    db.execute(f"PRAGMA busy_timeout = {BUSY_MS}")
+    found = db.execute(f"PRAGMA journal_mode = {journal}").fetchone()[0]
+    if str(found).lower() != journal.lower():
+        db.close()
+        raise ReleaseError(f"the item cache {path} can't use journal_mode={journal}: it reads {found}")
+    return db
+
+
+def schema_of(db: sqlite3.Connection) -> str | None:
+    tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    if "meta" not in tables:
+        return None
+    row = db.execute("SELECT value FROM meta WHERE key = 'schema'").fetchone()
+    return None if row is None else str(row[0])
+
+
+def open_cache(folder: Path, at: dt.datetime, listed_mounts: str | None = None) -> Opened:
+    """S-158-1, S-158-4, S-158-10, S-158-12, S-158-13: open items-v<N>.db in folder: WAL, or
+    rollback-journal on a network or synced file system; a file of another schema deleted and
+    created again; for writing, else read-only, else not at all, naming why"""
+    path = folder / NAME
+    journal = "DELETE" if synced(folder.parent, listed_mounts) is not None else "WAL"
+    why: str | None = None
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        writable = os.access(folder, os.W_OK)
+    except OSError as error:
+        writable, why = False, f"{folder}: {error.strerror}"
+    if not writable and why is None:
+        why = f"{folder} is not writable"
+    if writable:
+        sweep(folder, at)
+        db = connect(path, journal)
+        if schema_of(db) not in (None, str(SCHEMA)):
+            db.close()
+            for p in (path, path.with_name(path.name + "-wal"), path.with_name(path.name + "-shm")):
+                p.unlink(missing_ok=True)
+            db = connect(path, journal)
+        for statement in TABLES:
+            db.execute(statement)
+        db.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('schema', ?)", (str(SCHEMA),))
+        return Opened(Mode.WRITE, db, None, journal)
+    if not path.exists():
+        return Opened(Mode.NONE, None, why, None)
+    try:
+        db = sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True, isolation_level=None)
+        db.row_factory = sqlite3.Row
+        if schema_of(db) != str(SCHEMA):
+            db.close()
+            return Opened(Mode.NONE, None, f"{why}, and its schema is not {SCHEMA}", None)
+        return Opened(Mode.READ_ONLY, db, why, None)
+    except sqlite3.Error as error:
+        return Opened(Mode.NONE, None, f"{why}, and it doesn't open read-only: {error}", None)
+
+
+class Cache:
+    """S-158-5: `model.ItemSource` over items-v<N>.db: rows no older than a reader's max_age, a
+    repo's list read when its listed_at is older, and a full read of each missing row, written
+    with its links in one transaction"""
+
+    def __init__(
+        self,
+        folder: Path,
+        reads: Reads,
+        clock: Callable[[], dt.datetime] = now,
+        listed_mounts: str | None = None,
+    ) -> None:
+        self._reads = reads
+        self._clock = clock
+        self._opened = open_cache(folder, clock(), listed_mounts)
+
+    @property
+    def mode(self) -> Mode:
+        return self._opened.mode
+
+    def clock(self) -> dt.datetime:
+        return self._clock()
+
+    @property
+    def why(self) -> str | None:
+        """S-158-12: why the cache didn't open for writing; None when it did"""
+        return self._opened.why
+
+    @property
+    def journal(self) -> str | None:
+        return self._opened.journal
+
+    def close(self) -> None:
+        if self._opened.db is not None:
+            self._opened.db.close()
+
+    @contextmanager
+    def _write(self) -> Iterator[sqlite3.Connection]:
+        """One short BEGIN IMMEDIATE transaction"""
+        db = self._opened.db
+        if db is None or self._opened.mode is not Mode.WRITE:
+            raise ReleaseError(f"the item cache can't be written: {self.why}")
+        db.execute("BEGIN IMMEDIATE")
+        done = False
+        try:
+            yield db
+            done = True
+        finally:
+            db.execute("COMMIT" if done else "ROLLBACK")
+
+    def listed_at(self, repo: str) -> dt.datetime | None:
+        db = self._opened.db
+        if db is None:
+            return None
+        row = db.execute("SELECT listed_at FROM lists WHERE repo = ?", (repo.casefold(),)).fetchone()
+        return None if row is None else moment(row["listed_at"], "listed_at")
+
+    def _row(self, ref: ItemRef) -> Known | None:
+        db = self._opened.db
+        if db is None:
+            return None
+        row = db.execute("SELECT * FROM items WHERE key = ?", (key(ref),)).fetchone()
+        if row is None:
+            return None
+        links = db.execute("SELECT * FROM links WHERE src = ? ORDER BY kind, seq", (key(ref),)).fetchall()
+        return decode(row, links)
+
+    def known(self, ref: ItemRef) -> Known | None:
+        """The row there is for ref, whatever its age; None without one"""
+        return self._row(ref)
+
+    def drill(self, ref: ItemRef, depth: int) -> tuple[ItemRef, ...]:
+        """S-158-14: the items the stored links reach from ref, in one recursive query: what it
+        waits on, its sub-issues and the pull requests that close it, transitively to depth
+        through the open ones (a closed item's own links keep nothing open), then
+        its parent and the items whose links wait on it, one level; ref itself not among them"""
+        db = self._opened.db
+        if db is None:
+            return ()
+        rows = db.execute(DRILL, {"root": key(ref), "depth": depth}).fetchall()
+        found = (ItemRef.parse(str(r["ref"])) for r in rows)
+        return tuple(dict.fromkeys(r for r in found if r != ref))
+
+    def write(self, facts: ItemFacts, read_at: dt.datetime) -> bool:
+        """S-158-29: write an item's facts and links read at read_at, in one transaction; refused,
+        leaving the stored state, when the stored row's updated_at is newer than the write's or a
+        tombstone of the item was left after the read began. Whether it was written"""
+        row, links = encode(facts, read_at)
+        with self._write() as db:
+            stored = db.execute("SELECT updated_at FROM items WHERE key = ?", (row["key"],)).fetchone()
+            if stored is not None and older(facts.updated_at, stored["updated_at"]):
+                return False
+            tomb = db.execute("SELECT at FROM forgotten WHERE key = ?", (row["key"],)).fetchone()
+            if tomb is not None and moment(tomb["at"], "tombstone") > read_at:
+                return False
+            columns = ", ".join(row)
+            db.execute(
+                f"INSERT OR REPLACE INTO items ({columns}) VALUES ({', '.join('?' for _ in row)})", tuple(row.values())
+            )
+            db.execute("DELETE FROM links WHERE src = ?", (row["key"],))
+            db.executemany("INSERT INTO links (src, dst, kind, seq, dst_ref) VALUES (?, ?, ?, ?, ?)", links)
+        return True
+
+    def answer(self, asked: str, max_age: dt.timedelta) -> str | None:
+        """#2939: the answer kept for a repo read, when read no longer than max_age ago; None
+        without one"""
+        db = self._opened.db
+        if db is None:
+            return None
+        row = db.execute("SELECT read_at, answer FROM answers WHERE key = ?", (asked,)).fetchone()
+        if row is None or self._clock() - moment(row["read_at"], "an answer's read_at") > max_age:
+            return None
+        return str(row["answer"])
+
+    def keep(self, asked: str, answer: str, read_at: dt.datetime) -> None:
+        """#2939: keep a repo read's answer read at read_at; a cache not open for writing keeps
+        nothing (S-158-12)"""
+        if self._opened.mode is not Mode.WRITE:
+            return
+        with self._write() as db:
+            kept = (asked, stamp(read_at), answer)
+            db.execute("INSERT OR REPLACE INTO answers (key, read_at, answer) VALUES (?, ?, ?)", kept)
+
+    def forget(self, refs: Iterable[ItemRef]) -> None:
+        """Drop the rows of these items and leave a tombstone each, so a slow reader that read one
+        before can't write it back (S-158-29)"""
+        at = stamp(self._clock())
+        with self._write() as db:
+            for ref in refs:
+                db.execute("DELETE FROM items WHERE key = ?", (key(ref),))
+                db.execute("DELETE FROM links WHERE src = ?", (key(ref),))
+                db.execute(
+                    "INSERT OR REPLACE INTO forgotten (key, repo, at) VALUES (?, ?, ?)",
+                    (key(ref), ref.repo.casefold(), at),
+                )
+
+    def refresh(self, repo: str) -> item_list.Listing:
+        """S-158-3, S-158-9, S-158-27, S-158-29: the repo's list read, and in one transaction the
+        rows it shows stale deleted: a row whose updatedAt moved, a pull request's whose head or
+        check rollup moved, an open row the list no longer names, a closed row it names again, an
+        open issue's whose blocker closed at or after the last listed_at, and a closed row no open
+        row links to; then its
+        listed_at written and its tombstones older than the read dropped"""
+        start = self._clock()
+        listing = self._reads.listing(repo)
+        if self._opened.mode is not Mode.WRITE:
+            return listing
+        since = self.listed_at(repo)
+        folded = repo.casefold()
+        with self._write() as db:
+            stale: set[str] = set()
+            for row in db.execute("SELECT * FROM items WHERE repo = ?", (folded,)).fetchall():
+                number = int(str(row["key"]).rsplit("#", 1)[1])
+                listed = listing.items.get(number)
+                if not row["open"]:  # a closed row the open list names was reopened
+                    if listed is not None:
+                        stale.add(row["key"])
+                elif listed is None or moved(row, listed, since):
+                    stale.add(row["key"])
+            for k in stale:
+                db.execute("DELETE FROM items WHERE key = ?", (k,))
+                db.execute("DELETE FROM links WHERE src = ?", (k,))
+            db.execute(
+                "DELETE FROM items WHERE open = 0 AND key NOT IN"
+                " (SELECT l.dst FROM links l JOIN items i ON i.key = l.src WHERE i.open = 1)"
+            )
+            db.execute("DELETE FROM links WHERE src NOT IN (SELECT key FROM items)")
+            db.execute(
+                "INSERT OR REPLACE INTO lists (repo, listed_at) VALUES (?, ?)", (folded, stamp(start - CURSOR_OVERLAP))
+            )
+            db.execute("DELETE FROM forgotten WHERE repo = ? AND at < ?", (folded, stamp(start)))
+        return listing
+
+    def read(self, refs: Sequence[ItemRef], *, max_age: dt.timedelta) -> dict[ItemRef, Known | Unread]:
+        """S-158-5, S-158-28: each ref's facts no older than max_age: a repo whose listed_at is
+        older than max_age is list-read first, one list read per repo; a row read longer ago
+        than max_age, or none, is read from GitHub and written; max_age 0 reads every ref again.
+        S-158-17: a repo whose list read fails gives each of its refs as `Unread`, with why, and
+        the other repos' refs are read as before"""
+        if max_age < dt.timedelta(0):
+            raise ReleaseError(f"an item cache read's max_age is 0 or more, got {max_age}")
+        start = self._clock()
+        writes = self._opened.mode is Mode.WRITE
+        found: dict[ItemRef, Known | Unread] = {}
+        if max_age == dt.timedelta(0) and writes:
+            self.forget(refs)
+        elif writes:
+            for repo in dict.fromkeys(r.repo.casefold() for r in refs):
+                listed = self.listed_at(repo)
+                if listed is not None and start - listed <= max_age:
+                    continue
+                try:
+                    self.refresh(next(r.repo for r in refs if r.repo.casefold() == repo))
+                except ReleaseError as error:
+                    why = f"the list read of {repo} failed: {' '.join(str(error).split())}"
+                    found |= {r: Unread(r, why) for r in refs if r.repo.casefold() == repo}
+        for ref in dict.fromkeys(refs):
+            if ref in found:
+                continue
+            row = self._row(ref) if max_age > dt.timedelta(0) else None
+            if row is not None and start - row.read_at <= max_age:
+                found[ref] = row
+                continue
+            read_at = self._clock()
+            try:
+                facts = self._reads.item(ref)
+            except ReleaseError as error:
+                found[ref] = Unread(ref, " ".join(str(error).split()) or "the read failed")
+                continue
+            if writes:
+                self.write(facts, read_at)
+            found[ref] = Known(facts, read_at)
+        return found
+
+
+def older(new: str | None, stored: object) -> bool:
+    """Whether a write's updated_at is older than the stored row's"""
+    if new is None or not isinstance(stored, str):
+        return False
+    return dt.datetime.fromisoformat(new) < dt.datetime.fromisoformat(stored)
+
+
+def moved(row: Mapping[str, Any], listed: item_list.Listed, since: dt.datetime | None) -> bool:
+    """S-158-3, S-158-27: whether the list shows a row stale: its updatedAt differs, a pull
+    request's head or check rollup differs, or an issue's blocker closed at or after since"""
+    stored = row["updated_at"]
+    if stored is None or dt.datetime.fromisoformat(stored) != listed.updated:
+        return True
+    if listed.head is not None:
+        pull = json.loads(row["facts"])["pull"]
+        rollup = None if listed.rollup is None else listed.rollup.value
+        if pull is None or pull["head"] != listed.head or pull["rollup"] != rollup:
+            return True
+    return since is not None and listed.freed(since)
+
+
+class NoReads:
+    """Reads for a cache a writer opens only to write what it read itself: it reads nothing"""
+
+    def listing(self, repo: str) -> item_list.Listing:
+        raise ReleaseError(f"this item cache only writes: it lists no repo ({repo})")
+
+    def item(self, ref: ItemRef) -> ItemFacts:
+        raise ReleaseError(f"this item cache only writes: it reads no item ({ref})")
+
+
+def record(
+    folder: Path, facts: Iterable[ItemFacts], read_at: dt.datetime, refused: Iterable[ItemRef] = ()
+) -> str | None:
+    """Spec 158: a reader's full reads written to the cache in folder, each in its own short
+    transaction, a write the cache refuses (S-158-29) left out, and the rows of the items whose
+    facts the read refused dropped, so none is served stale (#2915); why it couldn't write, or None"""
+    cache = Cache(folder, NoReads())
+    try:
+        if cache.mode is not Mode.WRITE:
+            return cache.why
+        dropped = list(refused)
+        if dropped:
+            cache.forget(dropped)
+        for found in facts:
+            cache.write(found, read_at)
+        return None
+    finally:
+        cache.close()
+
+
+class GitHubReads:
+    """Reads: the list read through item_list, and an item's full read, an issue's by the
+    triage read's own fields and a pull request's by PULL_FACTS, each turned into facts by the
+    triage read's extraction (spec 158)"""
+
+    def __init__(self, graphql: item_list.GraphQL, marker: str = "Triage:") -> None:
+        self._graphql = graphql
+        self._marker = marker
+
+    def listing(self, repo: str) -> item_list.Listing:
+        return item_list.read(repo, self._graphql)
+
+    def item(self, ref: ItemRef) -> ItemFacts:
+        from shipmill.state import triage  # the triage read is this read's extraction
+
+        owner, _, name = ref.repo.partition("/")
+        query = (
+            "query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) {"
+            f" issueOrPullRequest(number: {ref.number}) {{ __typename"
+            f" ... on Issue {{ state stateReason closedAt {triage.issue_fields(native=True)} }}"
+            f" ... on PullRequest {{ {triage.PULL_FACTS} }} }} }} }}"
+        )
+        answer = self._graphql(query, {"owner": owner, "name": name})
+        errors = answer.get("errors")
+        if errors:
+            raise ReleaseError(f"{ref} can't be read: {json.dumps(errors)[:200]}")
+        node = ((answer.get("data") or {}).get("repository") or {}).get("issueOrPullRequest")
+        if not isinstance(node, dict):
+            raise ReleaseError(f"{ref} can't be read: GitHub has no such issue or pull request")
+        repo = (owner, name)
+        if node.get("__typename") == "PullRequest":
+            return triage.pull_facts(node, repo, self._marker)
+        return triage.issue_facts(node, repo, self._marker)
+
+
+ANSWER_AGE = dt.timedelta(hours=1)  # D-196: the longest an answer to a repo read is served
+
+
+class StoredReads:
+    """#2939, S-158-11, D-196: the runner and executor the triage rules' repo reads go through
+    (`triage.rules_of`'s run and execute, with which triage.LiveReads reads the tags, the
+    compares and the direction's history, the decided pull requests and the direction), each of
+    GitHub's answers served from the cache while read no longer than max_age ago, at most
+    ANSWER_AGE (a release, a veto or a direction change is seen within the hour), else read
+    through ``run`` or ``execute`` and kept. A command other than `gh` (the direction's `shipmill
+    product show`, a read of the checkout) runs each time and is never kept, so each worktree
+    reads its own. Only a whole answer is kept: a GraphQL answer with errors, or a command that
+    exited non-zero, is returned as it came and read again next time"""
+
+    def __init__(
+        self,
+        cache: Cache,
+        max_age: dt.timedelta = ANSWER_AGE,
+        run: Callable[[str, dict[str, str | int]], dict[str, Any]] | None = None,
+        execute: Callable[[list[str]], subprocess.CompletedProcess[str]] | None = None,
+    ) -> None:
+        from shipmill.state import triage  # the rules' own reads, as the triage read makes them
+
+        if not dt.timedelta(0) <= max_age <= ANSWER_AGE:
+            raise ValueError(f"an answer is served for at most {ANSWER_AGE} (D-196), got {max_age}")
+        self._cache = cache
+        self._max_age = max_age
+        self._run = run or triage.gh_graphql
+        self._execute = execute or triage.capture
+
+    def run(self, query: str, variables: dict[str, str | int]) -> dict[str, Any]:
+        asked = json.dumps({"graphql": query, "variables": variables}, sort_keys=True)
+        kept = self._cache.answer(asked, self._max_age)
+        if kept is not None:
+            found: dict[str, Any] = json.loads(kept)
+            return found
+        read_at = self._cache.clock()
+        answer = self._run(query, variables)
+        if not answer.get("errors"):
+            self._cache.keep(asked, json.dumps(answer, sort_keys=True), read_at)
+        return answer
+
+    def execute(self, cmd: list[str]) -> subprocess.CompletedProcess[str]:
+        if not cmd or cmd[0] != "gh":
+            return self._execute(cmd)  # D-196: no read of GitHub, so none is kept
+        asked = json.dumps({"command": cmd})
+        kept = self._cache.answer(asked, self._max_age)
+        if kept is not None:
+            said = json.loads(kept)
+            return subprocess.CompletedProcess(cmd, 0, str(said["stdout"]), str(said["stderr"]))
+        read_at = self._cache.clock()
+        proc = self._execute(cmd)
+        if proc.returncode == 0:
+            self._cache.keep(asked, json.dumps({"stdout": proc.stdout, "stderr": proc.stderr}), read_at)
+        return proc

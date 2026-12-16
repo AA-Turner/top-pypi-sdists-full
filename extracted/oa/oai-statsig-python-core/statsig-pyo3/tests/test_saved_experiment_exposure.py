@@ -42,7 +42,6 @@ def new_sdk(stack, specs, disable_logging=False):
         StatsigOptions(
             data_store=Specs(json.dumps(specs)),
             event_logging_adapter=events,
-            enable_id_lists=False,
             disable_network=True,
             disable_all_logging=disable_logging,
             output_log_level="none",

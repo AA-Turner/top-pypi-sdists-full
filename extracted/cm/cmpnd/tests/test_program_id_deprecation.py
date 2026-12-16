@@ -1,12 +1,10 @@
-"""The program id inputs are refused or warn, and the screen shows program names only.
+"""A caller gives a program name, and no surface takes a program id in its place.
 
-Each id input a user gives names its replacement. ``configure(program_id=)``,
-``Client(program_id=)``, ``deploy(program_id=)`` and ``optimize(program_id=)`` raise a
-``TypeError``, and none of them shows the keyword in its signature. The SDK has no
-``cmpnd.programs.create()``.
-``cmpnd programs create`` without a program name prints a warning. ``CMPND_PROGRAM_ID``
-is how a worker gives the kernel a deployment's id, so it is neither refused nor warned
-about. A program name warns nothing.
+``configure(program_id=)`` and ``Client(program_id=)`` raise a ``TypeError`` that names
+the program name form, and neither shows the keyword in its signature. The CLI's parser
+takes no program id on a deploy, an optimize or a ``programs create``.
+``CMPND_PROGRAM_ID`` is how a worker gives the kernel a deployment's id, so the SDK reads
+it without a warning and the CLI ignores it.
 
 The help text and the docstrings a user reads name no program id input and no
 ``CMPND_PROGRAM_ID``.
@@ -34,7 +32,6 @@ ENDPOINT = "http://serve.test"
 DECLARED = "p_0123456789Ab"
 NAMED = "p_NamedProg012"
 BY_NAME = "/api/v1/programs/by-name/"
-DEPRECATED = r"is deprecated; give a program name instead"
 REFUSED = r"is deprecated and no longer accepted; give a program name instead"
 
 
@@ -169,44 +166,34 @@ def _parse(argv: list[str]) -> argparse.Namespace:
 
 
 class TestCliIdInputs:
-    @pytest.mark.parametrize("verb", ["deploy", "optimize"])
-    def test_the_id_flag_is_refused_and_names_the_program_name_form(self, verb):
-        argv = ["deploy", "program.py"] if verb == "deploy" else ["optimize", "gepa", "task.py"]
-        with pytest.raises(api_client.CliError, match=r"--program-id " + REFUSED) as refused:
-            top._program_args(_parse([*argv, "--program-id", DECLARED]), verb)
-        assert "capital-qa`" in str(refused.value)
+    @pytest.mark.parametrize(
+        "argv",
+        [
+            ["deploy", "program.py", "--program-id", DECLARED],
+            ["optimize", "gepa", "task.py", "--program-id", DECLARED],
+            ["programs", "create", "--name", "triage"],
+            ["programs", "create"],
+            ["programs", "select", "789"],
+        ],
+    )
+    def test_the_parser_takes_no_program_id_input(self, argv, capsys):
+        with pytest.raises(SystemExit) as refused:
+            _parse(argv)
+        assert refused.value.code == 2
+        assert capsys.readouterr().err
 
-    def test_the_environment_id_is_refused_in_the_cli(self, monkeypatch):
-        # The CLI never runs inside a worker, so the variable there is a user's input.
+    def test_the_cli_never_reads_the_environment_id(self, monkeypatch, capsys):
+        # The CLI never runs inside a worker, so a value in a user's shell names no program.
         monkeypatch.setenv("CMPND_PROGRAM_ID", DECLARED)
-        with pytest.raises(api_client.CliError, match=r"CMPND_PROGRAM_ID " + REFUSED) as refused:
-            top._program_args(_parse(["deploy", "program.py"]), "deploy")
-        assert "`cmpnd deploy program.py capital-qa`" in str(refused.value)
-
-    def test_a_program_name_leaves_the_environment_id_alone(self, monkeypatch, capsys):
-        monkeypatch.setenv("CMPND_PROGRAM_ID", DECLARED)
+        assert top._program_args(_parse(["deploy", "program.py"]), "deploy") is None
+        assert "has no program name" in capsys.readouterr().err
         assert top._program_args(_parse(["deploy", "program.py", "capital-qa"]), "deploy") == "capital-qa"
-        assert "deprecated" not in capsys.readouterr().err
-
-    def test_a_reused_deployment_leaves_the_environment_id_alone(self, monkeypatch, capsys):
-        monkeypatch.setenv("CMPND_PROGRAM_ID", DECLARED)
         args = _parse(["optimize", "gepa", "task.py", "--deployment-id", "d_0123456789ab"])
         assert top._program_args(args, "optimize", needs_name=False) is None
-        assert "deprecated" not in capsys.readouterr().err
-
-    def test_an_empty_environment_id_counts_as_unset(self, monkeypatch):
-        monkeypatch.setenv("CMPND_PROGRAM_ID", "")
-        assert top._program_args(_parse(["deploy", "program.py", "capital-qa"]), "deploy") == "capital-qa"
+        assert capsys.readouterr().err == ""
 
 
 class TestCliProgramsCreate:
-    @pytest.mark.parametrize("argv", [["programs", "create", "--name", "triage"], ["programs", "create"]])
-    def test_the_form_without_a_program_name_is_refused(self, argv):
-        with _over_the_wire() as sent, pytest.raises(api_client.CliError, match=REFUSED) as refused:
-            programs.handle_create(api_client.ApiClient("ck_test", ENDPOINT), _parse(argv))
-        assert "`cmpnd programs create capital-qa`" in str(refused.value)
-        assert sent == []
-
     def test_a_program_name_warns_nothing(self, capsys):
         with _over_the_wire():
             programs.handle_create(

@@ -42,7 +42,10 @@ class GetAppEmbedTokenByPathResponse200:
         viewer_email (Union[Unset, None, str]): The caller's own email, returned alongside sdk_scopes and trust_prompt
             so the viewer can key its stored answer per person.
         trust_prompt (Union[Unset, None, GetAppEmbedTokenByPathResponse200TrustPrompt]): Set when the app runs with this
-            viewer's session and the viewer did not deploy its live version: 1.908.1 its code runs, or to open it isolated.
+            viewer's session and the viewer did not deploy its live version (on the cloud, also when they did): the viewer
+            is asked before its code runs, or to open it isolated.
+        trust_version (Union[Unset, None, int]): The app version trust_prompt (or its absence) was decided on, when the
+            app renders with the viewer's session. The viewer renders that version only, and asks again for any other.
         icon (Union[Unset, GetAppEmbedTokenByPathResponse200Icon]): The icon an app's author picks: a Lucide icon on a
             color, or an uploaded image.
             An image carries `src` where the image itself is sent or read whole (create, update,
@@ -63,6 +66,7 @@ class GetAppEmbedTokenByPathResponse200:
     sdk_scopes: Union[Unset, None, List[str]] = UNSET
     viewer_email: Union[Unset, None, str] = UNSET
     trust_prompt: Union[Unset, None, "GetAppEmbedTokenByPathResponse200TrustPrompt"] = UNSET
+    trust_version: Union[Unset, None, int] = UNSET
     icon: Union[Unset, "GetAppEmbedTokenByPathResponse200Icon"] = UNSET
     moved_to: Union[Unset, None, str] = UNSET
     additional_properties: Dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -89,6 +93,7 @@ class GetAppEmbedTokenByPathResponse200:
         if not isinstance(self.trust_prompt, Unset):
             trust_prompt = self.trust_prompt.to_dict() if self.trust_prompt else None
 
+        trust_version = self.trust_version
         icon: Union[Unset, Dict[str, Any]] = UNSET
         if not isinstance(self.icon, Unset):
             icon = self.icon.to_dict()
@@ -117,6 +122,8 @@ class GetAppEmbedTokenByPathResponse200:
             field_dict["viewer_email"] = viewer_email
         if trust_prompt is not UNSET:
             field_dict["trust_prompt"] = trust_prompt
+        if trust_version is not UNSET:
+            field_dict["trust_version"] = trust_version
         if icon is not UNSET:
             field_dict["icon"] = icon
         if moved_to is not UNSET:
@@ -164,6 +171,8 @@ class GetAppEmbedTokenByPathResponse200:
         else:
             trust_prompt = GetAppEmbedTokenByPathResponse200TrustPrompt.from_dict(_trust_prompt)
 
+        trust_version = d.pop("trust_version", UNSET)
+
         _icon = d.pop("icon", UNSET)
         icon: Union[Unset, GetAppEmbedTokenByPathResponse200Icon]
         if isinstance(_icon, Unset):
@@ -183,6 +192,7 @@ class GetAppEmbedTokenByPathResponse200:
             sdk_scopes=sdk_scopes,
             viewer_email=viewer_email,
             trust_prompt=trust_prompt,
+            trust_version=trust_version,
             icon=icon,
             moved_to=moved_to,
         )

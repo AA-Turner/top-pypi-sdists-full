@@ -37,12 +37,38 @@ from .paginator import (
     ListEnvironmentsPaginator,
     ListIntegrationsPaginator,
     ListPackageDecisionsPaginator,
+    ListPentestActorMessagesPaginator,
+    ListPentestDiscoveredEndpointsPaginator,
+    ListPentestFindingsPaginator,
+    ListPentestIntegratedResourcesPaginator,
+    ListPentestJobsPaginator,
+    ListPentestJobTasksPaginator,
+    ListPentestsPaginator,
+    ListPentestThreatModelRunsPaginator,
+    ListPentestThreatsPaginator,
     ListSupplyChainPoliciesPaginator,
     ListSupplyChainPolicyExceptionsPaginator,
+    ListTargetDomainsPaginator,
 )
 from .type_defs import (
     AssociateCollectorInputTypeDef,
     AssociateCollectorOutputTypeDef,
+    BatchDeletePentestsInputTypeDef,
+    BatchDeletePentestsOutputTypeDef,
+    BatchGetPentestFindingsInputTypeDef,
+    BatchGetPentestFindingsOutputTypeDef,
+    BatchGetPentestJobsInputTypeDef,
+    BatchGetPentestJobsOutputTypeDef,
+    BatchGetPentestJobTasksInputTypeDef,
+    BatchGetPentestJobTasksOutputTypeDef,
+    BatchGetPentestsInputTypeDef,
+    BatchGetPentestsOutputTypeDef,
+    BatchGetPentestThreatModelRunsInputTypeDef,
+    BatchGetPentestThreatModelRunsOutputTypeDef,
+    BatchGetPentestThreatsInputTypeDef,
+    BatchGetPentestThreatsOutputTypeDef,
+    BatchGetTargetDomainsInputTypeDef,
+    BatchGetTargetDomainsOutputTypeDef,
     CreateCodeFindingInputTypeDef,
     CreateCodeFindingOutputTypeDef,
     CreateCodeScanInputTypeDef,
@@ -55,15 +81,21 @@ from .type_defs import (
     CreateIntegrationOutputTypeDef,
     CreatePackageDecisionRequestTypeDef,
     CreatePackageDecisionResponseTypeDef,
+    CreatePentestInputTypeDef,
+    CreatePentestOutputTypeDef,
     CreateSupplyChainPolicyExceptionRequestTypeDef,
     CreateSupplyChainPolicyExceptionResponseTypeDef,
     CreateSupplyChainPolicyRequestTypeDef,
     CreateSupplyChainPolicyResponseTypeDef,
+    CreateTargetDomainInputTypeDef,
+    CreateTargetDomainOutputTypeDef,
     DeleteCollectorInputTypeDef,
     DeleteEnvironmentInputTypeDef,
     DeleteIntegrationInputTypeDef,
     DeleteSupplyChainPolicyExceptionRequestTypeDef,
     DeleteSupplyChainPolicyRequestTypeDef,
+    DeleteTargetDomainInputTypeDef,
+    DeleteTargetDomainOutputTypeDef,
     DisassociateCollectorInputTypeDef,
     EmptyResponseMetadataTypeDef,
     GetCodeFindingInputTypeDef,
@@ -114,16 +146,43 @@ from .type_defs import (
     ListIntegrationsOutputTypeDef,
     ListPackageDecisionsRequestTypeDef,
     ListPackageDecisionsResponseTypeDef,
+    ListPentestActorMessagesInputTypeDef,
+    ListPentestActorMessagesOutputTypeDef,
+    ListPentestDiscoveredEndpointsInputTypeDef,
+    ListPentestDiscoveredEndpointsOutputTypeDef,
+    ListPentestFindingsInputTypeDef,
+    ListPentestFindingsOutputTypeDef,
+    ListPentestIntegratedResourcesInputTypeDef,
+    ListPentestIntegratedResourcesOutputTypeDef,
+    ListPentestJobsInputTypeDef,
+    ListPentestJobsOutputTypeDef,
+    ListPentestJobTasksInputTypeDef,
+    ListPentestJobTasksOutputTypeDef,
+    ListPentestsInputTypeDef,
+    ListPentestsOutputTypeDef,
+    ListPentestThreatModelRunsInputTypeDef,
+    ListPentestThreatModelRunsOutputTypeDef,
+    ListPentestThreatsInputTypeDef,
+    ListPentestThreatsOutputTypeDef,
     ListSupplyChainPoliciesRequestTypeDef,
     ListSupplyChainPoliciesResponseTypeDef,
     ListSupplyChainPolicyExceptionsRequestTypeDef,
     ListSupplyChainPolicyExceptionsResponseTypeDef,
     ListTagsForResourceInputTypeDef,
     ListTagsForResourceOutputTypeDef,
+    ListTargetDomainsInputTypeDef,
+    ListTargetDomainsOutputTypeDef,
     PutResourcePolicyInputTypeDef,
     PutResourcePolicyOutputTypeDef,
     StartIntegrationAuthorizationInputTypeDef,
     StartIntegrationAuthorizationOutputTypeDef,
+    StartPentestCodeRemediationInputTypeDef,
+    StartPentestJobInputTypeDef,
+    StartPentestJobOutputTypeDef,
+    StartPentestThreatModelRunInputTypeDef,
+    StartPentestThreatModelRunOutputTypeDef,
+    StopPentestJobInputTypeDef,
+    StopPentestThreatModelRunInputTypeDef,
     TagResourceInputTypeDef,
     UntagResourceInputTypeDef,
     UpdateCollectorInputTypeDef,
@@ -132,10 +191,18 @@ from .type_defs import (
     UpdateEnvironmentOutputTypeDef,
     UpdateIntegrationInputTypeDef,
     UpdateIntegrationOutputTypeDef,
+    UpdatePentestFindingInputTypeDef,
+    UpdatePentestInputTypeDef,
+    UpdatePentestIntegratedResourcesInputTypeDef,
+    UpdatePentestOutputTypeDef,
     UpdateSupplyChainPolicyExceptionRequestTypeDef,
     UpdateSupplyChainPolicyExceptionResponseTypeDef,
     UpdateSupplyChainPolicyRequestTypeDef,
     UpdateSupplyChainPolicyResponseTypeDef,
+    UpdateTargetDomainInputTypeDef,
+    UpdateTargetDomainOutputTypeDef,
+    VerifyTargetDomainInputTypeDef,
+    VerifyTargetDomainOutputTypeDef,
 )
 from .waiter import CodeScanSucceededWaiter
 
@@ -205,6 +272,86 @@ class ContinuumClient(BaseClient):
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#associate_collector)
         """
 
+    def batch_delete_pentests(
+        self, **kwargs: Unpack[BatchDeletePentestsInputTypeDef]
+    ) -> BatchDeletePentestsOutputTypeDef:
+        """
+        Deletes multiple penetration tests in a single request.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/batch_delete_pentests.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#batch_delete_pentests)
+        """
+
+    def batch_get_pentest_findings(
+        self, **kwargs: Unpack[BatchGetPentestFindingsInputTypeDef]
+    ) -> BatchGetPentestFindingsOutputTypeDef:
+        """
+        Retrieves multiple security testing findings in a single request.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/batch_get_pentest_findings.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#batch_get_pentest_findings)
+        """
+
+    def batch_get_pentest_job_tasks(
+        self, **kwargs: Unpack[BatchGetPentestJobTasksInputTypeDef]
+    ) -> BatchGetPentestJobTasksOutputTypeDef:
+        """
+        Retrieves multiple security testing tasks for a pentest job in a single request.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/batch_get_pentest_job_tasks.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#batch_get_pentest_job_tasks)
+        """
+
+    def batch_get_pentest_jobs(
+        self, **kwargs: Unpack[BatchGetPentestJobsInputTypeDef]
+    ) -> BatchGetPentestJobsOutputTypeDef:
+        """
+        Retrieves multiple security testing jobs in a single request.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/batch_get_pentest_jobs.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#batch_get_pentest_jobs)
+        """
+
+    def batch_get_pentest_threat_model_runs(
+        self, **kwargs: Unpack[BatchGetPentestThreatModelRunsInputTypeDef]
+    ) -> BatchGetPentestThreatModelRunsOutputTypeDef:
+        """
+        Retrieves details for one or more pentest threat model runs.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/batch_get_pentest_threat_model_runs.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#batch_get_pentest_threat_model_runs)
+        """
+
+    def batch_get_pentest_threats(
+        self, **kwargs: Unpack[BatchGetPentestThreatsInputTypeDef]
+    ) -> BatchGetPentestThreatsOutputTypeDef:
+        """
+        Retrieves details for one or more threats.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/batch_get_pentest_threats.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#batch_get_pentest_threats)
+        """
+
+    def batch_get_pentests(
+        self, **kwargs: Unpack[BatchGetPentestsInputTypeDef]
+    ) -> BatchGetPentestsOutputTypeDef:
+        """
+        Retrieves multiple penetration tests in a single request.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/batch_get_pentests.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#batch_get_pentests)
+        """
+
+    def batch_get_target_domains(
+        self, **kwargs: Unpack[BatchGetTargetDomainsInputTypeDef]
+    ) -> BatchGetTargetDomainsOutputTypeDef:
+        """
+        Retrieves multiple target domains in a single request.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/batch_get_target_domains.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#batch_get_target_domains)
+        """
+
     def create_code_finding(
         self, **kwargs: Unpack[CreateCodeFindingInputTypeDef]
     ) -> CreateCodeFindingOutputTypeDef:
@@ -249,7 +396,7 @@ class ContinuumClient(BaseClient):
         self, **kwargs: Unpack[CreateIntegrationInputTypeDef]
     ) -> CreateIntegrationOutputTypeDef:
         """
-        Creates a Continuum Integration.
+        Creates a new integration with an external source provider.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/create_integration.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#create_integration)
@@ -264,6 +411,16 @@ class ContinuumClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/create_package_decision.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#create_package_decision)
+        """
+
+    def create_pentest(
+        self, **kwargs: Unpack[CreatePentestInputTypeDef]
+    ) -> CreatePentestOutputTypeDef:
+        """
+        Creates a new penetration test configuration.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/create_pentest.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#create_pentest)
         """
 
     def create_supply_chain_policy(
@@ -286,6 +443,16 @@ class ContinuumClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/create_supply_chain_policy_exception.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#create_supply_chain_policy_exception)
+        """
+
+    def create_target_domain(
+        self, **kwargs: Unpack[CreateTargetDomainInputTypeDef]
+    ) -> CreateTargetDomainOutputTypeDef:
+        """
+        Creates a target domain.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/create_target_domain.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#create_target_domain)
         """
 
     def delete_collector(
@@ -312,7 +479,7 @@ class ContinuumClient(BaseClient):
         self, **kwargs: Unpack[DeleteIntegrationInputTypeDef]
     ) -> EmptyResponseMetadataTypeDef:
         """
-        Deletes a Continuum integration owned by the forwarded customer account.
+        Deletes an integration and releases its name and account quota.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/delete_integration.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#delete_integration)
@@ -336,6 +503,16 @@ class ContinuumClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/delete_supply_chain_policy_exception.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#delete_supply_chain_policy_exception)
+        """
+
+    def delete_target_domain(
+        self, **kwargs: Unpack[DeleteTargetDomainInputTypeDef]
+    ) -> DeleteTargetDomainOutputTypeDef:
+        """
+        Deletes a target domain record.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/delete_target_domain.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#delete_target_domain)
         """
 
     def disassociate_collector(
@@ -421,7 +598,7 @@ class ContinuumClient(BaseClient):
         self, **kwargs: Unpack[GetIntegrationInputTypeDef]
     ) -> GetIntegrationOutputTypeDef:
         """
-        Reads a Continuum integration owned by the forwarded customer account.
+        Retrieves information about an integration.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/get_integration.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#get_integration)
@@ -586,7 +763,7 @@ class ContinuumClient(BaseClient):
         self, **kwargs: Unpack[ListIntegrationsInputTypeDef]
     ) -> ListIntegrationsOutputTypeDef:
         """
-        Lists Continuum integrations owned by the forwarded customer account.
+        Lists the integrations in your account in descending integrationId order.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/list_integrations.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#list_integrations)
@@ -601,6 +778,97 @@ class ContinuumClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/list_package_decisions.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#list_package_decisions)
+        """
+
+    def list_pentest_actor_messages(
+        self, **kwargs: Unpack[ListPentestActorMessagesInputTypeDef]
+    ) -> ListPentestActorMessagesOutputTypeDef:
+        """
+        Lists the MFA messages received for an actor at its server-generated address.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/list_pentest_actor_messages.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#list_pentest_actor_messages)
+        """
+
+    def list_pentest_discovered_endpoints(
+        self, **kwargs: Unpack[ListPentestDiscoveredEndpointsInputTypeDef]
+    ) -> ListPentestDiscoveredEndpointsOutputTypeDef:
+        """
+        Lists discovered endpoints associated with a pentest job with optional URI
+        prefix filtering.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/list_pentest_discovered_endpoints.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#list_pentest_discovered_endpoints)
+        """
+
+    def list_pentest_findings(
+        self, **kwargs: Unpack[ListPentestFindingsInputTypeDef]
+    ) -> ListPentestFindingsOutputTypeDef:
+        """
+        Lists findings with filtering and pagination support.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/list_pentest_findings.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#list_pentest_findings)
+        """
+
+    def list_pentest_integrated_resources(
+        self, **kwargs: Unpack[ListPentestIntegratedResourcesInputTypeDef]
+    ) -> ListPentestIntegratedResourcesOutputTypeDef:
+        """
+        Lists the integrated resources for an Environment.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/list_pentest_integrated_resources.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#list_pentest_integrated_resources)
+        """
+
+    def list_pentest_job_tasks(
+        self, **kwargs: Unpack[ListPentestJobTasksInputTypeDef]
+    ) -> ListPentestJobTasksOutputTypeDef:
+        """
+        Lists tasks associated with a specific pentest job.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/list_pentest_job_tasks.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#list_pentest_job_tasks)
+        """
+
+    def list_pentest_jobs(
+        self, **kwargs: Unpack[ListPentestJobsInputTypeDef]
+    ) -> ListPentestJobsOutputTypeDef:
+        """
+        Lists penetration test jobs associated with a penetration test.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/list_pentest_jobs.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#list_pentest_jobs)
+        """
+
+    def list_pentest_threat_model_runs(
+        self, **kwargs: Unpack[ListPentestThreatModelRunsInputTypeDef]
+    ) -> ListPentestThreatModelRunsOutputTypeDef:
+        """
+        Lists pentest threat model runs for a pentest.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/list_pentest_threat_model_runs.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#list_pentest_threat_model_runs)
+        """
+
+    def list_pentest_threats(
+        self, **kwargs: Unpack[ListPentestThreatsInputTypeDef]
+    ) -> ListPentestThreatsOutputTypeDef:
+        """
+        Lists the threats from a pentest threat model run.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/list_pentest_threats.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#list_pentest_threats)
+        """
+
+    def list_pentests(
+        self, **kwargs: Unpack[ListPentestsInputTypeDef]
+    ) -> ListPentestsOutputTypeDef:
+        """
+        Lists penetration tests in an Environment.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/list_pentests.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#list_pentests)
         """
 
     def list_supply_chain_policies(
@@ -634,6 +902,16 @@ class ContinuumClient(BaseClient):
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#list_tags_for_resource)
         """
 
+    def list_target_domains(
+        self, **kwargs: Unpack[ListTargetDomainsInputTypeDef]
+    ) -> ListTargetDomainsOutputTypeDef:
+        """
+        Lists target domains.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/list_target_domains.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#list_target_domains)
+        """
+
     def put_resource_policy(
         self, **kwargs: Unpack[PutResourcePolicyInputTypeDef]
     ) -> PutResourcePolicyOutputTypeDef:
@@ -648,10 +926,59 @@ class ContinuumClient(BaseClient):
         self, **kwargs: Unpack[StartIntegrationAuthorizationInputTypeDef]
     ) -> StartIntegrationAuthorizationOutputTypeDef:
         """
-        Starts an OAuth authorization for a new Continuum integration.
+        Starts an OAuth authorization for a new integration and returns the values the
+        caller sends to the provider's authorization endpoint.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/start_integration_authorization.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#start_integration_authorization)
+        """
+
+    def start_pentest_code_remediation(
+        self, **kwargs: Unpack[StartPentestCodeRemediationInputTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Start code remediation for the findings.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/start_pentest_code_remediation.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#start_pentest_code_remediation)
+        """
+
+    def start_pentest_job(
+        self, **kwargs: Unpack[StartPentestJobInputTypeDef]
+    ) -> StartPentestJobOutputTypeDef:
+        """
+        Initiates the execution of a penetration test.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/start_pentest_job.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#start_pentest_job)
+        """
+
+    def start_pentest_threat_model_run(
+        self, **kwargs: Unpack[StartPentestThreatModelRunInputTypeDef]
+    ) -> StartPentestThreatModelRunOutputTypeDef:
+        """
+        Starts a threat model run for a pentest.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/start_pentest_threat_model_run.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#start_pentest_threat_model_run)
+        """
+
+    def stop_pentest_job(self, **kwargs: Unpack[StopPentestJobInputTypeDef]) -> dict[str, Any]:
+        """
+        Stops the execution of a running penetration test.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/stop_pentest_job.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#stop_pentest_job)
+        """
+
+    def stop_pentest_threat_model_run(
+        self, **kwargs: Unpack[StopPentestThreatModelRunInputTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Stops a running pentest threat model run.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/stop_pentest_threat_model_run.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#stop_pentest_threat_model_run)
         """
 
     def tag_resource(self, **kwargs: Unpack[TagResourceInputTypeDef]) -> dict[str, Any]:
@@ -695,10 +1022,40 @@ class ContinuumClient(BaseClient):
         self, **kwargs: Unpack[UpdateIntegrationInputTypeDef]
     ) -> UpdateIntegrationOutputTypeDef:
         """
-        Updates a Continuum integration.
+        Rotates the credentials used by an Amazon S3 integration.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/update_integration.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#update_integration)
+        """
+
+    def update_pentest(
+        self, **kwargs: Unpack[UpdatePentestInputTypeDef]
+    ) -> UpdatePentestOutputTypeDef:
+        """
+        Updates an existing penetration test with new configuration or settings.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/update_pentest.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#update_pentest)
+        """
+
+    def update_pentest_finding(
+        self, **kwargs: Unpack[UpdatePentestFindingInputTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Updates an existing security finding with new details or status.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/update_pentest_finding.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#update_pentest_finding)
+        """
+
+    def update_pentest_integrated_resources(
+        self, **kwargs: Unpack[UpdatePentestIntegratedResourcesInputTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Updates the integrated resources for an Environment.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/update_pentest_integrated_resources.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#update_pentest_integrated_resources)
         """
 
     def update_supply_chain_policy(
@@ -720,6 +1077,26 @@ class ContinuumClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/update_supply_chain_policy_exception.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#update_supply_chain_policy_exception)
+        """
+
+    def update_target_domain(
+        self, **kwargs: Unpack[UpdateTargetDomainInputTypeDef]
+    ) -> UpdateTargetDomainOutputTypeDef:
+        """
+        Updates a target domain record.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/update_target_domain.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#update_target_domain)
+        """
+
+    def verify_target_domain(
+        self, **kwargs: Unpack[VerifyTargetDomainInputTypeDef]
+    ) -> VerifyTargetDomainOutputTypeDef:
+        """
+        Verify ownership for a registered target domain.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/verify_target_domain.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#verify_target_domain)
         """
 
     @overload  # type: ignore[override]
@@ -834,6 +1211,105 @@ class ContinuumClient(BaseClient):
 
     @overload  # type: ignore[override]
     def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_pentest_actor_messages"]
+    ) -> ListPentestActorMessagesPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/get_paginator.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_pentest_discovered_endpoints"]
+    ) -> ListPentestDiscoveredEndpointsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/get_paginator.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_pentest_findings"]
+    ) -> ListPentestFindingsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/get_paginator.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_pentest_integrated_resources"]
+    ) -> ListPentestIntegratedResourcesPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/get_paginator.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_pentest_job_tasks"]
+    ) -> ListPentestJobTasksPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/get_paginator.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_pentest_jobs"]
+    ) -> ListPentestJobsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/get_paginator.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_pentest_threat_model_runs"]
+    ) -> ListPentestThreatModelRunsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/get_paginator.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_pentest_threats"]
+    ) -> ListPentestThreatsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/get_paginator.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_pentests"]
+    ) -> ListPentestsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/get_paginator.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["list_supply_chain_policies"]
     ) -> ListSupplyChainPoliciesPaginator:
         """
@@ -847,6 +1323,17 @@ class ContinuumClient(BaseClient):
     def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["list_supply_chain_policy_exceptions"]
     ) -> ListSupplyChainPolicyExceptionsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/continuum/client/get_paginator.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_continuum/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_target_domains"]
+    ) -> ListTargetDomainsPaginator:
         """
         Create a paginator for an operation.
 

@@ -41,7 +41,9 @@ from .modules import (
 from .optim import (
     Adam,
     AdamW,
+    AdamW8bit,
     CosineAnnealingLR,
+    Muon,
     Optimizer,
     SGD,
     StepLR,
@@ -49,6 +51,7 @@ from .optim import (
     clip_grad_norm_,
 )
 from .llm import (
+    BpeTokenizer,
     CausalLM,
     FeedForward,
     KVCache,
@@ -58,7 +61,9 @@ from .llm import (
     PositionalEncoding,
     RoPE,
     ScaledDotProductAttention,
+    StreamDecoder,
     SwiGLU,
+    TokenDataset,
     TransformerDecoder,
     TransformerDecoderLayer,
     TransformerEncoder,
@@ -103,6 +108,8 @@ __all__ = [
     "SGD",
     "Adam",
     "AdamW",
+    "AdamW8bit",
+    "Muon",
     "clip_grad_norm_",
     "StepLR",
     "CosineAnnealingLR",
@@ -119,6 +126,9 @@ __all__ = [
     "TransformerDecoderLayer",
     "TransformerDecoder",
     "CausalLM",
+    "TokenDataset",
+    "BpeTokenizer",
+    "StreamDecoder",
     "LoRALinear",
     "LoRAAdapterState",
 ]

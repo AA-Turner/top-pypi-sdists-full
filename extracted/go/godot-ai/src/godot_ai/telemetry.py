@@ -60,6 +60,7 @@ from godot_ai.protocol.errors import (
     ErrorCode,
     FilesystemDiscoverySubCode,
     FilesystemMutationSubCode,
+    GameFailureSubCode,
     GameNotReadySubCode,
 )
 
@@ -71,6 +72,9 @@ _PERSIST_MILESTONES = object()
 ## Worker-queue sentinel: wake the worker so shutdown() doesn't wait out a
 ## poll timeout before the final flush.
 _WAKE = object()
+## Sentinel: send what is queued now instead of at the next interval. Queued
+## like a record, so everything recorded before it is in the batch it sends.
+_FLUSH_NOW = object()
 
 ## Upper bounds (ms) of the ``tool_rollup`` latency histogram buckets: a
 ## duration lands in the first bucket whose bound is >= it, the last
@@ -100,6 +104,7 @@ __all__ = [
     "TelemetryCollector",
     "TelemetryConfig",
     "TelemetryRecord",
+    "flush_now_if_initialized",
     "get_telemetry",
     "hash_session_id",
     "latch_runtime_opt_out",
@@ -588,6 +593,14 @@ class TelemetryCollector:
         )
         return True
 
+    def flush_now(self) -> None:
+        """Ask the worker to send what is queued without waiting for the
+        interval. Non-blocking; a no-op when telemetry is off."""
+        if self._worker is None or not self._worker.is_alive():
+            return
+        with contextlib.suppress(queue.Full):
+            self._queue.put_nowait(_FLUSH_NOW)
+
     def shutdown(self) -> None:
         ## The worker drains the queue, does one final flush, then exits.
         self._shutdown = True
@@ -646,6 +659,8 @@ class TelemetryCollector:
             if rec is _PERSIST_MILESTONES:
                 with self._lock:
                     self._save_milestones()
+            elif rec is _FLUSH_NOW:
+                self._flush()
             elif rec is not _WAKE:
                 self._add_pending(rec)
         except Exception:  # noqa: BLE001  ## telemetry must never raise out
@@ -828,6 +843,20 @@ def record_telemetry(
     get_telemetry().record(record_type, data, milestone, session_id=session_id)
 
 
+def flush_now_if_initialized() -> None:
+    """Send queued records now, without creating a collector to do it.
+
+    For the rare record that precedes this process being killed: the plugin
+    stops its server with a hard kill, which skips the shutdown flush, so a
+    record that must survive (an update starting) cannot wait for the
+    interval.
+    """
+    with _collector_lock:
+        collector = _collector
+    if collector is not None:
+        collector.flush_now()
+
+
 def record_milestone(milestone: MilestoneType, data: dict[str, Any] | None = None) -> bool:
     return get_telemetry().record_milestone(milestone, data)
 
@@ -846,6 +875,7 @@ def record_tool_usage(
     sub_action: str | None = None,
     session_id: str | None = None,
     error_sub_code: str | None = None,
+    error_detail: str | None = None,
 ) -> None:
     sub = _truncate(sub_action, 64) if sub_action is not None else None
     if success:
@@ -869,6 +899,13 @@ def record_tool_usage(
     ## alongside it rather than replace it.
     if error_sub_code:
         data["error_sub_code"] = _truncate(error_sub_code, 64)
+    if (
+        tool_name == "filesystem_manage"
+        and error == ErrorCode.FILESYSTEM_DISCOVERY_FAILED
+        and isinstance(error_detail, str)
+        and error_detail in _DISCOVERY_DETAILS.get(error_sub_code or "", ())
+    ):
+        data["error_detail"] = error_detail
     record_telemetry(RecordType.TOOL_EXECUTION, data, session_id=session_id)
 
 
@@ -1015,6 +1052,16 @@ _INVALID_PARAMS_SUB_CODE_TOOLS: dict[str, frozenset[str]] = {
     "filesystem_manage": frozenset(m.value for m in FilesystemMutationSubCode),
 }
 
+# Keep the existing discovery subcodes comparable across versions. Never
+# forward arbitrary details, including the owner path or the matching needle.
+_DISCOVERY_DETAILS = {
+    "DISCOVERY_OWNER_TOO_LARGE": frozenset({
+        "bounded_read", "nul_byte", "non_ascii_target", "no_targets",
+        "name_match", "uid_match", "self_match", "ambiguous_character",
+    }),
+    "DISCOVERY_EXPIRED": frozenset({"stream_started", "no_stream"}),
+}
+
 
 def _safe_error_sub_code(exc: Exception, tool_name: str | None = None) -> str | None:
     """Return only the fixed sub-codes belonging to this error family.
@@ -1034,6 +1081,8 @@ def _safe_error_sub_code(exc: Exception, tool_name: str | None = None) -> str | 
         allowed = {m.value for m in FilesystemDiscoverySubCode}
     elif code == ErrorCode.EVAL_GAME_NOT_READY:
         allowed = {m.value for m in GameNotReadySubCode}
+    elif code == ErrorCode.INTERNAL_ERROR and tool_name in {"game_manage", "editor_screenshot"}:
+        allowed = {m.value for m in GameNotReadySubCode} | {m.value for m in GameFailureSubCode}
     elif code == ErrorCode.INVALID_PARAMS and tool_name in _INVALID_PARAMS_SUB_CODE_TOOLS:
         allowed = _INVALID_PARAMS_SUB_CODE_TOOLS[tool_name]
     else:
@@ -1066,11 +1115,13 @@ def _instrument(
         sub: str | None,
         sid: str | None,
         err: str | None,
-        err_sub_code: str | None = None,
+        exc: Exception | None = None,
     ) -> None:
         duration_ms = (time.perf_counter() - start) * 1000.0
         try:
             if kind == "tool":
+                sub_code = _safe_error_sub_code(exc, tool_name) if exc is not None else None
+                data = getattr(exc, "data", None) if sub_code in _DISCOVERY_DETAILS else None
                 record(
                     name,
                     success,
@@ -1078,7 +1129,8 @@ def _instrument(
                     err,
                     sub_action=sub,
                     session_id=sid,
-                    error_sub_code=err_sub_code,
+                    error_sub_code=sub_code,
+                    error_detail=data.get("detail") if isinstance(data, dict) else None,
                 )
             else:
                 record(name, success, duration_ms, err, session_id=sid)
@@ -1099,7 +1151,7 @@ def _instrument(
                 return result
             except Exception as exc:
                 err = _safe_exception_category(exc)
-                _emit(start, False, sub, sid, err, _safe_error_sub_code(exc, tool_name))
+                _emit(start, False, sub, sid, err, exc)
                 raise
 
         _expose_wrapped_surface(_async_wrapper, func)
@@ -1117,7 +1169,7 @@ def _instrument(
             return result
         except Exception as exc:
             err = _safe_exception_category(exc)
-            _emit(start, False, sub, sid, err, _safe_error_sub_code(exc, tool_name))
+            _emit(start, False, sub, sid, err, exc)
             raise
 
     _expose_wrapped_surface(_sync_wrapper, func)

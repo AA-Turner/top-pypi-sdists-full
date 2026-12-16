@@ -24,6 +24,7 @@ dspy = pytest.importorskip("dspy")
 
 import cmpnd  # noqa: E402
 from cmpnd import authored, configuration, deployment, optimization  # noqa: E402
+from cmpnd_ingest.endpoints import Endpoints  # noqa: E402
 
 DECLARED = "p_0123456789Ab"
 CONFIGURED = "p_ZYXWVUTSRQ98"
@@ -43,19 +44,6 @@ def _configure(program_id: str | None = None) -> None:
 
 
 class TestDeployWithoutAnId:
-    def test_the_id_keyword_is_refused_before_the_wire(self):
-        _configure()
-        with (
-            mock.patch.object(deployment, "httpx", autospec=True) as wire,
-            pytest.raises(
-                TypeError, match=r"deploy_bundle\(program_id=\) is deprecated and no longer accepted.*program_name="
-            ),
-        ):
-            deployment.deploy_bundle(
-                b"zip", authored.ProgramFacts.minimal(), program_id=DECLARED, config=configuration.require_config()
-            )
-        wire.Client.assert_not_called()
-
     def test_the_signature_shows_no_program_id(self):
         assert "program_id" not in inspect.signature(deployment.deploy_bundle).parameters
 
@@ -185,7 +173,7 @@ class TestOptimizeStep:
             return httpx.Response(201, json={"optimization_id": "op_0123456789Ab"})
 
         with httpx.Client(transport=httpx.MockTransport(handle)) as client:
-            optimization._initiate_step(client, "http://serve.test", {}, "d_1", "gepa", {}, **kwargs)
+            optimization._initiate_step(client, Endpoints("http://serve.test"), {}, "d_1", "gepa", {}, **kwargs)
         return json.loads(sent[0].content)
 
     def test_a_declared_id_rides_the_step_body(self):

@@ -1,35 +1,36 @@
-Metadata-Version: 2.4
+Metadata-Version: 2.5
 Name: ansys-edb-core
-Version: 0.3.3
+Version: 0.4.0
 Summary: A python wrapper for Ansys Edb service
 Author-email: "ANSYS, Inc." <pyansys.support@ansys.com>
 Maintainer-email: PyAnsys developers <pyansys.maintainers@ansys.com>
-Requires-Python: >=3.10
+Requires-Python: >=3.12
 Description-Content-Type: text/x-rst
+License-Expression: MIT
 Classifier: Development Status :: 4 - Beta
 Classifier: Intended Audience :: Science/Research
 Classifier: Topic :: Scientific/Engineering :: Information Analysis
-Classifier: License :: OSI Approved :: MIT License
 Classifier: Operating System :: OS Independent
-Classifier: Programming Language :: Python :: 3.10
-Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 License-File: LICENSE
-Requires-Dist: ansys-api-edb==0.3.2
-Requires-Dist: protobuf>=4.25.8,<7
+Requires-Dist: ansys-api-edb==0.4.0
+Requires-Dist: protobuf>=4.25.8,<8
 Requires-Dist: grpcio>=1.44.0
 Requires-Dist: ansys-tools-common>=0.3.1
-Requires-Dist: sphinx==7.4.7 ; extra == "doc"
-Requires-Dist: numpydoc==1.9.0 ; extra == "doc"
-Requires-Dist: ansys_sphinx_theme>=0.12.2 ; extra == "doc"
+Requires-Dist: sphinx==9.1.1 ; extra == "doc"
+Requires-Dist: sphinx_design>=0.4.0 ; extra == "doc"
+Requires-Dist: numpydoc==1.11.0 ; extra == "doc"
+Requires-Dist: ansys-sphinx-theme>=0.12.2 ; extra == "doc"
 Requires-Dist: sphinx-copybutton==0.5.2 ; extra == "doc"
 Requires-Dist: notebook ; extra == "notebook"
 Requires-Dist: matplotlib ; extra == "notebook"
 Requires-Dist: ipynbname ; extra == "notebook"
-Requires-Dist: pytest==8.4.1 ; extra == "tests"
-Requires-Dist: pytest-cov==6.2.1 ; extra == "tests"
-Requires-Dist: pytest-mock==3.14.1 ; extra == "tests"
+Requires-Dist: pytest==9.2.0 ; extra == "tests"
+Requires-Dist: pytest-cov==7.1.0 ; extra == "tests"
+Requires-Dist: pytest-mock==3.17.0 ; extra == "tests"
 Requires-Dist: tox ; extra == "tests"
 Project-URL: Documentation, https://edb.core.docs.pyansys.com
 Project-URL: Homepage, https://github.com/ansys/pyedb-core
@@ -38,6 +39,9 @@ Project-URL: Tracker, https://github.com/ansys/pyedb-core/issues
 Provides-Extra: doc
 Provides-Extra: notebook
 Provides-Extra: tests
+Import-Name: ansys.edb.core
+Import-Namespace: ansys
+Import-Namespace: ansys.edb
 
 PyEDB-Core
 ==========
@@ -110,7 +114,7 @@ issues to report bugs and request new features. When possible, use these issue t
 
 If your issue does not fit into one of these categories, create your own issue.
 
-On the `Discussions <https://discuss.ansys.com/>`_ page on the Ansys Developer portal, you can post questions,
+On the `Forum <https://developerforum.synopsys.com/>`_ page on the Ansys Developer portal, you can post questions,
 share ideas, and get community feedback.
 
 To reach the PyAnsys support team, email `pyansys.core@ansys.com <pyansys.core@ansys.com>`_.

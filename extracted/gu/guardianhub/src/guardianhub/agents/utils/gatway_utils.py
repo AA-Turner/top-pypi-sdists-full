@@ -196,7 +196,8 @@ class GatewayUtility:
         Streams the raw JSON SDUI schema to Sutram so the React frontend can render it natively.
         """
         session_id = payload.get("session_id")
-        tenant_id = payload.get("tenant_id", "testing3")
+        from guardianhub.tenancy import require_tenant
+        tenant_id = require_tenant(payload.get("tenant_id"), what=f"the SDUI stream of {session_id}")
         actor = payload.get("actor", "tenantadmin.testing3@yantramops.com")
         mission_context = payload.get("mission_context", {})
 
@@ -209,10 +210,12 @@ class GatewayUtility:
         sutram_base_url = settings.endpoints.get("SUTRAM_SERVICE_URL", "http://127.0.0.1:7002")
         stream_url = f"{sutram_base_url}/api/v1/chat/stream"
 
+        from guardianhub.agents.auth import caller_auth_headers
         headers = {
             "Content-Type": "application/json",
             "X-Tenant-ID": tenant_id,
             "X-User-Email": actor,
+            **caller_auth_headers(),   # the agent itself; a user's token below, when there is one, comes first
         }
         if auth_token:
             headers["Authorization"] = f"Bearer {auth_token}"

@@ -1,15 +1,16 @@
 use super::remote_config::{lowercase_hex, remote_protobuf_config_response};
-#[cfg(target_os = "linux")]
-use crate::interned_values::interned_store::committed_mmap_paths;
 #[cfg(any(unix, windows))]
 use crate::interned_values::interned_store::open_committed_mmap_v2_for_test;
+#[cfg(target_os = "linux")]
+use crate::interned_values::{MmapPreloadFormat, interned_store::committed_mmap_paths};
 use crate::{
     StatsigErr,
     evaluation::rkyv_value::{ArchivedRkyvNumber, ArchivedRkyvValue},
     hashing,
     interned_string::InternedString,
     interned_values::{
-        InternedStore, MmapArtifactState, MmapPreloadOptions, MmapSyncCursor, MmapWriteOutcome,
+        InternedStore, MmapArtifactState, MmapPreloadOptions, MmapSyncCursor, MmapWriteOptions,
+        MmapWriteOutcome,
         interned_store::{
             acquire_mmap_write_lock_for_test, mmap_lock_path_for_sdk_key,
             mmap_manifest_path_for_sdk_key, mmap_v2_path_for_sdk_key, validate_mmap_v2_for_test,
@@ -539,8 +540,19 @@ async fn conditional_fetch_publishes_same_lcut_checksum_without_header() {
     );
 }
 
-#[tokio::test]
-async fn conditional_fetch_uses_json_body_identity_regardless_of_headers() {
+// V2 serializes the process-wide interned store. Isolate it from concurrent tests.
+rusty_fork_test! {
+    #[test]
+    fn conditional_fetch_uses_json_body_identity_regardless_of_headers() {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(check_json_body_identity());
+    }
+}
+
+async fn check_json_body_identity() {
     let server = MockServer::start().await;
     let specs_url = format!("{}/v2/download_config_specs", server.uri());
     let previous = MmapSyncCursor {
@@ -690,9 +702,10 @@ async fn fetch_and_write_mmap_hydrates_remote_protobuf_before_publishing() {
         .respond_with(
             ResponseTemplate::new(200)
                 .insert_header("content-type", "application/json")
-                .set_body_bytes(remote_value),
+                .set_body_bytes(remote_value)
+                .set_delay(Duration::from_millis(100)),
         )
-        .expect(1)
+        .expect(1..=2)
         .mount(&server)
         .await;
     Mock::given(method("GET"))
@@ -711,12 +724,31 @@ async fn fetch_and_write_mmap_hydrates_remote_protobuf_before_publishing() {
         .mount(&server)
         .await;
 
-    InternedStore::fetch_and_write_mmap_with_specs_url(
+    let specs_url = format!("{}/v2/download_config_specs", server.uri());
+    let source = MmapWriteOptions {
+        specs_url: &specs_url,
+        dynamic_values: Some(crate::DynamicValuesOptions {
+            hydration_timeout_ms: Some(10),
+            download_concurrency: Some(16),
+        }),
+    };
+    let error = InternedStore::fetch_and_write_mmap_with_specs_url_if_changed(
         MMAP_REMOTE_PROTO_SDK_KEY,
-        &format!("{}/v2/download_config_specs", server.uri()),
+        source,
+        None,
     )
     .await
-    .unwrap();
+    .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("hydration exceeded 0.01 seconds"),
+        "{error}"
+    );
+
+    InternedStore::fetch_and_write_mmap_with_specs_url(MMAP_REMOTE_PROTO_SDK_KEY, &specs_url)
+        .await
+        .unwrap();
 
     let file = File::open(mmap_v2_path_for_sdk_key(MMAP_REMOTE_PROTO_SDK_KEY)).unwrap();
     let mmap = unsafe { Mmap::map(&file).unwrap() };
@@ -1027,13 +1059,18 @@ async fn uid_10001_can_preload_artifact_written_by_uid_1000() {
             .unwrap();
             return;
         }
-        Ok("reader") => {
+        Ok("v2_reader") => {
             InternedStore::preload_mmap(
                 &[MMAP_CROSS_UID_SDK_KEY],
                 &[],
                 &MmapPreloadOptions::default(),
             )
             .unwrap();
+            return;
+        }
+        Ok("v3_reader") => {
+            let report = crate::MmapSpecs::preload_keys(&[MMAP_CROSS_UID_SDK_KEY], &[]).unwrap();
+            assert_eq!(report.required_formats, [MmapPreloadFormat::V3]);
             return;
         }
         Ok(role) => panic!("unexpected cross-UID test role {role}"),
@@ -1077,6 +1114,9 @@ async fn uid_10001_can_preload_artifact_written_by_uid_1000() {
             .arg(CROSS_UID_TEST_NAME)
             .arg("--nocapture")
             .env("STATSIG_CROSS_UID_ROLE", role)
+            .env("STATSIG_ENABLE_MMAP_V3_WRITE", "1")
+            .env_remove("STATSIG_DISABLE_MMAP_V2_WRITE")
+            .env("STATSIG_ENABLE_MMAP_SPECS", "1")
             .env(
                 "STATSIG_CROSS_UID_SPECS_URL",
                 format!("{}/v2/download_config_specs", server.uri()),
@@ -1099,7 +1139,8 @@ async fn uid_10001_can_preload_artifact_written_by_uid_1000() {
     assert_eq!(manifest_metadata.uid(), 1000);
     assert_eq!(manifest_metadata.permissions().mode() & 0o777, 0o644);
 
-    assert!(run_as("reader", 10001).success());
+    assert!(run_as("v2_reader", 10001).success());
+    assert!(run_as("v3_reader", 10001).success());
 }
 
 #[test]

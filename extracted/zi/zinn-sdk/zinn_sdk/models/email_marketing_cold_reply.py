@@ -38,6 +38,8 @@ class EmailMarketingColdReply:
         from_name (str | Unset):
         subject (str | Unset):
         snippet (str | Unset): The reply's own words
+        body (str | Unset): The reply's full text, without the quoted original (up to 20,000 characters). `snippet` is
+            its first 500 characters; a reply stored before 2026-12-15 carries the snippet here.
     """
 
     id: UUID
@@ -55,6 +57,7 @@ class EmailMarketingColdReply:
     from_name: str | Unset = UNSET
     subject: str | Unset = UNSET
     snippet: str | Unset = UNSET
+    body: str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -104,6 +107,8 @@ class EmailMarketingColdReply:
 
         snippet = self.snippet
 
+        body = self.body
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -130,6 +135,8 @@ class EmailMarketingColdReply:
             field_dict["subject"] = subject
         if snippet is not UNSET:
             field_dict["snippet"] = snippet
+        if body is not UNSET:
+            field_dict["body"] = body
 
         return field_dict
 
@@ -209,6 +216,8 @@ class EmailMarketingColdReply:
 
         snippet = d.pop("snippet", UNSET)
 
+        body = d.pop("body", UNSET)
+
         email_marketing_cold_reply = cls(
             id=id,
             mailbox_id=mailbox_id,
@@ -225,6 +234,7 @@ class EmailMarketingColdReply:
             from_name=from_name,
             subject=subject,
             snippet=snippet,
+            body=body,
         )
 
         email_marketing_cold_reply.additional_properties = d

@@ -112,3 +112,49 @@ def test_measuring_shared_values_is_linear(monkeypatch):
     assert steps < 20_000
     last = resolver.field(spans[-1]["span_id"], "outputs")
     assert last["a"] is last["b"]
+
+
+def test_message_chain_resolves_cold_and_rejects_a_missing_prefix():
+    spans: list[dict[str, Any]] = [{"span_id": "0", "outputs": {"messages": [0]}}]
+    for i in range(1, 2000):
+        messages = {
+            "_extends": {"span_id": str(i - 1), "field": "outputs", "path": ["messages"]},
+            "_prefix_items": i,
+            "_items": [i],
+        }
+        spans.append({"span_id": str(i), "outputs": {"messages": messages}})
+    assert resolve_references.Resolver(spans).field("1999", "outputs")["messages"] == list(range(2000))
+    for base in ([], "wrong type", messages):
+        spans[0]["outputs"]["messages"] = base
+        assert resolve_references.Resolver(spans).field("1999", "outputs")["messages"]["_type"] == "reference"
+
+
+def test_a_truncated_message_suffix_keeps_its_surviving_preview():
+    base = {"span_id": "a", "outputs": {"messages": ["first"]}}
+    suffix = {"_truncated": True, "_type": "list", "_total_items": 3, "_shown_items": 1, "_preview": ["second"]}
+    envelope = {
+        "_extends": {"span_id": "a", "field": "outputs", "path": ["messages"]},
+        "_prefix_items": 1,
+        "_items": suffix,
+    }
+    assert resolve_references.Resolver([base]).value(envelope) == {
+        "_truncated": True,
+        "_type": "list",
+        "_total_items": 4,
+        "_shown_items": 2,
+        "_preview": ["first", "second"],
+    }
+
+
+def test_text_inside_a_message_suffix_resolves_cold_across_many_turns():
+    spans: list[dict[str, Any]] = [{"span_id": "0", "outputs": {"messages": ["intro", "x"]}}]
+    for i in range(1, 2000):
+        base = {"span_id": str(i - 1), "field": "outputs"}
+        messages = {
+            "_extends": {**base, "path": ["messages"]},
+            "_prefix_items": 1,
+            "_items": [{"_extends": {**base, "path": ["messages", 1]}, "_prefix_chars": i, "_suffix": "x"}],
+        }
+        spans.append({"span_id": str(i), "outputs": {"messages": messages}})
+    resolver = resolve_references.Resolver(spans, memo_chars=0)
+    assert resolver.field("1999", "outputs")["messages"] == ["intro", "x" * 2000]

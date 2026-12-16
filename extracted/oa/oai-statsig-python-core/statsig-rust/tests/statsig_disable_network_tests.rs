@@ -9,7 +9,6 @@ async fn test_disable_network() {
         specs_url: Some(format!("{}/v2/download_config_specs", server.uri())),
         id_lists_url: Some(format!("{}/v1/get_id_lists", server.uri())),
         log_event_url: Some(format!("{}/v1/log_event", server.uri())),
-        enable_id_lists: Some(true),
         disable_network: Some(true),
         ..StatsigOptions::default()
     };

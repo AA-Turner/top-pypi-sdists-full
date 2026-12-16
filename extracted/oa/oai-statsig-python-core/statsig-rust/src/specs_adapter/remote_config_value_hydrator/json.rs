@@ -3,6 +3,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
+use crate::specs_response::dynamic_config_load_mode::DynamicConfigLoadMode;
 use serde::{
     Deserialize, Serialize,
     de::{MapAccess, Visitor, value::MapDeserializer},
@@ -35,9 +36,7 @@ use super::metadata::{
 };
 use super::telemetry::{HydrationPhase, HydrationResult};
 use super::verified_values::{VerifiedRemoteValue, VerifiedRemoteValues};
-use super::{
-    HYDRATION_TIMEOUT, PartialHydration, RemoteConfigValueHydrator, StoreHydrationOptions, TAG,
-};
+use super::{PartialHydration, RemoteConfigValueHydrator, StoreHydrationOptions, TAG};
 
 pub(crate) struct HydratedJsonStoreUpdate {
     pub(crate) values: Box<SpecsResponseFull>,
@@ -78,10 +77,20 @@ struct PreparedJsonStoreUpdate {
     _download_reservation: Option<OwnedSemaphorePermit>,
 }
 
+#[cfg(test)]
 fn parse_json_hydration_input(
     data: &mut ResponseData,
     source_url: &str,
     hydration_result: &mut HydrationResult<'_>,
+) -> Result<Option<JsonHydrationInput>, StatsigErr> {
+    parse_json_hydration_input_with_policy(data, source_url, hydration_result, false)
+}
+
+fn parse_json_hydration_input_with_policy(
+    data: &mut ResponseData,
+    source_url: &str,
+    hydration_result: &mut HydrationResult<'_>,
+    defer_lazy: bool,
 ) -> Result<Option<JsonHydrationInput>, StatsigErr> {
     if !response_may_contain_remote_metadata(data)? {
         data.rewind()?;
@@ -94,8 +103,8 @@ fn parse_json_hydration_input(
     hydration_result.set_response_type(false);
     // Validate reused references too, before selecting proofs or starting GETs.
     let (references, configs) =
-        collect_json_references(&mut payload, source_url, hydration_result)?;
-    if references.is_empty() {
+        collect_json_references(&mut payload, source_url, hydration_result, defer_lazy)?;
+    if references.is_empty() && !defer_lazy {
         data.rewind()?;
         return Ok(None);
     }
@@ -120,7 +129,7 @@ pub(super) async fn hydrate_response_for_store(
     let started_at = Instant::now();
     let partial_results_deadline = (options.allow_partial_full_response
         && data.get_header_ref("x-deltas-used").is_none())
-    .then(|| super::cold_start_hydration_deadline(started_at));
+    .then(|| super::cold_start_hydration_deadline(started_at, hydrator.hydration_timeout));
     let preparation = prepare_response_for_store(
         hydrator,
         data,
@@ -134,7 +143,7 @@ pub(super) async fn hydrate_response_for_store(
     let prepared = if partial_results_deadline.is_some() {
         preparation.await?
     } else {
-        timeout(HYDRATION_TIMEOUT, preparation)
+        timeout(hydrator.hydration_timeout, preparation)
             .await
             .map_err(|_| {
                 hydrator.total_timeout_error(started_at, HydrationTimeoutStep::Response)
@@ -157,19 +166,28 @@ pub(super) async fn hydrate_response_for_store(
     let (reference_count, total_bytes) = (input.reference_count, input.total_bytes);
     let (candidate, spec_decode_stats) = track_spec_decodes(|| {
         InternedStore::with_mmap_project(options.mmap_project_id, || {
-            with_parse_options(options.parse_options, || {
-                build_hydrated_json_snapshot(
-                    input,
-                    data,
-                    verified_values,
-                    downloaded_bodies,
-                    &failed_values,
-                    options.capture_data_store_bytes && !needs_sidecar_retry,
-                )
+            InternedStore::with_json_snapshot(options.json_snapshot, || {
+                with_parse_options(options.parse_options, || {
+                    build_hydrated_json_snapshot(
+                        input,
+                        data,
+                        verified_values,
+                        downloaded_bodies,
+                        &failed_values,
+                        options.capture_data_store_bytes && !needs_sidecar_retry,
+                    )
+                })
             })
         })
     });
     let snapshot = candidate?;
+    if options.parse_options.should_defer_lazy_dynamic_configs() {
+        for (_, pointer) in snapshot.values.dynamic_configs.iter() {
+            if let Some(config) = pointer.deferred() {
+                config.bind_source(options.source_url);
+            }
+        }
+    }
     hydrator.log_phase_latency(started_at.elapsed(), HydrationPhase::JsonApply);
     if failed_values.is_empty() {
         hydration_result.log_hydration_success(reference_count, total_bytes);
@@ -196,7 +214,12 @@ async fn prepare_response_for_store(
     partial_results_deadline: Option<tokio::time::Instant>,
 ) -> Result<Option<PreparedJsonStoreUpdate>, StatsigErr> {
     let started_at = Instant::now();
-    let Some(input) = parse_json_hydration_input(data, options.source_url, hydration_result)?
+    let Some(input) = parse_json_hydration_input_with_policy(
+        data,
+        options.source_url,
+        hydration_result,
+        options.parse_options.should_defer_lazy_dynamic_configs(),
+    )?
     else {
         return Ok(None);
     };
@@ -224,6 +247,11 @@ async fn prepare_response_for_store(
         .values()
         .map(Arc::as_ref)
         .chain(options.pending_proofs.values())
+        .chain(
+            crate::MmapSpecs::preloaded(options.mmap_project_id)
+                .into_iter()
+                .flat_map(|specs| specs.verified_values().values().map(Arc::as_ref)),
+        )
     {
         for (sha, value) in values.iter() {
             let Some(metadata) = incoming_metadata.get(sha.as_str()) else {
@@ -236,6 +264,13 @@ async fn prepare_response_for_store(
             verified_values.insert(sha.clone(), Arc::clone(value));
             if incoming_metadata.is_empty() {
                 break 'configs;
+            }
+        }
+    }
+    if let Some(index) = options.published_values {
+        for (sha, metadata) in &incoming_metadata {
+            if let Some(value) = index.copy_value(metadata)? {
+                verified_values.insert((*sha).to_owned(), value);
             }
         }
     }
@@ -588,10 +623,13 @@ fn matching_preloaded_json_spec(
         return None;
     }
     InternedStore::try_reuse_spec(key, |candidate| {
+        if !candidate.matches_checksum(spec.checksum.as_deref()) {
+            return None;
+        }
         let preloaded = candidate.matching_metadata(
-            spec.checksum.as_deref(),
             spec.served_version,
             spec.session_update_mode.as_deref(),
+            crate::specs_response::parse_options::should_preserve_session_update_mode(),
         )?;
         let view = preloaded.view();
         // The producer checksum alone also matches old URL placeholders. Require
@@ -619,7 +657,13 @@ pub(super) async fn hydrate_response(
     hydration_result: &mut HydrationResult<'_>,
 ) -> Result<bool, StatsigErr> {
     let started_at = Instant::now();
-    let Some(input) = parse_json_hydration_input(data, source_url, hydration_result)? else {
+    let Some(input) = parse_json_hydration_input_with_policy(
+        data,
+        source_url,
+        hydration_result,
+        hydrator.defer_lazy_dynamic_configs,
+    )?
+    else {
         return Ok(false);
     };
     let JsonHydrationInput {
@@ -638,13 +682,23 @@ pub(super) async fn hydrate_response(
         .await
         .inspect_err(|error| hydration_result.record_download_error(error))?;
     let started_at = Instant::now();
+    let (deferred, ordinary): (Vec<_>, Vec<_>) = configs.into_iter().partition(|config| {
+        hydrator.defer_lazy_dynamic_configs
+            && DynamicConfigLoadMode::from_json_spec(config.raw_spec.get())
+                == DynamicConfigLoadMode::Lazy
+    });
     let mut configs = RawJsonObject(
-        configs
+        ordinary
             .into_iter()
             .map(|config| (config.name, config.raw_spec))
             .collect(),
     );
     apply_json_config_hydration(&mut configs, &downloaded_bodies)?;
+    configs.0.extend(
+        deferred
+            .into_iter()
+            .map(|config| (config.name, config.raw_spec)),
+    );
     payload.insert("dynamic_configs".to_string(), raw_json_value(&configs)?);
     let hydrated_bytes = serde_json::to_vec(&payload)
         .map_err(|error| StatsigErr::SerializationError(error.to_string()))?;
@@ -752,6 +806,7 @@ fn collect_json_references(
     payload: &mut RawJsonObject,
     source_url: &str,
     hydration_result: &mut HydrationResult<'_>,
+    defer_lazy: bool,
 ) -> Result<(Vec<RemoteValueReference>, Vec<JsonConfigEntry>), StatsigErr> {
     // A metadata key nested in a user-authored value is ordinary JSON. Only
     // declarations on an entity or its rules violate the producer contract.
@@ -783,6 +838,16 @@ fn collect_json_references(
     let mut references = HashMap::<String, RemoteValueReference>::new();
     let mut entries = Vec::with_capacity(configs.len());
     for (name, raw_spec) in configs.0 {
+        if defer_lazy
+            && DynamicConfigLoadMode::from_json_spec(raw_spec.get()) == DynamicConfigLoadMode::Lazy
+        {
+            entries.push(JsonConfigEntry {
+                name,
+                raw_spec,
+                use_remote_decoder: false,
+            });
+            continue;
+        }
         // An escaped metadata key must contain a Unicode escape. Configs with
         // neither spelling cannot have remote references; keep their raw text.
         let config = if may_mention_remote_metadata(raw_spec.get().as_bytes()) {

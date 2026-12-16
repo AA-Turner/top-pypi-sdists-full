@@ -27,7 +27,8 @@ class ContainerApp:
         slug (str):
         host (str): The app's address, `<slug>.<containers domain>`.
         plan (str):
-        status (ContainerAppStatus):
+        status (ContainerAppStatus): `suspended`: stopped (0 replicas, releases and secrets kept) because the plan
+            paying for the app is not paid up; it starts again once it is.
         status_detail (str):
         port (int):
         health_path (str):
@@ -36,6 +37,8 @@ class ContainerApp:
         env (ContainerAppEnv):
         secret_names (list[str]):
         current_release (int):
+        subscription_id (None | UUID): The container_hosting subscription paying for this app (one app per
+            subscription); null only for a staff pilot organisation.
         created_at (datetime.datetime):
         updated_at (datetime.datetime):
     """
@@ -55,6 +58,7 @@ class ContainerApp:
     env: ContainerAppEnv
     secret_names: list[str]
     current_release: int
+    subscription_id: None | UUID
     created_at: datetime.datetime
     updated_at: datetime.datetime
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -90,6 +94,12 @@ class ContainerApp:
 
         current_release = self.current_release
 
+        subscription_id: None | str
+        if isinstance(self.subscription_id, UUID):
+            subscription_id = str(self.subscription_id)
+        else:
+            subscription_id = self.subscription_id
+
         created_at = self.created_at.isoformat()
 
         updated_at = self.updated_at.isoformat()
@@ -113,6 +123,7 @@ class ContainerApp:
                 "env": env,
                 "secret_names": secret_names,
                 "current_release": current_release,
+                "subscription_id": subscription_id,
                 "created_at": created_at,
                 "updated_at": updated_at,
             }
@@ -155,6 +166,21 @@ class ContainerApp:
 
         current_release = d.pop("current_release")
 
+        def _parse_subscription_id(data: object) -> None | UUID:
+            if data is None:
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                subscription_id_type_0 = UUID(data)
+
+                return subscription_id_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | UUID, data)
+
+        subscription_id = _parse_subscription_id(d.pop("subscription_id"))
+
         created_at = datetime.datetime.fromisoformat(d.pop("created_at"))
 
         updated_at = datetime.datetime.fromisoformat(d.pop("updated_at"))
@@ -175,6 +201,7 @@ class ContainerApp:
             env=env,
             secret_names=secret_names,
             current_release=current_release,
+            subscription_id=subscription_id,
             created_at=created_at,
             updated_at=updated_at,
         )

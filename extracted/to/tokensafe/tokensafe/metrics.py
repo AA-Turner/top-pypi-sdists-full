@@ -36,10 +36,12 @@ ESTIMATED_EVENT_TYPES = frozenset({
     "PROMPT",
     "ROLLUP_LIFETIME",
     "COMMAND_FILTER",
+    "COMMAND_REPAIR",
     "LOOP_GUARD",
     "SCOPED_SEARCH",
     "DIR_LIST",
     "OUTPUT_GUARD",
+    "LOCKFILE_SUMMARY",
     "GUARD_SECRET",
     "GUARD_DESTRUCTIVE",
     "GUARD_TLS_VERIFY_BYPASS",
@@ -58,9 +60,10 @@ ESTIMATED_EVENT_TYPES = frozenset({
     "DEPLOY_PROBE",
     "SCHEMA_SLICE",
     "GAME_ASSET_SLICE",
-    # A re-attached image that was already delivered this session: the 300
-    # tokens are a vision-token estimate, not a metered read.
+    # A re-attached or downscaled image: the token savings are vision-token
+    # estimates, not a metered text read.
     "IMAGE_DEDUPE",
+    "IMAGE_DOWNSCALE",
 })
 
 # Zero-value bookkeeping events. They must not open or force a turn, change its
@@ -206,7 +209,8 @@ class MetricsTracker:
         conn = sqlite3.connect(self.db_path, timeout=5.0, check_same_thread=False)
         conn.row_factory = sqlite3.Row
         try:
-            conn.execute("PRAGMA busy_timeout=3000;")
+            conn.execute("PRAGMA busy_timeout=5000;")
+            conn.execute("PRAGMA synchronous=NORMAL;")
         except sqlite3.Error:
             pass
         return conn
@@ -220,10 +224,18 @@ class MetricsTracker:
         """Returns this thread's cached connection (identity-checked)."""
         thread_id = threading.get_ident()
         identity = self._connection_identity()
+        stale = None
         with self._conn_lock:
             entry = self._conns.get(thread_id)
             if entry is not None and entry[1] == identity:
                 return entry[0]
+            if entry is not None:
+                stale = self._conns.pop(thread_id)[0]
+        if stale is not None:
+            try:
+                stale.close()
+            except Exception:
+                pass
         conn = self._open_connection()
         with self._conn_lock:
             previous = self._conns.get(thread_id)
@@ -340,6 +352,30 @@ class MetricsTracker:
                     pass
         except Exception:
             pass
+
+    @classmethod
+    def run_maintenance(cls, db_path: Optional[str] = None) -> Dict[str, Any]:
+        """Run periodic retention + passive WAL checkpoint off the hot write path."""
+        if db_path is None:
+            data_dir = resolve_data_dir()
+            os.makedirs(data_dir, exist_ok=True)
+            db_path = os.environ.get("TOKENSAFE_DB_PATH", os.path.join(data_dir, "metrics.db"))
+        resolved = os.path.abspath(db_path)
+        ran_prune = False
+        wal_checkpointed = False
+        try:
+            cls._maybe_autoprune(resolved)
+            ran_prune = True
+        except Exception:
+            pass
+        try:
+            tracker = cls(resolved)
+            conn = tracker._acquire_connection()
+            conn.execute("PRAGMA wal_checkpoint(PASSIVE);")
+            wal_checkpointed = True
+        except Exception:
+            pass
+        return {"db_path": resolved, "pruned": ran_prune, "wal_checkpointed": wal_checkpointed}
 
     @staticmethod
     def _ensure_spend_tables(cursor) -> None:
@@ -527,6 +563,15 @@ class MetricsTracker:
                 except Exception:
                     user_ver = 0
                 if user_ver >= SCHEMA_VERSION:
+                    # Ensure WAL mode is active on existing DBs (upgrades prior DBs
+                    # without rewriting when already WAL) so concurrent hooks/MCP
+                    # readers do not contend with writers.
+                    try:
+                        jm = cursor.execute("PRAGMA journal_mode;").fetchone()
+                        if not jm or str(jm[0]).lower() != "wal":
+                            cursor.execute("PRAGMA journal_mode=WAL;")
+                    except Exception:
+                        pass
                     # Tables of the current version are ensured even on an
                     # up-to-date database. A bump and its table can land in
                     # different runs: the live DB reached user_version 11 with no
@@ -1004,8 +1049,8 @@ class MetricsTracker:
             except Exception:
                 pass
 
-        # Wall-clock auto-retention (marker-file gated, cross-process safe)
-        self._maybe_autoprune(self.db_path)
+        # Retention / autoprune moved off the hot write path into Stop hooks
+        # (MetricsTracker.run_maintenance) so record_event never blocks on bulk DELETEs.
 
         return {
             "saved_tokens": saved_tokens,

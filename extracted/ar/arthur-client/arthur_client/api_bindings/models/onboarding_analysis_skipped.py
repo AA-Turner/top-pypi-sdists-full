@@ -28,7 +28,7 @@ class OnboardingAnalysisSkipped(BaseModel):
     OnboardingAnalysisSkipped
     """ # noqa: E501
     kind: Annotated[str, Field(strict=True, max_length=100)] = Field(description="The insight that could not run, or llm_insights for the whole LLM step.")
-    reason: Annotated[str, Field(strict=True, max_length=100)] = Field(description="Why, for example model_unavailable, or default_model_not_configured when the GenAI Engine has no default model.")
+    reason: Annotated[str, Field(strict=True, max_length=300)] = Field(description="Why: a code such as model_unavailable, a sentence saying why a run's recommendations are partial, or default_model_not_configured when the GenAI Engine has no default model.")
     __properties: ClassVar[List[str]] = ["kind", "reason"]
 
     model_config = ConfigDict(

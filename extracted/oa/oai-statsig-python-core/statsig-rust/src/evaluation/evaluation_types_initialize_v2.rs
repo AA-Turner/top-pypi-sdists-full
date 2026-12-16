@@ -29,7 +29,7 @@ pub struct GateEvaluationInitV2 {
 }
 
 impl GCIRHashable for GateEvaluationInitV2 {
-    fn create_hash(&self, name: &InternedString) -> u64 {
+    fn create_hash(&self, name: &InternedString, _: bool) -> u64 {
         let hash_array = [
             name.hash,
             match self.value {
@@ -61,7 +61,7 @@ pub struct DynamicConfigEvaluationInitV2 {
 }
 
 impl GCIRHashable for DynamicConfigEvaluationInitV2 {
-    fn create_hash(&self, name: &InternedString) -> u64 {
+    fn create_hash(&self, name: &InternedString, _: bool) -> u64 {
         let hash_array = [
             name.hash,
             self.value.hash,
@@ -98,7 +98,7 @@ pub struct ExperimentEvaluationInitV2 {
 }
 
 impl GCIRHashable for ExperimentEvaluationInitV2 {
-    fn create_hash(&self, name: &InternedString) -> u64 {
+    fn create_hash(&self, name: &InternedString, _: bool) -> u64 {
         let hash_array = [
             name.hash,
             self.value.hash,
@@ -124,10 +124,10 @@ pub enum AnyConfigEvaluationInitV2 {
 }
 
 impl GCIRHashable for AnyConfigEvaluationInitV2 {
-    fn create_hash(&self, name: &InternedString) -> u64 {
+    fn create_hash(&self, name: &InternedString, _: bool) -> u64 {
         match self {
-            AnyConfigEvaluationInitV2::DynamicConfig(eval) => eval.create_hash(name),
-            AnyConfigEvaluationInitV2::Experiment(eval) => eval.create_hash(name),
+            AnyConfigEvaluationInitV2::DynamicConfig(eval) => eval.create_hash(name, false),
+            AnyConfigEvaluationInitV2::Experiment(eval) => eval.create_hash(name, false),
         }
     }
 }
@@ -162,7 +162,7 @@ pub struct LayerEvaluationInitV2 {
 }
 
 impl GCIRHashable for LayerEvaluationInitV2 {
-    fn create_hash(&self, name: &InternedString) -> u64 {
+    fn create_hash(&self, name: &InternedString, _: bool) -> u64 {
         let hash_array = [
             name.hash,
             self.value.hash,

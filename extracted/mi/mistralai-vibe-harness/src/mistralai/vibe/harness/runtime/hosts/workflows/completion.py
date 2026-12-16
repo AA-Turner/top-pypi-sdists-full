@@ -359,6 +359,10 @@ class WorkflowCompletionActivityResult(RuntimeModel):
         default=None,
         exclude_if=lambda value: value is None,
     )
+    duration_seconds: float | None = Field(
+        default=None, ge=0, exclude_if=lambda value: value is None
+    )
+    """How long the attempt that returned this result ran in the activity."""
 
 
 class _TemporaryCompletionError(Exception):
@@ -981,7 +985,8 @@ async def _model_completion(
                 )
             # The result lists the started history tasks, so the unsent live text goes out first.
             await delta_publisher.aclose(send_unsent=True)
-        _emit(sink, progress.finished(outcome))
+        finished = progress.finished(outcome)
+        _emit(sink, finished)
         if retried_failure is not None:
             # The next attempt reads the entries shown from the last heartbeat.
             _heartbeat(prior_stalls, shown_entries(), hands_over=hands_over())
@@ -991,6 +996,7 @@ async def _model_completion(
             completion_events=delta_publisher.completion_events,
             started_history_tasks=delta_publisher.started_history_tasks,
             completion_history_mode=history_mode,
+            duration_seconds=finished.duration_seconds,
         )
     except asyncio.CancelledError:
         if delta_publisher is not None:
@@ -1004,7 +1010,8 @@ async def _model_completion(
         # Its attempt was already reported as a failed completion.
         raise
     except Exception as error:
-        _emit(sink, progress.raised())
+        raised = progress.raised()
+        _emit(sink, raised)
         if isinstance(error, StreamStalledError):
             # The next attempt reads the count, and the entries shown, from the last
             # heartbeat's details.
@@ -1030,6 +1037,7 @@ async def _model_completion(
                 completion_events=delta_publisher.completion_events,
                 started_history_tasks=delta_publisher.started_history_tasks,
                 completion_history_mode=history_mode,
+                duration_seconds=raised.duration_seconds,
             )
         if budget_spent:
             # The retry budget is spent; only a stall gets an attempt past it.

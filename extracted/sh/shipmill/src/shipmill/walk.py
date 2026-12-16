@@ -66,7 +66,6 @@ SEQUENTIAL = 2  # at most this many watched workflows are read one after the oth
 # #853: a person's item, as triage_state.py's HUMAN_LABEL and ROLE_PREFIX read it (spec 017, spec 036)
 HUMAN_LABEL = label_registry.HUMAN
 ROLE_PREFIX = label_registry.ROLE
-LOGIN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\[bot\])?")  # watch_state.py's LOGIN
 # #914: a pull request's author as GraphQL prints it, an Enterprise Managed User's login with its
 # _shortcode too (octocat_acme); never a "/", so only a Bot's reads as app/<slug>
 AUTHOR = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9_-]*[A-Za-z0-9])?")
@@ -1125,7 +1124,9 @@ def label_names(node: Mapping[str, Any]) -> model.Labels:
 
 def assignee_logins(node: Mapping[str, Any]) -> list[str]:
     found = node["assignees"]["nodes"]
-    if not all(isinstance(a, dict) and isinstance(a.get("login"), str) and LOGIN.fullmatch(a["login"]) for a in found):
+    if not all(
+        isinstance(a, dict) and isinstance(a.get("login"), str) and model.LOGIN.fullmatch(a["login"]) for a in found
+    ):
         raise ReleaseError(f"gh api graphql printed #{node['number']}'s assignees as something other than logins")
     return [str(a["login"]) for a in found]
 
@@ -3064,13 +3065,13 @@ def reading_record(reading: model.Reading, placement: model.Placement) -> dict[s
         "clears": placement.clears,
         "verdict": None if reading.verdict is None else dict(reading.verdict),
         "verdict_error": reading.verdict_error,
-        "waits_on": [str(r) for r in item.waits_on],
+        "waits_on": [str(r) for r in item.facts.waits_on],
         "accept": item.accept,
-        "parent": None if item.parent is None else str(item.parent),
+        "parent": None if item.facts.parent is None else str(item.facts.parent),
         "blocks": [w.record() for w in item.blocks],
         "answer_by": item.answer_by,
-        "since": item.since,
-        "title": item.title,
+        "since": item.facts.since,
+        "title": item.facts.title,
         "clause": None if reading.clause is None else str(reading.clause.clause),
     }
 
@@ -3175,25 +3176,28 @@ def listing(
             row_name = model.PLAN_ROW
         waits = waits_on(repo, issue) if issue is not None else reads.pull_waits.get(n, ())
         since = reading.get("updated") if kind is model.Kind.ISSUE else None if pull is None else iso(pull.updated)
-        return model.Item(
-            n,
+        facts = model.ItemFacts(
+            model.ItemRef(repo, n),
             kind,
+            title=None if issue is None else issue.title,
+            updated_at=since if isinstance(since, str) else None,
+            waits_on=tuple(dict.fromkeys(waits)),
+            parent=None if issue is None else issue.parent,
+        )
+        return model.Item(
+            facts,
             model.Holder.NOBODY,
             None,
             None if issue is None else item_status.accepts(RowsRead(rows), issue),
             "",
             "",
             None,
-            waits,
             (),
-            parent=None if issue is None else issue.parent,
             answer_by=answer_dates.get(n) if kind is model.Kind.ISSUE else None,
-            title=None if issue is None else issue.title,
             state=None if issue is None else issue.state,
             note=None if issue is None else issue.note,
             row=row_name,
             tier=tier,
-            since=since if isinstance(since, str) else None,
         )
 
     def waiting(n: int, item: model.Item) -> Status:
@@ -3230,7 +3234,7 @@ def listing(
             found = Status(None, why, waiting(n, item).own)
         statuses[n] = found if found is not None else waiting(n, item)
     holds = local_holds(
-        repo, [(n, i.state or "", i.note or "", i.title) for n, i in items.items() if i.kind is model.Kind.ISSUE]
+        repo, [(n, i.state or "", i.note or "", i.facts.title) for n, i in items.items() if i.kind is model.Kind.ISSUE]
     )
     # S-149-5, S-149-6: model.chain, run once, places every reading; a waiter's bucket is the
     # holder its record reads, its placed one (chain reads no reading's blocks)
@@ -3429,23 +3433,15 @@ def still_items(repo: str, snapshot: Snapshot | None) -> TickItems | None:
     for issue in sorted(issues, key=lambda i: i.number):
         held = model.Holder(triage.held_by(dict(snapshot.triage[issue.number]), roles))
         updated = snapshot.triage[issue.number].get("updated")
-        item = model.Item(
-            issue.number,
+        facts = model.ItemFacts(
+            model.ItemRef(repo, issue.number),
             model.Kind.ISSUE,
-            held,
-            None,
-            None,
-            NO_WALK,
-            NO_WALK,
-            None,
-            waits_on(repo, issue),
-            (),
-            parent=issue.parent,
             title=issue.title,
-            state=issue.state,
-            note=issue.note,
-            since=updated if isinstance(updated, str) else None,
+            updated_at=updated if isinstance(updated, str) else None,
+            waits_on=waits_on(repo, issue),
+            parent=issue.parent,
         )
+        item = model.Item(facts, held, None, None, NO_WALK, NO_WALK, None, (), state=issue.state, note=issue.note)
         readings.append(model.Reading(item, model.waiting_holder(item, held_by=held), None, NO_WALK))
     placed = model.chain(readings, repo)
     return TickItems(tuple(readings), placed, {r.number: snapshot.at for r in readings}, None)

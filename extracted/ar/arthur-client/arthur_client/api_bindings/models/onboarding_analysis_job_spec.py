@@ -29,7 +29,7 @@ from typing_extensions import Self
 
 class OnboardingAnalysisJobSpec(BaseModel):
     """
-    Analyses an agent's traces before it becomes an application.  Its own kind rather than a switch on the metrics job, because it runs before Create: there is no application for the metrics job to load. It reads the window through the connector it names, with the caps below, and uploads one trace-free result to PUT /api/v1/jobs/{job_id}/runs/{job_run_id}/onboarding_result. The caps live here rather than on the connector because scheduled metrics runs reuse the same connector without them.
+    Analyses an agent's traces before it becomes an application.  Its own kind rather than a switch on the metrics job, because it runs before Create: there is no application for the metrics job to load. The engine's agent reads the window's traces and decides what to read and when it has enough, then uploads one trace-free result to PUT /api/v1/jobs/{job_id}/runs/{job_run_id}/onboarding_result. `sample_size`, `sample` and `max_spans` are kept for compatibility: the published client requires them, so they are still sent, but the analysis does not use them.
     """ # noqa: E501
     job_type: Optional[StrictStr] = 'onboarding_analysis'
     analysis_id: StrictStr = Field(description="The analysis the wizard polls. Always equal to the job id.")
@@ -37,12 +37,13 @@ class OnboardingAnalysisJobSpec(BaseModel):
     address: OnboardingAnalysisAddress = Field(description="The source-side identifiers of the traces to read.")
     start_timestamp: datetime = Field(description="Start of the window to read.")
     end_timestamp: datetime = Field(description="End of the window to read.")
-    min_traces: StrictInt = Field(description="Fewer traces than this in the window ends the analysis insufficient_traces.")
-    sample_size: StrictInt = Field(description="The most traces drawn into the sample the insights run on.")
-    sample: OnboardingAnalysisSample = Field(description="How the sample is drawn from the traces read.")
-    max_spans: StrictInt = Field(description="The most spans the sample may hold.")
+    min_traces: StrictInt = Field(description="Fewer traces than this in the window ends the analysis insufficient_traces. The Platform sends 1: the analysis runs on any window with a trace.")
+    sample_size: StrictInt = Field(description="Kept for compatibility; not used by the analysis, which decides how many traces to read.")
+    sample: OnboardingAnalysisSample = Field(description="Kept for compatibility; not used by the analysis, which draws no sample.")
+    max_spans: StrictInt = Field(description="Kept for compatibility; not used by the analysis.")
     policies: Optional[Annotated[List[OnboardingAnalysisPolicy], Field(max_length=50)]] = Field(default=None, description="The organization's policies the user who started the analysis may attach, by alias, for the analysis to recommend from. Empty when there are none.")
-    __properties: ClassVar[List[str]] = ["job_type", "analysis_id", "connector_id", "address", "start_timestamp", "end_timestamp", "min_traces", "sample_size", "sample", "max_spans", "policies"]
+    eval_paths: Optional[Annotated[List[StrictStr], Field(max_length=16)]] = Field(default=None, description="The attribute paths the onboarding eval catalog's transforms read, such as attributes.input.value. The engine reports, for each span it profiles, how many traces carry each, so Create wires no eval whose input is missing. Empty from a Platform that does not send them.")
+    __properties: ClassVar[List[str]] = ["job_type", "analysis_id", "connector_id", "address", "start_timestamp", "end_timestamp", "min_traces", "sample_size", "sample", "max_spans", "policies", "eval_paths"]
 
     @field_validator('job_type')
     def job_type_validate_enum(cls, value):
@@ -125,7 +126,8 @@ class OnboardingAnalysisJobSpec(BaseModel):
             "sample_size": obj.get("sample_size"),
             "sample": obj.get("sample"),
             "max_spans": obj.get("max_spans"),
-            "policies": [OnboardingAnalysisPolicy.from_dict(_item) for _item in obj["policies"]] if obj.get("policies") is not None else None
+            "policies": [OnboardingAnalysisPolicy.from_dict(_item) for _item in obj["policies"]] if obj.get("policies") is not None else None,
+            "eval_paths": obj.get("eval_paths")
         })
         return _obj
 

@@ -734,14 +734,6 @@ class TestAdminOrgFlagsWire:
         ]
 
 
-class TestAdminTraceStorage:
-    def test_show_reads_the_swap_readiness(self, mock_client):
-        mock_client.get.return_value = {"verdict": "not_ready", "missing": ["the trace parity check has not started"]}
-        args = _parse("trace-storage", "show")
-        assert args.func(mock_client, args)["verdict"] == "not_ready"
-        mock_client.get.assert_called_once_with("/api/v1/admin/trace-storage/swap-readiness")
-
-
 def test_org_show_follows_member_pages(mock_client):
     mock_client.get.side_effect = [
         {"id": "o_1", "members": [{"user_id": "u_1"}], "next_members_cursor": "c"},

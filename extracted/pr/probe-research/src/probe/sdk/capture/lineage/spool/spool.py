@@ -5,7 +5,6 @@ from __future__ import annotations
 import contextlib
 import json
 import os
-import socket
 import threading
 import urllib.parse
 from datetime import datetime
@@ -63,7 +62,9 @@ def _now_iso() -> str:
 def _host() -> str:
     """This machine, as spool names carry it: a shared home directory (NFS on a
     cluster) holds every node's spools, and only this node's are this node's."""
-    name = socket.gethostname() or "host"
+    from .....foundation.identity import get_host_name
+
+    name = get_host_name() or "host"
     return "".join(c if c.isalnum() or c in "-_" else "_" for c in name)
 
 

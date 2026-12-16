@@ -5,6 +5,27 @@ use pyo3::{
 };
 
 #[test]
+fn lazy_dynamic_config_options_reach_native_options() {
+    Python::initialize();
+    Python::attach(|py| {
+        for enabled in [None, Some(false), Some(true)] {
+            let kwargs = PyDict::new(py);
+            kwargs
+                .set_item("enable_lazy_load_dc_to_lazy_load", enabled)
+                .unwrap();
+            let options = py
+                .get_type::<StatsigOptionsPy>()
+                .call((), Some(&kwargs))
+                .unwrap()
+                .extract::<StatsigOptionsPy>()
+                .unwrap();
+            let (native, _) = safe_convert_to_statsig_options(py, Some(options));
+            assert_eq!(native.unwrap().enable_lazy_load_dc_to_lazy_load, enabled);
+        }
+    });
+}
+
+#[test]
 fn id_list_init_build_concurrency_reaches_native_options() {
     Python::initialize();
     Python::attach(|py| {

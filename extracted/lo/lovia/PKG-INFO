@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: lovia
-Version: 0.9.486
+Version: 0.9.494
 Summary: A lightweight and elegant Agent framework
 Project-URL: Homepage, https://github.com/cymoo/lovia
 Project-URL: Repository, https://github.com/cymoo/lovia
@@ -36,6 +36,7 @@ Requires-Dist: python-multipart>=0.0.9; extra == 'dev'
 Requires-Dist: ruff>=0.5; extra == 'dev'
 Requires-Dist: sse-starlette>=2.1; (python_version < '3.11') and extra == 'dev'
 Requires-Dist: sse-starlette>=3.7.1; (python_version >= '3.11') and extra == 'dev'
+Requires-Dist: tomli>=1.1; (python_version < '3.11') and extra == 'dev'
 Requires-Dist: twine>=5.0; extra == 'dev'
 Requires-Dist: uvicorn[standard]>=0.27; extra == 'dev'
 Provides-Extra: docs
@@ -57,6 +58,7 @@ Requires-Dist: pypdf>=5.0; extra == 'web'
 Requires-Dist: python-multipart>=0.0.9; extra == 'web'
 Requires-Dist: sse-starlette>=2.1; (python_version < '3.11') and extra == 'web'
 Requires-Dist: sse-starlette>=3.7.1; (python_version >= '3.11') and extra == 'web'
+Requires-Dist: tomli>=1.1; (python_version < '3.11') and extra == 'web'
 Requires-Dist: truststore>=0.9; extra == 'web'
 Requires-Dist: tzdata; (platform_system == 'Windows') and extra == 'web'
 Requires-Dist: uvicorn[standard]>=0.27; extra == 'web'
@@ -130,7 +132,9 @@ What the loop gives you, each a few lines away:
   and take follow-ups — started fresh or forked from the conversation so far,
   each on the model its task needs.
 - [**Approvals**](https://cymoo.github.io/lovia/tools/#tool-approval) for
-  sensitive tools: answer from any UI, or suspend the run until someone does.
+  sensitive tools: answer from any UI, or suspend the run until someone does;
+  in the web UI, the agent's `approval_handler` is asked first and can approve
+  a call without a card.
 - [**Sessions and checkpoints**](https://cymoo.github.io/lovia/sessions-and-checkpoints/):
   conversations persist, and a crashed run resumes where it stopped, without
   repeating a call that may already have run unless its tool is idempotent.

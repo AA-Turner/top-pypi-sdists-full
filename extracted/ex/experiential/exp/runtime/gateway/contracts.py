@@ -16,10 +16,7 @@ from exp.common.models.content import (
     VideoContentPart,
     require_attachment_ceilings,
 )
-from exp.common.models.gateway_catalog import (
-    ExactModelId,
-    ExactModelPoolId,
-)
+from exp.common.models.gateway_catalog import ExactModelId, ExactModelPoolId
 from exp.common.models.model import MAXIMUM_TOOL_CALL_ID_CHARACTERS, ReasoningEffort, ToolCall
 from exp.runtime.gateway.client_apps import ClientAttribution
 from exp.runtime.gateway.model_chain_authority import ModelChainAuthority
@@ -145,6 +142,8 @@ class GatewayMessage(ContractModel):
     Attributes:
         model_system_prompt_default: Serving-only instructions excluded from
             retained Responses conversation history and serialized projections.
+        responses_instructions: A request's top-level Responses instructions, distinct
+            from a developer input item retained for subsequent turns.
         capture_only_reasoning: Caller-visible copies accompanying sealed replay.
             Empty by default; excluded from serialization, provider dispatch and
             replay authority. Only content capture consumes this evidence.
@@ -160,6 +159,7 @@ class GatewayMessage(ContractModel):
     role: Literal["system", "developer", "user", "assistant", "tool"]
     content: str | None = None
     model_system_prompt_default: bool = Field(default=False, exclude=True)
+    responses_instructions: bool = Field(default=False, exclude=True)
     tool_call_id: str | None = Field(
         default=None, min_length=1, max_length=MAXIMUM_TOOL_CALL_ID_CHARACTERS
     )
@@ -311,14 +311,9 @@ class GatewayMessage(ContractModel):
 
     @model_validator(mode="after")
     def _require_role_coherence(self) -> GatewayMessage:
-        """Reject payload fields that do not belong to the selected message role.
-
-        Returns:
-            The validated canonical message.
-
-        Raises:
-            ValueError: Content, tool linkage, or assistant calls are incoherent.
-        """
+        """Reject content or tool linkage incompatible with the selected message role."""
+        if self.responses_instructions and (self.role != "developer" or self.content is None):
+            raise ValueError("Responses instructions require a developer message with text")
         if self.provider_native_item is not None:
             if (
                 self.content is not None
@@ -470,6 +465,7 @@ class GatewayRequest(ContractModel):
         max_tool_calls: The caller's Responses built-in tool-call budget (0 allows none);
             excluded, joins replay identity when present, reflected on the response.
         gateway_tool_calls: Built-in calls the gateway itself already ran against that budget.
+        provider_input_cache_key: Optional tenant affinity for input before trailing instructions.
     """
 
     surface: GatewayApiSurface
@@ -659,6 +655,7 @@ class GatewayRequest(ContractModel):
     provider cache node that holds it while the caller's raw key never leaves
     the gateway. Excluded from serialization: it is routing state, never request identity.
     """
+    provider_input_cache_key: str | None = Field(default=None, max_length=128, exclude=True)
     provider_session_id: str | None = Field(default=None, max_length=128, exclude=True)
     """Tenant-namespaced per-conversation id for providers that pin by session.
 
@@ -951,6 +948,7 @@ class AuthorizationSnapshot(ClientAttribution):
         zdr_requested: Caller demand for stricter ZDR filtering, default False.
         prompt_caching_disabled: The org turned prompt caching off (prompt_caching.py).
         openai_safety_identifier: Optional trusted override for direct OpenAI attempts.
+        gemini_safety_identifier: Optional pseudonymous host label for direct Gemini generation.
         requested_route_id: Optional public selector, excluded from durable serialization.
         image_input_notice: In-process host notice for a degraded image on a text-only route.
     """
@@ -961,6 +959,9 @@ class AuthorizationSnapshot(ClientAttribution):
     virtual_key_id: VirtualKeyId
     openai_safety_identifier: str | None = Field(
         default=None, min_length=1, max_length=128, exclude=True, repr=False
+    )
+    gemini_safety_identifier: str | None = Field(
+        default=None, pattern=r"^[a-z0-9_-]{1,63}$", exclude=True, repr=False
     )
     alias: GatewayAliasName
     alias_revision_id: GatewayAliasRevisionId
@@ -978,8 +979,7 @@ class AuthorizationSnapshot(ClientAttribution):
     app_title: str | None = Field(default=None, max_length=256)
     """Caller-supplied ``X-Title`` app label used only for content-free app attribution."""
     attribution_label: str | None = Field(default=None, max_length=1024)
-    """End-user attribution from the OpenAI ``safety_identifier`` (or deprecated
-    ``user``) request field: content-free and never a credential."""
+    """Local end-user attribution from the caller's safety_identifier or user field."""
     client_ip: str | None = Field(default=None, max_length=45)
     """Caller IP from the TRUSTED proxy hop (``X-Real-IP``, else the RIGHTMOST
     ``X-Forwarded-For`` entry; never the leftmost, which is client-forgeable),

@@ -23,9 +23,10 @@ from cmpnd.exporter import BatchExporter, ExportItem
 from cmpnd.models import LMUsageObservationV1, SpanType
 from cmpnd.optimizers.tracker import IterationData, OptimizationTracker
 from cmpnd.trace_lifecycle import TraceDraft
-from cmpnd_ingest import exporter_http
+from cmpnd_ingest import endpoints, exporter_http
 from cmpnd_ingest import sender as process_sender
 from cmpnd_ingest.bodies import SealedBody, completed_trace_body, span_body, trace_finalize_body, trace_start_body
+from cmpnd_ingest.endpoints import Endpoints
 from cmpnd_ingest.trace_records import ClosedSpan, CompletedTrace
 from tests._exporter_helpers import decode_body, send_now
 from tests._lifecycle import T0, lone_span, start_of
@@ -202,6 +203,239 @@ def test_exporter_sends_trace_start():
     assert "start_time" not in payload
     assert "module_class" not in payload
     assert "program_signature_hash" not in payload
+
+
+def test_the_exporter_sends_to_the_ingest_address():
+    """The hosted platform's traces go to its ingest host, another platform's to the ingest address it states."""
+    for config, host in [
+        (Config(api_key="test", endpoint="https://platform.cmpnd.ai"), "ingest.cmpnd.ai"),
+        (Config(api_key="test", endpoint="http://localhost:9999"), "localhost"),
+    ]:
+        capture = RequestCapture()
+        BatchExporter(config, transport=httpx.MockTransport(capture.handler))._flush_batch(
+            [_item("trace_start", _make_trace())]
+        )
+        assert [r.url.host for r in capture.requests] == [host]
+
+
+_MOVED_INGEST = endpoints.Addresses(
+    app="https://platform.cmpnd.ai", api="https://api-eu.cmpnd.test", ingest="https://ingest-eu.cmpnd.test"
+)
+
+
+def test_the_hosted_exporter_starts_on_the_built_in_address_and_moves_when_the_platform_answers(monkeypatch):
+    """Nothing waits for the platform: the first batch goes out on the built-in address,
+    and batches after the platform's answer go to the ingest host it states."""
+    capture = RequestCapture()
+    exporter = BatchExporter(
+        Config(api_key="ck_eu", endpoint="https://platform.cmpnd.ai", flush_interval_seconds=0.05),
+        transport=httpx.MockTransport(capture.handler),
+    )
+    exporter.start()
+    try:
+        exporter.export_trace_start(_make_trace())
+        assert exporter.flush(5.0)
+        monkeypatch.setattr(endpoints, "_discover", lambda app, api_key: _MOVED_INGEST)
+        assert Endpoints("https://platform.cmpnd.ai", "ck_eu").refresh() == _MOVED_INGEST
+        exporter.export_trace_start(_make_trace())
+        assert exporter.flush(5.0)
+    finally:
+        exporter.shutdown()
+    assert [r.url.host for r in capture.requests] == ["ingest.cmpnd.ai", "ingest-eu.cmpnd.test"]
+
+
+def test_a_batch_in_flight_finishes_where_it_was_sent(monkeypatch):
+    """A batch that started on the old address finishes there, and the next batch goes to the new one."""
+    sent: list[str] = []
+    release = threading.Event()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request.url.host)
+        if len(sent) == 1:
+            # The platform moves this key while the first batch is on the wire.
+            monkeypatch.setattr(endpoints, "_discover", lambda app, api_key: _MOVED_INGEST)
+            Endpoints("https://platform.cmpnd.ai", "ck_eu").refresh()
+            release.set()
+        return httpx.Response(200, json={"status": "ok"})
+
+    exporter = BatchExporter(
+        Config(api_key="ck_eu", endpoint="https://platform.cmpnd.ai", flush_interval_seconds=0.05),
+        transport=httpx.MockTransport(handler),
+    )
+    exporter.start()
+    try:
+        exporter.export_trace_start(_make_trace())
+        assert exporter.flush(5.0)
+        assert release.wait(5.0)
+        exporter.export_trace_start(_make_trace())
+        assert exporter.flush(5.0)
+    finally:
+        exporter.shutdown()
+    assert sent == ["ingest.cmpnd.ai", "ingest-eu.cmpnd.test"]
+
+
+def test_another_platform_that_cannot_be_asked_keeps_the_records_queued(monkeypatch):
+    """A failed lookup sends nothing and drops nothing; the lane asks again at its next turn."""
+    answers: list[object] = [endpoints.PlatformAddressesUnavailable("down")]
+
+    def discover(app, api_key):
+        answer = answers.pop(0) if answers else endpoints.Addresses(app=app, api=app, ingest="http://ingest.test")
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(endpoints, "_discover", discover)
+    capture = RequestCapture()
+    exporter = BatchExporter(
+        Config(api_key="k", endpoint="http://cmpnd.test", flush_interval_seconds=0.05),
+        transport=httpx.MockTransport(capture.handler),
+    )
+    exporter.start()
+    try:
+        exporter.export_trace_start(_make_trace())
+        assert exporter.flush(5.0)
+    finally:
+        exporter.shutdown()
+    assert answers == []
+    assert [r.url.host for r in capture.requests] == ["ingest.test"]
+
+
+def _slow_platform(monkeypatch, slow_app: str) -> tuple[threading.Event, threading.Event]:
+    """``slow_app`` answers the address lookup only once released; every other platform at once."""
+    asked, release = threading.Event(), threading.Event()
+
+    def discover(app, api_key):
+        if app == slow_app:
+            asked.set()
+            release.wait(10)
+        return endpoints.Addresses(app=app, api=app, ingest=app)
+
+    monkeypatch.setattr(endpoints, "_discover", discover)
+    return asked, release
+
+
+def test_a_slow_first_lookup_does_not_delay_another_lanes_send(monkeypatch):
+    """The sender's loop serves every lane, so one platform's lookup runs off it."""
+    asked, release = _slow_platform(monkeypatch, "http://slow.test")
+    Endpoints("http://fast.test", "k").addresses()
+    capture = RequestCapture()
+    slow = BatchExporter(
+        Config(api_key="k", endpoint="http://slow.test", flush_interval_seconds=0.05),
+        transport=httpx.MockTransport(capture.handler),
+    )
+    fast = BatchExporter(
+        Config(api_key="k", endpoint="http://fast.test", flush_interval_seconds=0.05),
+        transport=httpx.MockTransport(capture.handler),
+    )
+    slow.start()
+    fast.start()
+    try:
+        slow.export_trace_start(_make_trace())
+        assert asked.wait(5)
+        fast.export_trace_start(_make_trace())
+        began = time.monotonic()
+        assert fast.flush(5.0)
+        assert time.monotonic() - began < 2.0
+        assert [r.url.host for r in capture.requests] == ["fast.test"]
+        release.set()
+        assert slow.flush(5.0)
+    finally:
+        release.set()
+        slow.shutdown()
+        fast.shutdown()
+    assert [r.url.host for r in capture.requests] == ["fast.test", "slow.test"]
+
+
+def test_a_slow_lookup_after_a_refused_connection_does_not_delay_another_lanes_send(monkeypatch):
+    """A lane asking again after its address refused a connection holds up no other lane."""
+    Endpoints("http://moving.test", "k").addresses()
+    Endpoints("http://fast.test", "k").addresses()
+    asked, release = threading.Event(), threading.Event()
+
+    def discover(app, api_key):
+        if app == "http://moving.test":
+            asked.set()
+            release.wait(10)
+            return endpoints.Addresses(app=app, api=app, ingest="http://moved.test")
+        return endpoints.Addresses(app=app, api=app, ingest=app)
+
+    monkeypatch.setattr(endpoints, "_discover", discover)
+    hosts: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "moving.test":
+            raise httpx.ConnectError("refused", request=request)
+        hosts.append(request.url.host)
+        return httpx.Response(200, json={"status": "ok"})
+
+    moving = BatchExporter(
+        Config(api_key="k", endpoint="http://moving.test", flush_interval_seconds=0.05),
+        transport=httpx.MockTransport(handler),
+    )
+    fast = BatchExporter(
+        Config(api_key="k", endpoint="http://fast.test", flush_interval_seconds=0.05),
+        transport=httpx.MockTransport(handler),
+    )
+    moving.start()
+    fast.start()
+    try:
+        moving.export_trace_start(_make_trace())
+        assert asked.wait(5)
+        fast.export_trace_start(_make_trace())
+        began = time.monotonic()
+        assert fast.flush(5.0)
+        assert time.monotonic() - began < 2.0
+        assert hosts == ["fast.test"]
+        release.set()
+        assert moving.flush(5.0)
+    finally:
+        release.set()
+        moving.shutdown()
+        fast.shutdown()
+    assert hosts == ["fast.test", "moved.test"]
+
+
+@pytest.mark.parametrize(
+    "missing_route",
+    [
+        pytest.param(lambda: httpx.Response(404, text="404 page not found\n"), id="a load balancer's 404"),
+        pytest.param(
+            lambda: httpx.Response(404, json={"error": "no route", "error_code": "route_not_found"}),
+            id="serve's 404",
+        ),
+    ],
+)
+def test_a_batch_refused_by_an_address_another_thread_already_left_moves_too(monkeypatch, missing_route):
+    """The address moves while a batch is on the wire to the old one, and a refresh keeps the
+    new one before the old answers that the route is missing. The batch still moves: what
+    decides is the address that failed, not whether the kept answer changed."""
+    old = endpoints.Addresses(app="http://moving.test", api="http://moving.test", ingest="http://old-ingest.test")
+    new = endpoints.Addresses(app="http://moving.test", api="http://moving.test", ingest="http://new-ingest.test")
+    monkeypatch.setattr(endpoints, "_discover", lambda app, api_key: old)
+    Endpoints("http://moving.test", "k").addresses()
+    sent: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request.url.host)
+        if request.url.host == "old-ingest.test":
+            monkeypatch.setattr(endpoints, "_discover", lambda app, api_key: new)
+            Endpoints("http://moving.test", "k").refresh()
+            return missing_route()
+        return httpx.Response(200, json={"status": "ok"})
+
+    exporter = BatchExporter(
+        Config(api_key="k", endpoint="http://moving.test", flush_interval_seconds=0.05),
+        transport=httpx.MockTransport(handler),
+    )
+    exporter.start()
+    try:
+        exporter.export_trace_start(_make_trace())
+        assert exporter.flush(5.0)
+    finally:
+        exporter.shutdown()
+    assert sent == ["old-ingest.test", "new-ingest.test"]
+    assert exporter._dropped_count == 0
+    assert exporter._error_count == 0
 
 
 def test_coalesces_trace_start_with_batch_in_same_flush():
@@ -1501,3 +1735,102 @@ def test_rejected_full_trace_logs_embedded_span_loss(caplog):
         assert len(capture.requests) == 1
     finally:
         exporter.shutdown()
+
+
+def test_a_blocking_send_on_a_retired_client_moves_and_ends(monkeypatch):
+    """A blocking send holds the client it started with. When another thread has
+    already retired that client for a newer ingest address, the send's move repoints
+    the client it holds, so the retry reaches the new address instead of asking the
+    old one forever."""
+    old = endpoints.Addresses(app="http://moving.test", api="http://moving.test", ingest="http://old-ingest.test")
+    new = endpoints.Addresses(app="http://moving.test", api="http://moving.test", ingest="http://new-ingest.test")
+    monkeypatch.setattr(endpoints, "_discover", lambda app, api_key: old)
+    Endpoints("http://moving.test", "k").addresses()
+    sent: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request.url.host)
+        if request.url.host == "old-ingest.test":
+            return httpx.Response(404, json={"error": "no route", "error_code": "route_not_found"})
+        return httpx.Response(200, json={"status": "ok"})
+
+    exporter = BatchExporter(
+        Config(api_key="k", endpoint="http://moving.test", flush_interval_seconds=0.05),
+        transport=httpx.MockTransport(handler),
+    )
+    try:
+        held = exporter._sync_http_client()
+        monkeypatch.setattr(endpoints, "_discover", lambda app, api_key: new)
+        Endpoints("http://moving.test", "k").refresh()
+        assert exporter._sync_http_client() is not held  # another caller retired it
+        response = exporter._send_json_retrying(held, "PUT", "/api/v1/programs/by-name/p", {})
+    finally:
+        exporter.shutdown()
+    assert response.status_code == 200
+    assert sent == ["old-ingest.test", "new-ingest.test"]
+
+
+def test_a_send_on_an_address_that_keeps_moving_ends_on_its_budget(monkeypatch):
+    """An address that keeps moving cannot hold a send in free retries: the first move
+    is free, every later one spends the budget, and the send ends once it is spent."""
+    hops = iter(range(10_000))
+
+    def discover(app: str, api_key: str | None) -> endpoints.Addresses:
+        ingest = f"http://ingest-{next(hops)}.test"
+        return endpoints.Addresses(app="http://moving.test", api="http://moving.test", ingest=ingest)
+
+    monkeypatch.setattr(endpoints, "_discover", discover)
+    Endpoints("http://moving.test", "k").addresses()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(404, json={"error": "no route", "error_code": "route_not_found"})
+
+    exporter = BatchExporter(
+        Config(api_key="k", endpoint="http://moving.test", flush_interval_seconds=0.05),
+        transport=httpx.MockTransport(handler),
+    )
+    waited = _stub_retry_wait(exporter)
+    try:
+        with pytest.raises(exporter_http.ExportRetriesExhausted):
+            exporter._send_json_retrying(exporter._sync_http_client(), "PUT", "/api/v1/programs/by-name/p", {})
+    finally:
+        exporter.shutdown()
+    assert waited  # every move after the first waited on the budget
+
+
+def test_a_missing_route_the_platform_cannot_explain_yet_is_retried(monkeypatch):
+    """Ingest moved while the platform's addresses route is briefly unreachable: the old
+    address answers that the route is missing and no new address is known yet. The send
+    keeps the batch on its budget, and moves once the platform answers again."""
+    old = endpoints.Addresses(app="http://moving.test", api="http://moving.test", ingest="http://old-ingest.test")
+    new = endpoints.Addresses(app="http://moving.test", api="http://moving.test", ingest="http://new-ingest.test")
+    monkeypatch.setattr(endpoints, "_discover", lambda app, api_key: old)
+    Endpoints("http://moving.test", "k").addresses()
+    answers = iter([None, None, new])
+
+    def discover(app: str, api_key: str | None) -> endpoints.Addresses:
+        answer = next(answers)
+        if answer is None:
+            raise endpoints.PlatformAddressesUnavailable("down")
+        return answer
+
+    monkeypatch.setattr(endpoints, "_discover", discover)
+    sent: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request.url.host)
+        if request.url.host == "old-ingest.test":
+            return httpx.Response(404, json={"error": "no route", "error_code": "route_not_found"})
+        return httpx.Response(200, json={"status": "ok"})
+
+    exporter = BatchExporter(
+        Config(api_key="k", endpoint="http://moving.test", flush_interval_seconds=0.05),
+        transport=httpx.MockTransport(handler),
+    )
+    _stub_retry_wait(exporter)
+    try:
+        response = exporter._send_json_retrying(exporter._sync_http_client(), "PUT", "/api/v1/programs/by-name/p", {})
+    finally:
+        exporter.shutdown()
+    assert response.status_code == 200
+    assert sent == ["old-ingest.test", "old-ingest.test", "old-ingest.test", "new-ingest.test"]

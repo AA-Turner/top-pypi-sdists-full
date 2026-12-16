@@ -86,6 +86,21 @@ def _fresh_path() -> str:
     return os.pathsep.join(p for p in parts if p)
 
 
+def node_exe(near: str = '') -> str:
+    """WHERE NODE IS, ONE ANSWER (a client's live app, 2026-12-15: his codex was a portable install's codex.CMD, which runs "node", and no Node
+    was on PATH - every start said "'node' is not recognized" and nothing ran): PATH, PATH as it is now, else a node.exe beside the launcher
+    `near` or one folder up, where a portable install keeps it. '' when this machine has none."""
+    if (n := pathcache.which('node') or pathcache.which('node', path=_fresh_path())): return n
+    try: npx = _resolve_cmd('npx')[0]                     # ...npm's own folder holds node.exe beside npx; npx.cmd ALONE is no Node (a client's
+    except (FileNotFoundError, IndexError): npx = ''      # portable Codex folder, 2026-12-15: npx.cmd and codex.CMD, no node.exe - every start failed)
+    for at in (near, npx):
+        if not at: continue
+        d = os.path.dirname(os.path.abspath(at))
+        for c in (d, os.path.dirname(d), os.path.join(d, 'node'), os.path.join(os.path.dirname(d), 'node')):
+            if os.path.isfile(f := os.path.join(c, 'node.exe' if os.name == 'nt' else 'node')): return f
+    return ''
+
+
 def _shim_target(path: str) -> list:
     r"""What an npm .CMD shim actually runs. The shim is four lines of batch around one real
     program - claude.CMD ends with "%dp0%\node_modules\@anthropic-ai\claude-code\bin\claude.exe" %* -
@@ -108,7 +123,7 @@ def _shim_target(path: str) -> list:
     if exe and js: return [exe, js]          # node.exe + the cli script
     if exe: return [exe]
     if js:
-        node = pathcache.which('node')
+        node = node_exe(path)
         return [node, js] if node else []
     return []
 
@@ -308,7 +323,9 @@ def prompt_failure(name: str, e, cmd0: str = '', sid=None, card=None) -> Excepti
     from . import say
     from .failures import refused
     if isinstance(e, PartWay): return type(e)(str(e), getattr(e, 'session_id', None) or sid)     # ...said in its own sentence (acp.CutShort)
-    if f := failure_of(name, str(e), cmd0, card=card): return f
+    # ...A CONVERSATION ITS CLI NO LONGER HAS IS GONE ON EVERY ROAD, at the open or at the prompt (the owner's live app, 2026-12-15: Codex reopened a
+    # chat's saved thread, then answered his line "thread not found" - read without its id, it was "stopped in the middle of its turn" and nothing ran)
+    if f := failure_of(name, str(e), cmd0, resume=sid, card=card): return f
     if getattr(e, 'method', '') != 'session/prompt' or say.provider_said(str(e)) or refused(str(e)): return None
     logger.warning(f'acp: {name} answered its turn with an error - {str(e)[:600]}')
     return acp_mod.DiedMidTurn(MID_TURN, sid)
@@ -1517,8 +1534,10 @@ def codex_acp_config(args: list) -> dict:
 
 
 def codex_home(profile: dict) -> Path:
-    "The CODEX_HOME this profile's Codex reads: an AI card's own (harness.row), else the owner's (child_env)."
+    "Write the instruction profile where the launched process will actually look for it."
+    from . import sandbox
     env = {**child_env(), **(profile.get('env') or {})}
+    if sandbox.on(): env = sandbox.walled_env(env)
     return Path(env.get('CODEX_HOME') or Path.home() / '.codex')
 
 
@@ -1552,10 +1571,13 @@ def adapter_missing(profile: dict) -> Exception | None:
     from . import demo, failures, words
     ad = {} if profile.get('acp') or profile.get('acp_cmd') else clis_mod.acp_adapter(str(profile.get('cmd') or ''))
     if not ad or demo.enabled(): return None
-    own = pathcache.which(ad['bin'])
-    if (own and acpadapter.runs_pinned(ad, own)) or acpadapter.kept(ad): return None
-    try: _resolve_cmd('npx'); return None
-    except FileNotFoundError: pass
+    c = str(profile.get('cmd') or ''); near = pathcache.which(c) or pathcache.which(c, path=_fresh_path()) or c
+    # ...THE CONNECTOR IS NODE'S, every copy of it - npx, a global, Taskuary's kept copy (its launcher is a node script): no Node here, no start
+    if node_exe(near):
+        own = pathcache.which(ad['bin'])
+        if (own and acpadapter.runs_pinned(ad, own)) or acpadapter.kept(ad): return None
+        try: _resolve_cmd('npx'); return None
+        except FileNotFoundError: pass
     cli = _cli_name(str(profile['cmd'])); name = cli.capitalize()
     line = (f"{name}'s agents start through its agent connector, which needs Node.js - not on this computer. Install Node.js "
             f"(nodejs.org), then Install connector on {name}'s card under {words.name('ai_apps')} - this task starts once it is ready.")
@@ -1589,11 +1611,13 @@ def acp_launch(profile: dict) -> dict:
     # that comes while it is on its way waits for that one download (acpadapter.kept_soon); npx only where it failed or outran the wait
     if not own and not profile.get('acp_cmd') and not (own := acpadapter.kept(ad)): acpadapter.keep_soon(ad); own = acpadapter.kept_soon(ad)
     # ...and NO NPX is no road at all (a run with hands is ACP or nothing): its start waits on the connector's install (adapter_missing)
-    if not own and not profile.get('acp_cmd') and (gone := adapter_missing(profile)): raise gone
+    if not profile.get('acp_cmd') and (gone := adapter_missing(profile)): raise gone      # ...asked of a kept copy too: it runs on Node
     try: cmd = list(profile.get('acp_cmd') or ([own] if own else _resolve_cmd('npx') + ['-y', ad['pkg']]))
     except FileNotFoundError as e: raise acp_mod.ACPStartError(f"{ad['pkg']} cannot launch: {e}") from e
     cli = (_resolve_cmd(name) or [name])[-1]
     env = {k: v.replace('{cli}', cli) for k, v in ad['env'].items()}
+    # ...AND NODE ON ITS PATH (node_exe): the connector's launcher and a CLI's .cmd both run "node" by name
+    if not pathcache.which('node') and (nd := node_exe(pathcache.which(name) or cli)): env['PATH'] = os.path.dirname(nd) + os.pathsep + _fresh_path()
     args = _own_settings(profile, name, list(profile.get('args') or clis_mod.preset_args(name) or []))
     meta, dirs, system = None, [], ''
     if family == 'claude':
@@ -1898,9 +1922,9 @@ def _acp_gears(client, profile: dict, name: str, trace):
 STOP_GRACE = 2.0                 # seconds a stopped turn has to honour session/cancel before its process is closed
 
 
-# A NO OF OURS ENDS NOTHING BUT ITS STEP (the HIPAA walk, 2026-11-21: codex-acp's only reject is Codex's "cancel"): a turn its adapter ended
-# there ended, its last words its answer, never his stop - and what the no said is an event its next turn is told (events.take). Taskuary
-# never prompts again in its place (locked rule 3, 2026-12-09: "we should never ever have that")
+# A NO OF OURS ENDS NOTHING BUT ITS STEP (the HIPAA walk, 2026-11-21: codex-acp's only reject is Codex's "cancel"): what it said goes into the
+# running turn; where Taskuary's own no could only be answered by a cancel, the same turn goes on from its words (acp.prompt - the owner,
+# 2026-12-14: a routine ended there, "not acceptable.."); a turn his no ended is never his stop, and what the no said its next turn is told
 def _steer_beside(client, told: list, words: str) -> str:
     """What a no said, into the running turn at its next step (the owner, 2026-12-11: "steer it mid-turn when it has a moment"): sent from a
     thread of its own - a permission is answered on the thread that reads the adapter's replies, so a steer awaited there waits on itself -
@@ -1914,8 +1938,11 @@ def _steer_beside(client, told: list, words: str) -> str:
     return 'injected'
 
 
-def tell_rest(store, task_id, told: list) -> None:
-    "A no's reason the turn did not take in (`told`), kept as an event its agent's next turn is told - never a turn of its own."
+def tell_rest(store, task_id, told: list, client=None) -> None:
+    """A no's reason the turn did not take in (`told`, and what `client` was left carrying - acp.prompt goes on from it CARRY_MAX times), kept
+    as an event its agent's next turn is told - never a turn of its own."""
+    told.extend({'words': w, 'tell': True} for w in getattr(client, 'carry', None) or ())
+    if client is not None: client.carry = []
     if store is not None and str(task_id or '').isdigit():
         from . import events
         for t in told:
@@ -2072,11 +2099,13 @@ def run_acp(profile: dict, prompt: str, trace, resume: str = None, cancel=None, 
         # ...AND A TURN THAT FAILED KEEPS THE CONVERSATION IT WAS ON (the HIPAA walk, 2026-11-21): a gateway's 429 ended a first turn, and its
         # try again opened a fresh Codex thread that learned it all again and wrote the workbook a second time. The try resumes this one
         kept = Unfinished(str(e), client.session_id); kept.__cause__ = e
-        if f := prompt_failure(name, e, launch['cmd'][0], client.session_id, card=profile.get('card')): raise f from kept
+        if f := prompt_failure(name, e, launch['cmd'][0], client.session_id, card=profile.get('card')):
+            if isinstance(f, Gone): raise f from e          # ...nothing of a gone conversation is kept: its turn goes to a fresh one (general.send_prompt)
+            raise f from kept
         raise e from kept
     finally:
         over.set(); asked.set()
-        tell_rest(gstore, task_id, told)
+        tell_rest(gstore, task_id, told, client)
         steps.flush(stop if ok else 'error')
         client.on_update, client.permit = None, None
         with _CLI_CHILDREN_LOCK: _CLI_CHILDREN.discard(client.p)
@@ -2086,6 +2115,18 @@ def run_acp(profile: dict, prompt: str, trace, resume: str = None, cancel=None, 
 
 # ...IN HIS WORDS (the owner, 2026-11-22: "what was the weird bug error"): what happened and the way on - the adapter's own words go to the log
 HELD_ONLY = "{cli} couldn't start just now, so nothing ran{why}. Try again, or pick another AI for this task"
+
+
+def start_failed(cmd: str, why: str, card=None) -> Exception:
+    """A START THAT FAILED TWICE IS AN ENGINE THAT WILL NOT START (the owner, 2026-12-15, a client's Codex failing on every new task: "If codex is
+    failing why doesn't it take you to card to reinstall it"; 2026-12-01: "If something doesn't work you go to card to try to reinstall"): its
+    task waits on it (harness.NotReady, general.queue_retry - tried again, and started once its card mends it), its line says why, and its press
+    is the card's Reinstall - never a dead "try again"."""
+    if card is not None: return engine_failed(cmd, why, cmd, card)
+    from . import failures, words
+    cli = _cli_name(str(cmd or '')); name = cli.capitalize(); why = re.sub(r'\s+', ' ', str(why or '')).strip()[:200]
+    return _harness.NotReady(f"{name} couldn't start, so nothing ran ({why}). Reinstall it on its card under {words.name('ai_apps')} - this task starts once it "
+                             f"answers.", cli, name, why, failures._fix('Reinstall it', 'ai_apps'))
 
 
 def spawn_env(profile: dict, extra_env: dict = None) -> dict:
@@ -2129,7 +2170,7 @@ def run_cli(profile: dict, prompt: str, trace, resume: str = None, cancel=None, 
                 try: return run_acp(profile, prompt, trace, resume=resume, cancel=cancel, extra_env=extra_env, store=store)
                 except acp_mod.ACPStartError as again: e = again
             logger.warning(f"acp: {profile.get('cmd')} did not start twice - {str(e)[:300]}")
-            raise RuntimeError(HELD_ONLY.format(cli=_cli_name(str(profile.get('cmd') or '')).capitalize(), why='')) from e
+            raise start_failed(str(profile.get('cmd') or ''), str(e), profile.get('card')) from e
     profile = with_cmd(profile, store); name = profile['cmd']
     family = _cli_name(name)
     args = list(profile.get('args') or preset_args(name) or ['-p'])

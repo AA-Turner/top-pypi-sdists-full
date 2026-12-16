@@ -180,3 +180,7 @@ impl RetryExecutor<'_> {
 #[cfg(test)]
 #[path = "__tests__/retry_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "__tests__/remote_config_retry_jitter_tests.rs"]
+mod remote_config_retry_jitter_tests;

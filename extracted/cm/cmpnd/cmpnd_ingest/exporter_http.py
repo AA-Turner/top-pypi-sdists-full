@@ -33,7 +33,7 @@ import urllib.parse
 import weakref
 from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 import httpx
 
@@ -49,6 +49,7 @@ from . import (
 )
 from . import sender as process_sender
 from .bodies import SealedBody, completed_trace_body, span_body, trace_finalize_body, trace_start_body
+from .endpoints import Addresses, Endpoints, answers_a_missing_route
 from .protocols import EvalRunRecord, ExporterConfig, OptimizationRunRecord, TraceSink
 from .record_stream import RecordStream, expected_sequence
 from .run_closed import closed_run_status
@@ -592,6 +593,9 @@ class _LoopState:
     def __init__(self, loop: asyncio.AbstractEventLoop, client: httpx.AsyncClient, workers: int) -> None:
         self.loop = loop
         self.client = client
+        # Clients an earlier ingest address served, kept open for the batches still
+        # sending on them and closed with the lane.
+        self.retired: list[httpx.AsyncClient] = []
         self.wake = asyncio.Event()
         self.lane_permits = asyncio.Semaphore(workers)
         # A job is one unit of a batch's sending: one trace's spans, the batch's full
@@ -712,6 +716,61 @@ class _SyncTransportAdapter(httpx.AsyncBaseTransport):
         return httpx.Response(response.status_code, headers=response.headers, content=content, request=request)
 
 
+_T = TypeVar("_T")
+
+
+def _failed_address(error: BaseException, path: str) -> str | None:
+    """The address a failed request to ``path`` went to, when the failure says it may have moved.
+
+    Only a refused connection or a 404 that says the route is missing does. The
+    address comes from the request itself rather than the lane's client, which
+    another batch may have pointed elsewhere meanwhile.
+    """
+    if isinstance(error, httpx.HTTPStatusError):
+        if not answers_a_missing_route(error.response):
+            return None
+    elif not isinstance(error, httpx.ConnectError):
+        return None
+    try:
+        url = str(error.request.url.copy_with(query=None, fragment=None))
+    except RuntimeError:  # an error raised with no request
+        return None
+    route = path.split("?", 1)[0]
+    return url.removesuffix(route) if url.endswith(route) else None
+
+
+async def _off_the_loop(ask: Callable[[], _T]) -> _T:
+    """Run ``ask``, a blocking lookup, on a daemon thread and await its answer.
+
+    The sender's loop serves every lane, so it never waits on the network outside
+    a send. A daemon thread rather than the loop's executor, because an executor
+    thread is joined at interpreter exit and a lookup can take its full timeout.
+    """
+    loop = asyncio.get_running_loop()
+    answer: asyncio.Future[_T] = loop.create_future()
+
+    def settle(value: Any, error: BaseException | None) -> None:
+        if answer.done():
+            return
+        if error is not None:
+            answer.set_exception(error)
+        else:
+            answer.set_result(value)
+
+    def run() -> None:
+        try:
+            value, error = ask(), None
+        except BaseException as e:  # noqa: BLE001 — handed to the awaiting coroutine
+            value, error = None, e
+        try:
+            loop.call_soon_threadsafe(settle, value, error)
+        except RuntimeError:  # the loop closed while the lookup ran
+            pass
+
+    threading.Thread(target=run, name="cmpnd-platform-addresses", daemon=True).start()
+    return await answer
+
+
 class BatchExporter:
     """One lane of the process's sender: the queued records of one endpoint and key.
 
@@ -730,6 +789,14 @@ class BatchExporter:
 
     def __init__(self, config: ExporterConfig, transport: httpx.BaseTransport | None = None) -> None:
         self._config = config
+        # Every route the sender calls is an ingest route, so it sends to the ingest
+        # address the platform states for this key. The hosted platform starts on its
+        # built-in addresses while it is asked in the background. Another platform is
+        # asked when the lane builds its first client, off the caller's thread, and a
+        # failed lookup leaves the records queued for the next attempt
+        # (`_client_unavailable`). Each batch starts on the address that serves then
+        # (`_follow_the_ingest_address`).
+        self._endpoints = Endpoints(config.endpoint, config.api_key)
         self._transport = transport
         # Guards the rebuild after a fork. The lane's own, so no other lane, live or
         # long gone, ever shares it.
@@ -823,6 +890,8 @@ class BatchExporter:
         # caller's thread. Built on first use, so an unconfigured exporter never
         # opens a socket. httpx.Client is safe to share across threads.
         self._sync_client: httpx.Client | None = None
+        # Clients left behind when the ingest address moved; shutdown closes them.
+        self._retired_sync_clients: list[httpx.Client] = []
         self._sync_client_lock = threading.Lock()
 
         # Stats (guarded by _stats_lock)
@@ -928,6 +997,7 @@ class BatchExporter:
         self._taken = [0, 0]
         self._take_lock = threading.Lock()
         self._sync_client = None
+        self._retired_sync_clients = []
         self._sync_client_lock = threading.Lock()
         self._stats_lock = threading.Lock()
         self._exported_count = self._dropped_count = self._error_count = 0
@@ -1026,6 +1096,9 @@ class BatchExporter:
             if self._sync_client is not None:
                 self._sync_client.close()
                 self._sync_client = None
+            for retired in self._retired_sync_clients:
+                retired.close()
+            self._retired_sync_clients.clear()
 
         logger.debug(
             f"Exporter shutdown. Exported: {self._exported_count}, "
@@ -1037,13 +1110,14 @@ class BatchExporter:
         self._loop_state = None
         if state is None:
             return
-        loop, client = state.loop, state.client
+        loop = state.loop
         if loop.is_closed():
             return
-        try:
-            asyncio.run_coroutine_threadsafe(client.aclose(), loop)
-        except RuntimeError:  # the loop stopped during interpreter shutdown
-            pass
+        for client in [state.client, *state.retired]:
+            try:
+                asyncio.run_coroutine_threadsafe(client.aclose(), loop)
+            except RuntimeError:  # the loop stopped during interpreter shutdown
+                pass
 
     def _cancel_in_flight(self) -> None:
         """Cancel the batches a shutdown's timeout overtook, and wait for their count.
@@ -1486,6 +1560,15 @@ class BatchExporter:
     def _sync_http_client(self) -> httpx.Client:
         self._own_process()
         with self._sync_client_lock:
+            if self._sync_client is not None:
+                try:
+                    ingest = self._endpoints.addresses().ingest
+                except Exception:  # noqa: BLE001 — keep the address that serves
+                    ingest = None
+                if ingest is not None and str(self._sync_client.base_url).rstrip("/") != ingest:
+                    # A call already sending on the old client keeps it and finishes there.
+                    self._retired_sync_clients.append(self._sync_client)
+                    self._sync_client = None
             if self._sync_client is None:
                 self._sync_client = httpx.Client(**self._client_kwargs())
             return self._sync_client
@@ -1918,7 +2001,7 @@ class BatchExporter:
         """
         return httpx.Limits(max_connections=100, max_keepalive_connections=20, keepalive_expiry=_KEEPALIVE_SECONDS)
 
-    def _client_kwargs(self, *, asynchronous: bool = False) -> dict[str, Any]:
+    def _client_kwargs(self, *, asynchronous: bool = False, base_url: str | None = None) -> dict[str, Any]:
         """Shared httpx client construction args for the sender's and the sync
         clients, so both carry the same base URL, auth header, release
         ``User-Agent`` (``user_agent``), client-floor check (``client_floor``),
@@ -1928,7 +2011,7 @@ class BatchExporter:
         if asynchronous and transport is not None and not isinstance(transport, httpx.AsyncBaseTransport):
             transport = _SyncTransportAdapter(transport)
         return {
-            "base_url": self._config.endpoint,
+            "base_url": self._endpoints.addresses().ingest if base_url is None else base_url,
             "headers": {
                 **user_agent.headers(),
                 "X-API-Key": self._config.api_key,
@@ -1949,7 +2032,10 @@ class BatchExporter:
         loop = asyncio.get_running_loop()
         state = self._loop_state
         if state is None or state.loop is not loop:
-            client = httpx.AsyncClient(**self._client_kwargs(asynchronous=True))
+            # Never asks the platform: on the loop, a lookup would hold up every lane.
+            # A lane with no address yet learns it at its turn (`_follow_the_ingest_address`).
+            kept = self._endpoints.kept()
+            client = httpx.AsyncClient(**self._client_kwargs(asynchronous=True, base_url=kept.ingest if kept else ""))
             state = _LoopState(loop, client, max(1, int(self._config.max_export_workers)))
             self._loop_state = state
             self._client_failure_reported = False
@@ -1968,6 +2054,81 @@ class BatchExporter:
             self._client_unavailable(e)
             return
         state.wake.set()
+
+    async def _follow_the_ingest_address(self, state: _LoopState) -> bool:
+        """Send this turn's batches to the ingest address that serves now.
+
+        The platform's answer can change while the lane runs: the hosted platform's
+        first answer replaces its built-in one, and a later one can move a key to
+        another host. A new address gets a new client for the batches this turn
+        starts. Batches already sending keep their client, so they finish where they
+        were sent, and no record goes to both addresses.
+
+        A platform that has never answered is asked off the loop, so the other
+        lanes keep sending meanwhile. Says whether the lane has an address to send to.
+        """
+        has_address = bool(str(state.client.base_url).rstrip("/"))
+        kept = self._endpoints.kept()
+        if kept is None:
+            try:
+                kept = await _off_the_loop(self._endpoints.addresses)
+            except Exception as e:  # noqa: BLE001 — records stay queued; the next turn asks again
+                self._client_unavailable(e)
+                return has_address
+        ingest = kept.ingest
+        if str(state.client.base_url).rstrip("/") == ingest:
+            return True
+        try:
+            client = httpx.AsyncClient(**self._client_kwargs(asynchronous=True, base_url=ingest))
+        except Exception as e:  # noqa: BLE001 — the lane keeps its client and tries at its next turn
+            self._client_unavailable(e)
+            return has_address
+        if has_address:
+            logger.info("cmpnd: sending new batches to the ingest address %s", ingest)
+        state.retired.append(state.client)
+        state.client = client
+        return True
+
+    def _ingest_moved(self, error: BaseException, method: str, path: str, client: httpx.Client | None = None) -> bool:
+        """Point the lane's clients at a moved ingest address, and say whether it moved.
+
+        A kept ingest address that does not connect, or answers a route with a 404
+        that says the route is missing, may have moved, so the lane asks the platform
+        again. When the answer sends the route anywhere but the address that failed,
+        the next attempt goes there without spending the retry budget, even when
+        another thread learned the address while this request was on the wire.
+        """
+        failed = _failed_address(error, path)
+        if failed is None:
+            return False
+        return self._point_at(self._endpoints.rediscover(method, path, failed), client)
+
+    async def _ingest_moved_async(
+        self, error: BaseException, method: str, path: str, client: httpx.AsyncClient
+    ) -> bool:
+        """:meth:`_ingest_moved` for the sender's loop, which asks the platform off the loop."""
+        failed = _failed_address(error, path)
+        if failed is None:
+            return False
+        try:
+            moved = await _off_the_loop(lambda: self._endpoints.rediscover(method, path, failed))
+        except Exception:  # noqa: BLE001 — the address stays; the retry budget decides
+            return False
+        return self._point_at(moved, client)
+
+    def _point_at(self, moved: Addresses | None, client: httpx.AsyncClient | httpx.Client | None) -> bool:
+        if moved is None:
+            return False
+        logger.warning("cmpnd: the platform's ingest address is now %s; sending there.", moved.ingest)
+        if client is not None:
+            client.base_url = moved.ingest
+        state = self._loop_state
+        if state is not None:
+            state.client.base_url = moved.ingest
+        with self._sync_client_lock:
+            if self._sync_client is not None:
+                self._sync_client.base_url = moved.ingest
+        return True
 
     def _client_unavailable(self, error: BaseException) -> None:
         """Report once that the lane's client could not be built, until one builds.
@@ -2022,6 +2183,8 @@ class BatchExporter:
         encoder: Callable[..., Awaitable[Any]] | None = None,
     ) -> None:
         state = self._state_for_running_loop()
+        if not await self._follow_the_ingest_address(state):
+            return
         route = _Route(state.client, state.lane_permits, process_permits, state, encoder)
         batch_size = max(1, int(self._config.batch_size))
         # Records out of the queue and not yet sent stay within one queue's bound.
@@ -2189,7 +2352,7 @@ class BatchExporter:
         return not self._shutdown.wait(seconds)
 
     def _send_json_retrying(self, client: httpx.Client, method: str, path: str, payload: Any) -> httpx.Response:
-        return self._send_retrying(method, path, lambda: _send_json(client, method, path, payload))
+        return self._send_retrying(method, path, lambda: _send_json(client, method, path, payload), client=client)
 
     def _send_retrying(
         self,
@@ -2199,6 +2362,7 @@ class BatchExporter:
         *,
         retryable: Callable[[BaseException], bool] = _is_retryable_export_error,
         tally: retry.TransientTally | None = None,
+        client: httpx.Client | None = None,
     ) -> httpx.Response:
         """`_send_json` + `raise_for_status`, riding through transient blips.
 
@@ -2220,6 +2384,13 @@ class BatchExporter:
         """
         tally = tally if tally is not None else retry.TransientTally()
         ridden_before = tally.count
+        # A moved ingest address earns one attempt at the new address outside the
+        # budget. ``client`` is the client ``send`` uses, which a newer address may
+        # have retired, so the move repoints it too. A later move, and a missing
+        # route the platform could not be asked about, spend the budget like any
+        # transient failure, so a batch outlives a discovery outage and the loop
+        # always ends.
+        moved_once = False
         while True:
             # When this attempt began, so time spent in downtime, its requests
             # included, leaves the budget.
@@ -2233,6 +2404,9 @@ class BatchExporter:
                     logger.warning("cmpnd: rode through %s to %s %s", tally.describe(time.monotonic()), method, path)
                 return response
             except Exception as e:
+                if self._ingest_moved(e, method, path, client) and not moved_once:
+                    moved_once = True
+                    continue
                 resp = e.response if isinstance(e, httpx.HTTPStatusError) else None
                 if resp is not None:
                     self._note_status(resp)
@@ -2245,7 +2419,7 @@ class BatchExporter:
                     continue
                 if resp is not None:
                     self._note_downtime_ended()
-                if not retryable(e):
+                if not (retryable(e) or (resp is not None and answers_a_missing_route(resp))):
                     raise
                 tally.record(
                     str(resp.status_code) if resp is not None else type(e).__name__,
@@ -2749,6 +2923,9 @@ class BatchExporter:
         tally = tally if tally is not None else retry.TransientTally()
         ridden_before = tally.count
         before = retry.snapshot(tally)
+        # One attempt at a moved address outside the budget, and missing routes on
+        # the budget, as in _send_retrying.
+        moved_once = False
         while True:
             # When this attempt began, so time spent in downtime, its requests
             # included, leaves the budget.
@@ -2763,6 +2940,9 @@ class BatchExporter:
                         self._recoveries.add(tally, before, method, path, at=time.monotonic())
                 return response
             except Exception as e:
+                if await self._ingest_moved_async(e, method, path, route.client) and not moved_once:
+                    moved_once = True
+                    continue
                 resp = e.response if isinstance(e, httpx.HTTPStatusError) else None
                 if resp is not None:
                     self._note_status(resp)
@@ -2775,7 +2955,7 @@ class BatchExporter:
                     continue
                 if resp is not None:
                     self._note_downtime_ended()
-                if not retryable(e):
+                if not (retryable(e) or (resp is not None and answers_a_missing_route(resp))):
                     raise
                 tally.record(
                     str(resp.status_code) if resp is not None else type(e).__name__,
@@ -2838,7 +3018,7 @@ class BatchExporter:
 
         try:
             response = self._send_retrying(
-                "PUT", path, send, retryable=_may_retry_a_name_resolve, tally=retry.TransientTally()
+                "PUT", path, send, retryable=_may_retry_a_name_resolve, tally=retry.TransientTally(), client=client
             )
         except Exception as e:
             self._settle_program_name_failure(name, e)

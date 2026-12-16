@@ -30,6 +30,8 @@ class SeoLinkPlanMonth:
         page_split (SeoLinkPlanMonthPageSplit):
         anchor_plan (SeoLinkPlanMonthAnchorPlan):
         built_at (datetime.datetime):
+        sourcing (int): Bought links this month still waiting for a source site within budget; above 0 the panel says we
+            are sourcing sites for this month (staff are alerted).
     """
 
     month: str
@@ -41,6 +43,7 @@ class SeoLinkPlanMonth:
     page_split: SeoLinkPlanMonthPageSplit
     anchor_plan: SeoLinkPlanMonthAnchorPlan
     built_at: datetime.datetime
+    sourcing: int
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -62,6 +65,8 @@ class SeoLinkPlanMonth:
 
         built_at = self.built_at.isoformat()
 
+        sourcing = self.sourcing
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -75,6 +80,7 @@ class SeoLinkPlanMonth:
                 "page_split": page_split,
                 "anchor_plan": anchor_plan,
                 "built_at": built_at,
+                "sourcing": sourcing,
             }
         )
 
@@ -105,6 +111,8 @@ class SeoLinkPlanMonth:
 
         built_at = datetime.datetime.fromisoformat(d.pop("built_at"))
 
+        sourcing = d.pop("sourcing")
+
         seo_link_plan_month = cls(
             month=month,
             budget=budget,
@@ -115,6 +123,7 @@ class SeoLinkPlanMonth:
             page_split=page_split,
             anchor_plan=anchor_plan,
             built_at=built_at,
+            sourcing=sourcing,
         )
 
         seo_link_plan_month.additional_properties = d

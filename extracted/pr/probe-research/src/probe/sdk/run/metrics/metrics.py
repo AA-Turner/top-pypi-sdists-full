@@ -29,7 +29,6 @@ from probe.sdk.run.metrics.values import (
     _json_safe,
     _log_stamp,
 )
-from probe.sdk.routes import WriteOp, path_for
 
 #: How many distinct flattening warnings one run remembers (#2009 review).
 _FLATTEN_WARNINGS_REMEMBERED = 256
@@ -310,7 +309,9 @@ class MetricsMixin:
             if not points and not other:
                 return None
         if points:
-            body = _metric_batch_body(
+            # Past the server's cap a call goes as several POSTs, never dropped whole (S12).
+            result = _send_metric_points(
+                self,
                 [
                     MetricPointIn(
                         key=key,
@@ -324,13 +325,11 @@ class MetricsMixin:
                         agg=agg,
                     )
                     for key, value, dims, labs, span_id, agg in points
-                ]
+                ],
+                is_strict=strict,
             )
             # Returned even when a step record is also written: callers key off
             # this to tell "confirmed" from "spooled" (connectors/harbor.py).
-            result = self._client.write(
-                "POST", path_for(WriteOp.METRICS, self.id), self._stamp_writer(body), strict=strict
-            )
 
         if other:
             # Kind first: log_hw sends no step, so the step=None advice would mislead it.
@@ -478,5 +477,5 @@ class MetricsMixin:
             dimensions=dims or None,
             strict=strict,
         )
-from probe.sdk.run.metrics.derived import _metric_batch_body  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.run.metrics.derived import _send_metric_points  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.run.metrics.pending import _CLOSE_LOCK_WAIT_SECONDS  # noqa: E402 -- pieces need each other; the front door loads this one first

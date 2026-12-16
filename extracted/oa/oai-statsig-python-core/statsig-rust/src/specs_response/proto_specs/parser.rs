@@ -257,10 +257,19 @@ impl<'a> ProtobufParser<'a> {
             ));
         }
 
-        let map =
-            serde_json::from_str(raw).map_err(|e| map_serde_json_err("experiment_to_layer", e))?;
-        self.next_field_checksums.experiment_to_layer_sha256 =
+        let digest =
             (raw.len() >= MIN_REUSABLE_LAYER_MAP_BYTES).then(|| Sha256::digest(raw).into());
+        // A proxy may still inline the map even when we advertised its exact digest.
+        // Only reuse the verified parse base. A deletion clears the stored digest.
+        let map = if self.is_delta()
+            && digest.is_some()
+            && digest == self.current_field_checksums.experiment_to_layer_sha256
+        {
+            self.current_specs.experiment_to_layer.clone()
+        } else {
+            serde_json::from_str(raw).map_err(|e| map_serde_json_err("experiment_to_layer", e))?
+        };
+        self.next_field_checksums.experiment_to_layer_sha256 = digest;
         Ok(partial.resolve(map))
     }
 

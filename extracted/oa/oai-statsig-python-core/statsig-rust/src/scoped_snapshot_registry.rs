@@ -214,9 +214,6 @@ impl EvaluationEngine {
             sdk_instance_id: Some(instance_id.clone()),
             disable_all_logging: Some(true),
             disable_network: Some(true),
-            enable_id_lists: Some(
-                id_list_sources.adapter.is_some() || id_list_sources.shared.is_some(),
-            ),
             enable_id_list_elias_fano: id_list_sources.enable_id_list_elias_fano,
             fallback_to_statsig_api: Some(false),
             disable_disk_access: Some(true),

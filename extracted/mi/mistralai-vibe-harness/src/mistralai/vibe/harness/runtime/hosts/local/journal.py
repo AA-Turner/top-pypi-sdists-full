@@ -10,6 +10,7 @@ from typing import IO
 from pydantic import BaseModel, JsonValue, ValidationError
 
 from ....core import checkpoint_requires_newer_reader
+from ...capabilities.carried_catalog import share_tool_catalog
 from ...model import saved_state_json, validate_saved_state
 from ...session.journal import SessionJournal
 from ...session.state import RuntimeSessionState
@@ -129,7 +130,7 @@ class JsonFileSessionJournal(SessionJournal):
         value = self._path.read_bytes()
         check_saved_versions(value)
         # Another build may have saved it: keep what this build does not know (ADR 0050).
-        return validate_saved_state(RuntimeSessionState, value)
+        return share_tool_catalog(validate_saved_state(RuntimeSessionState, value))
 
 
 async def write_file_atomically(path: Path, value: str | bytes) -> None:

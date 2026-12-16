@@ -22,6 +22,7 @@ except ImportError:
     _fast_discover = None
 
 from skylos.visitors.base import Visitor
+from skylos.visitors.stdlib_callbacks import HTML_PARSER_CALLBACKS, HTTP_HANDLER_CALLBACKS
 
 from skylos.analysis.architecture_support import (
     architecture_iad_strict,
@@ -40,6 +41,11 @@ from skylos.visitors.framework_aware import FrameworkAwareVisitor
 from skylos.visitors.test_aware import TestAwareVisitor
 from skylos.visitors.languages.cpp import CPP_HEADER_EXTS, CPP_SOURCE_EXTS
 from skylos.visitors.languages.php import PHP_SOURCE_EXTS
+from skylos.visitors.languages.php.callables import (
+    CLASS_PATTERN_PREFIX as PHP_CLASS_PATTERN_PREFIX,
+    SPELLED_PREFIX as PHP_SPELLED_PREFIX,
+    class_pattern as php_class_pattern,
+)
 from skylos.visitors.languages.shell import SHELL_SOURCE_EXTS
 from skylos.visitors.languages.typescript.analysis import (
     build_ts_import_graph,
@@ -52,12 +58,14 @@ from skylos.visitors.languages.typescript.analysis import (
     prune_dead_ts_import_consumers,
     find_unused_ts_exports,
     mark_package_api_ts_exports_consumed,
+    resolve_ts_module,
 )
 from skylos.visitors.languages.typescript.build_configs import (
     JestMappedResolver,
     apply_ts_module_substitutions,
 )
 from skylos.visitors.languages.typescript.framework import is_framework_loaded_file
+from skylos.visitors.languages.typescript.computed_imports import expand_computed_imports
 from skylos.analysis.ast_cache import (
     MODE_IGNORE,
     load_python_module,
@@ -66,6 +74,7 @@ from skylos.analysis.ast_cache import (
 )
 from skylos.visitors.languages.go import clear_go_cache
 from skylos.visitors.languages.php.drupal import clear_drupal_cache
+from skylos.visitors.languages.php.laravel import laravel_decides
 
 from skylos.rules.secrets import (
     SECRET_CONFIG_SUFFIXES as _SECRET_CONFIG_SUFFIXES,
@@ -84,7 +93,10 @@ from skylos.rules.secrets import scan_ctx as _secrets_scan_ctx
 
 from skylos.config import load_config
 from skylos.analysis.errors import analysis_error_payload as _analysis_error_payload
-from skylos.analysis.errors import dedupe_source_analysis_errors
+from skylos.analysis.errors import (
+    collect_check_diagnostics,
+    dedupe_source_analysis_errors,
+)
 from skylos.analysis.finding_filter import (
     finding_is_inline_ignored as _finding_is_inline_ignored,
 )
@@ -103,6 +115,17 @@ from skylos.core.git_safety import (
 from skylos.core.safe_cache_io import read_project_text_no_symlink
 from skylos.core.linter import LinterVisitor
 from skylos.core.review_context import build_analysis_review_context
+from skylos.deadcode.java_methods import PREFIX as JAVA_CALL_PREFIX, JavaMethods
+from skylos.deadcode.ruby_inheritance import (
+    LINEAGE_PREFIX as RUBY_LINEAGE_PREFIX,
+    SELF_CALL_PREFIX as RUBY_SELF_CALL_PREFIX,
+    SUPER_PREFIX as RUBY_SUPER_PREFIX,
+    RubyInheritance,
+)
+from skylos.deadcode.php_inheritance import (
+    OVERRIDE_PREFIX as PHP_OVERRIDE_PREFIX,
+    PhpInheritance,
+)
 from skylos.deadcode.signature_contracts import mark_signature_contract_parameters
 from skylos.deadcode.attribute_receivers import (
     AttributeReceiverEvidence,
@@ -832,19 +855,6 @@ def _reference_language_family(filename):
     return _REFERENCE_LANGUAGE_FAMILIES.get(Path(filename).suffix.lower())
 
 
-_HTML_PARSER_CALLBACKS = {
-    "handle_starttag",
-    "handle_startendtag",
-    "handle_endtag",
-    "handle_data",
-    "handle_entityref",
-    "handle_charref",
-    "handle_comment",
-    "handle_decl",
-    "handle_pi",
-    "unknown_decl",
-}
-
 _URLLIB_REQUEST_HANDLER_BASES = {
     "BaseHandler",
     "HTTPDefaultErrorHandler",
@@ -1255,12 +1265,40 @@ def _scan_secret_config_candidate(
                 finding["source_encoding"] = content.encoding
         if checked_files is not None:
             checked_files.add(str(resolved))
+        if analysis_errors is not None:
+            return collect_check_diagnostics(
+                findings, analysis_errors, category="secrets", source_file=resolved
+            )
         return findings
-    except Exception:
-        logger.debug("Secret scan failed for config file: %s", candidate, exc_info=True)
-        if _is_provider_only_secret_text(resolved) and analysis_errors is not None:
-            analysis_errors.append(_secret_config_read_error_payload(resolved))
+    except Exception as exc:
+        logger.debug(
+            "Secret scan failed for config file: %s",
+            candidate,
+            exc_info=_redacted_secret_error(exc),
+        )
+        if analysis_errors is not None:
+            analysis_errors.append(_secret_analysis_failure(resolved, exc))
         return []
+
+
+def _redacted_secret_error(exc):
+    # Logging a traceback also prints source lines. Keep only scanner locations.
+    stack = " -> ".join(
+        f"{frame.f_code.co_name}:{line}"
+        for frame, line in traceback.walk_tb(exc.__traceback__)
+    )
+    return RuntimeError(f"{type(exc).__name__} in {stack}")
+
+
+def _secret_analysis_failure(path, exc):
+    # Parser exceptions may include part of the source being scanned.
+    error = _analysis_error_payload(
+        path,
+        RuntimeError("The secrets check could not finish for this file."),
+        kind="secret_analysis_incomplete",
+    )
+    error["error_type"] = type(exc).__name__
+    return error
 
 
 def _record_unreadable_secret_text(candidate, root, excluded, scanned, analysis_errors):
@@ -1963,6 +2001,12 @@ def _collect_grep_verify_candidates(
         if candidate_keys is not None and key not in candidate_keys:
             continue
         if defn.references != 0 or defn.is_exported or defn.confidence <= 0:
+            continue
+        if getattr(defn, "python_rebound_at", None) is not None:
+            # Name searches can only establish reads of the surviving binding.
+            continue
+        if defn.go_proven_unused:
+            # Resolved calls decided this; a name elsewhere adds nothing.
             continue
         payload = defn.to_dict()
         if attribute_reads_resolved is not None and attribute_reads_resolved(defn):
@@ -2754,6 +2798,7 @@ class Skylos:
             importers_of=getattr(self, "_ts_importers_of", {}),
             complete_scope=complete_scope,
         )
+        self._consume_deployed_exports()
         lifecycle_entry_points = _discover_ts_vscode_lifecycle_entry_files(
             files or [],
             project_root=str(self._project_root),
@@ -2773,6 +2818,20 @@ class Skylos:
             bundle_entry_points=bundle_entry_points,
             framework_bindings=framework_bindings,
         )
+
+    def _consume_deployed_exports(self):
+        """A deployment or a tool reads these exports, no import shows it."""
+        from skylos.deadcode.deployed_scripts import ALL_EXPORTS
+
+        deployed = defaultdict(set)
+        for name, file in getattr(self, "_deployed_exports", ()):
+            deployed[file].add(name)
+        for defn in self.defs.values():
+            names = deployed.get(str(defn.filename), ())
+            if defn.simple_name in names or ALL_EXPORTS in names:
+                self.ts_consumed_exports.setdefault(str(defn.filename), set()).add(
+                    defn.simple_name
+                )
 
     def _collect_ts_module_requests(
         self,
@@ -2998,6 +3057,11 @@ class Skylos:
                 killed[key] = rust_report.original_refs[key]
             self.defs[key].references = 0
             dead_set.add(key)
+        for key, defn in self.defs.items():
+            if defn.go_proven_unused and not defn.is_exported:
+                # Another package's function of the same name is not a use.
+                defn.references = 0
+                dead_set.add(key)
         self._transitive_dead_kills = killed
         self._transitive_dead_caller_key = key_for_caller
         self._transitive_dead_class_keys = class_key_by_name_file
@@ -3199,21 +3263,8 @@ class Skylos:
         self._python_reachability_report = report
         self._apply_python_reachability(report)
 
-    def _unnamed_receiver_methods(self, report):
-        unnamed = report.unnamed_receiver_methods()
-        if not unnamed:
-            return unnamed
-        shared = Counter(
-            defn.simple_name for defn in self.defs.values() if defn.type == "method"
-        )
-        return {
-            key
-            for key in unnamed
-            if key in self.defs and shared[self.defs[key].simple_name] == 1
-        }
-
     def _retain_reachability_uncertainty(self, report):
-        unnamed = self._unnamed_receiver_methods(report)
+        unnamed = report.unnamed_receiver_methods()
         for key in report.protected_keys:
             defn = self.defs.get(key)
             if defn is not None and key not in unnamed:
@@ -3672,6 +3723,38 @@ class Skylos:
                     matches.append(definition)
             return matches
 
+        php_definitions = [
+            definition
+            for definition in self.defs.values()
+            if _source_family(definition.filename) == "php"
+        ]
+        php_inheritance = PhpInheritance(php_definitions)
+        php_spelled_targets = defaultdict(list)
+        for definition in php_definitions:
+            if definition.type in {"function", "class"}:
+                php_spelled_targets[definition.name.casefold()].append(definition)
+        ruby_inheritance = RubyInheritance(
+            [
+                definition
+                for definition in self.defs.values()
+                if _source_family(definition.filename) == "ruby"
+            ],
+            [ref for ref, ref_file in self.refs if _source_family(ref_file) == "ruby"],
+        )
+        java_methods = JavaMethods(
+            [
+                definition
+                for definition in self.defs.values()
+                if _source_family(definition.filename) == "jvm"
+            ],
+            [ref for ref, _file in self.refs if ref.startswith(JAVA_CALL_PREFIX)],
+            same_name_groups,
+        )
+        for definition in php_inheritance.supplied_elsewhere(laravel_decides):
+            if definition.references == 0:
+                definition.references = 1
+                definition.heuristic_refs["framework_root"] = 1.0
+
         tick_every = int(os.getenv("SKYLOS_MARKREFS_TICK", str(MARKREFS_TICK_DEFAULT)))
         rust_project = getattr(self, "_rust_project", None)
 
@@ -3768,6 +3851,52 @@ class Skylos:
                 csharp_references.mark_owners(matches, ref, ref_file)
                 continue
 
+            if ref.startswith(PHP_SPELLED_PREFIX):
+                # A PHP string names a function or class exactly; it selects no
+                # method, constant or property of the same spelling.
+                spelled = ref[len(PHP_SPELLED_PREFIX) :].casefold()
+                for definition in php_spelled_targets.get(spelled, ()):
+                    definition.references += 1
+                continue
+
+            if ref.startswith(PHP_CLASS_PATTERN_PREFIX):
+                pattern = php_class_pattern(ref)
+                for definition in php_definitions:
+                    if definition.type == "class" and pattern.fullmatch(
+                        definition.name
+                    ):
+                        definition.references += 1
+                continue
+
+            if ref.startswith(JAVA_CALL_PREFIX):
+                for definition in java_methods.called(ref, str(ref_file)):
+                    definition.references += 1
+                continue
+
+            if ref.startswith(RUBY_LINEAGE_PREFIX):
+                continue
+
+            if ref.startswith((RUBY_SELF_CALL_PREFIX, RUBY_SUPER_PREFIX)):
+                reached = (
+                    ruby_inheritance.above(ref)
+                    if ref.startswith(RUBY_SUPER_PREFIX)
+                    else ruby_inheritance.called(ref)
+                )
+                for definition in reached:
+                    # The file's own analysis already recorded these callers.
+                    if not (
+                        definition.called_by
+                        and str(definition.filename) == str(ref_file)
+                    ):
+                        definition.references += 1
+                continue
+
+            if ref.startswith(PHP_OVERRIDE_PREFIX):
+                member = ref[len(PHP_OVERRIDE_PREFIX) :]
+                for definition in php_inheritance.overrides(member):
+                    definition.references += 1
+                continue
+
             if ref.startswith("~method."):
                 # A proven shadow of a nonescaped TS namespace can dispatch to
                 # object methods, but cannot read that module's free function.
@@ -3803,6 +3932,12 @@ class Skylos:
                 for binding in matched_reexports:
                     if str(binding.filename) != str(ref_file):
                         binding.references += 1
+
+            if str(ref_file).endswith(".java"):
+                # Calls arrive as ``~java.``, so this is a class or a variable.
+                same_name = simple_name_lookup.get(ref)
+                if same_name and all(d.type == "method" for d in same_name):
+                    continue
 
             file_key = f"{ref_file}:{ref}"
             group_targets = None
@@ -4343,20 +4478,6 @@ class Skylos:
             "server_version",
             "sys_version",
         }
-        http_handler_override_methods = {
-            "do_CONNECT",
-            "do_DELETE",
-            "do_GET",
-            "do_HEAD",
-            "do_OPTIONS",
-            "do_PATCH",
-            "do_POST",
-            "do_PUT",
-            "end_headers",
-            "log_message",
-            "send_error",
-            "version_string",
-        }
         for definition in self.defs.values():
             if definition.type != "variable":
                 continue
@@ -4382,7 +4503,7 @@ class Skylos:
             if definition.type != "method":
                 continue
 
-            if definition.simple_name not in http_handler_override_methods:
+            if definition.simple_name not in HTTP_HANDLER_CALLBACKS:
                 continue
 
             if "." not in definition.name:
@@ -4406,7 +4527,7 @@ class Skylos:
             if definition.type != "method":
                 continue
 
-            if definition.simple_name not in _HTML_PARSER_CALLBACKS:
+            if definition.simple_name not in HTML_PARSER_CALLBACKS:
                 continue
 
             if "." not in definition.name:
@@ -5014,6 +5135,9 @@ class Skylos:
 
         refresh_review_context(changed_files)
         secret_checked_files: set[str] = set()
+        # A failed check does not invalidate an independent source parse.
+        # Keep these diagnostics out of project liveness decisions.
+        check_diagnostics = []
 
         if not files:
             start_phase(progress_callback, "configuration checks")
@@ -5173,11 +5297,15 @@ class Skylos:
                                 else exclude_folders
                             ),
                         )
+                        if config_findings:
+                            danger_findings = collect_check_diagnostics(
+                                config_findings,
+                                check_diagnostics,
+                                category="security",
+                            )
                         result["analysis_summary"]["analysis_error_count"] = len(
                             result["analysis_errors"]
                         )
-                        if config_findings:
-                            danger_findings.extend(config_findings)
                 except Exception as exc:
                     result["analysis_errors"].append(
                         _analysis_error_payload(
@@ -5319,7 +5447,7 @@ class Skylos:
                     ),
                     changed_files=changed_files,
                     exclude_folders=exclude_folders,
-                    analysis_errors=result["analysis_errors"],
+                    analysis_errors=check_diagnostics,
                     included_files=changed_secret_configs,
                     included_file_exclude_folders=changed_file_exclude_folders,
                     checked_files=secret_checked_files,
@@ -5327,9 +5455,6 @@ class Skylos:
                 if secret_findings:
                     result["secrets"] = secret_findings
                     result["analysis_summary"]["secrets_count"] = len(secret_findings)
-                result["analysis_summary"]["analysis_error_count"] = len(
-                    result["analysis_errors"]
-                )
                 result["analysis_summary"]["secrets_files_scanned"] = len(
                     secret_checked_files
                 )
@@ -5404,6 +5529,15 @@ class Skylos:
                     )
                 )
             start_phase(progress_callback, "building report")
+            warnings = _add_check_diagnostics(
+                check_diagnostics, changed_files, result["analysis_errors"]
+            )
+            result["analysis_summary"]["analysis_error_count"] = len(
+                result["analysis_errors"]
+            )
+            if warnings:
+                result["analysis_warnings"] = warnings
+                result["analysis_summary"]["analysis_warning_count"] = len(warnings)
             from skylos.reporting.assessment import compute_assessment
             from skylos.reporting.finding_types import (
                 annotate_finding_types,
@@ -5523,6 +5657,7 @@ class Skylos:
             )
         empty_files = []
         file_contexts = []
+        replaced_bindings = {}
         all_clone_fragments = []
         architecture_abstractness = {}
         architecture_loc = {}
@@ -5711,6 +5846,10 @@ class Skylos:
                     empty_file_finding,
                     cfg,
                 ) = out[:12]
+                if enable_danger and d_finds:
+                    d_finds = collect_check_diagnostics(
+                        d_finds, check_diagnostics, category="security", source_file=file
+                    )
                 sql_file_coverage = getattr(framework_flags, "sql_coverage", None)
                 if sql_file_coverage:
                     sql_coverage.append(sql_file_coverage)
@@ -5927,6 +6066,12 @@ class Skylos:
                                         file_secret_content.encoding
                                     )
                             secret_checked_files.add(str(Path(file).resolve()))
+                            findings = collect_check_diagnostics(
+                                findings,
+                                check_diagnostics,
+                                category="secrets",
+                                source_file=file,
+                            )
                             if findings:
                                 if f_ignore or f_ignore_rules:
                                     for sf in findings:
@@ -5952,8 +6097,13 @@ class Skylos:
                                         )
                                     ]
                                 all_secrets.extend(findings)
-                        except Exception:
-                            logger.debug("Secret scan failed for file", exc_info=True)
+                        except Exception as exc:
+                            logger.debug(
+                                "Secret scan failed for file: %s",
+                                file,
+                                exc_info=_redacted_secret_error(exc),
+                            )
+                            check_diagnostics.append(_secret_analysis_failure(file, exc))
 
             if enable_secrets and _secrets_scan_ctx is not None:
                 start_phase(progress_callback, "configuration secrets")
@@ -5965,7 +6115,7 @@ class Skylos:
                         changed_files=secret_changed_files,
                         exclude_folders=exclude_folders,
                         already_scanned=scanned,
-                        analysis_errors=analysis_errors,
+                        analysis_errors=check_diagnostics,
                         included_files=changed_secret_configs,
                         included_file_exclude_folders=changed_file_exclude_folders,
                         checked_files=secret_checked_files,
@@ -6300,7 +6450,19 @@ class Skylos:
                 == definition.name.rsplit(".", 1)[0]
             }
 
+            from skylos.deadcode.python_rebindings import split_repeated_bindings
+
+            project_modules = {
+                name
+                for path, module in modmap.items()
+                if str(path).endswith(".py")
+                for name in (module.partition(".")[0], Path(path).stem)
+            }
             for defs, test_flags, framework_flags, file, mod, cfg in file_contexts:
+                for earlier in split_repeated_bindings(defs, file, project_modules):
+                    apply_penalties(self, earlier, test_flags, framework_flags, cfg)
+                    key = f"{file}:replaced:{earlier.line}:{earlier.name}"
+                    replaced_bindings[key] = earlier
                 _annotate_dead_code_evidence_sources(defs, test_flags, framework_flags)
                 for definition in defs:
                     apply_penalties(self, definition, test_flags, framework_flags, cfg)
@@ -6338,7 +6500,11 @@ class Skylos:
                     ),
                 )
                 if config_findings:
-                    all_dangers.extend(config_findings)
+                    all_dangers.extend(
+                        collect_check_diagnostics(
+                            config_findings, check_diagnostics, category="security"
+                        )
+                    )
             except Exception as exc:
                 analysis_errors.append(
                     _analysis_error_payload(
@@ -7393,6 +7559,11 @@ class Skylos:
                         if str(f).endswith(_TS_JS_SOURCE_EXTS)
                     },
                 )
+            expand_computed_imports(
+                ts_raw_imports,
+                files,
+                lambda name, importer: resolve_ts_module(name, importer, graph_resolver),
+            )
             self._ts_all_raw_imports = ts_raw_imports
             self._build_ts_import_graph(
                 ts_raw_imports, graph_resolver, credit_references=False
@@ -7513,6 +7684,20 @@ class Skylos:
             except Exception:
                 if os.getenv("SKYLOS_DEBUG"):
                     logger.error("Java FXML liveness scan failed", exc_info=True)
+
+            try:
+                from skylos.deadcode.deployed_scripts import deployed_exports
+                from skylos.visitors.languages.typescript.file_references import (
+                    loaded_exports,
+                )
+
+                self._deployed_exports = deployed_exports(
+                    Path(root), files, exclude_folders
+                ) | loaded_exports(str(root), files)
+                self.refs.extend(sorted(self._deployed_exports))
+            except Exception:
+                if os.getenv("SKYLOS_DEBUG"):
+                    logger.error("Deployed function scan failed", exc_info=True)
 
             try:
                 from skylos.deadcode.browser_refs import (
@@ -7721,17 +7906,38 @@ class Skylos:
             self._mark_exports()
 
             from skylos.deadcode.csharp_markup_refs import credit_csharp_markup_names
+            from skylos.deadcode.kotlin_hidden_names import (
+                credit_kotlin_hidden_names,
+            )
             from skylos.visitors.languages.csharp.reachability import (
                 demote_application_public_symbols,
+            )
+            from skylos.visitors.languages.java.reachability import (
+                demote_unreachable_public_methods,
             )
 
             credit_csharp_markup_names(
                 self.defs.values(), project_root, files, exclude_folders=exclude_folders
             )
+            credit_kotlin_hidden_names(
+                self.defs.values(),
+                self.refs,
+                project_root,
+                files,
+                exclude_folders=exclude_folders,
+            )
             demote_application_public_symbols(
                 self.defs.values(),
                 project_root,
                 files,
+                analysis_scope=self._analysis_scope,
+                analysis_errors=analysis_errors,
+                exclude_folders=exclude_folders,
+            )
+            demote_unreachable_public_methods(
+                self.defs.values(),
+                self.refs,
+                project_root,
                 analysis_scope=self._analysis_scope,
                 analysis_errors=analysis_errors,
                 exclude_folders=exclude_folders,
@@ -7778,6 +7984,8 @@ class Skylos:
                 self._refresh_python_reachability()
             self._suppress_standalone_orm_models()
 
+            # Only the final binding participates in cross-file name resolution.
+            self.defs.update(replaced_bindings)
             self._dead_code_scope_keys = _without_generated_definitions(
                 _changed_definition_keys(
                     self.defs,
@@ -7903,6 +8111,29 @@ class Skylos:
                     and row.get("rule_id") not in rust_file_ignores.get(row["file"], ())
                     and (row.get("rule_id"), row["file"], row["line"]) not in existing
                 ),
+                project_ignore=project_ignore,
+                per_file_ignore_lines=per_file_ignore_lines,
+                per_file_ignore_rules=per_file_ignore_rules,
+                all_dangers=all_dangers,
+                all_suppressed=all_suppressed,
+            )
+        if enable_danger:
+            from skylos.rules.danger.request_flows import (
+                only_new,
+                request_flow_findings,
+                without_weaker,
+            )
+
+            flow_findings = request_flow_findings(
+                {
+                    str(file): frozenset(cfg.get("ignore", ()))
+                    for _, _, _, file, _, cfg in file_contexts
+                },
+                project_root,
+            )
+            all_dangers = without_weaker(all_dangers, flow_findings)
+            _extend_unsuppressed_danger_findings(
+                only_new(flow_findings, [*all_dangers, *all_suppressed]),
                 project_ignore=project_ignore,
                 per_file_ignore_lines=per_file_ignore_lines,
                 per_file_ignore_rules=per_file_ignore_rules,
@@ -8152,6 +8383,9 @@ class Skylos:
                 "SKY-U008",
                 **member_filter,
             )
+        outside_diff_warnings.extend(
+            _add_check_diagnostics(check_diagnostics, changed_files, analysis_errors)
+        )
         start_phase(progress_callback, "building report")
         result = self._build_result(
             files,
@@ -8286,6 +8520,14 @@ def _skip_generated_files(path, files, root, keep_paths, *, changed_files=()):
         keep_paths=keep_paths,
         explicit_files=explicit_files,
     )
+
+
+def _add_check_diagnostics(diagnostics, changed_files, errors):
+    if not diagnostics:
+        return []
+    blocking, warnings = _split_outside_diff_analysis_errors(diagnostics, changed_files)
+    errors.extend(blocking)
+    return warnings
 
 
 def _split_outside_diff_analysis_errors(analysis_errors, changed_files):

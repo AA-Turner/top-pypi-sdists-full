@@ -2,8 +2,29 @@ mod utils;
 
 use crate::utils::mock_event_logging_adapter::MockEventLoggingAdapter;
 use crate::utils::mock_specs_adapter::MockSpecsAdapter;
-use statsig_rust::{Statsig, StatsigOptions, StatsigUser};
+use statsig_rust::{EvaluationDetails, SpecsSource, Statsig, StatsigOptions, StatsigUser};
 use std::sync::Arc;
+
+#[test]
+fn evaluation_reasons_preserve_source_labels_and_missing_data() {
+    for (source, label, reason) in [
+        (SpecsSource::Uninitialized, "Uninitialized", "Uninitialized"),
+        (SpecsSource::NoValues, "NoValues", "NoValues"),
+        (SpecsSource::Network, "Network", "Network:Recognized"),
+        (SpecsSource::Bootstrap, "Bootstrap", "Bootstrap:Recognized"),
+        (SpecsSource::Loading, "Loading", "Loading:Recognized"),
+        (SpecsSource::Error, "Error", "Error:Recognized"),
+        (
+            SpecsSource::Adapter("store:v2".into()),
+            "Adapter(store:v2)",
+            "Adapter(store:v2):Recognized",
+        ),
+    ] {
+        assert_eq!(source.to_string(), label);
+        let details = EvaluationDetails::recognized_without_eval_result(&source, 42, None);
+        assert_eq!(details.reason, reason);
+    }
+}
 
 async fn setup() -> Statsig {
     let mut options = StatsigOptions::new();

@@ -51,7 +51,7 @@ class Workstep(Item):
             self.worksheet.worksteps[self.definition['ID']] = self
         self.previous_workstep_id = None
         if 'Data' not in self._definition:
-            self._definition['Data'] = json.loads(_common.DEFAULT_WORKBOOK_STATE)
+            self._definition['Data'] = json.loads(_common.DEFAULT_WORKSTEP_STATE)
 
     @property
     def definition_hash(self):
@@ -654,7 +654,7 @@ class AnalysisWorkstep(WorkstepForAnalysisOrRoom):
         # and TrendMetricStore.storeName in client/packages/webserver/app/src/trendData/trendMetric.store.ts.
         # 'headers'/'scorecardHeaders'/'mode' below are frontend property names on those stores' state.
         # TypeScript's type checker protects against a silent rename.
-        table_builder_stores = _common.get(workstep_stores, 'sqTableBuilderStore', default=dict(), assign_default=True)
+        table_builder_stores = TableToolbar._get_table_store(self)
         headers = _common.get(table_builder_stores, 'headers', default=dict(), assign_default=True)
         if 'type' in headers:
             # Workbook has been migrated from version 51

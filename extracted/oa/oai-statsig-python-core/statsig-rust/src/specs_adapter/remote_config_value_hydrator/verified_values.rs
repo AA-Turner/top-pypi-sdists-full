@@ -1,12 +1,12 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::{DynamicReturnable, StatsigErr};
+use crate::{
+    DynamicReturnable, StatsigErr, interned_values::mmap_data_v3::ArchivedDirectReturnable,
+};
 
 use super::errors::{HydrationFailureReason, hydration_error};
-use super::metadata::{
-    RemoteCompression, RemoteConfigValueMetadata, RemoteConfigValueMetadataWire,
-};
+use super::metadata::{RemoteConfigValueMetadata, RemoteConfigValueMetadataWire};
 
 /// A writer-verified remote body and its handle in the same mmap artifact.
 /// Version 1 of the manifest extension supports JSON objects only.
@@ -31,7 +31,7 @@ pub(crate) struct MmapRemoteValueProof {
 }
 
 impl MmapRemoteValueProof {
-    fn metadata(&self) -> Result<RemoteConfigValueMetadata, StatsigErr> {
+    pub(crate) fn metadata(&self) -> Result<RemoteConfigValueMetadata, StatsigErr> {
         RemoteConfigValueMetadata::try_from(RemoteConfigValueMetadataWire {
             sha256: self.sha256.clone(),
             byte_length: self.byte_length,
@@ -42,6 +42,54 @@ impl MmapRemoteValueProof {
 
     pub(crate) fn is_valid(&self) -> bool {
         self.metadata().is_ok()
+    }
+}
+
+/// Borrow verified slots from a writer's temporary mappings. Only copies escape.
+#[derive(Default)]
+pub(crate) struct PublishedValueIndex<'a> {
+    slots: HashMap<RemoteConfigValueMetadata, PublishedSlot<'a>>,
+}
+
+struct PublishedSlot<'a> {
+    value: &'a ArchivedDirectReturnable,
+    json_sidecar_reuse_safe: bool,
+}
+
+impl<'a> PublishedValueIndex<'a> {
+    pub(crate) fn insert(
+        &mut self,
+        proof: &MmapRemoteValueProof,
+        value: &'a ArchivedDirectReturnable,
+    ) -> Option<()> {
+        if value.json_hash()? != proof.returnable_hash {
+            return None;
+        }
+        self.slots.insert(
+            proof.metadata().ok()?,
+            PublishedSlot {
+                value,
+                json_sidecar_reuse_safe: proof.json_sidecar_reuse_safe,
+            },
+        );
+        Some(())
+    }
+
+    pub(crate) fn copy_value(
+        &self,
+        metadata: &RemoteConfigValueMetadata,
+    ) -> Result<Option<Arc<VerifiedRemoteValue>>, StatsigErr> {
+        let Some(slot) = self.slots.get(metadata) else {
+            return Ok(None);
+        };
+        let Some(value) = slot.value.copy_verified_json()? else {
+            return Ok(None);
+        };
+        Ok(Some(Arc::new(VerifiedRemoteValue {
+            metadata: metadata.clone(),
+            value,
+            json_sidecar_reuse_safe: slot.json_sidecar_reuse_safe,
+        })))
     }
 }
 
@@ -79,12 +127,7 @@ impl VerifiedRemoteValue {
         Some(MmapRemoteValueProof {
             sha256: self.metadata.sha256.as_str().to_owned(),
             byte_length: self.metadata.byte_length,
-            compression: match self.metadata.compression {
-                RemoteCompression::None => "none",
-                RemoteCompression::Gzip => "gzip",
-                RemoteCompression::Zstd => "zstd",
-            }
-            .to_owned(),
+            compression: self.metadata.compression.as_str().to_owned(),
             returnable_hash: self.value.hash,
             json_sidecar_reuse_safe: self.json_sidecar_reuse_safe,
         })

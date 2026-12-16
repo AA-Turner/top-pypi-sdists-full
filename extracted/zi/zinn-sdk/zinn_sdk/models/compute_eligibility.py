@@ -34,6 +34,8 @@ class ComputeEligibility:
         has_owner (bool): Whether the organisation has an owner membership at all. A platform or reseller-created
             organisation can have none, and the first-server steps are about an owner — so `no_owner` is its own blocker
             rather than a confusing "confirm your email".
+        email_confirm_required (bool): Whether a free trial still has an email-confirm step (EMAILBOUNCE, owner plan
+            2026-12-15: off by default). False: show no confirm banner.
         email_confirm_by (datetime.datetime | None): While no owner has confirmed their email, when a running free trial
             of this organisation pauses (seven days after it started); null when nothing would pause or an owner has
             confirmed. The dashboard's confirm notice turns amber with this date in the last two days.
@@ -66,6 +68,7 @@ class ComputeEligibility:
     email_verified: bool
     card_verified: bool
     has_owner: bool
+    email_confirm_required: bool
     email_confirm_by: datetime.datetime | None
     trial_paused_for_email: bool
     trial_paused_for_card: bool
@@ -97,6 +100,8 @@ class ComputeEligibility:
         card_verified = self.card_verified
 
         has_owner = self.has_owner
+
+        email_confirm_required = self.email_confirm_required
 
         email_confirm_by: None | str
         if isinstance(self.email_confirm_by, datetime.datetime):
@@ -153,6 +158,7 @@ class ComputeEligibility:
                 "email_verified": email_verified,
                 "card_verified": card_verified,
                 "has_owner": has_owner,
+                "email_confirm_required": email_confirm_required,
                 "email_confirm_by": email_confirm_by,
                 "trial_paused_for_email": trial_paused_for_email,
                 "trial_paused_for_card": trial_paused_for_card,
@@ -195,6 +201,8 @@ class ComputeEligibility:
         card_verified = d.pop("card_verified")
 
         has_owner = d.pop("has_owner")
+
+        email_confirm_required = d.pop("email_confirm_required")
 
         def _parse_email_confirm_by(data: object) -> datetime.datetime | None:
             if data is None:
@@ -275,6 +283,7 @@ class ComputeEligibility:
             email_verified=email_verified,
             card_verified=card_verified,
             has_owner=has_owner,
+            email_confirm_required=email_confirm_required,
             email_confirm_by=email_confirm_by,
             trial_paused_for_email=trial_paused_for_email,
             trial_paused_for_card=trial_paused_for_card,

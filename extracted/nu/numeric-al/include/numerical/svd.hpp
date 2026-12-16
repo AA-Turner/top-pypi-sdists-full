@@ -280,6 +280,41 @@ namespace numerical {
                                  buffer<T>&           vt,
                                  bool                 form = true);
 
+    //! \brief The \p count rows at \p rows (\p ld apart) each by `y` of \p width (\ref dot_product) into \p out, one
+    //!        row to a thread, each taking \p weight.
+    template <typename T>
+    void bidiagonal_row_products(const T*    rows,
+                                 std::size_t ld,
+                                 std::size_t count,
+                                 const T*    y,
+                                 std::size_t width,
+                                 T*          out,
+                                 std::size_t weight)
+    {
+      parallel_for(count, weight, [&](std::size_t row) {
+                     out[row] = dot_product(rows + (row * ld), y, width);
+                   });
+    }
+
+    //! \brief The rows a thread takes in \ref bidiagonal_row_products of `double`, their products with `y` together.
+    inline constexpr std::size_t bidiagonal_product_rows {16};
+
+    //! \brief \ref bidiagonal_row_products of `double`: \ref bidiagonal_product_rows rows at a time by \ref row_dots,
+    //!        each the bits of its own \ref dot_product, the loads of `y` shared.
+    inline void bidiagonal_row_products(const double* rows,
+                                        std::size_t   ld,
+                                        std::size_t   count,
+                                        const double* y,
+                                        std::size_t   width,
+                                        double*       out,
+                                        std::size_t   weight)
+    {
+      parallel_for((count + bidiagonal_product_rows - 1) / bidiagonal_product_rows, weight * bidiagonal_product_rows, [&](std::size_t block) {
+                     const std::size_t first {block * bidiagonal_product_rows};
+                     row_dots(rows + (first * ld), ld, std::min(bidiagonal_product_rows, count - first), y, width, out + first);
+                   });
+    }
+
     /*!
      * \brief Reduces the square `n × n` row-major \p b to upper-bidiagonal form, `B = U_b D V_bᴴ`, by panels
      *        of \ref bidiagonal_block reflections from each side, as LAPACK's `dgebrd` and `dlabrd` (`zgebrd`,
@@ -330,6 +365,13 @@ namespace numerical {
 #ifdef NUMERICAL_X86_COMPILED
       buffer<T> next_factors(2 * bidiagonal_block); // the next column's, applied ahead (a shared step)
 #endif
+      // A step's workspaces, each written in full before it is read.
+      buffer<T> by_vx(2 * bidiagonal_block);        // Vᵀ v and Xᵀ v over the earlier steps, interleaved as their rows
+      buffer<T> conjugate(n);                       // v̄: Bᴴ v as the terms of (Bᵀ v̄) (v itself for a real T)
+      buffer<T> minus(n);                           // −v̄
+      buffer<T> by_y(bidiagonal_block);             // Yᵀ u over this and the earlier steps
+      buffer<T> by_u(bidiagonal_block);             // Uᵀ u over the earlier steps
+      buffer<T> moved(n);                           // B u, then less the panel's terms
       for (std::size_t k0 {0}; k0 < n; k0 += bidiagonal_block) {
         const std::size_t k1    {std::min(k0 + bidiagonal_block, n)};
         const std::size_t width {k1 - k0};
@@ -380,24 +422,18 @@ namespace numerical {
             }
             // y = τ (B − V Yᵀ − X Uᵀ)ᴴ v on the columns past k, held conjugated: Bᵀ v̄ by contiguous rows, then the
             // panel's terms, times τ̄.
-            buffer<T> by_vx(2 * i, T {});  // Vᵀ v and Xᵀ v over the earlier steps, interleaved as their rows
-            buffer<T> conjugate(x.size()); // v̄: Bᴴ v as the terms of (Bᵀ v̄) (v itself for a real T)
             std::transform(x.begin(), x.end(), conjugate.begin(), [](const T& value) { return conj_of(value); });
-            for (std::size_t p {0}; p < i; ++p) {
-              by_vx[2 * p]       = dot_product(v_row(p, k), conjugate.data(), n - k);
-              by_vx[(2 * p) + 1] = dot_product(x_row(p, k), conjugate.data(), n - k);
-            }
+            bidiagonal_row_products(v_row(0, k), n, 2 * i, conjugate.data(), n - k, by_vx.data(), 1); // v's and x's rows, n apart
             const std::size_t     span        {n - k - 1};
             constexpr std::size_t chunk_width {64};
             // Bᵀ v as the terms −(−v)·B, the chunk held through them (negation is exact, so each column takes the same
             // additions): row by row, each term stored the chunk back (singular values of order 512 on one x86-64
             // core: 46 → 42 ms).
-            buffer<T> minus(x.size(), T {});
             std::transform(conjugate.begin(), conjugate.end(), minus.begin(), std::negate<T> {});
             parallel_for((span + chunk_width - 1) / chunk_width, bidiagonal_product_weight * (n - k) * chunk_width, [&](std::size_t chunk) {
                            const std::size_t first {k + 1 + (chunk * chunk_width)};
                            const std::size_t count {std::min(chunk_width, n - first)};
-                           buffer<T>    sum(count, T {});
+                           std::array<T, chunk_width> sum {};
                            subtract_products(sum.data(), minus.data(), b.data() + (k * n) + first, n, n - k, count);
                            subtract_products(sum.data(), by_vx.data(), y_row(0, first), n, 2 * i, count);
                            for (std::size_t c {0}; c < count; ++c) {
@@ -443,10 +479,7 @@ namespace numerical {
               e[k] = static_cast<double>(beta);
             }
             // x = τ (B − V Yᵀ − X Uᵀ) u on the rows past k: B u by rows, then the panel's terms.
-            const std::size_t rows          {n - k - 1};
-            buffer<T>         by_y(i + 1, T {}); // Yᵀ u over this and the earlier steps, Uᵀ u over the earlier
-            buffer<T>         by_u(i, T     {});
-            buffer<T>         moved(rows, T {});
+            const std::size_t rows {n - k - 1};
 #ifdef NUMERICAL_X86_COMPILED
             if (rows >= bidiagonal_shared_least) {
               // The coefficients run among B u's tasks, and the corrections by bands on the threads, the next column
@@ -486,15 +519,10 @@ namespace numerical {
             else
 #endif
             {
-              for (std::size_t p {0}; p <= i; ++p) {
-                by_y[p] = dot_product(y_row(p, k + 1), y.data(), y.size());
-              }
-              for (std::size_t p {0}; p < i; ++p) {
-                by_u[p] = dot_product(u_row(p, k + 1), y.data(), y.size());
-              }
-              parallel_for(rows, bidiagonal_product_weight * 2 * (n - k), [&](std::size_t row) {
-                             moved[row] = dot_product(b.data() + ((k + 1 + row) * n) + k + 1, y.data(), y.size());
-                           });
+              bidiagonal_row_products(y_row(0, k + 1), 2 * n, i + 1, y.data(), y.size(), by_y.data(), 1);
+              bidiagonal_row_products(u_row(0, k + 1), 2 * n, i, y.data(), y.size(), by_u.data(), 1);
+              bidiagonal_row_products(b.data() + ((k + 1) * n) + k + 1, n, rows, y.data(), y.size(), moved.data(),
+                                      bidiagonal_product_weight * 2 * (n - k));
               subtract_products(moved.data(), by_y.data(), v_row(0, k + 1), 2 * n, i + 1, rows);
               subtract_products(moved.data(), by_u.data(), x_row(0, k + 1), 2 * n, i, rows);
               for (std::size_t r {0}; r < rows; ++r) {
@@ -533,6 +561,54 @@ namespace numerical {
       if (form) {
         form_bidiagonal_bases(left, std::move(right), left_tau, right_tau, left_phase, right_phase, n, ut, vt);
       }
+    }
+
+    //! \brief Each of the \p count rows at \p rows (\p ld apart) times `I − τ y yᴴ`: its product with `y` (\ref
+    //!        dot_product), then `y`'s conjugates times `τ` and that product taken from it; one row to a thread.
+    template <typename T>
+    void reflect_from_right(T*               rows,
+                            std::size_t      ld,
+                            std::size_t      count,
+                            const buffer<T>& y,
+                            const T&         tau)
+    {
+      parallel_for(count, 2 * y.size(), [&](std::size_t r) {
+                     T*      row   {rows + (r * ld)};
+                     const T scale {tau * dot_product(row, y.data(), y.size())};
+                     for (std::size_t j {0}; j < y.size(); ++j) {
+                       row[j] -= scale * conj_of(y[j]);
+                     }
+                   });
+    }
+
+    //! \brief The rows a thread takes in \ref reflect_from_right of `double`, their products with `y` together.
+    inline constexpr std::size_t right_reflection_rows {16};
+
+    /*!
+     * \brief \ref reflect_from_right of `double`: the products of \ref right_reflection_rows rows with `y` together
+     *        (\ref row_dots, each \ref dot_product to the bit, the loads of `y` shared), then each row's update as
+     *        before: the same bits.
+     */
+    inline void reflect_from_right(double*               rows,
+                                   std::size_t           ld,
+                                   std::size_t           count,
+                                   const buffer<double>& y,
+                                   const double&         tau)
+    {
+      const std::size_t width {y.size()};
+      parallel_for((count + right_reflection_rows - 1) / right_reflection_rows, 2 * width * right_reflection_rows, [&](std::size_t block) {
+                     const std::size_t                          first {block * right_reflection_rows};
+                     const std::size_t                          taken {std::min(right_reflection_rows, count - first)};
+                     std::array<double, right_reflection_rows> dots {};
+                     row_dots(rows + (first * ld), ld, taken, y.data(), width, dots.data());
+                     for (std::size_t r {0}; r < taken; ++r) {
+                       double* const row   {rows + ((first + r) * ld)};
+                       const double  scale {tau * dots[r]};
+                       for (std::size_t j {0}; j < width; ++j) {
+                         row[j] -= scale * y[j];
+                       }
+                     }
+                   });
     }
 
     /*!
@@ -593,14 +669,8 @@ namespace numerical {
         }
         if (y.size() > 1 && scaled_norm(y.data() + 1, y.size() - 1) > 0.0) {
           const auto [beta, tau] {larfg_in_place(y)};
-          parallel_for(rows - k - 1, 2 * y.size(), [&](std::size_t r) { // row ← row (I − τ y yᴴ); rows above k are zero there
-                         T*      row   {b.data() + ((k + 1 + r) * n) + k + 1};
-                         const T scale {tau * dot_product(row, y.data(), y.size())};
-                         for (std::size_t j {0}; j < y.size(); ++j) {
-                           row[j] -= scale * conj_of(y[j]);
-                         }
-                       });
-          b[(k * n) + k + 1] = beta; // row k is β e₁ past the diagonal: the rest is read no more
+          reflect_from_right(b.data() + ((k + 1) * n) + k + 1, n, rows - k - 1, y, tau); // rows above k are zero there
+          b[(k * n) + k + 1] = beta;                                                     // row k is β e₁ past the diagonal: the rest is read no more
           right[k]           = std::move(y);
           right_tau[k]       = tau;
         }
@@ -1804,10 +1874,9 @@ namespace numerical {
       const carried     most    {std::accumulate(largest.begin(), largest.end(), carried {0}, [](carried x, carried y) { return std::max(x, y); })};
       const carried     scale   {most == carried {0} ? carried {1} : std::ldexp(carried {1}, std::ilogb(most))};
       T* const          into    {entries.data()};
-      const T           divisor {detail::from_carried<T>(scale)};
-      detail::parallel_for(bands, detail::memory_element_weight * detail::svd_band * cols, [source, into, rows, cols, divisor](std::size_t band) {
+      detail::parallel_for(bands, detail::memory_element_weight * detail::svd_band * cols, [source, into, rows, cols, scale](std::size_t band) {
                              for (std::size_t e {band * detail::svd_band * cols}; e < std::min(rows, (band + 1) * detail::svd_band) * cols; ++e) {
-                               into[e] = source[e] / divisor;
+                               into[e] = detail::over_scale(source[e], scale);
                              }
                            });
       // A square matrix is reduced to bidiagonal form as it is (as LAPACK's dgesdd does short of a tall one): a QR
@@ -2306,13 +2375,12 @@ namespace numerical {
     // 1e155. The largest found by bands of rows on the threads (a maximum, whatever the order); each entry divided
     // once, copied by bands of rows, or by blocks where the matrix is read transposed.
     const double scale   {detail::largest_magnitude(a.rows(), a.cols(), [&a](std::size_t i, std::size_t j) { return a(i, j); })};
-    const T      divisor {detail::from_carried<T>(scale)};
     buffer<T>    entries(rows * cols);
     if (tall) {
       detail::parallel_for((rows + detail::svd_band - 1) / detail::svd_band, detail::memory_element_weight * detail::svd_band * cols, [&](std::size_t band) {
                              for (std::size_t i {band * detail::svd_band}; i < std::min(rows, (band + 1) * detail::svd_band); ++i) {
                                for (std::size_t j {0}; j < cols; ++j) {
-                                 entries[(i * cols) + j] = a(i, j) / divisor;
+                                 entries[(i * cols) + j] = detail::over_scale(a(i, j), scale);
                                }
                              }
                            });
@@ -2324,7 +2392,7 @@ namespace numerical {
                              const std::size_t i1 {std::min(i0 + transpose_tile, rows)};
                              for (std::size_t j0 {0}; j0 < cols; j0 += transpose_tile) {
                                detail::transpose_walk(i0, i1, j0, std::min(j0 + transpose_tile, cols), piece,
-                                                      [&](std::size_t i, std::size_t j) { entries[(i * cols) + j] = detail::conj_of(a(j, i)) / divisor; });
+                                                      [&](std::size_t i, std::size_t j) { entries[(i * cols) + j] = detail::over_scale(detail::conj_of(a(j, i)), scale); });
                              }
                            });
     }
@@ -2366,7 +2434,7 @@ namespace numerical {
     detail::parallel_for((n + detail::svd_band - 1) / detail::svd_band, detail::memory_element_weight * detail::svd_band * n, [&](std::size_t band) {
                            for (std::size_t i {band * detail::svd_band}; i < std::min(n, (band + 1) * detail::svd_band); ++i) {
                              for (std::size_t j {0}; j < i; ++j) {
-                               entries[(i * n) + j] = a(i, j) / detail::from_carried<T>(scale);
+                               entries[(i * n) + j] = detail::over_scale(a(i, j), scale);
                              }
                              entries[(i * n) + i] = detail::from_carried<T>(detail::real_part(a(i, i)) / scale);
                              std::fill(entries.begin() + static_cast<std::ptrdiff_t>((i * n) + i + 1), entries.begin() + static_cast<std::ptrdiff_t>((i + 1) * n), T {});
@@ -2938,7 +3006,7 @@ namespace numerical {
       buffer<T>    work(n * n, T {});
       for (std::size_t i {0}; i < n; ++i) { // the lower triangle divided, nothing above it
         for (std::size_t j {0}; j <= i; ++j) {
-          work[(i * n) + j] = a(i, j) / T {scale};
+          work[(i * n) + j] = over_scale(a(i, j), scale);
         }
       }
       buffer<double>                 diagonal(n, 0.0);

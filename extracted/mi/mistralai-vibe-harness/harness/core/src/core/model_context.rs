@@ -1,9 +1,11 @@
-use crate::core::config::ImageDeliveryMode;
+use crate::core::config::ImageDelivery;
 use crate::core::error::CoreError;
 use crate::core::helpers::{
     MAX_IMAGE_BASE64_BYTES, MAX_IMAGE_SIDE_PX, NormalizedImage, normalize_image,
 };
-use crate::core::model_input_projection::{embedded_image, project_model_input_messages};
+use crate::core::model_input_projection::{
+    ImageOmission, embedded_image, project_model_input_messages, project_model_input_request,
+};
 use crate::core::step_protocol::ModelMessageUpdate;
 use crate::core::wire::content::{ContentBlock, ImageSource, ResourceContents, is_source_image};
 use crate::core::wire::message::{AssistantPart, Message, StoredMessage, StoredMessageSource};
@@ -568,28 +570,35 @@ impl ModelContext {
         }
     }
 
-    pub(crate) fn replace_all(&self, image_delivery: ImageDeliveryMode) -> ModelMessageUpdate {
+    pub(crate) fn replace_all(&self, image_delivery: ImageDelivery) -> ModelMessageUpdate {
         ModelMessageUpdate::Replace {
             revision: self.revision,
-            messages: project_model_input_messages(&self.messages, image_delivery),
+            messages: project_model_input_request(&self.messages, image_delivery),
         }
     }
 
+    /// An append when the messages sent at `cursor` still read the same, else
+    /// a replacement. They no longer do once the image limit leaves out one
+    /// more of their images: an append never holds an omitted image then,
+    /// since the omission is unchanged.
     pub(crate) fn message_update_since(
         &self,
         cursor: Option<ModelContextCursor>,
-        image_delivery: ImageDeliveryMode,
+        image_delivery: ImageDelivery,
     ) -> ModelMessageUpdate {
         if let Some(cursor) = cursor
             && cursor.revision >= self.replacement_revision
             && cursor.len <= self.messages.len()
+            && ImageOmission::of(&self.messages[..cursor.len], image_delivery)
+                == ImageOmission::of(&self.messages, image_delivery)
         {
             return ModelMessageUpdate::Append {
                 base_revision: cursor.revision,
                 revision: self.revision,
                 messages: project_model_input_messages(
                     &self.messages[cursor.len..],
-                    image_delivery,
+                    image_delivery.mode,
+                    ImageOmission::NONE,
                 ),
             };
         }

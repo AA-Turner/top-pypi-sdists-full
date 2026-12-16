@@ -42,7 +42,7 @@ public:
 
     virtual bool Create(wxWindow *parent,
            wxWindowID id = wxID_ANY,
-           const wxString& url = wxWebViewDefaultURLStr,
+           const wxString& url = wxASCII_STR(wxWebViewDefaultURLStr),
            const wxPoint& pos = wxDefaultPosition,
            const wxSize& size = wxDefaultSize, long style = 0,
            const wxString& name = wxASCII_STR(wxWebViewNameStr)) override;
@@ -139,8 +139,10 @@ public:
     virtual bool AddUserScript(const wxString& javascript,
         wxWebViewUserScriptInjectionTime injectionTime = wxWEBVIEW_INJECT_AT_DOCUMENT_START) override;
     virtual void RemoveAllUserScripts() override;
+#if wxUSE_DATETIME
     virtual bool ClearBrowsingData(int types = wxWEBVIEW_BROWSING_DATA_ALL,
                                    wxDateTime since = {}) override;
+#endif // wxUSE_DATETIME
 #else
     virtual bool RunScript(const wxString& javascript, wxString* output = nullptr) const override;
 #endif
@@ -217,6 +219,10 @@ private:
     GDBusServer *m_dbusServer;
     GDBusProxy *m_extension;
 
+    // Set to true after waiting for the extension to connect for the first
+    // time, so that we don't wait for it again if it never does.
+    mutable bool m_alreadyWaitedForExtension = false;
+
     static wxSharedPtr<wxWebViewHistoryItem>
     CreateHistoryItemFromWKItem(WebKitBackForwardListItem* gtkitem);
 #endif
@@ -230,7 +236,7 @@ public:
     virtual wxWebView* Create() override { return new wxWebViewWebKit; }
     virtual wxWebView* Create(wxWindow* parent,
                               wxWindowID id,
-                              const wxString& url = wxWebViewDefaultURLStr,
+                              const wxString& url = wxASCII_STR(wxWebViewDefaultURLStr),
                               const wxPoint& pos = wxDefaultPosition,
                               const wxSize& size = wxDefaultSize,
                               long style = 0,

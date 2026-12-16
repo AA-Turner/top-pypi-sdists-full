@@ -89,11 +89,11 @@ def sync_detailed(
     """Our plugins' AI agent abilities on the site.
 
      The WordPress abilities Page Builder Sandwich, Tranzly, Zinn® Chat, Zinn® Cache, the Zinn® Reseller
-    Toolkit and Zinn® SEO register on this site (pages, sections, blocks, kits, design, translation,
-    jobs, SEO, support tickets, caching, reseller clients and more), read from the site itself through
-    each plugin's own MCP server, run on the worker as the site's administrator. `servers` says which
-    plugin answered: `false` when it is not installed, is older than the version with AI agents, or its
-    "AI agents (MCP)" switch is off.
+    Toolkit, Zinn® SEO and Zinn® Backups register on this site (pages, sections, blocks, kits, design,
+    translation, jobs, SEO, support tickets, caching, reseller clients, backups (read-only) and more;),
+    read from the site itself through each plugin's own MCP server, run on the worker as the site's
+    administrator. `servers` says which plugin answered: `false` when it is not installed, is older than
+    the version with AI agents, or its "AI agents (MCP)" switch is off.
 
     ⛔ **Fleet only** (`wp_cli`). Requires `sites.view` and `sites.panel_access`.
 
@@ -128,11 +128,11 @@ def sync(
     """Our plugins' AI agent abilities on the site.
 
      The WordPress abilities Page Builder Sandwich, Tranzly, Zinn® Chat, Zinn® Cache, the Zinn® Reseller
-    Toolkit and Zinn® SEO register on this site (pages, sections, blocks, kits, design, translation,
-    jobs, SEO, support tickets, caching, reseller clients and more), read from the site itself through
-    each plugin's own MCP server, run on the worker as the site's administrator. `servers` says which
-    plugin answered: `false` when it is not installed, is older than the version with AI agents, or its
-    "AI agents (MCP)" switch is off.
+    Toolkit, Zinn® SEO and Zinn® Backups register on this site (pages, sections, blocks, kits, design,
+    translation, jobs, SEO, support tickets, caching, reseller clients, backups (read-only) and more;),
+    read from the site itself through each plugin's own MCP server, run on the worker as the site's
+    administrator. `servers` says which plugin answered: `false` when it is not installed, is older than
+    the version with AI agents, or its "AI agents (MCP)" switch is off.
 
     ⛔ **Fleet only** (`wp_cli`). Requires `sites.view` and `sites.panel_access`.
 
@@ -162,11 +162,11 @@ async def asyncio_detailed(
     """Our plugins' AI agent abilities on the site.
 
      The WordPress abilities Page Builder Sandwich, Tranzly, Zinn® Chat, Zinn® Cache, the Zinn® Reseller
-    Toolkit and Zinn® SEO register on this site (pages, sections, blocks, kits, design, translation,
-    jobs, SEO, support tickets, caching, reseller clients and more), read from the site itself through
-    each plugin's own MCP server, run on the worker as the site's administrator. `servers` says which
-    plugin answered: `false` when it is not installed, is older than the version with AI agents, or its
-    "AI agents (MCP)" switch is off.
+    Toolkit, Zinn® SEO and Zinn® Backups register on this site (pages, sections, blocks, kits, design,
+    translation, jobs, SEO, support tickets, caching, reseller clients, backups (read-only) and more;),
+    read from the site itself through each plugin's own MCP server, run on the worker as the site's
+    administrator. `servers` says which plugin answered: `false` when it is not installed, is older than
+    the version with AI agents, or its "AI agents (MCP)" switch is off.
 
     ⛔ **Fleet only** (`wp_cli`). Requires `sites.view` and `sites.panel_access`.
 
@@ -199,11 +199,11 @@ async def asyncio(
     """Our plugins' AI agent abilities on the site.
 
      The WordPress abilities Page Builder Sandwich, Tranzly, Zinn® Chat, Zinn® Cache, the Zinn® Reseller
-    Toolkit and Zinn® SEO register on this site (pages, sections, blocks, kits, design, translation,
-    jobs, SEO, support tickets, caching, reseller clients and more), read from the site itself through
-    each plugin's own MCP server, run on the worker as the site's administrator. `servers` says which
-    plugin answered: `false` when it is not installed, is older than the version with AI agents, or its
-    "AI agents (MCP)" switch is off.
+    Toolkit, Zinn® SEO and Zinn® Backups register on this site (pages, sections, blocks, kits, design,
+    translation, jobs, SEO, support tickets, caching, reseller clients, backups (read-only) and more;),
+    read from the site itself through each plugin's own MCP server, run on the worker as the site's
+    administrator. `servers` says which plugin answered: `false` when it is not installed, is older than
+    the version with AI agents, or its "AI agents (MCP)" switch is off.
 
     ⛔ **Fleet only** (`wp_cli`). Requires `sites.view` and `sites.panel_access`.
 

@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import base64
-from pathlib import Path
+import json
 from typing import Any
 
+from ._diagnostics import check_element_size
+from ._screenshot import inline_image, screenshot_clip
 from ._session import Session
-from ._types import ClipRect, Expand, PaperSize, PDFOptions
+from ._types import ClipRect, Expand, ImageFormat, Media, PaperSize, PDFOptions
 
 # CSS pixels per inch (the CSS standard)
 _CSS_PX_PER_INCH = 96.0
@@ -24,7 +26,6 @@ def _apply_expand(clip: ClipRect, expand: Expand) -> ClipRect:
 
 def capture_pdf(
     session: Session,
-    file: Path,
     page_size: PaperSize = "letter",
     margins: float | tuple[float, float, float, float] = 0.5,
     landscape: bool = False,
@@ -33,7 +34,7 @@ def capture_pdf(
     display_header_footer: bool = False,
     header_template: str = "",
     footer_template: str = "",
-) -> Path:
+) -> bytes:
     """
     Generate a PDF from the current page.
 
@@ -41,8 +42,6 @@ def capture_pdf(
     ----------
     session
         The active CDP session to print from.
-    file
-        Output PDF file path.
     page_size
         Named paper size (e.g., "letter", "a4").
     margins
@@ -63,8 +62,8 @@ def capture_pdf(
 
     Returns
     -------
-    Path
-        The output file path.
+    bytes
+        The PDF.
     """
     opts = PDFOptions.from_page_size(
         page_size=page_size,
@@ -80,23 +79,16 @@ def capture_pdf(
     params: dict[str, Any] = opts.to_cdp()
 
     result = session._send("Page.printToPDF", params)
-    data = base64.b64decode(result["data"])
-
-    # Write to file
-    file.parent.mkdir(parents=True, exist_ok=True)
-    file.write_bytes(data)
-
-    return file
+    return base64.b64decode(result["data"])
 
 
 def capture_element_pdf(
     session: Session,
-    file: Path,
     selector: str | list[str] | None = None,
     cliprect: tuple[float, float, float, float] | None = None,
     expand: int | tuple[int, int, int, int] = 0,
     print_background: bool = True,
-) -> Path:
+) -> bytes:
     """
     Generate a tightly-bounded PDF of a specific element.
 
@@ -115,8 +107,6 @@ def capture_element_pdf(
     ----------
     session
         The active CDP session to print from.
-    file
-        Output PDF file path.
     selector
         CSS selector(s) to capture. The PDF is sized to fit the element's
         bounding box. Mutually exclusive with `cliprect`.
@@ -132,8 +122,8 @@ def capture_element_pdf(
 
     Returns
     -------
-    Path
-        The output file path.
+    bytes
+        The PDF.
     """
     if selector is not None and cliprect is not None:
         raise ValueError("Cannot specify both 'selector' and 'cliprect'.")
@@ -165,26 +155,21 @@ def capture_element_pdf(
     # Determine the target clip region
     if selector is not None:
         if isinstance(selector, str):
-            clip = session.get_element_bounds(selector)
-            sel_str = selector
+            bounds = session.get_element_bounds(selector)
+            selectors = [selector]
         else:
-            clip = session.get_elements_union_bounds(selector)
-            sel_str = ", ".join(selector)
+            bounds = session.get_elements_union_bounds(selector)
+            selectors = selector
     else:
         assert cliprect is not None
-        clip = ClipRect(
+        bounds = ClipRect(
             x=cliprect[0], y=cliprect[1], width=cliprect[2], height=cliprect[3]
         )
-        sel_str = None
+        selectors = None
 
-    # Apply expand padding and track offsets for positioning
-    offset_left = 0
-    offset_top = 0
-    if expand:
-        exp = Expand.from_value(expand)
-        offset_left = exp.left
-        offset_top = exp.top
-        clip = _apply_expand(clip, exp)
+    clip = _apply_expand(bounds, Expand.from_value(expand)) if expand else bounds
+    if selector is not None:
+        check_element_size(session, selector, bounds, clip)
 
     # Calculate paper dimensions in inches
     paper_width = clip.width / _CSS_PX_PER_INCH
@@ -195,29 +180,57 @@ def capture_element_pdf(
     paper_height = max(paper_height, 0.1)
 
     # Inject print-isolation CSS via JavaScript
-    # Strategy: hide everything, then show only the target element repositioned
-    # within the page, offset by expand so whitespace is even on all sides.
-    if sel_str is not None:
-        # Use the selector to isolate the element for @media print
+    # Strategy: hide everything, then show only the target elements, each pinned
+    # to its on-screen box relative to the clip. Pinning the size as well as the
+    # position stops a fixed element from shrinking to fit its content.
+    if selectors is not None:
+        # A string selector means its first match (as for screenshots); a list
+        # means every visible match of every selector (as for the union bounds)
+        first_only = "true" if isinstance(selector, str) else "false"
         inject_js = f"""
         (() => {{
+            const selectors = {json.dumps(selectors)};
+            const targets = [];
+            for (const sel of selectors) {{
+                if ({first_only}) {{
+                    const el = document.querySelector(sel);
+                    if (el) targets.push(el);
+                    continue;
+                }}
+                for (const el of document.querySelectorAll(sel)) {{
+                    const rect = el.getBoundingClientRect();
+                    if (rect.width === 0 && rect.height === 0) continue;
+                    if (!targets.includes(el)) targets.push(el);
+                }}
+            }}
+            const rules = targets.map((el, i) => {{
+                const rect = el.getBoundingClientRect();
+                el.setAttribute('data-nokap-pdf', String(i));
+                return `[data-nokap-pdf="${{i}}"] {{
+                    position: fixed !important;
+                    left: ${{rect.x - {clip.x}}}px !important;
+                    top: ${{rect.y - {clip.y}}}px !important;
+                    width: ${{rect.width}}px !important;
+                    height: ${{rect.height}}px !important;
+                    box-sizing: border-box !important;
+                    margin: 0 !important;
+                }}`;
+            }});
             const style = document.createElement('style');
             style.id = '__nokap_element_pdf_style';
             style.textContent = `
                 @media print {{
+                    html, body {{
+                        overflow: hidden !important;
+                    }}
                     body * {{
                         visibility: hidden !important;
                     }}
-                    {sel_str},
-                    {sel_str} * {{
+                    [data-nokap-pdf],
+                    [data-nokap-pdf] * {{
                         visibility: visible !important;
                     }}
-                    {sel_str} {{
-                        position: fixed !important;
-                        left: {offset_left}px !important;
-                        top: {offset_top}px !important;
-                        margin: 0 !important;
-                    }}
+                    ${{rules.join('\\n')}}
                     @page {{
                         margin: 0;
                     }}
@@ -228,26 +241,28 @@ def capture_element_pdf(
         }})()
         """
     else:
-        # For cliprect-based capture, we hide everything and use a clipping
-        # approach: create an overlay element that shows only the target region
+        # For cliprect-based capture, pin the body at its on-screen width (not
+        # the paper's) and shift it so the region is at the origin. Fixing it
+        # keeps its overflow from counting, or Chrome would shrink the page.
         inject_js = f"""
         (() => {{
+            const width = document.body.getBoundingClientRect().width;
             const style = document.createElement('style');
             style.id = '__nokap_element_pdf_style';
             style.textContent = `
                 @media print {{
-                    html, body {{
-                        margin: 0 !important;
-                        padding: 0 !important;
+                    html {{
+                        overflow: hidden !important;
                     }}
                     body {{
-                        position: relative !important;
-                        transform: translate({-clip.x}px, {-clip.y}px) !important;
-                        overflow: hidden !important;
+                        position: fixed !important;
+                        left: {-clip.x}px !important;
+                        top: {-clip.y}px !important;
+                        width: ${{width}}px !important;
+                        box-sizing: border-box !important;
                     }}
                     @page {{
                         margin: 0;
-                        size: {clip.width}px {clip.height}px;
                     }}
                 }}
             `;
@@ -273,16 +288,14 @@ def capture_element_pdf(
             "headerTemplate": "",
             "footerTemplate": "",
             "transferMode": "ReturnAsBase64",
+            # The hidden content still takes up room, so a page taller than the
+            # element would print as several pages, and Chrome repeats a fixed
+            # element on each one. The element is all on the first.
+            "pageRanges": "1",
         }
 
         result = session._send("Page.printToPDF", params)
-        data = base64.b64decode(result["data"])
-
-        # Write to file
-        file.parent.mkdir(parents=True, exist_ok=True)
-        file.write_bytes(data)
-
-        return file
+        return base64.b64decode(result["data"])
 
     finally:
         # Remove the injected style
@@ -290,9 +303,46 @@ def capture_element_pdf(
         (() => {
             const el = document.getElementById('__nokap_element_pdf_style');
             if (el) el.remove();
+            for (const t of document.querySelectorAll('[data-nokap-pdf]')) {
+                t.removeAttribute('data-nokap-pdf');
+            }
         })()
         """
         try:
             session.evaluate(cleanup_js)
         except Exception:
             pass
+
+
+def pdf_preview(
+    session: Session,
+    *,
+    element: bool,
+    selector: str | list[str] | None = None,
+    cliprect: tuple[float, float, float, float] | None = None,
+    expand: int | tuple[int, int, int, int] = 0,
+    page_size: PaperSize = "letter",
+    margins: float | tuple[float, float, float, float] = 0.5,
+    landscape: bool = False,
+    max_size: int | None = None,
+    media: Media = "print",
+) -> tuple[bytes, ImageFormat]:
+    """
+    An image of the PDF just printed, to show a model: a screenshot with the
+    styles of `media` (those the PDF used), of the element for an `element`
+    PDF, or else of the first page's printable area. No bigger than `max_size`
+    on its long edge.
+    """
+    session.emulate_media(media)
+    if element:
+        clip = screenshot_clip(session, selector, cliprect, expand, check=False)
+    else:
+        opts = PDFOptions.from_page_size(page_size, margins, landscape)
+        width, height = opts.paper_width, opts.paper_height
+        if landscape:
+            width, height = height, width
+        width = (width - opts.margin_left - opts.margin_right) * _CSS_PX_PER_INCH
+        height = (height - opts.margin_top - opts.margin_bottom) * _CSS_PX_PER_INCH
+        session.set_viewport(round(width), round(height))
+        clip = ClipRect(x=0, y=0, width=width, height=height)
+    return inline_image(session, clip, "png", max_size=max_size)

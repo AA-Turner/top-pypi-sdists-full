@@ -58,14 +58,12 @@ the respective items. (Documents are launched in the default browser and demo is
 with python).
 """.format(version=cfg.VERSION, docs_base=DOCS_BASE)
 
-isDarwin = sys.platform == "darwin"
-
 #----------------------------------------------------------------------
 # Classes used in place of some setuptools command classes.
 
 class wx_build(orig_build):
     """
-    Delegate to build.py for doing the actual build, (including wxWidgets)
+    Delegate to build_wxpy.py for doing the actual build, (including wxWidgets)
     instead of letting distutils do it all.
     """
     user_options = [
@@ -84,15 +82,15 @@ class wx_build(orig_build):
 
     def run(self):
         if not self.skip_build:
-            # Run build.py to do the actual building of the extension modules
+            # Run build_wxpy.py to do the actual building of the extension modules
             msg('WARNING: Building this way assumes that all generated files have been \n'
-                'generated already.  If that is not the case then use build.py directly \n'
+                'generated already.  If that is not the case then use build_wxpy.py directly \n'
                 'to generate the source and perform the build stage.  You can use \n'
                 '--skip-build with the bdist_* or install commands to avoid this \n'
                 'message and the wxWidgets and Phoenix build steps in the future.\n')
 
             # Use the same Python that is running this script.
-            cmd = ['"{}"'.format(sys.executable), '-u', 'build.py', 'build']
+            cmd = ['"{}"'.format(sys.executable), '-u', 'build_wxpy.py', 'build']
             cmd = ' '.join(cmd)
             runcmd(cmd)
 
@@ -112,16 +110,11 @@ def _cleanup_symlinks(cmd):
     for libname in sorted(glob.glob(opj(build_lib, 'libwx*'))):
 
         if os.path.islink(libname):
-            if isDarwin:
-                # On Mac the name used by the extension module is the real
-                # file, so we can just get rid of all the links.
-                os.unlink(libname)
-
-            elif canGetSOName():
-                # On linux the soname used in the extension modules may
-                # be (probably is) one of the symlinks, so we have to be
-                # more tricky here. If the named file is a link and it is
-                # the soname, then remove the link and rename the
+            if canGetSOName():
+                # The soname (install name on macOS) used in the extension
+                # modules may be (probably is) one of the symlinks, so we
+                # have to be more tricky here. If the named file is a link
+                # and it is the soname, then remove the link and rename the
                 # linked-to file to this name.
                 soname = getSOName(libname)
                 if soname == os.path.basename(libname):
@@ -182,7 +175,12 @@ class wx_build_py(orig_build_py):
         if os.path.islink(infile):
             if os.path.isdir(outfile):
                 outfile = os.path.join(outfile, os.path.basename(infile))
-            if not self.dry_run and not os.path.exists(outfile):
+            if not self.dry_run:
+                # A previous build's _cleanup_symlinks may have replaced the
+                # link with the library itself, which would then be in the
+                # wheel twice.
+                if os.path.lexists(outfile):
+                    os.unlink(outfile)
                 os.symlink(os.readlink(infile), outfile)
             return (outfile, True)
         return super().copy_file(infile, outfile, preserve_mode,
@@ -214,8 +212,8 @@ class wx_install_lib(orig_install_lib):
 
 class wx_sdist(orig_sdist):
     def run(self):
-        # Use build.py to perform the sdist
-        cmd = ['"{}"'.format(sys.executable), '-u', 'build.py', 'sdist']
+        # Use build_wxpy.py to perform the sdist
+        cmd = ['"{}"'.format(sys.executable), '-u', 'build_wxpy.py', 'sdist']
         cmd = ' '.join(cmd)
         runcmd(cmd)
 

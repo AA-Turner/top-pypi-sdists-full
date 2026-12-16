@@ -19,7 +19,8 @@ from probe.foundation.compat.compat import StrEnum
 from ... import errors
 from ...routes import UNPLACED_PROJECT
 from .ops import (AFTER_KEY, CATALOG_HOST, CATALOG_MANIFEST, CHILD_CREATE_KIND, CREATE_DISCARDED_KEY, CREATES_KEY, DIAGNOSTIC_BUNDLE,
-                  KEY_EXPIRED_KEY, KEYED_HTTP, NOTE_CHANGE, REFUSED_STATUS_KEY, SUB_NOTE_CHANGE, TAG_CHANGE,
+                  KEY_EXPIRED_KEY, KEYED_HTTP, NOTE_CHANGE, REFUSED_STATUS_KEY, SUB_NOTE_CHANGE,
+                  TAG_CHANGE, WAITING_CREATE_KIND,
                   ORDER_ONLY_KINDS, READ_AFTER_KEY, READ_LANE_PREFIX, WAITS_FOR_RUN_KEY,
                   get_dataset_lane)
 from .dataset_refs import ANY_DATASET, get_read_datasets, get_registered_dataset
@@ -96,6 +97,7 @@ OP_KIND_NAMING = {
     KEYED_HTTP: SlugNaming.BOUND,
     "create_run": SlugNaming.BOUND,
     CHILD_CREATE_KIND: SlugNaming.BOUND,
+    WAITING_CREATE_KIND: SlugNaming.BOUND,
     NOTE_CHANGE: SlugNaming.BOUND,
     SUB_NOTE_CHANGE: SlugNaming.BOUND,
     TAG_CHANGE: SlugNaming.BOUND,
@@ -634,6 +636,11 @@ def bind_awaited(journal: Journal, op: dict, client: Any = None, *, is_run_creat
         _raise_unless_made(journal, ref, entry, slug)
     if not after:
         op.pop(AFTER_KEY, None)
+
+
+def get_session_home_wait(session_id: str) -> str:
+    """What a run waiting for its chat's project waits for, in words (the hold, `probe outbox status`)."""
+    return f"the chat's project of session {session_id}"
 
 
 #: On a run's create: what happened to its home on the way (`_take_live_home`), kept in its entry once it lands.

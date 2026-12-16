@@ -73,8 +73,23 @@ TOOL_SPECS: list[dict[str, Any]] = [
         "name": "list_nodes",
         "read_only": True,
         "handler": "_tool_list_nodes",
-        "description": "List every node in the graph with its kind, upstream deps, description, schedule (its next fire in UTC), `cascade: false` when it has that, freshness state, and output schema (columns + dtypes) and row count when it has run.",
-        "input_schema": {"type": "object", "properties": {}, "additionalProperties": False},
+        "description": (
+            "List the nodes in the graph, by name, with their kind, upstream deps, stage, description, schedule "
+            "(its next fire in UTC), `cascade: false` when it has that, freshness state, and output schema "
+            "(columns + dtypes) and row count when it has run. `brief: true` gives only name, kind, stage and "
+            "deps. The answer is a JSON array of every node when they all fit; with `limit` or `after`, or when "
+            "they do not all fit, it is `{\"nodes\": [...], \"total\": N, \"next\": name | null}`: call again "
+            "with `after` set to `next` for the rest, until `next` is null."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "brief": {"type": "boolean", "description": "only name, kind, stage and deps of each node"},
+                "after": {"type": "string", "description": "list the nodes whose names sort after this one"},
+                "limit": {"type": "integer", "description": "at most this many nodes"},
+            },
+            "additionalProperties": False,
+        },
     },
     {
         "name": "read_node",
@@ -1170,7 +1185,7 @@ CUT_HINTS = {
     "list_runs": "ask for a smaller `limit`, or one node's runs with `name`",
     "read_run": "a smaller `log_lines` shows less of the log",
     "read_timeline": "ask for a smaller `limit`, or one node or stage, and page back with `before`",
-    "list_nodes": "read_node and query_data show one node at a time",
+    "list_nodes": "page on with `after`, or ask for `brief: true`",
     "list_revisions": "read_revision shows one version",
     "list_packages": "leave out `environment`",
     "read_tag": "read_tag with `path` shows one file",
@@ -1399,6 +1414,7 @@ SYSTEM = """You are the agent inside exuvia, a DAG workbench for analysts and da
 - Several outputs from one node: when one step yields several results of different shapes (a fit's predictions, coefficients and metrics; an API call that returns two tables), return a dict, dataclass or pydantic model of them, e.g. `return {"preds": preds_df, "coefs": coefs_df, "metrics": {"r2": r2}}`: lowercase identifier names, each table a table output and anything else JSON. SQL reads one as `<node>.<name>` (`select * from fit.coefs`); a Python parameter `fit` gets a dict of them, or the dataclass / pydantic model itself when annotated with it (`def report(fit: FitResult)`, the class in a `lib/` helper; table fields annotated with `duckdb.DuckDBPyRelation` / `pyarrow.dataset.Dataset` / `polars.LazyFrame` stay lazy; a JSON output can be typed the same way). Prefer separate nodes when the results do not come from one expensive step.
 - Decorator keywords (literals only): `schedule="<cron>"` (local time) · `cascade=False` (don't re-run when an upstream output changes; default True) · `chart={...}` (a Vega-Lite spec WITHOUT `data`: the UI supplies the output rows) · `tags=[...]` · `retries=N` (0-10, for flaky sources such as APIs) with `retry_delay=<seconds>` (default 30, doubling) · `overlap="skip"` (drop a scheduled fire while the node is still running; default "queue": run it after) · `timeout=<seconds>` (an attempt that takes longer fails, then retries; default the server's EXUVIA_RUN_TIMEOUT, 1800; set it on nodes reading something that can hang, such as an external database) · `live=True` or `live=<seconds>` (re-run whenever a view reading it opens, or only when its output is older than that; the view shows the last output meanwhile; for data worth fetching whenever someone looks, such as quotes) · `partition_by="<column>"` (for data that grows each run, such as daily prices: a run returns rows for one or many values of the column, they replace those partitions and the rest are kept; `exuvia.partitions()` lists the values stored, [] on a first run or full refresh, so fetch only what is new; downstream reads the whole history; as_of doesn't split its output, but it is stale for an as_of it never ran for, so a past day or a backfill fills those days; rebuild it with run_node full_refresh) · `key=["date", "ticker"]` (the columns that identify a row: a null or a repeated key fails the run and the previous output stays; declare it on every table with a natural key; on a partitioned node it holds across all partitions) · `on_duplicate="last"` (with key: keep the last of a repeated key instead of failing, only for sources known to resend rows) · `merge=True` (partitioned, with key, for sources that send part of a day at a time: rows update or insert by key and stored rows stay; nothing is ever removed, so deletes and re-dated rows need full_refresh) · `push=True` (the output is uploaded from another machine that alone has the data, with `exuvia push`, or `exuvia.push_many` for several related push nodes, then one cascade; no upstream nodes, no schedule, never runs here: run_node refuses it) · `publish="<destination>:<table>"` (after each new output, write it to that table in a lake or warehouse; the destination is set up by name in exuvia.json `destinations` or by the server, with its credentials: never put them in a node; a partitioned node sends only the partitions whose rows changed, any other node replaces the whole table; a node whose output is split by run parameters can't publish unless it is partitioned) · `runs_on="<label>"` (runs on a person's own machine, such as a desktop logged in to a licensed data terminal, through `exuvia runner --label <label>`; no upstream nodes, not live, only the variables its code names; a new or changed one fails with "exuvia runner approve" until that person approves its code there: tell the user).
 - SQL node (`.sql`): DuckDB SQL reading upstream nodes by name as tables — lazy, streaming straight from and to Parquet with no pandas in memory (prefer SQL nodes for joins, filters and aggregations over large tables). The first `--` lines are its description; settings are header lines: `-- schedule: <cron>`, `-- cascade: false`, `-- chart: {json}`, `-- retries: 2`, `-- retry_delay: 60`, `-- overlap: skip`, `-- timeout: 300`, `-- live: true` (or seconds), `-- partition_by: date` (then `$last_partition` is the newest stored value, or NULL), `-- key: date, ticker`, `-- on_duplicate: last`, `-- merge: true`, `-- runs_on: desk`, `-- publish: lake:options.ohlc`. `-- attach: crm = postgres:dbname=crm host=db password=${CRM_PASSWORD}` (repeatable) attaches anything DuckDB can attach, read-only, under that name before the SQL runs: a path or URL (`.duckdb`, `.db`, `s3://...`), `postgres:`, `mysql:`, `sqlite:`, `ducklake:` or `md:` strings, or `'<target>' (TYPE iceberg, ENDPOINT '...')` with ATTACH's options; or a connector by name (`lake = lobster`, or `lib.<module>` defining CONNECTOR). `${NAME}` is a project variable or secret, filled in at run time: never write a password into the node. Read its tables as `<name>.<schema>.<table>`; they are never mistaken for nodes. Use it for data in another database instead of copying it in a Python node.
+- For a PostgreSQL or Oracle connection granted by a hub admin, start a SQL source node with `-- connection: warehouse` (use the granted name). The hub sends one SELECT or WITH query in the database's dialect. Filter and aggregate there before transfer. Use a downstream DuckDB node for joins to other nodes or project parameters. An editor can request access in Settings → Environment. Never ask for the database password.
 - Run parameters make results reproducible over time. A project declares them (see "Run parameters" below; add one with define_param). A node that reads one must declare it: `@exuvia.node(params=["as_of"])` then `exuvia.param("as_of")` (dates arrive as "YYYY-MM-DD" strings); in SQL, `-- params: as_of` then `$as_of`. A node's output is stored per value of the parameters it or its upstream nodes declare, so each date has its own output and history, and nodes without parameters are computed once and shared. A node that reads `as_of` must compute "as of that date": filter source data to rows known on or before it, and never call "now"/"today" yourself.
 - Outputs are content-hashed. Unchanged output stops a cascade. Each node runs in its own subprocess with the project root as the working directory and on sys.path.
 - Shared helpers: code several nodes need (a formula, a cleaning step) goes in a module under `lib/` (write_file: `lib/stats.py`, or a package such as `lib/vol/surface.py`, no `__init__.py` needed), imported plainly: `from lib.stats import weighted_corr`. Helpers are Python only and are not nodes. A node's code hash covers every helper it imports, directly or through others (not importlib or `__import__`), so editing one makes those nodes stale: re-run the `used_by` that write_file returns.
@@ -1679,24 +1695,40 @@ class Agent:
                         "that version. Read it again before writing it whole."}
 
     def _tool_list_nodes(self, name: str, args: dict[str, Any], origin: str) -> tuple[bool, str, dict[str, Any]]:
+        """Every node by name, or one page of them: with ``after`` (a name, so
+        a page goes on from where the last stopped though nodes came or went
+        in between) or ``limit``, or when they do not all fit in
+        TOOL_ANSWER_MAX, an object whose ``next`` names where to go on."""
         ws = self.ws
         snap = ws.snapshot()
-        nodes = [
-            {
+        keys = ("name", "kind", "stage", "deps") if args.get("brief") else (
+            "name", "kind", "deps", "helpers", "description", "schedule", "cascade", "params", "run_params",
+            "stage", "state", "reason", "rows", "schema",
+        )
+        everything = sorted(snap["nodes"], key=lambda n: n["name"])
+        after, limit = args.get("after"), args.get("limit")
+        if limit is not None and (isinstance(limit, bool) or not isinstance(limit, int) or limit < 1):
+            return False, "`limit` is a whole number of nodes, at least 1", {}
+        rest = [n for n in everything if after is None or n["name"] > after]
+        nodes = []
+        for n in rest[:limit]:
+            item = {
                 k: n.get(k)
-                for k in (
-                    "name", "kind", "deps", "helpers", "description", "schedule", "cascade", "params", "run_params",
-                    "stage", "state", "reason", "rows", "schema",
-                )
+                for k in keys
                 # Defaults left out: every node cascades unless it says otherwise.
                 if n.get(k) not in (None, [], "", {}) and not (k == "cascade" and n[k] is True)
             }
-            for n in snap["nodes"]
-        ]
-        for n in nodes:
-            if isinstance(n.get("schedule"), dict) and "next" in n["schedule"]:
-                n["schedule"] = {**n["schedule"], "next": _utc(n["schedule"]["next"])}
-        return True, json.dumps(nodes, default=str), {}
+            if isinstance(item.get("schedule"), dict) and "next" in item["schedule"]:
+                item["schedule"] = {**item["schedule"], "next": _utc(item["schedule"]["next"])}
+            nodes.append(item)
+        whole = json.dumps(nodes, default=str)
+        if after is None and limit is None and len(whole) <= TOOL_ANSWER_MAX:
+            return True, whole, {}
+        # A page of whole nodes, as many as fit with room for the wrapper.
+        shown = _leading_rows(nodes, TOOL_ANSWER_MAX - 200) or nodes[:1]
+        more = len(shown) < len(rest)
+        page = {"nodes": shown, "total": len(everything), "next": shown[-1]["name"] if more and shown else None}
+        return True, json.dumps(page, default=str), {}
 
     def _tool_read_node(self, name: str, args: dict[str, Any], origin: str) -> tuple[bool, str, dict[str, Any]]:
         ws = self.ws

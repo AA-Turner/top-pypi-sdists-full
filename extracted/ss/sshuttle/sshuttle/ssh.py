@@ -12,7 +12,7 @@ import ipaddress
 from urllib.parse import urlparse
 
 import sshuttle.helpers as helpers
-from sshuttle.helpers import debug2, which, get_path, SocketRWShim, Fatal
+from sshuttle.helpers import debug1, debug2, which, get_path, SocketRWShim, Fatal
 
 
 def get_module_source(name):
@@ -34,15 +34,24 @@ def parse_hostname(remotename):
     """
     Parse and resolve SSH remote hostname.
     Uses 'ssh -G' to query the effective SSH configuration.
-    Returns tuple of (remote_host, proxy_host, proxy_command).
+    Returns tuple of (remote_host, proxy_host, proxy_command, port).
+    If a ProxyJump is used, port is the port of the first jump host,
+    because that is where ssh connects to.
     """
-    _, _, _, host = parse_hostport(remotename)
+    _, _, port, host = parse_hostport(remotename)
     if not host:
-        return None, None, None
+        return None, None, None, port
+
+    # Avoid running ssh -G if -r provides port
+    if port is not None:
+        return host, None, None, port
 
     remote_host = None
     proxy_host = None
+    proxy_user = None
+    proxy_port = None
     proxy_command = None
+    remote_port = None
 
     try:
         result = ssubprocess.run(
@@ -52,11 +61,12 @@ def parse_hostname(remotename):
             for line in result.stdout.split('\n'):
                 if line.startswith('hostname '):
                     remote_host = line.split(' ', 1)[1].strip()
+                elif line.startswith('port '):
+                    remote_port = int(line.split(' ', 1)[1].strip())
                 elif line.startswith('proxyjump '):
                     proxy_raw = line.split(' ', 1)[1].strip()
-                    # Remove brackets
-                    proxy_raw = proxy_raw.replace('[', '').replace(']', '')
-                    _, _, _, proxy_host = parse_hostport(proxy_raw)
+                    proxy_user, proxy_host, proxy_port = \
+                        parse_proxyjump(proxy_raw)
                 elif line.startswith('proxycommand '):
                     command = line.split(' ', 1)[1].strip()
                     if command.lower() != 'none':
@@ -64,7 +74,69 @@ def parse_hostname(remotename):
     except Exception:
         pass
 
-    return remote_host or host, proxy_host, proxy_command
+    if proxy_host:
+        # ssh connects to the first jump host, not to the remote host. Its
+        # real name and port may come from its own Host block.
+        proxy_host, proxy_port = resolve_jump_host(
+            proxy_user, proxy_host, proxy_port)
+        return remote_host or host, proxy_host, proxy_command, proxy_port
+
+    if port is None:
+        port = remote_port
+        if port is None:
+            debug1("Could not determine SSH port; using default port 22.\n")
+            port = 22
+
+    return remote_host or host, proxy_host, proxy_command, port
+
+
+def resolve_jump_host(user, host, port):
+    """
+    Returns (hostname, port) that ssh connects to for the jump host, as
+    printed by 'ssh -G'. Falls back to the given host and port (or 22).
+    """
+    hostname = None
+    args = ['ssh', '-G']
+    if user:
+        args += ['-l', user]
+    if port is not None:
+        args += ['-p', str(port)]
+    try:
+        result = ssubprocess.run(
+            args + [host],
+            capture_output=True, text=True, timeout=2)
+        if result.returncode == 0:
+            for line in result.stdout.split('\n'):
+                if line.startswith('hostname '):
+                    hostname = line.split(' ', 1)[1].strip()
+                elif line.startswith('port '):
+                    port = int(line.split(' ', 1)[1].strip())
+    except Exception:
+        pass
+    return hostname or host, port if port is not None else 22
+
+
+def parse_proxyjump(proxyjump):
+    """
+    parses the proxyjump value printed by 'ssh -G', looking like this:
+
+            [user@]host[:port][,[user@]host[:port]...]
+
+    where numeric hosts are in brackets, e.g. [192.0.2.1]:22
+
+    and returns a tuple (user, host, port) for the first jump host, which is
+    the one ssh connects to directly. user and port are None if not given.
+    """
+    first_hop = proxyjump.split(',', 1)[0]
+    # ssh -G prints the first hop of a chain as given, maybe as a URI
+    if first_hop.startswith('ssh://'):
+        first_hop = first_hop[len('ssh://'):]
+    match = re.match(r'(?:(.*)@)?\[([^]]+)](?::(\d+))?$', first_hop)
+    if match:
+        user, host, port = match.groups()
+        return user, host, int(port) if port else None
+    user, _, port, host = parse_hostport(first_hop)
+    return user, host, port
 
 
 def parse_hostport(rhostport):
@@ -111,9 +183,15 @@ def parse_hostport(rhostport):
             try:
                 host = str(ipaddress.ip_address(parsed.hostname))
             except ValueError:
-                # else if both fails, we have a hostname with port
-                host = parsed.hostname
-            port = parsed.port
+                # else if both fails, we have a hostname with port.
+                # parsed.hostname is lowercased, but ssh matches "Host"
+                # aliases case-sensitively, so keep the original text.
+                host = parsed.netloc.rsplit(':', 1)[0]
+            try:
+                port = parsed.port
+            except ValueError:
+                raise Fatal("--remote %r does not have a valid port; it must "
+                            "be a number between 0 and 65535" % rhostport)
 
     if password is None or len(password) == 0:
         password = None

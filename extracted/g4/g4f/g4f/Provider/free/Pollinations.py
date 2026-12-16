@@ -8,7 +8,7 @@ import asyncio
 import json
 from urllib.parse import quote, quote_plus
 from datetime import datetime
-from typing import Optional
+from typing import Any, Optional, cast
 from aiohttp import ClientSession, ClientTimeout
 from pathlib import Path
 
@@ -62,10 +62,10 @@ class Pollinations(AsyncGeneratorProvider, ProviderModelMixin):
 
     # Models configuration
     default_voice = "alloy"
-    text_models = {}
-    image_models = {}
-    audio_models = {}
-    vision_models = []
+    text_models: Any = {}
+    image_models: Any = {}
+    audio_models: dict[str, Any] = {}
+    vision_models: list[Any] = []
     model_aliases = {
         "gpt-4o": "openai-fast",
         "gpt-4o-mini": "openai-fast",
@@ -94,7 +94,7 @@ class Pollinations(AsyncGeneratorProvider, ProviderModelMixin):
     current_models_endpoint: Optional[str] = None
 
     @staticmethod
-    def get_headers() -> dict:
+    def get_headers() -> dict[str, Any]:
         """Headers for Pollinations requests: identify as g4f/{version}."""
         return {"accept": "*/*", "user-agent": get_user_agent()}
 
@@ -140,11 +140,11 @@ class Pollinations(AsyncGeneratorProvider, ProviderModelMixin):
 
     @classmethod
     def get_models(
-        cls, api_key: Optional[str] = None, timeout: Optional[float] = None, **kwargs
-    ):
+        cls, *, api_key: Optional[str] = None, timeout: Optional[float] = None, **kwargs: Any
+    ) -> Any:
         if not api_key or AppConfig.disable_custom_api_key:
             api_key = AuthManager.load_api_key(cls)
-        if (OpenaiTemplate.is_provider_api_key(api_key)):
+        if api_key and OpenaiTemplate.is_provider_api_key(api_key):
             debug.log(f"Using Pollinations with provided API key.")
             models_url = cls.gen_text_models_endpoint
             image_url = cls.gen_image_models_endpoint
@@ -199,7 +199,9 @@ class Pollinations(AsyncGeneratorProvider, ProviderModelMixin):
                         if "image" in model.get("input_modalities", []):
                             cls.vision_models.append(model.get("name"))
                         for alias in model.get("aliases", []):
-                            cls.model_aliases[alias] = model.get("name")
+                            model_name = model.get("name")
+                            if isinstance(model_name, str):
+                                cls.model_aliases[alias] = model_name
                     else:
                         cls.image_models[model] = {"id": model}
 
@@ -239,8 +241,9 @@ class Pollinations(AsyncGeneratorProvider, ProviderModelMixin):
                     for model in models
                     if not model.get("image") and not model.get("video")
                 }
-                cls.models = cls.text_models.copy()
-                cls.models.update(cls.image_models)
+                new_models: dict[str, Any] = cls.text_models.copy()
+                new_models.update(cls.image_models)
+                cls.models = cast(Any, new_models)
             finally:
                 cls.current_models_endpoint = models_url
             # Cache the models to a file
@@ -266,7 +269,7 @@ class Pollinations(AsyncGeneratorProvider, ProviderModelMixin):
         return cls.models
 
     @classmethod
-    def get_grouped_models(cls, **kwargs) -> dict[str, list[str]]:
+    def get_grouped_models(cls, **kwargs: Any) -> list[dict[str, Any]]:
         cls.get_models(**kwargs)
         return [
             {"group": "Text Generation", "models": cls.text_models},
@@ -281,29 +284,29 @@ class Pollinations(AsyncGeneratorProvider, ProviderModelMixin):
         model: str,
         messages: Messages,
         stream: bool = True,
-        proxy: str = None,
-        cache: bool = None,
-        api_key: str = None,
-        extra_body: dict = None,
+        proxy: Optional[str] = None,
+        cache: Optional[bool] = None,
+        api_key: Optional[str] = None,
+        extra_body: Optional[dict[str, Any]] = None,
         # Image generation parameters
-        prompt: str = None,
-        aspect_ratio: str = None,
-        width: int = None,
-        height: int = None,
+        prompt: Optional[str] = None,
+        aspect_ratio: Optional[str] = None,
+        width: Optional[int] = None,
+        height: Optional[int] = None,
         seed: Optional[int] = None,
         nologo: bool = True,
         private: bool = False,
-        enhance: bool = None,
+        enhance: Optional[bool] = None,
         safe: bool = False,
         transparent: bool = False,
         n: int = 1,
         # Text generation parameters
-        media: MediaListType = None,
-        temperature: float = None,
-        presence_penalty: float = None,
-        top_p: float = None,
-        frequency_penalty: float = None,
-        response_format: Optional[dict] = None,
+        media: Optional[MediaListType] = None,
+        temperature: Optional[float] = None,
+        presence_penalty: Optional[float] = None,
+        top_p: Optional[float] = None,
+        frequency_penalty: Optional[float] = None,
+        response_format: Optional[dict[str, Any]] = None,
         extra_parameters: list[str] = [
             "tools",
             "parallel_tool_calls",
@@ -315,7 +318,7 @@ class Pollinations(AsyncGeneratorProvider, ProviderModelMixin):
             "audio",
             "prompt_cache_key",
         ],
-        **kwargs,
+        **kwargs: Any,
     ) -> AsyncResult:
         if not api_key or AppConfig.disable_custom_api_key:
             api_key = AuthManager.load_api_key(cls)
@@ -327,13 +330,15 @@ class Pollinations(AsyncGeneratorProvider, ProviderModelMixin):
             has_audio = "audio" in kwargs or "audio" in kwargs.get("modalities", [])
             if not has_audio and media is not None:
                 for media_data, filename in media:
-                    if is_data_an_audio(media_data, filename):
+                    audio_data = media_data if isinstance(media_data, str) else None
+                    if is_data_an_audio(audio_data, filename):
                         has_audio = True
                         break
-            model = "openai-audio" if has_audio else cls.default_model
+            model = "openai-audio" if has_audio else cast(str, cls.default_model)
         if cls.get_models(api_key=api_key, timeout=kwargs.get("timeout", 15)):
             if model in cls.model_aliases:
-                model = cls.model_aliases[model]
+                mapped = cls.model_aliases[model]
+                model = random.choice(mapped) if isinstance(mapped, list) else mapped
         debug.log(f"Using model: {model}")
         alias = cls.swap_model_aliases.get(model, model)
         if alias in cls.image_models or alias in cls.video_models:
@@ -386,25 +391,25 @@ class Pollinations(AsyncGeneratorProvider, ProviderModelMixin):
         model: str,
         alias: str,
         prompt: str,
-        media: MediaListType,
-        proxy: str,
-        aspect_ratio: str,
-        width: int,
-        height: int,
+        media: Optional[MediaListType],
+        proxy: Optional[str],
+        aspect_ratio: Optional[str],
+        width: Optional[int],
+        height: Optional[int],
         seed: Optional[int],
-        cache: bool,
+        cache: Optional[bool],
         nologo: bool,
         private: bool,
-        enhance: bool,
+        enhance: Optional[bool],
         safe: bool,
         transparent: bool,
         n: int,
-        api_key: str,
+        api_key: Optional[str],
         timeout: int = 0,
     ) -> AsyncResult:
         if enhance is None:
             enhance = True if model == "flux" else False
-        params = {
+        params: dict[str, Any] = {
             "model": model,
             "nologo": str(nologo).lower(),
             "private": str(private).lower(),
@@ -442,13 +447,13 @@ class Pollinations(AsyncGeneratorProvider, ProviderModelMixin):
         encoded_prompt = quote_plus(encoded_prompt)[
             : 4096 - len(cls.image_api_endpoint) - len(query) - 8
         ].rstrip("%")
-        if (OpenaiTemplate.is_provider_api_key(api_key)):
+        if api_key and OpenaiTemplate.is_provider_api_key(api_key):
             url = cls.gen_image_api_endpoint
         else:
             url = cls.image_api_endpoint
         url = url.format(f"{encoded_prompt}?{query}")
 
-        def get_url_with_seed(i: int, seed: Optional[int] = None):
+        def get_url_with_seed(i: int, seed: Optional[int] = None) -> str:
             if i == 0:
                 if not cache and seed is None:
                     seed = random.randint(0, int(2e9))
@@ -464,14 +469,14 @@ class Pollinations(AsyncGeneratorProvider, ProviderModelMixin):
             connector=get_connector(proxy=proxy),
             timeout=ClientTimeout(),
         ) as session:
-            responses = set()
+            responses: set[Any] = set()
             yield Reasoning(
                 label=f"Generating {n} {('video' if alias in cls.video_models else 'image') + '' if n == 1 else 's'}"
             )
             finished = 0
             start = time.time()
 
-            async def get_image(responses: set, i: int, seed: Optional[int] = None):
+            async def get_image(responses: set[Any], i: int, seed: Optional[int] = None) -> None:
                 try:
                     async with session.get(
                         get_url_with_seed(i, seed),
@@ -480,8 +485,12 @@ class Pollinations(AsyncGeneratorProvider, ProviderModelMixin):
                     ) as response:
                         await raise_for_status(response)
                 except Exception as e:
+                    # Report this error only: falling through would also add
+                    # "Unexpected content type" for the error's JSON body, and
+                    # either could be the one raised.
                     responses.add(e)
                     debug.error(f"Error fetching image:", e)
+                    return
                 if response.headers.get("x-error-type"):
                     responses.add(
                         PreviewResponse(ImageResponse(str(response.url), prompt))
@@ -501,7 +510,7 @@ class Pollinations(AsyncGeneratorProvider, ProviderModelMixin):
                         )
                     )
 
-            tasks: list[asyncio.Task] = []
+            tasks: list[asyncio.Task[Any]] = []
             for i in range(int(n)):
                 tasks.append(asyncio.create_task(get_image(responses, i, seed)))
             while finished < n or len(responses) > 0:
@@ -535,20 +544,20 @@ class Pollinations(AsyncGeneratorProvider, ProviderModelMixin):
         cls,
         model: str,
         messages: Messages,
-        media: MediaListType,
-        proxy: str,
-        temperature: float,
-        presence_penalty: float,
-        top_p: float,
-        frequency_penalty: float,
-        response_format: Optional[dict],
+        media: Optional[MediaListType],
+        proxy: Optional[str],
+        temperature: Optional[float],
+        presence_penalty: Optional[float],
+        top_p: Optional[float],
+        frequency_penalty: Optional[float],
+        response_format: Optional[dict[str, Any]],
         seed: Optional[int],
         cache: bool,
         stream: bool,
         extra_parameters: list[str],
-        api_key: str,
-        extra_body: dict,
-        **kwargs,
+        api_key: Optional[str],
+        extra_body: dict[str, Any],
+        **kwargs: Any,
      ) -> AsyncResult:
     #     if not cache and seed is None:
     #         seed = random.randint(0, 2**32)

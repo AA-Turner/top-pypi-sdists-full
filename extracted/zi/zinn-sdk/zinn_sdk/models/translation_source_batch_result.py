@@ -21,12 +21,14 @@ class TranslationSourceBatchResult:
     """
     Attributes:
         results (list[TranslationSourceResult]): One result per submitted item, in the order submitted.
-        retired (list[str] | Unset): Field names deleted by `prune`, sorted. Empty when `prune` was absent or nothing
-            was stale. Reported rather than assumed: a destructive operation that returns no number is indistinguishable
-            from one that did nothing.
-        retired_refs (list[str] | Unset): `object_ref`s deleted by `prune_namespace`, sorted. Empty when
-            `prune_namespace` was absent or nothing was dead. Kept separate from `retired` on purpose: a count of retired
-            FIELDS and a count of retired DOCUMENTS are different quantities and must never be read as one.
+        retired (list[str] | Unset): Field names `prune` retires, sorted. Empty when `prune` was absent or nothing was
+            stale. The delete runs in the background moments after the response (it outgrew a request on a large catalogue).
+            Reported rather than assumed: a destructive operation that returns no number is indistinguishable from one that
+            did nothing.
+        retired_refs (list[str] | Unset): `object_ref`s `prune_namespace` retires, sorted (deleted in the background
+            moments after the response). Empty when `prune_namespace` was absent or nothing was dead. Kept separate from
+            `retired` on purpose: a count of retired FIELDS and a count of retired DOCUMENTS are different quantities and
+            must never be read as one.
         repo_translations (TranslationSourceBatchResultRepoTranslations | Unset): What became of the items'
             `repo_translations`, counted like `recordRepoTranslations`. All zero when none were sent.
     """

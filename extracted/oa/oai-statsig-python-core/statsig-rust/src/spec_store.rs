@@ -1,8 +1,23 @@
+//! Publish the evaluator snapshot and refresh state together for one SDK.
+//! Readers can finish using a previous snapshot while an update replaces it.
+//! Unchanged specs can still point into the original mmap. Refreshing one
+//! worker leaves the parent's snapshot and other workers' stores untouched.
+
+mod events;
+mod mmap_bootstrap;
+#[cfg(test)]
+#[path = "spec_store/tests.rs"]
+mod sdk_config_event_tests;
+use events::{PendingSpecEvents, SpecUpdateOrigin};
+pub use mmap_bootstrap::MmapSpecs;
+
 mod blob_repair;
+pub(crate) mod lazy_dynamic_configs;
 pub(crate) use blob_repair::FullBlobOverlay;
 use blob_repair::effective_conditions;
 use blob_repair::{BlobRepair, restore_full_configs, restore_pending_configs};
 pub(crate) use blob_repair::{ConditionMap, RetainedConditions, resolve_condition};
+use lazy_dynamic_configs::LazyConfigResolver;
 
 use crate::id_lists_adapter::id_list_load_timing::{self, Phase};
 use crate::id_lists_adapter::{IdListUpdateBase, IdListUpdateBatch, PreparedIdListUpdate};
@@ -20,11 +35,11 @@ use serde_json::Value;
 
 use crate::data_store_interface::{DataStoreCacheKeys, DataStoreTrait, RequestPath};
 use crate::evaluation::dynamic_string::DynamicString;
-use crate::evaluation::evaluation_data::RuleRef;
+use crate::evaluation::evaluation_data::{RuleRef, SpecView};
 use crate::evaluation::evaluation_details::EvaluationDetails;
 use crate::evaluation::evaluator::SpecType;
 use crate::gcir::evaluation_plan::GcirEvaluationPlan;
-use crate::global_configs::GlobalConfigs;
+use crate::global_configs::{GlobalConfigs, SharedConfigUpdate};
 use crate::hashing::{self, HashUtil};
 use crate::id_lists_adapter::{
     IdList, IdListEncoding, IdListPropagationState, IdListPropagationUpdate, IdListPublicationMode,
@@ -60,9 +75,9 @@ use crate::specs_response::specs_hash_map::{SpecDecodeStats, SpecPointer, track_
 use crate::statsig_options::SnapshotEvaluationSessionInitOptions;
 use crate::utils::{get_loggable_sdk_key, try_release_unused_heap_memory};
 use crate::{
-    SpecsCursorUpdate, SpecsFormat, SpecsInfo, SpecsSource, SpecsUpdate, SpecsUpdateHydration,
-    SpecsUpdateListener, StatsigErr, StatsigOptions, StatsigRuntime, log_d, log_e,
-    log_error_to_statsig_and_console, log_w,
+    DynamicValue, SpecsCursorUpdate, SpecsFormat, SpecsInfo, SpecsSource, SpecsUpdate,
+    SpecsUpdateHydration, SpecsUpdateListener, StatsigErr, StatsigOptions, StatsigRuntime, log_d,
+    log_e, log_error_to_statsig_and_console, log_w,
 };
 
 #[derive(Default)]
@@ -80,10 +95,12 @@ type IdListDependencyCache = DashMap<(IdListDependencySpecKind, String), Arc<Has
 
 #[derive(Clone)]
 pub struct SpecStoreData {
+    pub(crate) compiled: Option<Arc<crate::evaluation::compiled::ResolvedSpecCache>>,
     pub source: SpecsSource,
     pub source_api: Option<String>,
     pub time_received_at: Option<u64>,
     pub snapshot: Arc<SpecsResponseFull>,
+    default_environment: OnceLock<Arc<HashMap<String, DynamicValue>>>,
     pub id_lists: Arc<HashMap<String, IdList>>,
     pub(crate) has_id_list_conditions: bool,
     pub(crate) may_have_time_dependent_evaluations: bool,
@@ -101,15 +118,55 @@ pub struct SpecStoreData {
     // Values share their parsed representation; no resident raw blob cache.
     verified_remote_values: Arc<VerifiedRemoteConfigValues>,
     blob_repair: Option<BlobRepair>,
+    lazy_dynamic_configs_enabled: bool,
 }
 
+/// Last accepted update time and optional server checksum for specs refreshes.
+/// The cursor can advance while the evaluator keeps the same mapped values.
+/// A file digest checks archive bytes and cannot serve as this checksum.
 #[derive(Clone, Default)]
 struct ConfigSyncCursor {
     lcut: u64,
     checksum: Option<String>,
 }
 
+impl Default for SpecStoreData {
+    fn default() -> Self {
+        Self {
+            compiled: None,
+            snapshot: Arc::new(SpecsResponseFull::default()),
+            default_environment: OnceLock::new(),
+            time_received_at: None,
+            source: SpecsSource::Uninitialized,
+            source_api: None,
+            id_lists: Arc::new(HashMap::new()),
+            has_id_list_conditions: false,
+            may_have_time_dependent_evaluations: true,
+            id_list_lookup_conditions: Arc::new(OnceLock::new()),
+            id_list_dependencies: Arc::new(Default::default()),
+            auto_capture_settings_value: None,
+            auto_capture_settings_hash: 0,
+            live_overlay_target_app_index: Arc::new(OnceLock::new()),
+            gcir_evaluation_plan: Arc::new(OnceLock::new()),
+            sync_cursor: ConfigSyncCursor::default(),
+            spec_decode_stats: SpecDecodeStats::default(),
+            field_checksums: SpecsFieldChecksums::default(),
+            verified_remote_values: Arc::new(VerifiedRemoteConfigValues::new()),
+            blob_repair: None,
+            lazy_dynamic_configs_enabled: false,
+        }
+    }
+}
+
 impl SpecStoreData {
+    pub(crate) fn default_environment(&self) -> Option<&HashMap<String, DynamicValue>> {
+        self.snapshot.default_environment.as_deref().map(|tier| {
+            self.default_environment
+                .get_or_init(|| Arc::new(HashMap::from([("tier".into(), crate::dyn_value!(tier))])))
+                .as_ref()
+        })
+    }
+
     fn protobuf_parse_base(&self, reuse_layer_map: bool) -> ProtobufStoreParseBase<'_> {
         let mut base = ProtobufStoreParseBase::new(
             &self.snapshot,
@@ -160,8 +217,8 @@ impl SpecStoreData {
     }
 
     /// Returns every ID-list name reachable from a public evaluation through
-    /// nested gates, experiment-group checks, delegates, CMAB targeting, and
-    /// override mappings.
+    /// nested gates, experiment-group checks, shared controls, delegates,
+    /// CMAB targeting, and override mappings.
     pub(crate) fn id_list_dependencies(
         &self,
         name: &str,
@@ -220,12 +277,42 @@ impl SpecStoreData {
                 .is_some_and(|repair| !repair.unavailable.is_empty())
     }
 
-    // Bootstrap and readiness describe the evaluations a client can use, independently of HTTP repair.
+    pub(crate) fn snapshot_json(&self) -> Option<String> {
+        // A mixed snapshot cannot be exported as an offline base for the advanced cursor.
+        if self.blob_repair.is_some() {
+            return None;
+        }
+        serde_json::to_string(self.snapshot.as_ref()).ok()
+    }
+
+    // Readiness describes accepted evaluations, independently of HTTP repair.
+    // Intentionally deferred lazy values do not block SDK initialization.
     pub(crate) fn evaluation_lcut(&self) -> u64 {
         if self.has_unavailable_blob_values() {
             0
         } else {
             self.published_lcut()
+        }
+    }
+
+    pub(crate) fn bootstrap_lcut(&self) -> u64 {
+        let lcut = self.evaluation_lcut();
+        if lcut == 0 || !self.lazy_dynamic_configs_enabled {
+            return lcut;
+        }
+        // Like partial hydration, freshness is conservative for the whole snapshot,
+        // even when response filters exclude a pending config. Retained fallback
+        // values are usable but must not advertise the replacement's LCUT before
+        // that revision loads, or clients can miss its same-LCUT repair.
+        if self
+            .snapshot
+            .dynamic_configs
+            .iter()
+            .any(|(_, pointer)| pointer.has_pending_lazy_values())
+        {
+            0
+        } else {
+            lcut
         }
     }
 
@@ -291,7 +378,7 @@ impl<'a> IdListDependencyWalker<'a> {
             return;
         }
 
-        if let Some(spec) = spec.map(|pointer| pointer.view()) {
+        if let Some((spec, _, lazy_conditions)) = spec.map(|pointer| pointer.evaluation_view()) {
             let retained = if kind == IdListDependencySpecKind::DynamicConfig {
                 self.data
                     .retained_conditions()
@@ -299,9 +386,7 @@ impl<'a> IdListDependencyWalker<'a> {
             } else {
                 None
             };
-            for index in 0..spec.rules_len() {
-                self.collect_rule(spec.rule(index), retained);
-            }
+            self.collect_spec_rules(spec, kind, retained, lazy_conditions);
         }
 
         if matches!(
@@ -321,12 +406,43 @@ impl<'a> IdListDependencyWalker<'a> {
         self.collect_override_mappings(kind, name);
     }
 
-    fn collect_rule(&mut self, rule: RuleRef<'_>, retained: Option<&ConditionMap>) {
+    fn collect_spec_rules(
+        &mut self,
+        spec: SpecView<'_>,
+        kind: IdListDependencySpecKind,
+        retained: Option<&ConditionMap>,
+        lazy_conditions: Option<&ConditionMap>,
+    ) {
+        for index in 0..spec.rules_len() {
+            let rule = spec.rule(index);
+            self.collect_rule(rule, retained, lazy_conditions);
+            if kind != IdListDependencySpecKind::Layer {
+                continue;
+            }
+            if let Some(experiments) = rule.shared_control_experiments() {
+                for experiment in experiments.iter() {
+                    self.collect_spec(
+                        IdListDependencySpecKind::DynamicConfig,
+                        experiment.name.as_str(),
+                    );
+                }
+            }
+        }
+    }
+
+    fn collect_rule(
+        &mut self,
+        rule: RuleRef<'_>,
+        retained: Option<&ConditionMap>,
+        lazy_conditions: Option<&ConditionMap>,
+    ) {
         let snapshot = self.data.snapshot.as_ref();
         for index in 0..rule.conditions_len() {
-            let Some(condition) =
-                resolve_condition(rule.condition_id(index), &snapshot.condition_map, retained)
-            else {
+            let Some(condition) = resolve_condition(
+                rule.condition_id(index),
+                lazy_conditions.unwrap_or(&snapshot.condition_map),
+                retained,
+            ) else {
                 continue;
             };
 
@@ -385,7 +501,7 @@ impl<'a> IdListDependencyWalker<'a> {
             if let Some(override_rules) = snapshot.override_rules.as_ref() {
                 for override_rule in &mapping.rules {
                     if let Some(rule) = override_rules.get(&override_rule.rule_name) {
-                        self.collect_rule(RuleRef::from(rule), None);
+                        self.collect_rule(RuleRef::from(rule), None, None);
                     }
                 }
             }
@@ -461,6 +577,10 @@ const REMOTE_CONFIG_SNAPSHOT_VERIFIED_VALUES_METRIC: &str =
     "remote_config_snapshot.verified_values";
 
 pub struct SpecStore {
+    // Read once at construction. Absent env uses the client opt-in (default off).
+    // Exact "1" enables process-wide, "0" or any invalid value disables it.
+    // Recreate clients to change the setting. Config-only sessions never compile.
+    compile_evaluation: bool,
     output_policy: crate::output_policy::OutputPolicy,
     data: ArcSwap<SpecStoreData>,
     update_lock: Mutex<()>,
@@ -480,10 +600,13 @@ pub struct SpecStore {
     observability_client: Option<Weak<dyn ObservabilityClient>>,
     global_configs: Option<Arc<GlobalConfigs>>,
     event_emitter: Arc<SdkEventEmitter>,
+    mmap_attached: AtomicBool,
+    pending_events: Mutex<PendingSpecEvents>,
     loggable_sdk_key: String,
     mmap_project_id: MmapProjectId,
     pub(crate) enable_partial_blob_publication: bool,
     preserve_session_update_mode: bool,
+    lazy_config_resolver: Option<Arc<LazyConfigResolver>>,
     enable_dcs_deltas: bool,
     precompute_gcir_evaluation_plan: bool,
     prepare_snapshot_evaluation_data: bool,
@@ -531,27 +654,19 @@ impl SpecStore {
             .map(|opts| opts.get_sdk_instance_id(sdk_key))
             .unwrap_or(sdk_key);
         SpecStore {
+            compile_evaluation: !session_options.config_only_mode
+                && match std::env::var_os("STATSIG_COMPILED_EVALUATION") {
+                    Some(value) => value == "1",
+                    None => options
+                        .and_then(|o| o.experimental_flags.as_ref())
+                        .is_some_and(|flags| flags.contains("compiled_evaluation")),
+                },
             output_policy,
             data_store_keys: DataStoreCacheKeys::from_selected_key(&data_store_key),
             data: ArcSwap::from_pointee(SpecStoreData {
-                snapshot: Arc::new(SpecsResponseFull::default()),
-                time_received_at: None,
-                source: SpecsSource::Uninitialized,
-                source_api: None,
-                id_lists: Arc::new(HashMap::new()),
-                has_id_list_conditions: false,
-                may_have_time_dependent_evaluations: true,
-                id_list_lookup_conditions: Arc::new(OnceLock::new()),
-                id_list_dependencies: Arc::new(DashMap::new()),
-                auto_capture_settings_value: None,
-                auto_capture_settings_hash: 0,
-                live_overlay_target_app_index: Arc::new(OnceLock::new()),
-                gcir_evaluation_plan: Arc::new(OnceLock::new()),
-                sync_cursor: ConfigSyncCursor::default(),
-                spec_decode_stats: SpecDecodeStats::default(),
-                field_checksums: SpecsFieldChecksums::default(),
-                verified_remote_values: Arc::new(VerifiedRemoteConfigValues::new()),
-                blob_repair: None,
+                lazy_dynamic_configs_enabled: options
+                    .is_some_and(StatsigOptions::lazy_dynamic_configs_enabled),
+                ..SpecStoreData::default()
             }),
             update_lock: Mutex::new(()),
             id_list_propagation: Mutex::new(HashMap::new()),
@@ -574,6 +689,8 @@ impl SpecStore {
             id_list_encoding: IdListEncoding::from_options(options),
             config_updates: Arc::new(crate::ConfigUpdates::default()),
             event_emitter,
+            mmap_attached: AtomicBool::new(false),
+            pending_events: Mutex::default(),
             data_store,
             data_store_write_claimed: Arc::new(AtomicBool::new(false)),
             statsig_runtime,
@@ -590,6 +707,15 @@ impl SpecStore {
                     .as_deref()
                     .unwrap_or(sdk_key),
             ),
+            lazy_config_resolver: options
+                .filter(|options| options.lazy_dynamic_configs_enabled())
+                .map(|options| {
+                    LazyConfigResolver::new(
+                        sdk_key,
+                        options,
+                        OPS_STATS.get_for_instance_with_options(sdk_instance_id, Some(options)),
+                    )
+                }),
             enable_dcs_deltas,
             enable_partial_blob_publication: matches!(
                 std::env::var("STATSIG_ENABLE_PARTIAL_BLOB_PUBLICATION").as_deref(),
@@ -649,11 +775,7 @@ impl SpecStore {
     pub fn get_current_values(&self) -> Option<SpecsResponseFull> {
         let _output_scope = self.output_policy.enter();
         let data = self.load_data();
-        // A mixed snapshot cannot be exported as an offline base for the advanced cursor.
-        if data.blob_repair.is_some() {
-            return None;
-        }
-        let json = serde_json::to_string(data.snapshot.as_ref()).ok()?;
+        let json = data.snapshot_json()?;
         let mut values = serde_json::from_str::<SpecsResponseFull>(&json).ok()?;
         values.time = data.lcut();
         values.checksum = data.sync_cursor.checksum.clone();
@@ -887,16 +1009,16 @@ struct ApplyResult {
     prev_checksum: Option<String>,
     time_received_at: u64,
     notification: SpecUpdateNotification,
+    deferred_public_event: bool,
     spec_decode_stats: SpecDecodeStats,
     blob_repair: Option<BlobRepair>,
 }
 
+#[derive(Clone)]
 struct SpecUpdateNotification {
     source: SpecsSource,
     source_api: Option<String>,
     values: Arc<SpecsResponseFull>,
-    lcut: u64,
-    checksum: Option<String>,
 }
 
 impl SpecStore {
@@ -925,11 +1047,13 @@ impl SpecStore {
             .with_parse_options(SpecsResponseParseOptions::for_store(
                 self.preserve_session_update_mode,
             ))
+            .with_lazy_dynamic_configs(self.lazy_config_resolver.is_some())
             .with_data_store_capture(
                 self.writable_data_store_for_update(&update.source, &update.data)
                     .is_some(),
             )
             .with_partial_full_response(self.enable_partial_blob_publication);
+        options.json_snapshot = self.has_mmap_bootstrap().then_some(&base.snapshot);
         options.pending_proofs.full = base
             .partial_hydration()
             .and_then(|s| s.overlay.as_ref())
@@ -1296,7 +1420,7 @@ impl SpecStore {
                     values,
                     field_checksums,
                     (&specs_update.source, &specs_update.source_api),
-                    is_delta,
+                    SpecUpdateOrigin::Response { is_delta },
                     spec_decode_stats,
                     remote_values,
                 )?;
@@ -1456,6 +1580,14 @@ impl SpecStore {
         self.data.load_full()
     }
 
+    pub(crate) fn use_snapshot_default_environment<T>(
+        &self,
+        f: impl FnOnce(Option<&HashMap<String, DynamicValue>>) -> T,
+    ) -> T {
+        let data = self.data.load();
+        f(data.default_environment())
+    }
+
     pub(crate) fn load_data_with_shared_id_lists(&self, source: &SpecStore) -> Arc<SpecStoreData> {
         let current = self.load_data();
         let shared = source.data.load();
@@ -1488,13 +1620,24 @@ impl SpecStore {
         snapshot
     }
 
-    fn publish_data(&self, data: SpecStoreData) {
+    fn publish_data(&self, data: impl Into<Arc<SpecStoreData>>) {
+        let mut data = data.into();
+        // Material updates, lazy refreshes and V3 attachment all publish here.
+        // A cursor or ID-list update can reuse the same immutable snapshot.
+        if self.compile_evaluation
+            && data
+                .compiled
+                .as_ref()
+                .is_none_or(|p| !Arc::ptr_eq(p.source(), &data.snapshot))
+        {
+            let plan = crate::evaluation::compiled::ResolvedSpecCache::for_snapshot(&data.snapshot);
+            Arc::make_mut(&mut data).compiled = Some(plan);
+        }
         if self.should_report_blob_snapshot_backing() {
-            let data = Arc::new(data);
             self.data.store(Arc::clone(&data));
             self.ops_stats_log_remote_config_snapshot(&data);
         } else {
-            self.data.store(Arc::new(data));
+            self.data.store(data);
         }
         self.config_updates.notify();
     }
@@ -1505,6 +1648,9 @@ impl SpecStore {
     }
 
     pub(crate) fn close_config_updates(&self) {
+        if let Some(resolver) = &self.lazy_config_resolver {
+            resolver.shutdown();
+        }
         self.config_updates.close();
     }
 
@@ -1645,7 +1791,7 @@ impl SpecStore {
         mut next_values: Box<SpecsResponseFull>,
         field_checksums: SpecsFieldChecksums,
         (source, source_api): (&SpecsSource, &Option<String>),
-        is_delta: bool,
+        update: SpecUpdateOrigin,
         mut spec_decode_stats: SpecDecodeStats,
         mut remote_values: RemoteValueState,
     ) -> Result<ApplyResult, StatsigErr> {
@@ -1691,10 +1837,25 @@ impl SpecStore {
         {
             next_values.checksum = None;
         }
+        self.reconcile_lazy_configs(&mut next_values, &mut remote_values.verified);
         let blob_repair = partial_blobs
             .map(BlobRepair::Delta)
             .or_else(|| partial_hydration.map(BlobRepair::Full));
-        self.try_update_global_configs(&next_values, is_delta);
+        if let Some(configs) = &self.global_configs {
+            let shared_update = if self.has_mmap_bootstrap() {
+                SharedConfigUpdate::MmapRefresh
+            } else {
+                SharedConfigUpdate::Ordinary
+            };
+            configs.apply_specs(
+                &next_values,
+                sync_cursor.lcut,
+                update.is_delta(),
+                shared_update,
+                self.ops_stats.remote_telemetry_disabled(),
+            );
+        }
+
         let prev_source = data.source.clone();
         let time_received_at = Utc::now().timestamp_millis() as u64;
         let values: Arc<SpecsResponseFull> = Arc::from(next_values);
@@ -1743,12 +1904,7 @@ impl SpecStore {
         let notification = SpecUpdateNotification {
             source: source.clone(),
             source_api: source_api.clone(),
-            lcut: values.time,
-            checksum: values
-                .checksum
-                .as_ref()
-                .map(|value| value.as_str().to_string()),
-            values: values.clone(),
+            values: Arc::clone(&values),
         };
 
         let gcir_evaluation_plan = Arc::new(OnceLock::new());
@@ -1761,7 +1917,9 @@ impl SpecStore {
             source: source.clone(),
             source_api: source_api.clone(),
             time_received_at: Some(time_received_at),
+            compiled: None,
             snapshot: values,
+            default_environment: OnceLock::new(),
             id_lists: data.id_lists.clone(),
             has_id_list_conditions,
             may_have_time_dependent_evaluations,
@@ -1776,7 +1934,13 @@ impl SpecStore {
             field_checksums,
             verified_remote_values: Arc::new(remote_values.verified),
             blob_repair: blob_repair.clone(),
+            lazy_dynamic_configs_enabled: self.lazy_config_resolver.is_some(),
         });
+
+        let deferred_public_event =
+            self.pending_events
+                .lock()
+                .stage(&notification, update, blob_repair.is_none());
 
         Ok(ApplyResult {
             prev_source,
@@ -1784,6 +1948,7 @@ impl SpecStore {
             prev_checksum,
             time_received_at,
             notification,
+            deferred_public_event,
             spec_decode_stats,
             blob_repair,
         })
@@ -1797,6 +1962,9 @@ impl SpecStore {
         source: SpecsSource,
         source_api: Option<String>,
     ) {
+        if let Some(configs) = &self.global_configs {
+            configs.advance_specs_time(lcut);
+        }
         let data = self.load_data();
         let mut next_data = data.as_ref().clone();
         next_data.source = source;
@@ -1818,20 +1986,13 @@ impl SpecStore {
         apply_result: ApplyResult,
         allow_data_store_write: bool,
     ) -> Result<(), StatsigErr> {
-        let SpecUpdateNotification {
-            source,
-            source_api,
-            values,
-            checksum,
-            ..
-        } = &apply_result.notification;
-
-        // An event subscriber can bootstrap another SDK from these bytes.
-        if apply_result.blob_repair.is_none() {
-            self.emit_specs_updated_sdk_event(source, source_api, values.as_ref());
+        let notification = &apply_result.notification;
+        // A subscriber can bootstrap another SDK from a complete snapshot.
+        if apply_result.blob_repair.is_none() && !apply_result.deferred_public_event {
+            notification.emit(&self.event_emitter);
         }
-        if let (Some(_), Some(sdk_configs)) = (&response_data, &values.sdk_configs) {
-            self.emit_internal_sdk_configs_updated_sdk_event(sdk_configs);
+        if response_data.is_some() || apply_result.deferred_public_event {
+            self.emit_pending_events();
         }
 
         // Data store writes preserve the actual full-response compression in
@@ -1846,10 +2007,10 @@ impl SpecStore {
             // Do not let a later successful check persist the original protobuf.
             let proto_compression = ProtoCompression::from_response(&data);
             self.try_update_data_store(
-                source,
+                &notification.source,
                 data,
                 apply_result.time_received_at,
-                checksum.clone(),
+                notification.values.checksum.clone(),
                 proto_compression,
             );
         }
@@ -1876,7 +2037,8 @@ impl SpecStore {
                             current_data.protobuf_parse_base(self.enable_dcs_deltas),
                             next_values.as_mut(),
                             response_data,
-                            SpecsResponseParseOptions::for_store(self.preserve_session_update_mode),
+                            SpecsResponseParseOptions::for_store(self.preserve_session_update_mode)
+                                .with_lazy_dynamic_configs(self.lazy_config_resolver.is_some()),
                         )?;
                         match update {
                             ProtobufUpdate::Materialized {
@@ -1900,9 +2062,13 @@ impl SpecStore {
                     }
                     SpecsFormat::Json => {
                         let parse_options =
-                            SpecsResponseParseOptions::for_store(self.preserve_session_update_mode);
-                        with_parse_options(parse_options, || {
-                            response_data.deserialize_in_place(next_values.as_mut())
+                            SpecsResponseParseOptions::for_store(self.preserve_session_update_mode)
+                                .with_lazy_dynamic_configs(self.lazy_config_resolver.is_some());
+                        let snapshot = self.has_mmap_bootstrap().then_some(&current_data.snapshot);
+                        InternedStore::with_json_snapshot(snapshot, || {
+                            with_parse_options(parse_options, || {
+                                response_data.deserialize_in_place(next_values.as_mut())
+                            })
                         })?;
                         let field_checksums = SpecsFieldChecksums::from_specs(&next_values);
                         Ok(DeserializedSpecs::Materialized {
@@ -1918,53 +2084,11 @@ impl SpecStore {
         Ok((result?, spec_decode_stats))
     }
 
-    fn emit_specs_updated_sdk_event(
-        &self,
-        source: &SpecsSource,
-        source_api: &Option<String>,
-        values: &SpecsResponseFull,
-    ) {
-        self.event_emitter.emit(SdkEvent::SpecsUpdated {
-            source,
-            source_api,
-            values,
-        });
-    }
-
-    fn emit_internal_sdk_configs_updated_sdk_event(
-        &self,
-        sdk_configs: &HashMap<String, crate::DynamicValue>,
-    ) {
-        self.event_emitter
-            .emit(SdkEvent::InternalSdkConfigsUpdated { sdk_configs });
-    }
-
     fn get_spec_response_format(&self, update: &SpecsUpdate) -> SpecsFormat {
         if is_compressed_protobuf_response(&update.data) {
             SpecsFormat::Protobuf
         } else {
             SpecsFormat::Json
-        }
-    }
-
-    fn try_update_global_configs(&self, dcs: &SpecsResponseFull, is_delta: bool) {
-        let Some(global_configs) = self.global_configs.as_ref() else {
-            return;
-        };
-
-        if !self.ops_stats.remote_telemetry_disabled() {
-            if let Some(diagnostics) = &dcs.diagnostics {
-                global_configs.set_diagnostics_sampling_rates(diagnostics.clone());
-            }
-        }
-
-        if !is_delta || dcs.sdk_configs.is_some() {
-            global_configs
-                .apply_sdk_configs(dcs.sdk_configs.clone().unwrap_or_default(), !is_delta);
-        }
-
-        if let Some(sdk_flags) = &dcs.sdk_flags {
-            global_configs.set_sdk_flags(sdk_flags.clone());
         }
     }
 
@@ -2346,7 +2470,8 @@ impl SpecStore {
             ("mmap", "preloaded")
         } else if stats.mmap > 0 {
             ("mixed", "partial_match")
-        } else if InternedStore::has_mapped_specs(self.mmap_project_id) {
+        } else if self.has_mmap_bootstrap() || InternedStore::has_mapped_specs(self.mmap_project_id)
+        {
             ("owned", "no_match")
         } else {
             ("owned", "spec_preload_unavailable")
@@ -2434,7 +2559,7 @@ impl SpecStore {
 
         let notification = &applied.notification;
         let source = &notification.source;
-        let lcut = notification.lcut;
+        let lcut = notification.values.time;
         let prev_lcut = applied.prev_lcut;
         log_d!(TAG, "Updated ({:?})", source);
 
@@ -2446,7 +2571,7 @@ impl SpecStore {
         }
 
         let cursor_changed = lcut > prev_lcut
-            || (lcut == prev_lcut && notification.checksum != applied.prev_checksum);
+            || (lcut == prev_lcut && notification.values.checksum != applied.prev_checksum);
         if !cursor_changed {
             return;
         }

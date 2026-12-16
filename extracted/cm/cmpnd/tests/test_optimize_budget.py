@@ -19,6 +19,7 @@ import pytest
 
 import cmpnd
 from cmpnd import optimization
+from cmpnd_ingest.endpoints import Endpoints
 
 
 def _sdk() -> cmpnd.Client:
@@ -136,7 +137,7 @@ def test_the_declaration_about_code_travels_only_when_it_is_made():
         sent.clear()
         optimization._initiate_step(
             Recorder(),  # pyright: ignore[reportArgumentType] — only `.post` is reached
-            "https://serve.test",
+            Endpoints("https://serve.test"),
             {},
             "d_1",
             "gepa",

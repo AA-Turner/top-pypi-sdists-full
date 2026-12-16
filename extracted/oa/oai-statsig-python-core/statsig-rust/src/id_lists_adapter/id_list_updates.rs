@@ -30,6 +30,7 @@ impl From<IdListUpdate> for PreparedIdListUpdate {
 }
 
 pub(crate) struct IdListUpdateBatch {
+    pub(super) poll_for_tail: bool,
     pub(crate) mode: IdListPublicationMode,
     pub(crate) expected: Option<HashMap<String, IdListUpdateBase>>,
     pub(crate) file_failure: Option<StatsigErr>,
@@ -60,6 +61,7 @@ impl IdListUpdateBatch {
                 .collect()
         });
         Self {
+            poll_for_tail: false,
             mode,
             expected,
             file_failure: None,
@@ -80,6 +82,9 @@ impl IdListUpdateBatch {
                 .or_insert_with(|| IdListUpdateBase::expected(None));
         }
         if let Some(observation) = self.propagation.get_mut(&name) {
+            if let PreparedIdListUpdate::Base(list) = &update {
+                self.poll_for_tail |= list.metadata.size < observation.size;
+            }
             observation.applied_range = Some(range);
         }
         self.updates.insert(name, update);

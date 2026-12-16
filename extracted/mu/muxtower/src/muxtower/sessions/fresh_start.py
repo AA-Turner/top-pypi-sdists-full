@@ -1,7 +1,7 @@
 """Fresh start: a session's agent starts an empty conversation in place (its runtime's `clear_command`, Claude Code's
 /clear), then is told who it is (the handover). Same muxtower session, id, role, project and pane: only the agent's
-conversation is new, so its next message does not resend (and rewrite to the cache) a long context. The owner's
-action only, never taken by itself.
+conversation is new, so its next message does not resend (and rewrite to the cache) a long context. Requested by
+the owner or a teammate in the same project. A teammate's headed prompt follows the handover.
 
 Only while it is idle at an empty input box, with no prompt, not held in `resuming` (`recovery/`), and not already
 starting fresh. A row in `fresh_starts` is written before the command is typed, and is the only record that one
@@ -14,7 +14,7 @@ kept in the row: never the hook's previous one, unknown after a restart). A comp
 goes on the same conversation, and is never one. The row moves to `handing_over` once (compare-and-set), so a
 repeated hook sends nothing twice. Then, within IDLE_SECONDS, once it is idle at an empty box, the handover is typed
 and the row deleted. No signal within SIGNAL_SECONDS, or never ready: the row is deleted, nothing more is sent, and
-the owner is told (`fresh_start_failed:<id>` on the bus: a push).
+the owner is told (`fresh_start_failed:<id>` on the bus: a push). The hub also sends the requester a task back.
 
 A restart mid-way: each row is settled when the daemon starts (`settle`). The agent id changed meanwhile (or the
 row was handing over): the handover goes as above, its wait counted from now. Unchanged past the signal's time: a
@@ -29,7 +29,7 @@ import logging
 import threading
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from muxtower.config import DEFAULT_FRESH_START_MESSAGE
@@ -38,6 +38,7 @@ from muxtower.infra.db import Database
 from muxtower.runtimes.models import AgentState
 from muxtower.sessions.models import FreshStartPhase
 from muxtower.sessions.transcript_formats import agent_id_of
+from muxtower.teams.heads import MESSAGE
 from muxtower.terminal.models import SendInput
 
 if TYPE_CHECKING:
@@ -46,6 +47,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger("muxtower.fresh_start")
 
+SENDER_TTL = timedelta(minutes=5)  # covers both waits and time for a node to report the failure
 SIGNAL_SECONDS = 30.0  # from typing the command to its SessionStart
 IDLE_SECONDS = 120.0  # from the new conversation to idle at an empty box, for the handover
 UNDER_WAY = "a fresh start of this session is under way: wait for its handover"
@@ -71,6 +73,8 @@ def without_playbook(text: str) -> str:
 def finish(text: str, previous: str | None, team_tools: bool) -> str:
     """The pane's daemon's part: `{previous}` filled in (its lines left out when not known), the lines naming
     muxtower's tools left out where they cannot be called, and the rest as one line: a newline could send it early."""
+    # A teammate's headed words are literal, never template lines.
+    text, separator, prompt = text.partition("\n" + MESSAGE + " ")
     kept = []
     for line in text.splitlines():
         if "{previous}" in line:
@@ -81,6 +85,8 @@ def finish(text: str, previous: str | None, team_tools: bool) -> str:
             continue
         if line.strip():
             kept.append(" ".join(line.split()))
+    if separator:
+        kept.append(MESSAGE + " " + " ".join(prompt.split()))
     return " ".join(kept)
 
 
@@ -98,6 +104,23 @@ class Row:
 class FreshStartRepository:
     def __init__(self, db: Database) -> None:
         self.db = db
+
+    def remember_sender(self, sid: str, sender: str | None, now: datetime) -> None:
+        """The latest accepted or unconfirmed start per target on the hub. An owner's start supersedes a teammate's."""
+        with self.db.transaction() as conn:
+            conn.execute("DELETE FROM fresh_senders WHERE target = ?", (sid,))
+            if sender:
+                conn.execute(
+                    "INSERT INTO fresh_senders(target, sender, requested_at) VALUES (?, ?, ?)",
+                    (sid, sender, now.isoformat()),
+                )
+
+    def take_sender(self, sid: str, now: datetime) -> str | None:
+        with self.db.transaction() as conn:
+            row = conn.execute(
+                "DELETE FROM fresh_senders WHERE target = ? RETURNING sender, requested_at", (sid,)
+            ).fetchone()
+            return str(row[0]) if row and now - datetime.fromisoformat(row[1]) <= SENDER_TTL else None
 
     def list(self) -> list[Row]:
         with self.db.connect() as conn:
@@ -171,7 +194,7 @@ class FreshStarts:
             runtime and runtime.config.clear_command and runtime.config.cleared_sources and record.hook_token_hash
         )
 
-    # --- the owner's action ---------------------------------------------------------------------------------------
+    # --- starting fresh ---------------------------------------------------------------------------------------
 
     def preview(self, session_id: str, message: str) -> str:
         """The handover as it would be sent now; Conflict (why) when it cannot start fresh now."""
@@ -233,7 +256,7 @@ class FreshStarts:
         if session.state != AgentState.IDLE:
             raise Conflict("it is at work: start fresh once it is idle")
         if self.box_taken(session_id):
-            raise Conflict("its input box holds text: send or clear it first")
+            raise BoxTaken("its input box holds text: send or clear it first")
         return record
 
     # --- its taking effect ----------------------------------------------------------------------------------------
@@ -307,7 +330,8 @@ class FreshStarts:
         if session.state != AgentState.IDLE or session.needs_attention or session.pending is not None:
             return
         try:
-            self.send(row.session_id, SendInput(text=row.message, enter=True))
+            # The prompt alone can fill SendInput's public limit. The daemon adds the head and handover.
+            self.send(row.session_id, SendInput.model_construct(text=row.message, enter=True))
         except BoxTaken:
             return  # its box holds text: later, within the bound
         self._drop(row.session_id)

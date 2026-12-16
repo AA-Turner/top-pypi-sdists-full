@@ -31,11 +31,11 @@ class TrialStart:
             plan; otherwise the plan's public trial applies. A card-required template (`requires_card`) answers 422
             `refusal.trial.cardRequired` until a verified card is on file — it is never charged. Default: ''.
         accept_refund_terms (bool | Unset): The customer agreed "refunds are paid as account credit, not back to my
-            card" on the line directly above the button that started this trial: the public trial form's social buttons, the
-            app's sign-up form for a trial, the app's "I agree and start my free trial" confirmation after sign-in, or an
-            in-app trial button. `true` records the agreement for the org (channel from `refund_terms_door`) once the trial
-            has started, so no paid checkout asks again. Only the customer's own signed-in session records it: never an API
-            key, never staff acting as them. Default: False.
+            original payment method" on the line directly above the button that started this trial: the public trial form's
+            social buttons, the app's sign-up form for a trial, the app's "I agree and start my free trial" confirmation
+            after sign-in, or an in-app trial button. `true` records the agreement for the org (channel from
+            `refund_terms_door`) once the trial has started, so no paid checkout asks again. Only the customer's own signed-
+            in session records it: never an API key, never staff acting as them. Default: False.
         refund_terms_door (TrialStartRefundTermsDoor | Unset): Where the agreement in `accept_refund_terms` was given,
             recorded as the acceptance's channel: `public_trial_social` (the public trial form's social start) or
             `app_trial` (the app's sign-up form, its post-sign-in confirmation or an in-app trial button). Ignored unless

@@ -15,6 +15,12 @@
   `unmatched_permission_tool_patterns` reads it, or `None` when the pattern names no one namespace.
 - `provided_tool_permission_decision`: the decision of a permission policy for one call of a
   provided tool, as Core reaches it in a Turn, for a call a Runtime runs outside the Turns.
+- `skipped_tool_result`, `hook_failure_tool_result`: the results Core gives a tool call that a
+  `pre_tool_call` Hook skipped, with the Hook's reason, and one whose Hook failed, with its error.
+  Both take and give the protocol JSON, for a call a Runtime runs outside the Turns.
+- `provided_tool_hook_arguments_rejection`: the error code and the sentence for arguments a
+  `pre_tool_call` hook left that do not fit a provided tool's declared input schema, or `None`
+  when they fit, as Core states them in a Turn, for a call a Runtime runs outside the Turns.
 - `normalize_image`: hold image bytes to the limits Core keeps for an inline image in history
   (`MAX_IMAGE_SIDE_PX`, 1540 px, on the longest side and `MAX_IMAGE_BASE64_BYTES`, 5 MiB, once
   base64-encoded): the bytes and their media type, shrunk when over a limit, or `None` when they
@@ -27,12 +33,15 @@ from ._native import (
     HarnessSession,
     checkpoint_requires_newer_reader,
     direct_tool_key,
+    hook_failure_tool_result,
     hook_tool_catalog,
     normalize_image,
     permission_tool_pattern_namespace,
     process_tools_shell_guidance,
     process_tools_timeout_advice,
+    provided_tool_hook_arguments_rejection,
     provided_tool_permission_decision,
+    skipped_tool_result,
     unmatched_permission_tool_patterns,
     validate_permission_pattern,
 )
@@ -41,13 +50,16 @@ __all__ = [
     "HarnessSession",
     "checkpoint_requires_newer_reader",
     "direct_tool_key",
+    "hook_failure_tool_result",
     "hook_tool_catalog",
     "normalize_image",
     "permission_tool_pattern_namespace",
     "process_tools_shell_guidance",
     "process_tools_timeout_advice",
     "protocol",
+    "provided_tool_hook_arguments_rejection",
     "provided_tool_permission_decision",
+    "skipped_tool_result",
     "unmatched_permission_tool_patterns",
     "validate_permission_pattern",
 ]

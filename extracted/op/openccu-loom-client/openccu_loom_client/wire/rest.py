@@ -882,15 +882,15 @@ class ProjectionVerdict(_TolerantStrEnum):
 class ProjectionEntry(BaseModel):
     channel: int = Field(
         ...,
-        description="The channel number the subject belongs to; `-1` for a\nsubject of the device itself (the firmware-update entity).\n",
+        description='The channel number the subject belongs to; `-1` for a\nsubject of the device itself (the firmware-update entity, the\n"last seen" time).\n',
     )
     kind: str | None = Field(
         None,
-        description="The kind of subject in the plane's vocabulary. Absent for an\nentry about the whole channel. On `matter`: `custom`,\n`calculated`, `combined`, `generic`. Absent on\n`measurements`, whose subjects are the data points of the\nVALUES paramset. On `ha_discovery`: `data_point`,\n`channel_entity` (the entity of the channel's custom data\npoint), `event`, `schedule`, `schedule_switch`, `combined`,\n`update`, and `companion` (an entity announced alongside\nanother: the press button of a writable press, the notify\nentity of a text display). On `mqtt_raw`: `device`,\n`data_point`, `channel_state` (the aggregate state of the\nchannel's custom data point), `week_profile`, `schedule`,\n`schedule_switch`, `combined`. Absent on `rest`, whose\nsubjects are the data points of the VALUES paramset.\n",
+        description="The kind of subject in the plane's vocabulary. Absent for an\nentry about the whole channel. On `matter`: `custom`,\n`calculated`, `combined`, `generic`. Absent on\n`measurements`, whose subjects are the data points of the\nVALUES paramset. On `ha_discovery`: `data_point`,\n`channel_entity` (the entity of the channel's custom data\npoint), `event`, `schedule`, `schedule_switch`, `combined`,\n`update`, `last_seen` (the device's \"last seen\" timestamp\nsensor, disabled by default), and `companion` (an entity announced alongside\nanother: the press button of a writable press, the notify\nentity of a text display). On `mqtt_raw`: `device`,\n`data_point`, `channel_state` (the aggregate state of the\nchannel's custom data point), `week_profile`, `schedule`,\n`schedule_switch`, `combined`. On `rest`: `device` for a\nsubject of the device itself; absent for the data points of\nthe VALUES paramset.\n",
     )
     key: str | None = Field(
         None,
-        description="The subject's key in the plane's vocabulary. On `matter` the\nparameter or data-point key, or the key of a consolidated\nendpoint (`BUTTON`, `ELECTRICAL`). On `measurements` the\nparameter. On `ha_discovery` the parameter of a data point\n(`MASTER:<parameter>` for one of the MASTER paramset), the\nkey of a schedule switch, the kind of a combined entity, or\n`<component>/<object_id>` of a companion. On `mqtt_raw` the\nparameter of a data point (`MASTER:<parameter>` for the\nMASTER paramset), `online`, `info`, `diagnostics` or\n`update` for a topic of the device, `active_entries` or\n`attributes` of a schedule, the key of a schedule switch, the\nkind of a channel state or a combined data point. On `rest`\nthe parameter.\n",
+        description="The subject's key in the plane's vocabulary. On `matter` the\nparameter or data-point key, or the key of a consolidated\nendpoint (`BUTTON`, `ELECTRICAL`). On `measurements` the\nparameter. On `ha_discovery` the parameter of a data point\n(`MASTER:<parameter>` for one of the MASTER paramset), the\nkey of a schedule switch, the kind of a combined entity, or\n`<component>/<object_id>` of a companion. On `mqtt_raw` the\nparameter of a data point (`MASTER:<parameter>` for the\nMASTER paramset), `online`, `info`, `diagnostics`, `update`\nor `last_seen` for a topic of the device, `active_entries` or\n`attributes` of a schedule, the key of a schedule switch, the\nkind of a channel state or a combined data point. On `rest`\nthe parameter, or `last_seen` for the device's \"last seen\"\ntime.\n",
     )
     verdict: ProjectionVerdict
     reason: str | None = Field(
@@ -903,7 +903,7 @@ class ProjectionEntry(BaseModel):
     )
     identity: dict[str, str] | None = Field(
         None,
-        description="Set for a published entry: what the subject is called on the\nplane. On `matter`: `source_key`, and `endpoint_id` and\n`device_type` once the bridge has assigned the endpoint. On\n`measurements` the measurement and the tags the samples are\nwritten under: `measurement`, `central`, `interface_id`,\n`channel`, `parameter`. On `ha_discovery`: `component`,\n`node_id`, `object_id`, and `discovery_topic` unless the\nbridge publishes one document per device. On `mqtt_raw`:\n`topic`, the retained topic the state is written to. On\n`rest`: `path`, the data point's REST path.\n",
+        description="Set for a published entry: what the subject is called on the\nplane. On `matter`: `source_key`, and `endpoint_id` and\n`device_type` once the bridge has assigned the endpoint. On\n`measurements` the measurement and the tags the samples are\nwritten under: `measurement`, `central`, `interface_id`,\n`channel`, `parameter`. On `ha_discovery`: `component`,\n`node_id`, `object_id`, and `discovery_topic` unless the\nbridge publishes one document per device. On `mqtt_raw`:\n`topic`, the retained topic the state is written to. On\n`rest`: `path`, the data point's REST path, or for a subject\nof the device the device's path and `field`, the member that\ncarries it.\n",
     )
 
 
@@ -1250,6 +1250,14 @@ class SysvarSummary(BaseModel):
     device_address: str | None = Field(
         None,
         description='Device part of `channel` (before the ":"). Clients use it to\ngroup the entity under the owning physical device; absent\ntogether with `channel` (entity belongs on the hub card).\n',
+    )
+    last_changed_at: AwareDatetime | None = Field(
+        None,
+        description="When the value changed last (UTC, milliseconds). Kept across\ndaemon restarts. A change made while the daemon was not\nobserving is stamped with the CCU's last write of the variable\nwhen the CCU reports one, else with the first observation after\nthe restart; either is no earlier than the change (the CCU's\nwrite time to the whole second). The CCU's write\ntime alone is no change time, because a write of the same value\nand a ReGa restart move it too. Absent before the first\nobservation.\n",
+    )
+    last_seen_at: AwareDatetime | None = Field(
+        None,
+        description="When the daemon last observed the value, a repeated value\nincluded (UTC, milliseconds). Absent before the first\nobservation.\n",
     )
 
 
@@ -1721,6 +1729,10 @@ class SysvarChangedPayload(BaseModel):
     )
     device_address: str | None = Field(
         None, description='Device part of `channel` (before the ":"); omitted together\nwith `channel`.\n'
+    )
+    last_changed_at: AwareDatetime | None = Field(
+        None,
+        description="The variable's change time as `SysvarSummary.last_changed_at`\nreports it when the frame is built: normally the time of this\nchange, or of a later one already recorded. The first\nobservation after a daemon restart also raises the frame; when\nits value equals the stored one, this is the stored change\ntime. Omitted when the variable has left the hub.\n",
     )
 
 

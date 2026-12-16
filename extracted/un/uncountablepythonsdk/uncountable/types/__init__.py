@@ -85,6 +85,7 @@ from . import identifier_t as identifier_t
 from .api.time_series import ingest_dataset_measurements as ingest_dataset_measurements_t
 from . import input_attributes_t as input_attributes_t
 from . import inputs_t as inputs_t
+from .api.process_operations import insert_process_operation as insert_process_operation_t
 from .api.config_transfer import inspect_config_transfer_package as inspect_config_transfer_package_t
 from . import integration_server_t as integration_server_t
 from . import integration_session_t as integration_session_t
@@ -261,6 +262,7 @@ __all__: list[str] = [
     "ingest_dataset_measurements_t",
     "input_attributes_t",
     "inputs_t",
+    "insert_process_operation_t",
     "inspect_config_transfer_package_t",
     "integration_server_t",
     "integration_session_t",

@@ -114,6 +114,7 @@ def native_sdk(httpserver, request):
             mimetype="application/json",
         )
 
+    httpserver.expect_request("/v1/get_id_lists").respond_with_json({})
     httpserver.expect_request("/v2/download_config_specs").respond_with_handler(respond)
     scrapi = MockScrapi(httpserver)
     scrapi.stub("/v1/log_event", response='{"success":true}', method="POST")
@@ -121,10 +122,10 @@ def native_sdk(httpserver, request):
         "secret-typed-native-test",
         StatsigOptions(
             specs_url=httpserver.url_for("/v2/download_config_specs"),
+            id_lists_url=httpserver.url_for("/v1/get_id_lists"),
             log_event_url=httpserver.url_for("/v1/log_event"),
             specs_sync_interval_ms=1000,
             fallback_to_statsig_api=False,
-            enable_id_lists=False,
             output_log_level="none",
             environment=settings.get("tier"),
         ),
@@ -683,7 +684,6 @@ def test_id_list_only_publication_updates_typed_selection_without_lcut_change(
             specs_sync_interval_ms=1000,
             id_lists_sync_interval_ms=1000,
             fallback_to_statsig_api=False,
-            enable_id_lists=True,
             output_log_level="none",
         ),
     )

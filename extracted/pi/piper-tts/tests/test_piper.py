@@ -6,6 +6,7 @@ import struct
 import sys
 import wave
 from pathlib import Path
+from typing import Optional
 from unittest.mock import MagicMock, patch
 
 import numpy as np
@@ -82,6 +83,54 @@ def test_load_voice_cpu_skips_cuda_preload() -> None:
         PiperVoice.load(_TEST_VOICE)
 
     preload_dlls.assert_not_called()
+
+
+class _ReportsCuda:
+    """A CPU session that reports the CUDA provider and records run options."""
+
+    def __init__(self, session, device_id: str) -> None:
+        self._session = session
+        self._device_id = device_id
+        self.run_options: list = []
+
+    def get_providers(self) -> list[str]:
+        return ["CUDAExecutionProvider", "CPUExecutionProvider"]
+
+    def get_provider_options(self) -> dict:
+        return {"CUDAExecutionProvider": {"device_id": self._device_id}}
+
+    def run(self, output_names, input_feed, run_options=None):
+        self.run_options.append(run_options)
+        return self._session.run(output_names, input_feed)
+
+
+@pytest.mark.parametrize("device_id", ["0", "1"])
+def test_cuda_arena_shrinks_after_each_run(device_id: str) -> None:
+    """Test that CUDA runs give unused arena memory back (#102)."""
+    voice = PiperVoice.load(_TEST_VOICE)
+    voice.session = _ReportsCuda(voice.session, device_id)
+    voice.__post_init__()
+
+    list(voice.synthesize("Test 1. Test 2."))
+
+    assert len(voice.session.run_options) == 2
+    for run_options in voice.session.run_options:
+        assert (
+            run_options.get_run_config_entry("memory.enable_memory_arena_shrinkage")
+            == f"gpu:{device_id}"
+        )
+
+
+def test_cpu_runs_without_run_options() -> None:
+    """Test that CPU sessions are run without run options."""
+    voice = PiperVoice.load(_TEST_VOICE)
+    assert voice._run_options is None  # pylint: disable=protected-access
+
+    with patch.object(voice, "session", wraps=voice.session) as session:
+        list(voice.synthesize("Test."))
+
+    assert session.run.call_count == 1
+    assert len(session.run.call_args.args) == 2
 
 
 def test_phonemize_synthesize() -> None:
@@ -546,6 +595,13 @@ def test_raw_phonemes() -> None:
     assert phonemes_str == "bˈætmæn ɪz bɹˈuːs wˈe‍ɪn"
 
 
+def test_adjacent_raw_phonemes() -> None:
+    """Two raw blocks share the word boundary between them."""
+    voice = PiperVoice.load(_TEST_VOICE)
+    assert voice.phonemize("[[a]] [[b]]") == voice.phonemize("[[a b]]")
+    assert voice.phonemize("[[a]][[b]]") == voice.phonemize("[[ab]]")
+
+
 def test_raw_phonemes_match_espeak() -> None:
     """Test that [[ raw phonemes ]] are split like espeak-ng output."""
     voice = PiperVoice.load(_TEST_VOICE)
@@ -867,8 +923,9 @@ def test_synthesize_alignment_pinyin_missing_phoneme() -> None:
     ]
 
 
-def test_add_alignment_output_autodetect() -> None:
-    """Test autodetecting and marking the Ceil tensor as an output."""
+@pytest.mark.parametrize("name", [None, "w_ceil"])
+def test_add_alignment_output(name: Optional[str]) -> None:
+    """Mark the Ceil tensor as an output by name or by autodetection."""
     onnx = pytest.importorskip("onnx")
     from piper_tts.patch_voice_with_alignment import add_alignment_output
 
@@ -883,7 +940,7 @@ def test_add_alignment_output_autodetect() -> None:
     )
     assert [o.name for o in model.graph.output] == ["output"]
 
-    tensor_name = add_alignment_output(model)
+    tensor_name = add_alignment_output(model, name)
     assert tensor_name == "w_ceil"
     assert [o.name for o in model.graph.output] == ["output", "w_ceil"]
 
@@ -908,6 +965,24 @@ def test_add_alignment_output_errors() -> None:
     # Tensor already marked as an output
     with pytest.raises(ValueError):
         add_alignment_output(no_ceil, tensor_name="output")
+
+
+def test_patch_alignment_unknown_tensor_preserves_voice(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An incorrect tensor name must not overwrite a working voice."""
+    onnx = pytest.importorskip("onnx")
+    from piper_tts.patch_voice_with_alignment import main
+
+    model_path = tmp_path / "voice.onnx"
+    _make_ceil_model(onnx, model_path)
+    before = model_path.read_bytes()
+    monkeypatch.setattr(
+        sys, "argv", ["patch", str(model_path), "--tensor-name", "not_a_tensor"]
+    )
+
+    assert main() == 1
+    assert model_path.read_bytes() == before
 
 
 def test_load_include_alignments_in_memory(tmp_path: Path) -> None:

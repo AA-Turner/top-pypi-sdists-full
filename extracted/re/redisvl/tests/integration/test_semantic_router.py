@@ -115,7 +115,7 @@ def test_multiple_query(semantic_router):
     assert matches[0].name == "greeting"
 
 
-def test_update_routing_config(semantic_router):
+def test_update_routing_config(semantic_router, client):
     new_config = RoutingConfig(max_k=27, aggregation_method="min")
     semantic_router.update_routing_config(new_config)
     assert semantic_router.routing_config.max_k == 27
@@ -123,6 +123,39 @@ def test_update_routing_config(semantic_router):
         semantic_router.routing_config.aggregation_method
         == DistanceAggregationMethod.min
     )
+    reloaded = SemanticRouter.from_existing(
+        name=semantic_router.name, redis_client=client
+    )
+    assert reloaded.routing_config.max_k == 27
+    assert reloaded.routing_config.aggregation_method == DistanceAggregationMethod.min
+
+
+def test_update_route_thresholds_survives_from_existing(semantic_router, client):
+    semantic_router.update_route_thresholds({"greeting": 0.7, "nope": 0.1})
+    reloaded = SemanticRouter.from_existing(
+        name=semantic_router.name, redis_client=client
+    )
+    assert reloaded.route_thresholds == {"greeting": 0.7, "farewell": 0.2}
+
+
+@pytest.mark.parametrize(
+    "update",
+    [
+        lambda r: r.update_route_thresholds({"greeting": 0.6}),
+        lambda r: r.update_routing_config(RoutingConfig(max_k=3)),
+    ],
+    ids=["thresholds", "routing_config"],
+)
+def test_config_update_keeps_routes_saved_by_another_router(
+    semantic_router, client, update
+):
+    stale = SemanticRouter.from_existing(name=semantic_router.name, redis_client=client)
+    semantic_router.add_route(Route(name="thanks", references=["thank you"]))
+    update(stale)
+    reloaded = SemanticRouter.from_existing(
+        name=semantic_router.name, redis_client=client
+    )
+    assert set(reloaded.route_names) == {"greeting", "farewell", "thanks"}
 
 
 def test_vector_query(semantic_router):
@@ -372,52 +405,26 @@ def test_bad_connection_info(routes, redis_test_name):
         )
 
 
-def test_different_vector_dtypes(client, redis_url, routes, redis_test_name):
+@pytest.mark.parametrize("dtype", ["bfloat16", "float16", "float32", "float64"])
+async def test_different_vector_dtypes(
+    client, redis_url, routes, redis_test_name, dtype
+):
     skip_if_no_redis_search(client)
-    routers = []
+    router = SemanticRouter(
+        name=redis_test_name(f"{dtype}_router"),
+        routes=routes,
+        dtype=dtype,
+        redis_url=redis_url,
+    )
     try:
-        bfloat_router = SemanticRouter(
-            name=redis_test_name("bfloat_router"),
-            routes=routes,
-            dtype="bfloat16",
-            redis_url=redis_url,
-        )
-        routers.append(bfloat_router)
-
-        float16_router = SemanticRouter(
-            name=redis_test_name("float16_router"),
-            routes=routes,
-            dtype="float16",
-            redis_url=redis_url,
-        )
-        routers.append(float16_router)
-
-        float32_router = SemanticRouter(
-            name=redis_test_name("float32_router"),
-            routes=routes,
-            dtype="float32",
-            redis_url=redis_url,
-        )
-        routers.append(float32_router)
-
-        float64_router = SemanticRouter(
-            name=redis_test_name("float64_router"),
-            routes=routes,
-            dtype="float64",
-            redis_url=redis_url,
-        )
-        routers.append(float64_router)
-
-        for router in routers:
-            assert len(router.route_many("hello", max_k=5)) == 1
-    except:
-        pytest.skip("Not using a late enough version of Redis")
+        # The query vector must be packed in the index's dtype, or Redis
+        # rejects it with a blob-size mismatch.
+        assert [m.name for m in router.route_many("hello", max_k=5)] == ["greeting"]
+        matches = await router.aroute_many("hello", max_k=5)
+        assert [m.name for m in matches] == ["greeting"]
     finally:
-        for router in routers:
-            with suppress(Exception):
-                router.clear()
-            with suppress(Exception):
-                router.delete()
+        router.delete()
+        await router.adisconnect()
 
 
 def test_bad_dtype_connecting_to_exiting_router(

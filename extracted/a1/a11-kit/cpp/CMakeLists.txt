@@ -369,6 +369,7 @@ target_link_libraries(
         PUBLIC $<BUILD_INTERFACE:absl::status> $<INSTALL_INTERFACE:absl::status> $<BUILD_INTERFACE:absl::status_macros> $<INSTALL_INTERFACE:absl::status_macros> $<BUILD_INTERFACE:absl::statusor> $<INSTALL_INTERFACE:absl::statusor> $<BUILD_INTERFACE:absl::strings> $<INSTALL_INTERFACE:absl::strings>
         $<BUILD_INTERFACE:absl::time> $<INSTALL_INTERFACE:absl::time>
         PUBLIC nlohmann_json::nlohmann_json
+        PRIVATE absl::flat_hash_set
         PRIVATE $<BUILD_INTERFACE:absl::log> $<INSTALL_INTERFACE:absl::log> a11::warnings
         $<BUILD_INTERFACE:absl::random_random> $<INSTALL_INTERFACE:absl::random_random>
         $<BUILD_INTERFACE:absl::str_format> $<INSTALL_INTERFACE:absl::str_format>)
@@ -415,6 +416,13 @@ target_link_libraries(
         $<BUILD_INTERFACE:absl::str_format> $<INSTALL_INTERFACE:absl::str_format>
         a11::warnings a11::regex)
 
+add_library(a11_flow_module_codec STATIC
+        a11/flow/module_json.h a11/flow/module_json.cc)
+add_library(a11::flow_module_codec ALIAS a11_flow_module_codec)
+set_target_properties(a11_flow_module_codec PROPERTIES EXPORT_NAME flow_module_codec)
+target_link_libraries(a11_flow_module_codec PUBLIC a11::flow_lang a11::data
+        PRIVATE a11::warnings)
+
 # The standalone language tool. Off where only the library is wanted (a wheel
 # build), on by default: an editor that cannot embed Python runs this, and the
 # IntelliJ plugin bundles it per platform instead of carrying language knowledge.
@@ -425,7 +433,7 @@ if (A11_BUILD_FLOW_TOOL)
             a11_flow_tool PROPERTIES OUTPUT_NAME a11-flow EXPORT_NAME flow_tool)
     target_link_libraries(
             a11_flow_tool
-            PRIVATE a11::flow_lang nlohmann_json::nlohmann_json
+            PRIVATE a11::flow_lang a11::flow_module_codec nlohmann_json::nlohmann_json
             absl::strings absl::str_format absl::flat_hash_map a11::warnings
             a11::allocator)
 endif ()
@@ -543,6 +551,7 @@ target_include_directories(
         $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 target_link_libraries(
         a11_stores PUBLIC a11::concurrency a11::data $<BUILD_INTERFACE:absl::status> $<INSTALL_INTERFACE:absl::status> $<BUILD_INTERFACE:absl::statusor> $<INSTALL_INTERFACE:absl::statusor>
+        PRIVATE absl::btree
         PRIVATE $<BUILD_INTERFACE:absl::strings> $<INSTALL_INTERFACE:absl::strings> a11::warnings)
 if (A11_BUILD_REDIS)
     target_link_libraries(a11_stores PUBLIC a11::redis)
@@ -801,6 +810,10 @@ if (A11_BUILD_HTTP)
     endif ()
 endif ()
 
+if (NOT EMSCRIPTEN AND UNIX)
+    add_subdirectory(a11/process)
+endif ()
+
 if (A11_BUILD_FLOW_ACTIONS)
     # The Flow standard library. Above a11::actions because that is what it
     # produces, and above nothing else: a host that wants `read_file` should not
@@ -825,7 +838,7 @@ if (A11_BUILD_FLOW_ACTIONS)
     # The loop. Unconditional: a deadline, a directory watch and a listening
     # socket all want it, and an action that has it only in some builds is an
     # action with two implementations, one of which nothing ever runs.
-    target_link_libraries(a11_flow_actions PRIVATE a11::uv)
+    target_link_libraries(a11_flow_actions PRIVATE a11::uv a11::process)
 endif ()
 
 if (A11_BUILD_FLOW_ACTIONS)
@@ -1269,7 +1282,7 @@ if (A11_BUILD_FLOW_TOOL)
 endif ()
 
 set(A11_INSTALL_TARGETS
-        a11_warnings a11_regex a11_core a11_data a11_concurrency a11_obs a11_flow_lang a11_stores
+        a11_warnings a11_regex a11_core a11_data a11_concurrency a11_obs a11_flow_lang a11_flow_module_codec a11_stores
         a11_net a11_nodes a11_actions a11_service a11_flow_runtime Thread)
 if (A11_BUILD_REDIS)
     list(APPEND A11_INSTALL_TARGETS a11_redis)
@@ -1287,6 +1300,9 @@ if (A11_BUILD_HTTP)
 endif ()
 if (A11_BUILD_FLOW_ACTIONS)
     list(APPEND A11_INSTALL_TARGETS a11_flow_actions a11_flow_interpreter_lib)
+endif ()
+if (TARGET a11_process)
+    list(APPEND A11_INSTALL_TARGETS a11_process)
 endif ()
 list(APPEND A11_INSTALL_TARGETS a11_llm_context a11_uv)
 include(cmake/Package.cmake)

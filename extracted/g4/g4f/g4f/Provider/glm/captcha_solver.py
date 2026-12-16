@@ -1,4 +1,5 @@
 from __future__ import annotations
+from typing import Any
 
 """
 Aliyun Captcha V3 solver for the GLM (z.ai) provider.
@@ -19,6 +20,7 @@ CDP equivalent of Playwright's ``page.route()`` used by the TS reference.
 """
 
 import asyncio
+import inspect
 import base64
 import time
 from pathlib import Path
@@ -60,12 +62,12 @@ USER_AGENT = (
 )
 
 # In-process cache for the solved captcha token.
-_cached_token: dict = {"verify_param": None, "expires_at": 0.0}
+_cached_token: dict[str, Any] = {"verify_param": None, "expires_at": 0.0}
 # Serialises concurrent solves so we never launch more than one browser solve
 # at the same time for the same process.
 _solve_lock: Optional[asyncio.Lock] = None
 # Reused browser instance (launched once, kept alive across solves).
-_browser: Optional[object] = None
+_browser: Optional[Any] = None
 _browser_lock: Optional[asyncio.Lock] = None
 
 
@@ -112,7 +114,7 @@ def _build_page_html() -> str:
 </body></html>"""
 
 
-async def _get_browser():
+async def _get_browser() -> Any:
     """Return a reused browser instance, launching it once on first call.
 
     Mirrors the TS reference's ``getBrowser()`` which keeps a single
@@ -137,7 +139,7 @@ async def _get_browser():
         return _browser
 
 
-async def _intercept_and_fulfill(page, page_url: str, html: str) -> None:
+async def _intercept_and_fulfill(page: Any, page_url: str, html: str) -> None:
     """Intercept navigation to ``page_url`` and serve ``html`` for the document.
 
     Uses the CDP ``Fetch`` domain. Only the top-level document request is
@@ -156,7 +158,7 @@ async def _intercept_and_fulfill(page, page_url: str, html: str) -> None:
         )
     )
 
-    async def on_request_paused(event, page=None):
+    async def on_request_paused(event: Any, page: Any = None) -> None:
         request = event.request
         url = request.url
         # Only fulfil the top-level document navigation to chat.z.ai.
@@ -180,12 +182,12 @@ async def _intercept_and_fulfill(page, page_url: str, html: str) -> None:
         else:
             await page.send(cdp.fetch.continue_request(request_id=event.request_id))
 
-    def on_request_paused_safe(event, page=None):
+    def on_request_paused_safe(event: Any, page: Any = None) -> Any:
         # Never let handler errors strand a paused request — a request left in
         # "paused" state blocks navigation forever (Page.navigate timeout).
         try:
             result = on_request_paused(event, page=page)
-            if asyncio.iscoroutine(result):
+            if inspect.iscoroutine(result):
                 return result
         except Exception as err:
             debug.error(f"GLM captcha: request handler error: {err}")
@@ -319,12 +321,12 @@ async def get_captcha_verify_param() -> str:
     callers share a single solve to avoid spawning multiple browsers.
     """
     if _cached_token["verify_param"] and _cached_token["expires_at"] > time.time():
-        return _cached_token["verify_param"]
+        return str(_cached_token["verify_param"])
 
     async with _get_solve_lock():
         # Re-check inside the lock — another coroutine may have just solved it.
         if _cached_token["verify_param"] and _cached_token["expires_at"] > time.time():
-            return _cached_token["verify_param"]
+            return str(_cached_token["verify_param"])
         verify_param = await _solve_with_retry()
         _cached_token["verify_param"] = verify_param
         _cached_token["expires_at"] = time.time() + TOKEN_TTL_S

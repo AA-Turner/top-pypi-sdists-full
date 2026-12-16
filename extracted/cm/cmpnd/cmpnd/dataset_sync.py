@@ -35,7 +35,7 @@ def check_dataset_exists(dataset_hash: str, config: configuration.Config | None 
         except RuntimeError:
             return False
 
-    url = f"{config.endpoint}/api/v1/datasets/check/{dataset_hash}"
+    url = config.endpoints.url("GET", f"/api/v1/datasets/check/{dataset_hash}")
 
     try:
         with _http.new_client(timeout=5.0) as client:

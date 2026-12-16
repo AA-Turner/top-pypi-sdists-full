@@ -38,13 +38,14 @@ class TestPostOnboardingAnalysis(unittest.TestCase):
                 agent_id = '',
                 project_id = '',
                 connector_id = '',
+                trace_source = arthur_client.api_bindings.models.trace_source.TraceSource(
+                    connector_id = '', 
+                    provider_project = '', ),
                 rerun = True
             )
         else:
             return PostOnboardingAnalysis(
-                agent_id = '',
                 project_id = '',
-                connector_id = '',
         )
         """
 

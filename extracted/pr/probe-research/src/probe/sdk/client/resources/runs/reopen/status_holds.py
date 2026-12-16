@@ -4,7 +4,6 @@ and release or restore them (twin: app/runs)."""
 from __future__ import annotations
 import json
 import os
-import socket
 import time
 from pathlib import Path
 from probe.sdk.routes import WriteOp, path_for
@@ -87,7 +86,9 @@ class StatusHoldsMixin:
                 )
                 + _TAKEOVER_HOLD_MARGIN_SECONDS
             )
-            hold = {"pid": os.getpid(), "host": socket.gethostname(), "until": until}
+            from probe.foundation.identity import ProcessIdentity  # first use: off the import path
+
+            hold = {**ProcessIdentity.get_current().to_record(), "until": until}
             # The marker first: whatever happens next, a drain or a new client
             # knows to look for a hold this process may not live to release.
             self.journal.holds_marker.touch()

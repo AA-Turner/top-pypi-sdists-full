@@ -118,9 +118,10 @@ def gateway_binary() -> str | None:
     return shutil.which(name)
 
 
-def run_gateway(args: list[str], port: int, verbose: bool, output: Output) -> None:
+def run_gateway(args: list[str], port: int, verbose: bool, output: Output, command: list[str] | None = None) -> None:
     """Hand over to the gateway binary, which owns the terminal from here. It gets the same API
-    and credentials the rest of ``al`` would use, resolved from arraylake's config."""
+    and credentials the rest of ``al`` would use, resolved from arraylake's config. ``command``
+    goes last, after ``--``: anything after it is the command's, not the gateway's."""
     binary = gateway_binary()
     if binary is None:
         fail(
@@ -134,6 +135,8 @@ def run_gateway(args: list[str], port: int, verbose: bool, output: Output) -> No
     service_uri = default_service_uri().rstrip("/")
     argv = [binary, *args, "--api", service_uri, "--port", str(port)]
     argv += ["--output", "json" if output == Output.json else "text", *(["--verbose"] if verbose else [])]
+    if command is not None:
+        argv += ["--", *command]
     env = {**os.environ, "ARRAYLAKE_SERVICE__TOKEN_PATH": str(resolve_token_path(service_uri))}
     env.pop("ARRAYLAKE_TOKEN", None)
     token = default_token()
@@ -203,7 +206,7 @@ def dev(
     """
     name_or_fail(name, output)
     options = [*(["--upstream", upstream] if upstream else []), "--upstream-timeout", str(upstream_timeout)]
-    run_gateway(["dev", name, *options, "--", *command], port, verbose, output)
+    run_gateway(["dev", name, *options], port, verbose, output, command)
 
 
 # ------------------------------------------------------------------ deploy
@@ -239,9 +242,10 @@ def deploy(
     scopes: str | None = typer.Option(
         None,
         help="What the app's pages may do as the viewer, comma separated: **read:data** (always), **write:data** "
-        "(commits to repos the viewer can write) and **run:compute** (runs zax queries on the org's service, "
-        "which use its compute credits), e.g. **read:data,run:compute**. OAuth apps only. A new app defaults to "
-        "**read:data**.",
+        "(commits to repos the viewer can write), **read:compute** (finds the org's compute services) and "
+        "**run:compute** (uses them, with the org's compute credits: reads from its Flux services, EDR, tiles, WMS, "
+        "DAP2, Zarr, with read:compute; runs zax queries), e.g. **read:data,read:compute,run:compute**. OAuth apps "
+        "only. A new app defaults to **read:data**.",
     ),
     thumbnail: Path | None = typer.Option(
         None,

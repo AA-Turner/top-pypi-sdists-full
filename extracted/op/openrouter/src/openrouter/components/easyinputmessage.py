@@ -5,6 +5,7 @@ from .inputaudio import InputAudio, InputAudioTypedDict
 from .inputfile import InputFile, InputFileTypedDict
 from .inputtext import InputText, InputTextTypedDict
 from .inputvideo import InputVideo, InputVideoTypedDict
+from .inputvideoreference import InputVideoReference, InputVideoReferenceTypedDict
 from openrouter.types import (
     BaseModel,
     Nullable,
@@ -84,9 +85,10 @@ EasyInputMessageContentUnion1TypedDict = TypeAliasType(
     Union[
         InputTextTypedDict,
         InputAudioTypedDict,
-        InputVideoTypedDict,
         EasyInputMessageContentInputImageTypedDict,
+        InputVideoReferenceTypedDict,
         InputFileTypedDict,
+        InputVideoTypedDict,
     ],
 )
 
@@ -98,6 +100,7 @@ EasyInputMessageContentUnion1 = Annotated[
         Annotated[InputFile, Tag("input_file")],
         Annotated[InputAudio, Tag("input_audio")],
         Annotated[InputVideo, Tag("input_video")],
+        Annotated[InputVideoReference, Tag("input_video_reference")],
     ],
     Discriminator(lambda m: get_discriminator(m, "type", "type")),
 ]

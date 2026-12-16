@@ -36,7 +36,7 @@ def _read_machine_python() -> str | None:
         data = json.loads((paths.root_dir().parent.parent / paths.RUNTIME_NAME).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    if not isinstance(data, dict) or data.get("machine") not in (None, paths.machine_key()):
+    if not isinstance(data, dict) or data.get("machine") not in (None, paths.install_key()):
         return None
     return data["python"] if isinstance(data.get("python"), str) else None
 

@@ -101,27 +101,13 @@ def test_cli_deploy_run_round_trips(
     # the CI workflow (in CI). The test fixture ``rails_client`` already
     # asserts CMPND_API_KEY is present.
 
-    # A deployment always names its program: mint one through the CLI, whose
-    # stdout is the bare id, and deploy under it.
-    created = subprocess.run(
-        [cmpnd_cli, "programs", "create", "--name", "cli-deploy-smoketest"],
-        capture_output=True,
-        text=True,
-        timeout=60,
-        env=env,
-    )
-    assert created.returncode == 0, f"cmpnd programs create failed\n{created.stdout}\n{created.stderr}"
-    program_id = created.stdout.strip()
-    assert program_id.startswith("p_"), created.stdout
-
     metadata = {"checkpoint_id": "ckpt_smoketest", "cursor": "abc123"}
     proc = subprocess.run(
         [
             cmpnd_cli,
             "deploy",
             "-",
-            "--program-id",
-            program_id,
+            "cli-deploy-smoketest",
             "--run",
             json.dumps({"question": "What is 2+2?"}),
             "--metadata",

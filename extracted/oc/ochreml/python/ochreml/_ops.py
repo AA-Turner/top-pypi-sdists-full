@@ -16,7 +16,7 @@ import random
 import time
 from collections import Counter
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 import ochreml
 
@@ -479,6 +479,7 @@ def _extract_model_metadata(model: Any) -> Dict[str, Any]:
     for attr in (
         "n_features_in_",
         "device_",
+        "device",
         "alpha",
         "fit_intercept",
         "max_depth",
@@ -489,11 +490,38 @@ def _extract_model_metadata(model: Any) -> Dict[str, Any]:
         "n_components",
         "kernel",
         "C",
+        "obs_dim",
+        "act_dim",
+        "n_arms",
+        "n_states",
+        "n_actions",
+        "is_discrete",
+        "normalize_obs",
+        "total_steps",
+        "vocab_size",
+        "d_model",
+        "num_layers",
+        "num_heads",
+        "num_kv_heads",
+        "head_dim",
+        "ffn_hidden_dim",
+        "max_seq_len",
+        "tie_word_embeddings",
+        "dtype",
     ):
         if hasattr(model, attr):
             val = getattr(model, attr)
             if isinstance(val, (int, float, str, bool)) or val is None:
                 meta[attr] = val
+    for method_name, meta_key in (
+        ("weight_bytes", "weight_bytes"),
+        ("quant_summary", "quant_summary"),
+    ):
+        if hasattr(model, method_name):
+            try:
+                meta[meta_key] = getattr(model, method_name)()
+            except Exception:
+                pass
     if hasattr(model, "classes_"):
         try:
             cls_val = getattr(model, "classes_")
@@ -521,8 +549,9 @@ def op_inspect_dit(path: str) -> Dict[str, Any]:
     if not p.exists():
         raise FileNotFoundError(f"Model file not found: '{path_str}' (´；ω；`)")
 
-    data = p.read_bytes()
-    size_bytes = len(data)
+    size_bytes = p.stat().st_size
+    with open(p, "rb") as f:
+        header = f.read(5)
     info: Dict[str, Any] = {
         "path": str(p),
         "size_bytes": size_bytes,
@@ -532,8 +561,8 @@ def op_inspect_dit(path: str) -> Dict[str, Any]:
         "category": None,
     }
 
-    if data.startswith(ochreml._DIT_MAGIC) and size_bytes >= 5:
-        tag = int(data[4])
+    if len(header) >= 5 and header.startswith(ochreml._DIT_MAGIC) and size_bytes >= 5:
+        tag = int(header[4])
         info["format"] = "DIT\\x01"
         info["tag"] = tag
         entry = ochreml._DIT_TAG_REGISTRY.get(tag)
@@ -541,7 +570,9 @@ def op_inspect_dit(path: str) -> Dict[str, Any]:
             mod_path, py_cls_name, _ = entry
             info["model_type"] = py_cls_name
             info["module"] = f"ochreml{mod_path}"
-            if tag >= 100:
+            if 110 <= tag <= 139:
+                info["category"] = "rl"
+            elif 100 <= tag < 110:
                 info["category"] = "nn"
             elif 7 <= tag <= 37:
                 info["category"] = "preprocessing"
@@ -756,6 +787,10 @@ def op_train(
                 train_score = _regression_metrics(y, preds)["r2"]
 
     Path(out_str).parent.mkdir(parents=True, exist_ok=True)
+    if feature_cols:
+        from ._utils import attach_feature_names
+
+        attach_feature_names(model, feature_cols)
     ochreml.save(model, out_str)
     elapsed = round(time.perf_counter() - t0, 4)
 
@@ -775,7 +810,20 @@ def op_train(
     }
 
 
-def _predict_model(model: Any, X: List[List[float]]) -> List[float]:
+def _predict_model(model: Any, X: List[List[float]]) -> List[Any]:
+    is_rl_model = "ochreml.rl" in type(model).__module__
+    if is_rl_model:
+        raw = model.predict(X, deterministic=True)
+        if hasattr(raw, "tolist"):
+            raw = raw.tolist()
+        if not isinstance(raw, (list, tuple)):
+            return [float(raw)]
+        if raw and isinstance(raw[0], (list, tuple)):
+            if len(raw[0]) == 1:
+                return [float(r[0]) for r in raw]
+            return [[float(v) for v in r] for r in raw]
+        return [float(v) for v in raw]
+
     raw = model.predict(X)
     if hasattr(raw, "tolist"):
         raw = raw.tolist()
@@ -784,14 +832,71 @@ def _predict_model(model: Any, X: List[List[float]]) -> List[float]:
     return _to_flat_floats(raw)
 
 
+def _resource_stats(wall_start: float, cpu_start: float) -> Dict[str, Optional[float]]:
+    """Collect wall time, process CPU time, and peak RSS (MB) using stdlib only."""
+    wall_sec = round(time.perf_counter() - wall_start, 4)
+    cpu_sec = round(time.process_time() - cpu_start, 4)
+    peak_rss_mb: Optional[float] = None
+    try:
+        import sys
+
+        if sys.platform.startswith("linux"):
+            try:
+                with open("/proc/self/status", "r", encoding="utf-8") as f:
+                    for line in f:
+                        if line.startswith("VmHWM:"):
+                            peak_rss_mb = round(float(line.split()[1]) / 1024.0, 2)
+                            break
+            except OSError:
+                peak_rss_mb = None
+
+        if peak_rss_mb is None:
+            import resource
+
+            rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+            # Linux reports KiB, macOS reports bytes
+            peak_rss_mb = round(
+                rss / (1024.0 * 1024.0) if sys.platform == "darwin" else rss / 1024.0, 2
+            )
+    except Exception:
+        peak_rss_mb = None
+    return {
+        "total_time_sec": wall_sec,
+        "cpu_time_sec": cpu_sec,
+        "peak_rss_mb": peak_rss_mb,
+    }
+
+
+def _read_selected_columns(path: Path, columns: List[str]) -> List[List[Any]]:
+    """Read specific raw columns from CSV/Parquet in row order for prediction output."""
+    if not columns:
+        return []
+    if _detect_format(path) == "parquet":
+        all_cols, rows_iter = _read_parquet_rows(path)
+    else:
+        all_cols, rows_iter = _iter_csv_dicts(path)
+    missing = [c for c in columns if c not in all_cols]
+    if missing:
+        raise ValueError(f"Requested include_columns not found in dataset: {missing} ( >_< )")
+    return [[row.get(c, "") for c in columns] for row in rows_iter]
+
+
 def op_predict(
     model_path: str,
     data_path: str,
     out_path: Optional[str] = None,
     target: Optional[str] = None,
+    id_column: Optional[str] = None,
+    include_columns: Optional[List[str]] = None,
+    pred_col: str = "prediction",
+    as_int: bool = False,
 ) -> Dict[str, Any]:
     """Run predictions from a '.dit' model on a dataset and optionally write CSV/JSON (＾▽＾)."""
+    wall_t0 = time.perf_counter()
+    cpu_t0 = time.process_time()
+
     model_str = ochreml._validate_dit_path(model_path)
+    t_load0 = time.perf_counter()
     model = ochreml.load(model_str)
 
     # Ignore target column if present in the input file
@@ -806,31 +911,60 @@ def op_predict(
                 drop_target = None
 
     _, X, _, _ = _load_tabular(data_path, target=drop_target)
+    load_time_sec = round(time.perf_counter() - t_load0, 4)
+
+    t_pred0 = time.perf_counter()
     preds = _predict_model(model, X)
+    predict_time_sec = round(time.perf_counter() - t_pred0, 4)
+
+    formatted_preds: List[Any] = [int(round(v)) for v in preds] if as_int else list(preds)
+
+    extra_cols: List[str] = []
+    if id_column is not None:
+        extra_cols.append(id_column)
+    if include_columns:
+        for c in include_columns:
+            if c not in extra_cols:
+                extra_cols.append(c)
 
     written_path: Optional[str] = None
     if out_path is not None:
         out_p = Path(out_path)
         out_p.parent.mkdir(parents=True, exist_ok=True)
+        extra_rows = _read_selected_columns(p, extra_cols) if extra_cols else []
         if out_p.suffix.lower() == ".json":
-            out_p.write_text(json.dumps({"predictions": preds}, indent=2), encoding="utf-8")
+            payload: Dict[str, Any] = {pred_col: formatted_preds}
+            if extra_cols:
+                payload["records"] = [
+                    {**dict(zip(extra_cols, extra_rows[i])), pred_col: formatted_preds[i]}
+                    for i in range(len(formatted_preds))
+                ]
+            out_p.write_text(json.dumps(payload, indent=2), encoding="utf-8")
         else:
             with open(out_p, "w", encoding="utf-8", newline="") as f:
                 writer = csv.writer(f)
-                writer.writerow(["prediction"])
-                for val in preds:
-                    writer.writerow([val])
+                writer.writerow([*extra_cols, pred_col])
+                for i, val in enumerate(formatted_preds):
+                    prefix = extra_rows[i] if extra_rows else []
+                    writer.writerow([*prefix, val])
         written_path = str(out_p)
 
+    stats = _resource_stats(wall_t0, cpu_t0)
     result: Dict[str, Any] = {
         "model_path": model_str,
         "model_type": type(model).__name__,
-        "n_samples": len(preds),
+        "n_samples": len(formatted_preds),
         "out_path": written_path,
-        "predictions_preview": preds[:20],
+        "pred_col": pred_col,
+        "include_columns": extra_cols,
+        "load_time_sec": load_time_sec,
+        "predict_time_sec": predict_time_sec,
+        "total_time_sec": stats["total_time_sec"],
+        "resources": stats,
+        "predictions_preview": formatted_preds[:20],
     }
-    if out_path is None and len(preds) <= 500:
-        result["predictions"] = preds
+    if out_path is None and len(formatted_preds) <= 500:
+        result["predictions"] = formatted_preds
     return result
 
 
@@ -843,7 +977,7 @@ def op_eval(
     """Evaluate a saved '.dit' model on labeled data (classification or regression) (*^▽^*)."""
     model_str = ochreml._validate_dit_path(model_path)
     model = ochreml.load(model_str)
-    _, X, y, label_map = _load_tabular(data_path, target=target)
+    feature_cols, X, y, label_map = _load_tabular(data_path, target=target)
     assert y is not None
 
     if task == "auto":
@@ -900,12 +1034,14 @@ def op_compare(
     out_path: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Lightweight AutoML: compare top OchreML estimators with CV and optionally save winner (*≧ω≦*)."""
+    wall_t0 = time.perf_counter()
+    cpu_t0 = time.process_time()
     if out_path is not None:
         ochreml._validate_dit_path(out_path)
     if cv < 2:
         raise ValueError(f"cv must be >= 2, got {cv} ( >_< )")
 
-    _, X, y, label_map = _load_tabular(data_path, target=target)
+    feature_cols, X, y, label_map = _load_tabular(data_path, target=target)
     assert y is not None
     n_samples = len(X)
     if n_samples < cv:
@@ -995,10 +1131,15 @@ def op_compare(
         best_params = dict(next(p for n, p in candidates if n == best_model_name))
         winner = _build_estimator(best_model_name, device, best_params)
         winner.fit(X, y)
+        if feature_cols:
+            from ._utils import attach_feature_names
+
+            attach_feature_names(winner, feature_cols)
         Path(out_path).parent.mkdir(parents=True, exist_ok=True)
         ochreml.save(winner, out_path)
         saved_path = out_path
 
+    stats = _resource_stats(wall_t0, cpu_t0)
     return {
         "task": resolved_task,
         "metric": metric_name,
@@ -1009,7 +1150,386 @@ def op_compare(
         "best_model": best_model_name,
         "best_score": best_score,
         "out_path": saved_path,
+        "total_time_sec": stats["total_time_sec"],
+        "resources": stats,
         "leaderboard": leaderboard,
+    }
+
+
+def op_load_llm(
+    model_ref: str,
+    tokenizer_path: Optional[str] = None,
+    device: str = "auto",
+    dtype: str = "bf16",
+    quant: Optional[str] = None,
+    max_seq_len: Optional[int] = None,
+    kv_dtype: str = "f16",
+    cache_dir: Optional[str] = None,
+    token: Optional[str] = None,
+    lora_path: Optional[str] = None,
+) -> Any:
+    """Load a `CausalLM` from `.dit`, `.gguf`, local HF SafeTensors dir, or HF repo ID (zero stdout) (＾▽＾)."""
+    nn = ochreml.nn
+    ref_str = str(model_ref)
+    low = ref_str.strip().lower()
+
+    if low.endswith(".dit"):
+        model = ochreml.load(ref_str, device=device)
+        if not isinstance(model, nn.CausalLM):
+            raise TypeError(
+                f"Expected CausalLM in '{ref_str}', got {type(model).__name__} ( >_< )"
+            )
+    elif low.endswith(".gguf"):
+        model = nn.CausalLM.from_gguf(
+            ref_str,
+            device=device,
+            max_seq_len=max_seq_len,
+            kv_dtype=kv_dtype,
+        )
+    else:
+        model = nn.CausalLM.from_pretrained(
+            ref_str,
+            device=device,
+            dtype=dtype,
+            quant=quant,
+            max_seq_len=max_seq_len if max_seq_len is not None else 2048,
+            kv_dtype=kv_dtype,
+            cache_dir=cache_dir,
+            token=token,
+        )
+
+    if tokenizer_path is not None:
+        tok_str = str(tokenizer_path)
+        if tok_str.strip().lower().endswith(".gguf"):
+            model.tokenizer = nn.BpeTokenizer.from_gguf(tok_str)
+        else:
+            model.tokenizer = nn.BpeTokenizer.from_file(tok_str)
+    elif model.tokenizer is None:
+        ref_path = Path(ref_str).expanduser()
+        cand_dir = ref_path if ref_path.is_dir() else ref_path.parent
+        tok_file = cand_dir / "tokenizer.json"
+        if tok_file.is_file():
+            model.tokenizer = nn.BpeTokenizer.from_file(str(tok_file))
+
+    if lora_path is not None:
+        model.load_lora(lora_path)
+
+    return model
+
+
+def _prepare_llm_prompt_ids(
+    tokenizer: Any,
+    prompt: Optional[str] = None,
+    messages: Optional[Sequence[Dict[str, str]]] = None,
+    system: Optional[str] = None,
+    use_chat_template: bool = True,
+) -> Tuple[List[int], str]:
+    """Encode prompt or chat messages into `(prompt_ids, rendered_prompt)` cleanly (＾▽＾)."""
+    if messages is not None and len(messages) > 0:
+        msg_list = [
+            {"role": str(m["role"]), "content": str(m["content"])}
+            for m in messages
+        ]
+        if system and msg_list[0]["role"] != "system":
+            msg_list.insert(0, {"role": "system", "content": str(system)})
+        rendered = tokenizer.apply_chat_template(msg_list, add_generation_prompt=True)
+        ids = tokenizer.encode(rendered, add_special_tokens=False)
+    elif prompt is not None:
+        if use_chat_template or system is not None:
+            msg_list = []
+            if system:
+                msg_list.append({"role": "system", "content": str(system)})
+            msg_list.append({"role": "user", "content": str(prompt)})
+            rendered = tokenizer.apply_chat_template(msg_list, add_generation_prompt=True)
+            ids = tokenizer.encode(rendered, add_special_tokens=False)
+        else:
+            rendered = str(prompt)
+            ids = tokenizer.encode(rendered, add_special_tokens=True)
+    else:
+        raise ValueError("Provide either 'prompt' or non-empty 'messages' for LLM generation ( >_< )")
+
+    if not ids:
+        raise ValueError("Encoded prompt produced zero tokens ( >_< )")
+    return ids, rendered
+
+
+def op_llm_generate(
+    model_ref: str,
+    prompt: Optional[str] = None,
+    messages: Optional[Sequence[Dict[str, str]]] = None,
+    tokenizer_path: Optional[str] = None,
+    device: str = "auto",
+    dtype: str = "bf16",
+    quant: Optional[str] = None,
+    max_seq_len: Optional[int] = None,
+    max_tokens: int = 64,
+    temperature: float = 0.7,
+    top_k: int = 40,
+    top_p: float = 0.9,
+    kv_dtype: str = "f16",
+    seed: int = 42,
+    system: Optional[str] = None,
+    use_chat_template: bool = True,
+    model: Optional[Any] = None,
+) -> Dict[str, Any]:
+    """Run zero-stdout LLM generation over a `.dit`, `.gguf`, or HF model (*≧ω≦*)."""
+    loaded = (
+        model
+        if model is not None
+        else op_load_llm(
+            model_ref=model_ref,
+            tokenizer_path=tokenizer_path,
+            device=device,
+            dtype=dtype,
+            quant=quant,
+            max_seq_len=max_seq_len,
+            kv_dtype=kv_dtype,
+        )
+    )
+    tok = loaded.tokenizer
+    if tok is None:
+        raise ValueError(
+            "Model has no embedded tokenizer; provide 'tokenizer_path' pointing to tokenizer.json ( >_< )"
+        )
+
+    prompt_ids, _ = _prepare_llm_prompt_ids(
+        tok,
+        prompt=prompt,
+        messages=messages,
+        system=system,
+        use_chat_template=use_chat_template,
+    )
+    decoder = tok.stream_decoder(skip_special_tokens=True)
+    gen_ids: List[int] = []
+    chunks: List[str] = []
+    for tok_id in loaded.generate_stream(
+        prompt_ids,
+        max_new_tokens=int(max_tokens),
+        temperature=float(temperature),
+        top_k=int(top_k),
+        top_p=float(top_p),
+        kv_dtype=kv_dtype,
+        seed=int(seed),
+    ):
+        gen_ids.append(tok_id)
+        piece = decoder.push(tok_id)
+        if piece:
+            chunks.append(piece)
+    tail = decoder.flush()
+    if tail:
+        chunks.append(tail)
+
+    stats = loaded.last_generation_stats or {}
+    stop_set = set(tok.stop_token_ids)
+    finish_reason = "stop" if (gen_ids and gen_ids[-1] in stop_set) else "length"
+
+    return {
+        "model": model_ref,
+        "text": "".join(chunks),
+        "finish_reason": finish_reason,
+        "prompt_tokens": len(prompt_ids),
+        "completion_tokens": len(gen_ids),
+        "token_ids": gen_ids,
+        "quant_summary": loaded.quant_summary(),
+        "weight_bytes": loaded.weight_bytes(),
+        "stats": stats,
+    }
+
+
+def _finetune_step_lr(
+    base_lr: float,
+    min_lr: Optional[float],
+    warmup_steps: int,
+    total_steps: int,
+    step: int,
+) -> float:
+    if warmup_steps == 0 and min_lr is None:
+        return float(base_lr)
+    floor = float(min_lr) if min_lr is not None else 0.0
+    if warmup_steps > 0 and step < warmup_steps:
+        return float(base_lr) * ((step + 1) / warmup_steps)
+    decay_steps = max(1, total_steps - warmup_steps)
+    progress = min(1.0, max(0.0, (step - warmup_steps) / decay_steps))
+    return floor + 0.5 * (float(base_lr) - floor) * (1.0 + math.cos(math.pi * progress))
+
+
+def op_llm_finetune(
+    model_ref: str,
+    data_path: str,
+    out_path: str,
+    lora_rank: int = 8,
+    lora_alpha: float = 16.0,
+    target_modules: Optional[Sequence[str]] = None,
+    quant: Optional[str] = "nf4",
+    dtype: str = "bf16",
+    optimizer: str = "adamw8bit",
+    lr: float = 2e-4,
+    min_lr: Optional[float] = None,
+    warmup_steps: int = 0,
+    weight_decay: float = 0.01,
+    grad_clip: Optional[float] = 1.0,
+    checkpoint: bool = True,
+    grad_accum_steps: int = 1,
+    chunk_tokens: int = 64,
+    use_loss_scaler: bool = False,
+    seq_len: int = 256,
+    batch_size: int = 1,
+    steps: int = 50,
+    tokenizer_path: Optional[str] = None,
+    device: str = "auto",
+    max_seq_len: Optional[int] = None,
+    text_field: Optional[str] = None,
+    bin_dtype: str = "u16",
+    shuffle: bool = True,
+    seed: int = 42,
+    save_safetensors: Optional[str] = None,
+    save_safetensors_lora_only: bool = True,
+    progress_cb: Optional[Callable[[int, int, float, Optional[float]], None]] = None,
+) -> Dict[str, Any]:
+    """Run zero-stdout QLoRA fine-tuning over a streaming `TokenDataset` and save `.dit` adapter (*≧ω≦*)."""
+    wall_t0 = time.perf_counter()
+    cpu_t0 = time.process_time()
+    out_str = ochreml._validate_dit_path(out_path)
+    data_file = Path(data_path)
+    if not data_file.is_file():
+        raise FileNotFoundError(f"Training dataset not found: '{data_path}' (´；ω；`)")
+    if int(steps) <= 0:
+        raise ValueError(f"steps must be > 0, got {steps} ( >_< )")
+    if int(seq_len) <= 0:
+        raise ValueError(f"seq_len must be > 0, got {seq_len} ( >_< )")
+
+    quant_arg = None if (quant is None or str(quant).strip().lower() in ("", "none")) else str(quant)
+    nn = ochreml.nn
+    model = op_load_llm(
+        model_ref=model_ref,
+        tokenizer_path=tokenizer_path,
+        device=device,
+        dtype=dtype,
+        quant=quant_arg,
+        max_seq_len=max_seq_len,
+    )
+    model.attach_lora(
+        rank=int(lora_rank),
+        alpha=float(lora_alpha),
+        target_modules=list(target_modules) if target_modules is not None else None,
+        seed=int(seed),
+    )
+
+    eff_seq_len = min(int(seq_len), int(model.max_seq_len))
+    data_low = str(data_path).strip().lower()
+    if data_low.endswith(".bin"):
+        dataset = nn.TokenDataset.from_bin(
+            str(data_file),
+            dtype=str(bin_dtype),
+            seq_len=eff_seq_len,
+            batch_size=int(batch_size),
+            shuffle=bool(shuffle),
+            seed=int(seed),
+        )
+    else:
+        tok = model.tokenizer
+        if tok is None:
+            raise ValueError(
+                "Model has no embedded tokenizer; provide 'tokenizer_path' pointing to tokenizer.json ( >_< )"
+            )
+        if data_low.endswith(".jsonl"):
+            dataset = nn.TokenDataset.from_jsonl(
+                str(data_file),
+                tok,
+                seq_len=eff_seq_len,
+                batch_size=int(batch_size),
+                text_field=text_field,
+                shuffle=bool(shuffle),
+                seed=int(seed),
+            )
+        else:
+            dataset = nn.TokenDataset.from_text(
+                str(data_file),
+                tok,
+                seq_len=eff_seq_len,
+                batch_size=int(batch_size),
+                shuffle=bool(shuffle),
+                seed=int(seed),
+            )
+
+    total_steps = int(steps)
+    loss_history: List[float] = []
+    if dataset.num_batches() == 1 and progress_cb is None:
+        batch = dataset.next_batch()
+        assert batch is not None
+        loss_history = model.train_lora_steps(
+            batch["input_ids"],
+            batch["targets"],
+            batch=batch["batch"],
+            seq_len=batch["seq_len"],
+            steps=total_steps,
+            lr=float(lr),
+            min_lr=float(min_lr) if min_lr is not None else None,
+            warmup_steps=int(warmup_steps),
+            weight_decay=float(weight_decay),
+            grad_clip=float(grad_clip) if grad_clip is not None else None,
+            checkpoint=bool(checkpoint),
+            grad_accum_steps=int(grad_accum_steps),
+            chunk_tokens=int(chunk_tokens),
+            optimizer=str(optimizer),
+            use_loss_scaler=bool(use_loss_scaler),
+        )
+    else:
+        for step_idx in range(total_steps):
+            batch = dataset.next_batch()
+            if batch is None:
+                dataset.reset()
+                batch = dataset.next_batch()
+            assert batch is not None
+            step_lr = _finetune_step_lr(float(lr), min_lr, int(warmup_steps), total_steps, step_idx)
+            step_losses = model.train_lora_steps(
+                batch["input_ids"],
+                batch["targets"],
+                batch=batch["batch"],
+                seq_len=batch["seq_len"],
+                steps=1,
+                lr=step_lr,
+                min_lr=step_lr,
+                warmup_steps=0,
+                weight_decay=float(weight_decay),
+                grad_clip=float(grad_clip) if grad_clip is not None else None,
+                checkpoint=bool(checkpoint),
+                grad_accum_steps=int(grad_accum_steps),
+                chunk_tokens=int(chunk_tokens),
+                optimizer=str(optimizer),
+                use_loss_scaler=bool(use_loss_scaler),
+            )
+            loss_val = float(step_losses[-1])
+            loss_history.append(loss_val)
+            if progress_cb is not None:
+                rss = _resource_stats(wall_t0, cpu_t0)["peak_rss_mb"]
+                progress_cb(step_idx + 1, total_steps, loss_val, rss)
+
+    Path(out_str).parent.mkdir(parents=True, exist_ok=True)
+    model.save_lora(out_str)
+
+    safetensors_out: Optional[str] = None
+    if save_safetensors is not None:
+        st_path = Path(save_safetensors)
+        st_path.parent.mkdir(parents=True, exist_ok=True)
+        model.save_safetensors(str(st_path), lora_only=bool(save_safetensors_lora_only))
+        safetensors_out = str(st_path)
+
+    stats = _resource_stats(wall_t0, cpu_t0)
+    return {
+        "out_path": out_str,
+        "initial_loss": round(float(loss_history[0]), 6),
+        "final_loss": round(float(loss_history[-1]), 6),
+        "loss_history": [round(float(v), 6) for v in loss_history],
+        "steps": total_steps,
+        "lora_rank": int(lora_rank),
+        "lora_alpha": float(lora_alpha),
+        "lora_params": int(model.lora_num_parameters),
+        "optimizer": str(optimizer),
+        "quant_summary": model.quant_summary(),
+        "peak_rss_mb": stats["peak_rss_mb"],
+        "elapsed_sec": stats["total_time_sec"],
+        "safetensors_path": safetensors_out,
     }
 
 
@@ -1235,16 +1755,20 @@ def op_catalog() -> Dict[str, Any]:
         ],
         "transformer_and_lora": [
             {"name": "PositionalEncoding", "params": ["d_model", "max_len=5000"]},
-            {"name": "RoPE", "params": ["head_dim", "max_seq_len=2048", "base=10000.0"]},
+            {"name": "RoPE", "params": ["head_dim", "max_seq_len=2048", "theta=10000.0"]},
             {"name": "ScaledDotProductAttention", "params": ["is_causal=False"]},
+            {"name": "KVCache", "params": ["batch", "num_kv_heads", "max_seq_len", "head_dim", "dtype='f32'"], "methods": ["reset", "cur_len", "byte_len"]},
             {"name": "MultiHeadAttention", "params": ["d_model", "num_heads", "num_kv_heads=None"]},
             {"name": "SwiGLU", "params": ["d_model", "hidden_dim"]},
             {"name": "FeedForward", "params": ["d_model", "d_ff"]},
             {"name": "TransformerEncoder", "params": ["num_layers", "d_model", "num_heads", "d_ff"]},
             {"name": "TransformerDecoder", "params": ["num_layers", "d_model", "num_heads", "d_ff"]},
-            {"name": "CausalLM", "params": ["vocab_size", "d_model", "num_layers", "num_heads", "max_seq_len=512"]},
+            {"name": "BpeTokenizer", "methods": ["from_file", "from_json", "from_gguf", "encode", "decode", "apply_chat_template"]},
+            {"name": "StreamDecoder", "params": ["tokenizer", "skip_special_tokens=True"], "methods": ["push", "flush", "reset"]},
+            {"name": "TokenDataset", "methods": ["from_bin", "from_jsonl", "from_text", "next_batch", "checkpoint_offset", "seek", "reset", "num_batches"]},
+            {"name": "CausalLM", "tag": [101, 103], "params": ["vocab_size", "d_model", "num_layers", "num_heads", "max_seq_len=2048", "quant=['nf4', 'q4_k', 'q8_0', 'bf16', 'f16', 'f32']"], "methods": ["from_pretrained", "from_gguf", "generate", "generate_stream", "train_steps", "attach_lora", "train_lora_steps", "save_lora", "load_lora", "save_safetensors", "save", "load", "weight_bytes", "quant_summary"]},
             {"name": "LoRALinear", "params": ["base_linear", "rank=4", "alpha=1.0"]},
-            {"name": "LoRAAdapterState", "methods": ["save", "from_dit_bytes"]},
+            {"name": "LoRAAdapterState", "tag": 102, "methods": ["save", "from_dit_bytes"]},
         ],
         "losses_and_optimizers": [
             {"name": "MSELoss", "params": []},
@@ -1252,9 +1776,46 @@ def op_catalog() -> Dict[str, Any]:
             {"name": "SGD", "params": ["params", "lr=0.01", "momentum=0.0", "weight_decay=0.0"]},
             {"name": "Adam", "params": ["params", "lr=0.001", "betas=(0.9, 0.999)", "weight_decay=0.0"]},
             {"name": "AdamW", "params": ["params", "lr=0.001", "betas=(0.9, 0.999)", "weight_decay=0.01"]},
+            {"name": "AdamW8bit", "params": ["params", "lr=0.001", "betas=(0.9, 0.999)", "weight_decay=0.01"], "methods": ["step", "zero_grad", "state_bytes"]},
+            {"name": "Muon", "params": ["params", "lr=0.02", "momentum=0.95", "nesterov=True", "ns_steps=5", "weight_decay=0.01", "adamw_lr=0.001"]},
             {"name": "StepLR", "params": ["optimizer", "step_size", "gamma=0.1"]},
             {"name": "CosineAnnealingLR", "params": ["optimizer", "t_max", "eta_min=0.0"]},
             {"name": "WarmupCosineLR", "params": ["optimizer", "warmup_steps", "total_steps"]},
+        ],
+    }
+
+    rl_catalog = {
+        "envs": [
+            {"name": "BanditEnv", "params": ["n_arms=4", "reward_type='bernoulli'", "means=None", "stds=None", "num_envs=1", "seed=42"]},
+            {"name": "GridWorld", "params": ["rows=5", "cols=5", "start=0", "goal=None", "obstacles=None", "step_penalty=-0.04", "goal_reward=1.0", "max_steps=100", "num_envs=1", "seed=42"]},
+            {"name": "CartPole", "params": ["max_steps=500", "num_envs=1", "seed=42"]},
+            {"name": "Pendulum", "params": ["max_steps=200", "num_envs=1", "seed=42"]},
+        ],
+        "bandits": [
+            {"name": "EpsilonGreedy", "tag": 110, "params": ["n_arms", "epsilon=0.1", "epsilon_decay=1.0", "min_epsilon=0.01", "seed=42"]},
+            {"name": "UCB1", "tag": 111, "params": ["n_arms", "c=1.41421356"]},
+            {"name": "ThompsonSampling", "tag": 112, "params": ["n_arms", "mode='bernoulli'", "seed=42"]},
+        ],
+        "tabular": [
+            {"name": "QLearning", "tag": 113, "params": ["n_states", "n_actions", "lr=0.1", "gamma=0.99", "epsilon=1.0", "epsilon_decay=0.995", "min_epsilon=0.05", "seed=42"]},
+            {"name": "SARSA", "tag": 114, "params": ["n_states", "n_actions", "lr=0.1", "gamma=0.99", "epsilon=1.0", "epsilon_decay=0.995", "min_epsilon=0.05", "seed=42"]},
+            {"name": "ExpectedSARSA", "tag": 115, "params": ["n_states", "n_actions", "lr=0.1", "gamma=0.99", "epsilon=1.0", "epsilon_decay=0.995", "min_epsilon=0.05", "seed=42"]},
+        ],
+        "buffers": [
+            {"name": "ReplayBuffer", "params": ["capacity", "obs_dim", "act_dim=1", "is_discrete=True", "seed=42"]},
+            {"name": "PrioritizedReplayBuffer", "params": ["capacity", "obs_dim", "act_dim=1", "is_discrete=True", "alpha=0.6", "beta=0.4", "beta_increment=1e-4", "seed=42"]},
+            {"name": "RolloutBuffer", "params": ["capacity", "obs_dim", "act_dim=1", "seed=42"]},
+            {"name": "ObsNormalizer", "params": ["obs_dim", "clip_obs=10.0", "eps=1e-8"]},
+        ],
+        "deep_rl": [
+            {"name": "DQN", "tag": 116, "params": ["obs_dim", "act_dim", "hidden_sizes=(64, 64)", "lr=1e-3", "gamma=0.99", "prioritized=False", "normalize_obs=False", "device=None"]},
+            {"name": "DoubleDQN", "tag": 117, "params": ["obs_dim", "act_dim", "hidden_sizes=(64, 64)", "lr=1e-3", "gamma=0.99", "prioritized=False", "normalize_obs=False", "device=None"]},
+            {"name": "DuelingDQN", "tag": 118, "params": ["obs_dim", "act_dim", "hidden_sizes=(64, 64)", "lr=1e-3", "gamma=0.99", "prioritized=False", "normalize_obs=False", "device=None"]},
+            {"name": "REINFORCE", "tag": 119, "params": ["obs_dim", "act_dim", "is_discrete=True", "hidden_sizes=(64, 64)", "lr=1e-3", "gamma=0.99", "normalize_obs=False", "device=None"]},
+            {"name": "A2C", "tag": 120, "params": ["obs_dim", "act_dim", "is_discrete=True", "hidden_sizes=(64, 64)", "lr=7e-4", "gamma=0.99", "gae_lambda=0.95", "n_steps=32", "normalize_obs=False", "device=None"]},
+            {"name": "PPO", "tag": 121, "params": ["obs_dim", "act_dim", "is_discrete=True", "hidden_sizes=(64, 64)", "lr=3e-4", "gamma=0.99", "gae_lambda=0.95", "clip_range=0.2", "normalize_obs=False", "device=None"]},
+            {"name": "SAC", "tag": 122, "params": ["obs_dim", "act_dim", "action_low=None", "action_high=None", "hidden_sizes=(64, 64)", "lr=3e-4", "gamma=0.99", "tau=0.005", "auto_alpha=True", "normalize_obs=False", "device=None"]},
+            {"name": "TD3", "tag": 123, "params": ["obs_dim", "act_dim", "action_low=None", "action_high=None", "hidden_sizes=(64, 64)", "lr=3e-4", "gamma=0.99", "tau=0.005", "policy_delay=2", "normalize_obs=False", "device=None"]},
         ],
     }
 
@@ -1263,4 +1824,283 @@ def op_catalog() -> Dict[str, Any]:
         "persistence": {"extension": ".dit", "magic": "DIT\\x01"},
         "estimators": estimators,
         "nn": nn_catalog,
+        "rl": rl_catalog,
     }
+
+
+def op_catalog_filtered(
+    category: Optional[str] = None,
+    search: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Return filtered OchreML API catalog by category (`classical|nn|rl|all`) and optional query (＾▽＾)."""
+    full = op_catalog()
+    cat = (category or "all").strip().lower()
+    if cat not in ("all", "classical", "nn", "rl"):
+        raise ValueError(
+            f"Invalid catalog category '{category}'. Expected one of: all, classical, nn, rl ( >_< )"
+        )
+
+    q = (search or "").strip().lower()
+    items: List[Dict[str, Any]] = []
+
+    def _collect(cat_label: str, groups: Dict[str, Any]) -> None:
+        for group, entries in groups.items():
+            for raw in entries:
+                entry = {"name": raw, "params": []} if isinstance(raw, str) else raw
+                name = str(entry.get("name", ""))
+                if not q or q in name.lower() or q in group.lower():
+                    items.append({"category": cat_label, "group": group, **entry})
+
+    if cat in ("all", "classical"):
+        _collect("classical", full["estimators"])
+
+    if cat in ("all", "nn"):
+        _collect("nn", full["nn"])
+
+    if cat in ("all", "rl"):
+        _collect("rl", full["rl"])
+
+    return {
+        "version": full["version"],
+        "category": cat,
+        "search": search,
+        "count": len(items),
+        "items": items,
+    }
+
+
+def op_explain(model_path: str, top_k: Optional[int] = None) -> Dict[str, Any]:
+    """
+    Explain a fitted `.dit` model by extracting ranked feature importances or coefficients (*≧ω≦*).
+    Automatically resolves original column names from `feature_names_in_` (OMFN trailer) when present.
+    """
+    info = op_inspect_dit(model_path)
+    model = ochreml.load(model_path, device="cpu")
+    model_type = info.get("model_type") or type(model).__name__
+
+    raw_names = getattr(model, "feature_names_in_", None)
+    feature_names: Optional[List[str]] = (
+        [str(c) for c in list(raw_names)] if raw_names is not None else None
+    )
+
+    fi = getattr(model, "feature_importances_", None)
+    coef = getattr(model, "coef_", None)
+
+    method: str
+    ranked: List[Dict[str, Any]] = []
+
+    if fi is not None:
+        method = "feature_importances"
+        vals = [float(v) for v in list(fi)]
+        n_feat = len(vals)
+        names = (
+            feature_names
+            if (feature_names is not None and len(feature_names) == n_feat)
+            else [f"f{i}" for i in range(n_feat)]
+        )
+        pairs = sorted(
+            [(names[i], vals[i], i) for i in range(n_feat)],
+            key=lambda t: abs(t[1]),
+            reverse=True,
+        )
+        for rank, (fname, imp, idx) in enumerate(pairs, start=1):
+            ranked.append(
+                {
+                    "rank": rank,
+                    "feature": fname,
+                    "index": idx,
+                    "importance": round(imp, 8),
+                }
+            )
+    elif coef is not None:
+        method = "coefficients"
+        coef_list = coef.tolist() if hasattr(coef, "tolist") else list(coef)
+        if coef_list and isinstance(coef_list[0], (list, tuple)):
+            # 2D coef matrix (n_classes_or_targets, n_features)
+            n_feat = len(coef_list[0])
+            names = (
+                feature_names
+                if (feature_names is not None and len(feature_names) == n_feat)
+                else [f"f{i}" for i in range(n_feat)]
+            )
+            mags = []
+            for j in range(n_feat):
+                col_vals = [float(row[j]) for row in coef_list]
+                l2 = math.sqrt(sum(v * v for v in col_vals) / max(len(col_vals), 1))
+                mean_signed = sum(col_vals) / max(len(col_vals), 1)
+                mags.append((names[j], l2, mean_signed, j))
+            mags.sort(key=lambda t: t[1], reverse=True)
+            for rank, (fname, mag, signed, idx) in enumerate(mags, start=1):
+                ranked.append(
+                    {
+                        "rank": rank,
+                        "feature": fname,
+                        "index": idx,
+                        "importance": round(mag, 8),
+                        "coefficient": round(signed, 8),
+                    }
+                )
+        else:
+            vals = [float(v) for v in coef_list]
+            n_feat = len(vals)
+            names = (
+                feature_names
+                if (feature_names is not None and len(feature_names) == n_feat)
+                else [f"f{i}" for i in range(n_feat)]
+            )
+            pairs = sorted(
+                [(names[i], abs(vals[i]), vals[i], i) for i in range(n_feat)],
+                key=lambda t: t[1],
+                reverse=True,
+            )
+            for rank, (fname, mag, signed, idx) in enumerate(pairs, start=1):
+                ranked.append(
+                    {
+                        "rank": rank,
+                        "feature": fname,
+                        "index": idx,
+                        "importance": round(mag, 8),
+                        "coefficient": round(signed, 8),
+                    }
+                )
+    else:
+        raise ValueError(
+            f"Model '{model_type}' does not expose 'feature_importances_' or 'coef_' for explanation ( >_< )"
+        )
+
+    if top_k is not None:
+        if top_k < 1:
+            raise ValueError("top_k must be >= 1 ( >_< )")
+        ranked = ranked[: int(top_k)]
+
+    return {
+        "path": str(model_path),
+        "model_type": model_type,
+        "method": method,
+        "n_features": getattr(model, "n_features_in_", len(ranked)),
+        "has_feature_names": feature_names is not None,
+        "features": ranked,
+    }
+
+
+def op_diff_dit(
+    path_a: str,
+    path_b: str,
+    data_path: Optional[str] = None,
+    target: Optional[str] = None,
+    task: str = "auto",
+) -> Dict[str, Any]:
+    """
+    Compare two `.dit` models across tag, size, metadata/hyperparameters, and optional eval metrics (＾▽＾).
+    """
+    info_a = op_inspect_dit(path_a)
+    info_b = op_inspect_dit(path_b)
+
+    meta_a = info_a.get("metadata") or {}
+    meta_b = info_b.get("metadata") or {}
+    all_keys = sorted(set(meta_a.keys()) | set(meta_b.keys()))
+
+    changed: Dict[str, Dict[str, Any]] = {}
+    only_in_a: Dict[str, Any] = {}
+    only_in_b: Dict[str, Any] = {}
+    for k in all_keys:
+        if k not in meta_b:
+            only_in_a[k] = meta_a[k]
+        elif k not in meta_a:
+            only_in_b[k] = meta_b[k]
+        elif meta_a[k] != meta_b[k]:
+            changed[k] = {"a": meta_a[k], "b": meta_b[k]}
+
+    report: Dict[str, Any] = {
+        "model_a": {
+            "path": info_a["path"],
+            "model_type": info_a["model_type"],
+            "tag": info_a["tag"],
+            "size_bytes": info_a["size_bytes"],
+        },
+        "model_b": {
+            "path": info_b["path"],
+            "model_type": info_b["model_type"],
+            "tag": info_b["tag"],
+            "size_bytes": info_b["size_bytes"],
+        },
+        "same_model_type": info_a["model_type"] == info_b["model_type"],
+        "same_tag": info_a["tag"] == info_b["tag"],
+        "size_delta_bytes": int(info_b["size_bytes"]) - int(info_a["size_bytes"]),
+        "metadata_diff": {
+            "changed": changed,
+            "only_in_a": only_in_a,
+            "only_in_b": only_in_b,
+        },
+    }
+
+    if data_path is not None:
+        if not target:
+            raise ValueError("--target is required when --data is provided for diff evaluation ( >_< )")
+        eval_a = op_eval(path_a, data_path, target=target, task=task)
+        eval_b = op_eval(path_b, data_path, target=target, task=task)
+        metric_deltas: Dict[str, float] = {}
+        for k, va in eval_a.get("metrics", {}).items():
+            vb = eval_b.get("metrics", {}).get(k)
+            if isinstance(va, (int, float)) and isinstance(vb, (int, float)):
+                metric_deltas[k] = round(float(vb) - float(va), 6)
+        report["evaluation"] = {
+            "data_path": str(data_path),
+            "target": target,
+            "model_a_metrics": eval_a.get("metrics", {}),
+            "model_b_metrics": eval_b.get("metrics", {}),
+            "metric_deltas_b_minus_a": metric_deltas,
+        }
+
+    return report
+
+
+def op_export(
+    model_path: str,
+    fmt: str,
+    out_path: str,
+    opset: int = 15,
+    prefix: str = "ochreml",
+) -> Dict[str, Any]:
+    """Export a `.dit` model to ONNX (`onnx`), zero-heap C99 (`c-header`), or `#![no_std]` Rust (`rust-nostd`) (*≧ω≦*)."""
+    src = ochreml._validate_dit_path(model_path)
+    p_src = Path(src)
+    if not p_src.exists():
+        raise FileNotFoundError(f"Model file not found: '{src}' (´；ω；`)")
+
+    norm_fmt = fmt.strip().lower()
+    out_p = Path(out_path)
+    out_p.parent.mkdir(parents=True, exist_ok=True)
+    info = op_inspect_dit(src)
+
+    if norm_fmt == "onnx":
+        rep = ochreml.export_onnx(src, str(out_p), opset=int(opset))
+        return {
+            "format": "onnx",
+            "source": str(p_src),
+            "model_type": info.get("model_type"),
+            **rep,
+        }
+    if norm_fmt in ("c-header", "c", "c99"):
+        code = ochreml.export_edge_c(src, out_path=str(out_p), prefix=prefix)
+        return {
+            "format": "c-header",
+            "source": str(p_src),
+            "model_type": info.get("model_type"),
+            "out_path": str(out_p),
+            "size_bytes": len(code.encode("utf-8")),
+            "prefix": prefix,
+        }
+    if norm_fmt in ("rust-nostd", "rust", "nostd"):
+        code = ochreml.export_edge_rust(src, out_path=str(out_p))
+        return {
+            "format": "rust-nostd",
+            "source": str(p_src),
+            "model_type": info.get("model_type"),
+            "out_path": str(out_p),
+            "size_bytes": len(code.encode("utf-8")),
+        }
+
+    raise ValueError(
+        f"Unsupported export format '{fmt}'. Expected one of: onnx, c-header, rust-nostd ( >_< )"
+    )

@@ -1,8 +1,7 @@
 //! The command line: its arguments, and what each command prints and exits with.
 
 use std::ffi::OsString;
-use std::fs;
-use std::io::{self, IsTerminal};
+use std::io::{self, IsTerminal, Write as _};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -444,7 +443,7 @@ struct IndexCmdArgs {
 #[derive(Debug, clap::Args)]
 struct McpArgs {
     /// Project root directory bounding all local file reads and writes.
-    #[arg(long)]
+    #[arg(long, env = "XPD_MCP_ROOT")]
     root: Option<PathBuf>,
     /// Wire transport (`stdio` or `http` Streamable HTTP).
     #[arg(long, value_enum, default_value_t = McpTransport::Stdio)]
@@ -458,7 +457,8 @@ struct McpArgs {
 }
 
 fn run_mcp_cmd(args: McpArgs) -> Result<()> {
-    let (policy, options) = McpOptions::resolve(args.root, args.transport, args.host, args.port)?;
+    let (policy, options) =
+        McpOptions::resolve(args.root.as_deref(), args.transport, args.host, args.port)?;
     run_mcp_server(policy, options)
 }
 
@@ -1231,8 +1231,11 @@ fn equiv(scripts: &[PathBuf], since: Option<&str>, contract: Option<PathBuf>) ->
     let (mut paths, committed) = match (scripts, since) {
         ([old, new], None) => (vec![old.clone(), new.clone()], None),
         ([script], Some(commit)) => {
-            let committed = Committed::write(script, commit)?;
-            (vec![committed.0.clone(), script.clone()], Some(committed))
+            let committed = committed(script, commit)?;
+            (
+                vec![committed.to_path_buf(), script.clone()],
+                Some(committed),
+            )
         }
         ([_], None) => anyhow::bail!(
             "name the script before the change and the script after it, or one script with --since <commit>"
@@ -1256,8 +1259,11 @@ pub(crate) fn run_equiv_json(
     let (mut paths, committed) = match (scripts, since) {
         ([old, new], None) => (vec![old.clone(), new.clone()], None),
         ([script], Some(commit)) => {
-            let committed = Committed::write(script, commit)?;
-            (vec![committed.0.clone(), script.clone()], Some(committed))
+            let committed = committed(script, commit)?;
+            (
+                vec![committed.to_path_buf(), script.clone()],
+                Some(committed),
+            )
         }
         ([_], None) => {
             anyhow::bail!("name two scripts (before and after), or one script with `since` commit")
@@ -1293,43 +1299,37 @@ pub(crate) fn run_equiv_json(
     )
 }
 
-/// The version of a script in a git commit, in a file that is removed when this is dropped.
-struct Committed(PathBuf);
-
-impl Committed {
-    fn write(script: &Path, commit: &str) -> Result<Self> {
-        let name = script
-            .file_name()
-            .and_then(|name| name.to_str())
-            .with_context(|| format!("{} names no file", script.display()))?;
-        let folder = match script.parent() {
-            Some(folder) if !folder.as_os_str().is_empty() => folder,
-            _ => Path::new("."),
-        };
-        let shown = Command::new("git")
-            .arg("-C")
-            .arg(folder)
-            .args(["show", &format!("{commit}:./{name}")])
-            .output()
-            .context("cannot start git")?;
-        anyhow::ensure!(
-            shown.status.success(),
-            "git has no {} in {commit}: {}",
-            script.display(),
-            String::from_utf8_lossy(&shown.stderr).trim()
-        );
-        let path = folder.join(format!(".xpd-equiv-{}-{name}", std::process::id()));
-        fs::write(&path, shown.stdout)
-            .with_context(|| format!("cannot write {}", path.display()))?;
-        Ok(Self(path))
-    }
-}
-
-/// Removes the file. It may be gone already, and the comparison is printed either way.
-impl Drop for Committed {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
-    }
+/// The version of a script in a git commit, in a file beside it that is removed when the
+/// returned path is dropped.
+fn committed(script: &Path, commit: &str) -> Result<tempfile::TempPath> {
+    let name = script
+        .file_name()
+        .and_then(|name| name.to_str())
+        .with_context(|| format!("{} names no file", script.display()))?;
+    let folder = match script.parent() {
+        Some(folder) if !folder.as_os_str().is_empty() => folder,
+        _ => Path::new("."),
+    };
+    let shown = Command::new("git")
+        .arg("-C")
+        .arg(folder)
+        .args(["show", &format!("{commit}:./{name}")])
+        .output()
+        .context("cannot start git")?;
+    anyhow::ensure!(
+        shown.status.success(),
+        "git has no {} in {commit}: {}",
+        script.display(),
+        String::from_utf8_lossy(&shown.stderr).trim()
+    );
+    let mut file = tempfile::Builder::new()
+        .prefix(".xpd-equiv-")
+        .suffix(&format!("-{name}"))
+        .tempfile_in(folder)
+        .with_context(|| format!("cannot write a copy of {} in {}", name, folder.display()))?;
+    file.write_all(&shown.stdout)
+        .with_context(|| format!("cannot write {}", file.path().display()))?;
+    Ok(file.into_temp_path())
 }
 
 /// Runs `script` with the project's Python and passes on its exit code.
@@ -1495,14 +1495,9 @@ fn print_entries(entries: &[index::Entry], format: Format, detail: Detail) -> Re
 /// Prints the issues that the code of each playbook has under the strict style, and gives the
 /// number of playbooks with an issue. A playbook states the house style, so its own code must
 /// have none.
-fn unclean_playbooks() -> Result<usize> {
+fn report_playbooks(playbooks: &[index::Entry], per_playbook: Vec<Vec<String>>) -> usize {
     let mut unclean = 0;
-    let playbooks = index::playbooks()?;
-    for playbook in &playbooks {
-        let issues = match &playbook.recipe {
-            Some(recipe) => crate::recipe::playbook_issues(recipe)?,
-            None => Vec::new(),
-        };
+    for (playbook, issues) in playbooks.iter().zip(per_playbook) {
         if !issues.is_empty() {
             unclean += 1;
             println!(
@@ -1519,7 +1514,89 @@ fn unclean_playbooks() -> Result<usize> {
         playbooks.len() - unclean,
         playbooks.len()
     );
-    Ok(unclean)
+    unclean
+}
+
+struct ParsedQuestion<'a> {
+    query: &'a str,
+    expected: Vec<&'a str>,
+    kind: Kind,
+    needs_model: bool,
+}
+
+fn parse_ranking_questions<'a>(
+    library: &index::Library,
+    questions: &'a [serde_json::Value],
+) -> Result<Vec<ParsedQuestion<'a>>> {
+    let mut parsed = Vec::with_capacity(questions.len());
+    for question in questions {
+        let query = question["query"].as_str().context("question needs query")?;
+        let expected: Vec<&str> = match &question["expected"] {
+            Value::Array(names) => names.iter().filter_map(Value::as_str).collect(),
+            name => name.as_str().into_iter().collect(),
+        };
+        let mut kinds = Vec::new();
+        for name in &expected {
+            let entry = index::api(library, name)?
+                .with_context(|| format!("expected entry {name} is absent from the index"))?;
+            kinds.push(entry.kind);
+        }
+        let kind = *kinds.first().context("question needs expected")?;
+        anyhow::ensure!(
+            kinds.iter().all(|k| *k == kind),
+            "{query}: the expected entries must be of one kind"
+        );
+        parsed.push(ParsedQuestion {
+            query,
+            expected,
+            kind,
+            needs_model: question["needs_model"] == true,
+        });
+    }
+    Ok(parsed)
+}
+
+fn check_playbooks_parallel() -> Result<(Vec<index::Entry>, Vec<Vec<String>>)> {
+    use rayon::prelude::*;
+
+    let playbooks = index::playbooks()?;
+    let per_playbook: Vec<Vec<String>> = playbooks
+        .par_iter()
+        .map(|playbook| match &playbook.recipe {
+            Some(recipe) => crate::recipe::playbook_issues(recipe),
+            None => Ok(Vec::new()),
+        })
+        .collect::<Result<_>>()?;
+    Ok((playbooks, per_playbook))
+}
+
+fn check_ranking_match(
+    search: usize,
+    name: &str,
+    q: &ParsedQuestion<'_>,
+    matches: index::Matches,
+    asked: &mut [usize; 2],
+    failed: &mut [usize; 2],
+) {
+    asked[search] += 1;
+    let found = match q.kind {
+        Kind::Symbol => matches.symbols,
+        Kind::Rule => matches.rules,
+        Kind::Recipe => matches.recipes,
+    };
+    if !found.iter().any(|e| q.expected.contains(&e.name.as_str())) {
+        failed[search] += 1;
+        println!(
+            "FAIL with {name}: {} expected {}; found {}",
+            q.query,
+            q.expected.join(" or "),
+            found
+                .iter()
+                .map(|e| e.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+    }
 }
 
 /// Asks each question of `path` and fails when its expected entry misses the top five. It also
@@ -1529,62 +1606,70 @@ fn unclean_playbooks() -> Result<usize> {
 /// with the model.
 fn check_ranking(indexes: &[PathBuf], path: &std::path::Path) -> Result<()> {
     let questions: Vec<serde_json::Value> = serde_json::from_str(&std::fs::read_to_string(path)?)?;
-    let with_model = index::load(indexes)?;
-    let keywords = index::load(indexes)?.keywords_only();
-    let searches = [
-        ("keywords", &keywords),
-        ("keywords and the embedding model", &with_model),
-    ];
+    let library = index::load(indexes)?;
     let (open, questions): (Vec<_>, Vec<_>) = questions
         .into_iter()
         .partition(|question| question["open"] == true);
-    let has_model = with_model.ensure_model();
+    let has_model = library.ensure_model();
+    let parsed = parse_ranking_questions(&library, &questions)?;
+    let keyword_indices: Vec<usize> = parsed
+        .iter()
+        .enumerate()
+        .filter(|(_, q)| !q.needs_model)
+        .map(|(idx, _)| idx)
+        .collect();
+    let keyword_requests: Vec<(&str, Kind)> = keyword_indices
+        .iter()
+        .map(|&idx| (parsed[idx].query, parsed[idx].kind))
+        .collect();
+    let (keyword_results, (model_results, playbooks_result)) = rayon::join(
+        || {
+            index::find_batch(
+                &library,
+                &keyword_requests,
+                5,
+                index::BatchSearchMode::KeywordsOnly,
+            )
+        },
+        || {
+            rayon::join(
+                || {
+                    has_model.then(|| {
+                        let model_requests: Vec<(&str, Kind)> =
+                            parsed.iter().map(|q| (q.query, q.kind)).collect();
+                        index::find_batch(
+                            &library,
+                            &model_requests,
+                            5,
+                            index::BatchSearchMode::WithModel,
+                        )
+                    })
+                },
+                check_playbooks_parallel,
+            )
+        },
+    );
+
     let mut asked = [0; 2];
     let mut failed = [0; 2];
-    for question in &questions {
-        let query = question["query"].as_str().context("question needs query")?;
-        let expected: Vec<&str> = match &question["expected"] {
-            Value::Array(names) => names.iter().filter_map(Value::as_str).collect(),
-            name => name.as_str().into_iter().collect(),
-        };
-        let mut kinds = Vec::new();
-        for name in &expected {
-            let entry = index::api(&keywords, name)?
-                .with_context(|| format!("expected entry {name} is absent from the index"))?;
-            kinds.push(entry.kind);
+    let mut keyword_iter = keyword_indices.into_iter().zip(keyword_results).peekable();
+    let mut model_iter = model_results.map(Vec::into_iter);
+    for (idx, q) in parsed.iter().enumerate() {
+        if let Some((_, matches)) = keyword_iter.next_if(|(ki, _)| *ki == idx) {
+            check_ranking_match(0, "keywords", q, matches, &mut asked, &mut failed);
         }
-        let kind = *kinds.first().context("question needs expected")?;
-        anyhow::ensure!(
-            kinds.iter().all(|k| *k == kind),
-            "{query}: the expected entries must be of one kind"
-        );
-        let needs_model = question["needs_model"] == true;
-        for (search, (name, library)) in searches.iter().enumerate() {
-            if (search == 0 && needs_model) || (search == 1 && !has_model) {
-                continue;
-            }
-            asked[search] += 1;
-            let matches = index::find(library, query, None, Some(kind), Some(5));
-            let found = match kind {
-                Kind::Symbol => matches.symbols,
-                Kind::Rule => matches.rules,
-                Kind::Recipe => matches.recipes,
-            };
-            if !found.iter().any(|e| expected.contains(&e.name.as_str())) {
-                failed[search] += 1;
-                println!(
-                    "FAIL with {name}: {query} expected {}; found {}",
-                    expected.join(" or "),
-                    found
-                        .iter()
-                        .map(|e| e.name.as_str())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                );
-            }
+        if let Some(matches) = model_iter.as_mut().and_then(Iterator::next) {
+            check_ranking_match(
+                1,
+                "keywords and the embedding model",
+                q,
+                matches,
+                &mut asked,
+                &mut failed,
+            );
         }
     }
-    for (search, (name, _)) in searches.iter().enumerate() {
+    for (search, name) in [(0, "keywords"), (1, "keywords and the embedding model")] {
         if search == 1 && !has_model {
             println!("The embedding model is absent, so search with it is not checked");
         } else {
@@ -1595,7 +1680,8 @@ fn check_ranking(indexes: &[PathBuf], path: &std::path::Path) -> Result<()> {
             );
         }
     }
-    let unclean = unclean_playbooks()?;
+    let (playbooks, per_playbook) = playbooks_result?;
+    let unclean = report_playbooks(&playbooks, per_playbook);
     println!("{} open questions are recorded and not checked", open.len());
     let missing = index::records_without_vector();
     if let Some(first) = missing.first() {

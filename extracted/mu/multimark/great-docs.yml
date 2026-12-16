@@ -87,6 +87,36 @@ reference:
       - ListType
       - DelimType
 
+  - title: JSON
+    desc: The syntax tree as JSON, in the mdast format of remark
+    contents:
+      - markdown_to_json
+
+  - title: Streaming
+    desc: Rendering Markdown that's still being written
+    contents:
+      - heal
+
+  - title: Extracting Code
+    desc: Getting the code blocks out of a document
+    contents:
+      - extract_code
+      - name: CodeBlock
+        members: false
+
+  - title: Chunking
+    desc: Splitting a document along its structure, as for RAG
+    contents:
+      - chunk_markdown
+      - name: Chunk
+        members: false
+
+  - title: Extracting Tables
+    desc: Getting the tables out of a document, as data
+    contents:
+      - extract_tables
+      - Table
+
   - title: Utility
     desc: Package information
     contents:
@@ -121,6 +151,12 @@ nav_icons:
     Performance: zap
     Command-Line Interface: terminal
     Parsing and AST: tree-deciduous
+    Streaming LLM Output: message-square-text
+    Extracting Code Blocks: braces
+    Chunking for RAG: scissors
+    JSON and mdast: file-json
+    Extracting Tables: table
+    Markdown in LLM Apps: bot
 
 # Tags
 # ----
@@ -139,6 +175,7 @@ tags:
     Options: toggle-left
     Security: shield
     Performance: zap
+    Streaming: activity
 
 # CLI Documentation
 # -----------------

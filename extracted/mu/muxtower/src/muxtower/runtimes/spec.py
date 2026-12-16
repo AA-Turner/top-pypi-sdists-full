@@ -3,6 +3,7 @@ $XDG_CONFIG_HOME/muxtower/runtimes/. An owner's file naming a shipped runtime ov
 changes (`runtimes/overlay.py`), unless it says `replace = true` (then it replaces it, as before); a file with a
 new name adds a runtime."""
 
+import hashlib
 import json
 import logging
 import re
@@ -36,6 +37,7 @@ from muxtower.summaries.cli import SUMMARIZERS
 from muxtower.tokens.spec import UsageConfig, checked_usage
 
 logger = logging.getLogger("muxtower.runtimes")
+SLASH_NAME = re.compile(r"[A-Za-z][\w:-]{0,63}")  # a command word an agent may send (`agent_slash_commands`)
 
 
 class Step(BaseModel):
@@ -406,6 +408,10 @@ class RuntimeConfig(BaseModel):
     account_home_env: Annotated[str | None, SHIPPED] = Field(default=None, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
     account_default_folder: Annotated[str | None, SHIPPED] = None
     auth_overrides: Annotated[list[str], SHIPPED, MERGE_SET] = Field(default_factory=list)
+    # What a Claude Code session passes to the processes it starts (its provider, its gateway, its models), as
+    # names or `*` patterns: not passed on to the tmux server or any agent when the daemon was started inside one
+    # (`infra/tmux.py` `drop_provider_env`), and unset in a server that still has them. Never touched otherwise.
+    inherited_provider_env: Annotated[list[str], SHIPPED, MERGE_SET] = Field(default_factory=list)
     login_command: Annotated[str | None, SHIPPED] = None
     login_check: Annotated[str | None, SHIPPED] = None
     # The subscription its logins are signed into, whose usage is read (`subscriptions/`: "claude", "codex");
@@ -480,6 +486,8 @@ class RuntimeConfig(BaseModel):
                 raise ValueError("account_default_folder must be relative to the user's home")
             if any(not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name) for name in self.auth_overrides):
                 raise ValueError("auth_overrides must contain environment variable names")
+        if any(not re.fullmatch(r"[A-Za-z_*][A-Za-z0-9_*]*", name) for name in self.inherited_provider_env):
+            raise ValueError("inherited_provider_env holds environment variable names, `*` allowed")
         return self
 
     default_state: AgentState = AgentState.UNKNOWN
@@ -536,6 +544,20 @@ class RuntimeConfig(BaseModel):
     def _shell_prefixes(cls, value: list[str]) -> list[str]:
         if any(not p or len(p) > 8 or p != p.strip() or not p.isprintable() for p in value):
             raise ValueError("shell_prefixes are 1 to 8 printable characters, no surrounding whitespace")
+        return value
+
+    # The slash commands anyone but the owner may send its sessions (an agent's message, task or first prompt, a
+    # trigger's, the Inbox's), each without its "/": any other at a line's start is refused
+    # (`sessions/shell_prefix.py`). Only those that change nothing outside the conversation: a skill or custom
+    # command can run shell commands as it loads, and others change settings, permissions or sign-in. Merged as a
+    # set: an owner's file adds commands (theirs to allow), never takes the shipped ones away.
+    agent_slash_commands: Annotated[list[str], SHIPPED, MERGE_SET] = Field(default_factory=list)
+
+    @field_validator("agent_slash_commands")
+    @classmethod
+    def _agent_slash_commands(cls, value: list[str]) -> list[str]:
+        if any(not SLASH_NAME.fullmatch(c) for c in value):
+            raise ValueError('agent_slash_commands are command words without their "/" (letters, digits, - _ :)')
         return value
 
     # ← at its empty prompt moves the conversation to the background (Claude Code 2.1.322+): the app asks first.
@@ -1374,7 +1396,9 @@ def _checked_launch(config: RuntimeConfig, file: str) -> RuntimeConfig:
     )
 
 
-def load_runtimes(user_dir: Path | None, marks_dir: Path | None = None) -> dict[str, Runtime]:
+def load_runtimes(
+    user_dir: Path | None, marks_dir: Path | None = None, *, managed: dict[str, str] | None = None
+) -> dict[str, Runtime]:
     """The shipped runtimes, then the owner's files in `user_dir` over them; then each mark in `marks_dir`
     (`<runtime>.svg`, `read_marks`) over the mark its runtime file gave."""
     defaults = resources.files("muxtower.runtimes") / "defaults"
@@ -1384,7 +1408,9 @@ def load_runtimes(user_dir: Path | None, marks_dir: Path | None = None) -> dict[
         runtimes.update(_load_dir(user_dir, "user", runtimes, shipped_data))
     if marks_dir is not None:
         for name, icon in read_marks(marks_dir, set(runtimes)).items():
-            runtimes[name].icon = icon
+            # Downloads are display overrides. Keep the base shape in sessions and node hellos.
+            if not managed or managed.get(name) != hashlib.sha256(icon.svg).hexdigest():
+                runtimes[name].icon = icon
     return runtimes
 
 

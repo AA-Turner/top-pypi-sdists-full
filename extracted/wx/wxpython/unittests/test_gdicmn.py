@@ -39,6 +39,11 @@ class TestPoint(unittest.TestCase):
         a = np.array([123,456])
         p = wx.Point(a)
 
+    def test_float_seq_truncated(self):
+        r = wx.Rect()
+        r.SetPosition((10.9, -20.9))
+        self.assertEqual(r.GetPosition().Get(), (10, -20))
+
 
     def test_DefaultPosition(self):
         wx.DefaultPosition
@@ -155,6 +160,14 @@ class TestPoint(unittest.TestCase):
         assert v3 == (13, 17)
         assert v4 == (14, 19)
 
+    def test_floatingDivide(self):
+        v0 = wx.Point(30, 41)
+        assert v0 / 4 == (7, 10)
+        assert v0 / 4.0 == (8, 10)
+        assert v0 / 4.4 == (7, 9)
+        v0 /= 2.0
+        assert v0 == (15, 21)
+
 #---------------------------------------------------------------------------
 
 
@@ -176,6 +189,10 @@ class TestSize(unittest.TestCase):
     def test_bogus_ctor(self):
         with self.assertRaises(TypeError):
             s = wx.Size("aa", "bb")
+
+    def test_float_seq_truncated(self):
+        s = wx.Size((10.9, -20.9))
+        self.assertEqual(s.Get(), (10, -20))
 
     def test_DecBy(self):
         s = wx.Size(100,100)
@@ -302,6 +319,14 @@ class TestSize(unittest.TestCase):
         assert v3 == (13, 18)
         assert v4 == (15, 20)
 
+    def test_floatingDivide(self):
+        v0 = wx.Size(30, 41)
+        assert v0 / 4 == (7, 10)
+        assert v0 / 4.0 == (8, 10)
+        assert v0 / 4.4 == (7, 9)
+        v0 /= 2.0
+        assert v0 == (15, 21)
+
 
 #---------------------------------------------------------------------------
 
@@ -328,16 +353,21 @@ class TestRealPoint(unittest.TestCase):
         p.y += 2
 
 
-    @unittest.skip("Fails: https://github.com/wxWidgets/Phoenix/issues/2070")
     def test_GetIM(self):
         # Test the immutable version returned by GetIM
-        obj = wx.RealPoint(1,2)
+        obj = wx.RealPoint(1.2, 3.4)
         im = obj.GetIM()
         assert isinstance(im, tuple)
         assert im.x == obj.x
         assert im.y == obj.y
         obj2 = wx.RealPoint(im)
         assert obj == obj2
+
+
+    def test_ctorSequence(self):
+        self.assertEqual(wx.RealPoint((1.2, 3.4)), wx.RealPoint(1.2, 3.4))
+        self.assertEqual(wx.RealPoint([1.2, 3.4]), wx.RealPoint(1.2, 3.4))
+        self.assertEqual(wx.RealPoint(wx.Point(1, 2)), wx.RealPoint(1.0, 2.0))
 
 
     def test_floatingMultiply(self):
@@ -353,6 +383,14 @@ class TestRealPoint(unittest.TestCase):
         assert round(v3.y, 2) == 17.60
         assert round(v4.x, 2) == 14.70
         assert round(v4.y, 2) == 19.60
+
+    def test_floatingDivide(self):
+        v0 = wx.RealPoint(3, 4)
+        assert v0 / 2 == (1.5, 2.0)
+        assert v0 / 2.0 == (1.5, 2.0)
+        assert v0 / 0.5 == (6.0, 8.0)
+        v0 /= 4.0
+        assert v0 == (0.75, 1.0)
 
 
 #---------------------------------------------------------------------------
@@ -402,6 +440,10 @@ class TestRect(unittest.TestCase):
         import numpy as np
         r1 = wx.Rect( np.array([1,2,3,4]) )
         self.assertTrue(r1 == (1,2,3,4))
+
+    def test_float_seq_truncated(self):
+        r = wx.Rect((1.9, 2.5, 10.9, -20.9))
+        self.assertEqual(r.Get(), (1, 2, 10, -20))
 
 
     def test_GetIM(self):

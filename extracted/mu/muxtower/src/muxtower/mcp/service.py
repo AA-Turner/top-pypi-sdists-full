@@ -6,6 +6,7 @@ from dataclasses import replace
 
 from pydantic import BaseModel, Field
 
+from muxtower import __version__
 from muxtower.concierge.service import ConciergeService
 from muxtower.errors import Conflict, Invalid
 from muxtower.mcp.caller import CALLER, Caller
@@ -72,6 +73,10 @@ class ApproveArgs(SessionArg):
     expected: str | None = Field(default=None, description="REQUEST id from read_session")
 
 
+class VersionsArgs(BaseModel):
+    pass
+
+
 class DenyArgs(SessionArg):
     expected: str | None = Field(default=None, description="REQUEST id from read_session")
 
@@ -110,6 +115,7 @@ class McpTools:
             Tool("deny", "Decline a session's pending prompt.", DenyArgs, self.deny),
             Tool("interrupt", "Stop what a session is doing (its turn); nothing if it is idle.", SessionArg,
                  self.interrupt),  # fmt: skip
+            Tool("versions", "muxtower's version on each machine (hub, nodes).", VersionsArgs, self.versions),
         ]  # fmt: skip
         self.session_tools = SessionTools(directory, launcher, hub, machines, teams, archiver)
         tools += self.session_tools.tools()
@@ -126,12 +132,19 @@ class McpTools:
             "list_sessions": lambda t: listing_everywhere(t.name, t.run, forward),
             "start_session": lambda t: starting_anywhere(t.run, forward, hub),
             "list_events": lambda t: events_everywhere(t.run, forward),
+            "versions": lambda t: listing_everywhere(t.name, t.run, forward, "version"),
         }
         tools = [replace(t, run=everywhere[t.name](t)) if t.name in everywhere else t for t in tools]
         self.tools = {t.name: t for t in tools}
         # Tools for the concierge alone (the Inbox): no other caller lists or calls them. Set by the app.
         self.concierge_tools: dict[str, Tool] = {}
         self.is_node: Callable[[], bool] = lambda: False
+        # This daemon's version and its nodes' (set by the app; a node's is asked of its hub: `versions`).
+        self.versions_here: Callable[[], str] = lambda: f"{hub} (this machine) {__version__}"
+
+    def versions(self, _: VersionsArgs) -> str:
+        """For an agent that checks what runs where (a PM before a release): no token but its session's."""
+        return self.versions_here()
 
     def is_concierge(self, caller: Caller) -> bool:
         """The concierge, on the hub: a node's sessions never get its tools."""
@@ -141,11 +154,13 @@ class McpTools:
     def listed(self, caller: Caller) -> list[Tool]:
         """The tools `caller` sees: everyone's, and the concierge's own after them for the concierge."""
         mine = list(self.concierge_tools.values()) if self.is_concierge(caller) else []
-        return [*self.tools.values(), *mine]
+        return [t for t in [*self.tools.values(), *mine] if self.find(t.name, caller) is not None]
 
     def find(self, name: str, caller: Caller) -> Tool | None:
-        if name in self.tools:
-            return self.tools[name]
+        if tool := self.tools.get(name):
+            if tool.sessions_only and (not caller.session_id or self.is_concierge(caller)):
+                return None
+            return tool
         return self.concierge_tools.get(name) if self.is_concierge(caller) else None
 
     def _target(self, session_id: str) -> Session:
@@ -225,7 +240,7 @@ class McpTools:
         label = caller_label(caller, self.directory, self.teams)
         text = headed(args.text, label, s.needs_attention, self._offered(s))
         if not caller.is_owner:  # an agent's "!cmd" would run as a shell command there (`sessions/shell_prefix.py`)
-            self.directory.refuse_shell_text(s, text)
+            self.directory.refuse_unowned_text(s, text)
         mark = self.directory.typed_mark()
         self.directory.send_input(s.id, SendInput(text=text, enter=True))
         if self.directory.sent_after(s.id, mark) is False:

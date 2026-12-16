@@ -411,6 +411,81 @@ fn test_durable_write_leaves_no_temp_file() {
     );
 }
 
+/// A durable write lands when the unit's file path is longer than `MAX_PATH`
+/// (260 characters). On Windows the write-through `MoveFileExW` refused such a
+/// path with os error 3, so a project in a deep folder could not save user
+/// writes (SNOW-4763407).
+#[test]
+fn test_durable_write_through_a_path_longer_than_max_path() {
+    let dir = temp_dir();
+    let root = dir.path().join("d".repeat(150)).join("e".repeat(150));
+    let registry = CodeUnitRegistry::init(&root).unwrap();
+
+    let mut cu = make_code_unit("id1", "Table1", CodeUnitObjectType::Table);
+    registry.create(&mut cu, None).unwrap();
+    let file = registry.storage.files().path_for("id1");
+    assert!(file.as_os_str().len() > 260, "{}", file.display());
+
+    let batch: Vec<(&str, Vec<(&str, Value)>)> = vec![(
+        "id1",
+        vec![("source.name", Value::String("Renamed".to_string()))],
+    )];
+    let result = registry.update_batch(&batch, None).unwrap();
+    assert!(result.failed.is_empty(), "failed units: {:?}", result.failed);
+    assert_eq!(
+        registry
+            .get_by_id("id1", None)
+            .unwrap()
+            .source
+            .unwrap()
+            .name
+            .unwrap(),
+        "Renamed"
+    );
+}
+
+/// Every write path works on a unit file path longer than `MAX_PATH`, here
+/// built from a chain of short folders: create, read back, rewrite over the
+/// existing file (`MOVEFILE_REPLACE_EXISTING` on Windows), and delete, with no
+/// temp file left behind. Runs on every OS (SNOW-4763407).
+#[test]
+fn test_durable_write_round_trip_under_a_long_folder_chain() {
+    let dir = temp_dir();
+    let mut root = dir.path().to_path_buf();
+    for i in 0..8 {
+        root.push(format!("{i}{}", "p".repeat(39)));
+    }
+    let registry = CodeUnitRegistry::init(&root).unwrap();
+    let file = registry.storage.files().path_for("id1");
+    assert!(file.as_os_str().len() > 260, "{}", file.display());
+
+    let mut cu = make_code_unit("id1", "Table1", CodeUnitObjectType::Table);
+    registry.create(&mut cu, None).unwrap();
+    let loaded = registry.get_by_id("id1", None).unwrap();
+    assert_eq!(loaded.source.unwrap().name.as_deref(), Some("Table1"));
+
+    let batch: Vec<(&str, Vec<(&str, Value)>)> = vec![(
+        "id1",
+        vec![("source.name", Value::String("Renamed".to_string()))],
+    )];
+    let result = registry.update_batch(&batch, None).unwrap();
+    assert!(result.failed.is_empty(), "failed units: {:?}", result.failed);
+    let loaded = registry.get_by_id("id1", None).unwrap();
+    assert_eq!(loaded.source.unwrap().name.as_deref(), Some("Renamed"));
+
+    let leftover: Vec<_> = fs::read_dir(root.join("registry"))
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("tmp"))
+        .collect();
+    assert!(leftover.is_empty(), "leftover temp files: {leftover:?}");
+
+    registry.delete("id1").unwrap();
+    assert!(!stored(&registry, "id1"));
+    assert!(registry.get_by_id("id1", None).is_err());
+}
+
 #[test]
 fn test_update_batch_partial_failure_not_found() {
     let dir = temp_dir();

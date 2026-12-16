@@ -329,6 +329,17 @@ impl HarnessSession {
         )
     }
 
+    /// Whether the model's tool list offers `search_tool_functions` under the
+    /// Session's current tools.
+    #[cfg(feature = "python-binding")]
+    pub(crate) fn offers_tool_discovery(&self) -> bool {
+        self.state
+            .resolved_tools()
+            .top_level_tools()
+            .iter()
+            .any(|tool| crate::core::features::tool_discovery::is_direct_name(&tool.name))
+    }
+
     /// The key of the tool each of `names` reaches as a top-level model call in
     /// this Session, in order, or `None` for a name no top-level tool has.
     #[cfg(feature = "python-binding")]

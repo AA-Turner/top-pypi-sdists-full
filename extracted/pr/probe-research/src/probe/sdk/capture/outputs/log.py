@@ -7,6 +7,7 @@ import re
 import sys
 import time
 from pathlib import Path
+from typing import Any
 from ....foundation.durable import homedir, removal
 from ..logs import stream as _logstream
 from ....foundation.safe_warn import safe_warn as _diagnostics
@@ -87,6 +88,13 @@ def _private_dir(*parts: str) -> Path:
     return path
 
 
+def get_logs_dir() -> Path:
+    """The console logs' folder (`logs.early.get_logs_dir`'s), private, made when missing."""
+    if removal.was_removed():  # Probe was uninstalled under this process: its state stays gone
+        raise OSError(errno.ENOENT, "Probe was uninstalled from this computer")
+    return Path(_early.get_logs_dir())
+
+
 def _prune(directory: Path) -> None:
     cutoff = time.time() - RETAIN_SECONDS
     try:
@@ -110,7 +118,7 @@ def reserve_log_path(run_id: str) -> str:
     that attempt's cursor and unsent tail, for its recovery to send. Reusing
     the name would ship the dead attempt's tail as this one's output and start
     this one past its own first bytes."""
-    directory = _private_dir("logs")
+    directory = get_logs_dir()
     _prune(directory)
     _prune_spools(directory)
     for n in range(1, 1000):
@@ -348,17 +356,34 @@ class LogTeeMixin:
             )
         return self._queue_generated(self.log_name, data, meta=meta)
 
+    def defer_token_end(self, send: Any) -> bool:
+        """Audit 12-13 T3b: hold the job's token end (``send(client)``) until what printed after this run
+        finished is sent at exit (`_send_after_finish`), the run's last upload. False when no such send follows:
+        the caller ends now."""
+        if not getattr(self, "_is_after_finish_pending", False):
+            return False
+        self._token_end = send
+        return True
+
+    def is_log_late(self) -> bool:
+        """A helper still owes this run's whole log (T21's ``.late`` request): it uploads with the run's token."""
+        own = self._log_path
+        return bool(own) and os.path.exists(own + ".late")
+
     def _send_after_finish(self, rest: tuple[str, dict | None] | None) -> None:
         """What printed after this run finished (T15). None: the next run in this process took it as
         its head. Else ``(path, stats)`` of it at exit: when there is any, this run's log gets a new
-        version -- its own copy, the `AFTER_FINISH_MARKER` line, then the rest. Never raises."""
+        version -- its own copy, the `AFTER_FINISH_MARKER` line, then the rest. Then the job's token end it
+        held (`defer_token_end`), only when nothing of the run is left to send. Never raises."""
         own = self._log_path
         rest_path = rest[0] if rest is not None else None
+        is_sent = False  # None (another run took the tail, or the tee is gone): never ends the token
         try:
             if rest is None:
                 return
             tail = Path(rest_path).read_bytes()
             if not tail.strip():
+                is_sent = True
                 return
             head = getattr(self, "_log_bytes_sent", None)
             if head is None:
@@ -375,10 +400,14 @@ class LogTeeMixin:
                 meta["log_incomplete"] = True
             joint = b"" if not head or head.endswith(b"\n") else b"\n"
             if self._queue_log_bytes(head + joint + AFTER_FINISH_MARKER + tail, meta, rest_path):
-                self._send_before_exit()
+                is_sent = self._send_before_exit()
         except Exception:  # noqa: BLE001 -- at exit, best effort
             pass
         finally:
+            self._is_after_finish_pending = False
+            end, self._token_end = getattr(self, "_token_end", None), None
+            if end is not None and is_sent and not self.is_log_late():
+                self._send_token_end(end)
             self._log_bytes_sent = None
             # The run's own copy only once its log was queued (a finalize that could not queue it retries from it)
             # and no late sender still needs it (`.late`, T21).
@@ -387,17 +416,19 @@ class LogTeeMixin:
                 if path:
                     _discard_local_log(path)
 
-    def _send_before_exit(self) -> None:
+    def _send_before_exit(self) -> bool:
         """Deliver this run's queued log version now, as the run (`recovery._recovery_client`: the run's
         context and credential; the run's own client is closed by now), within AFTER_FINISH_SEND_SECONDS.
-        What is left goes to the detached drain. An offline run's queue waits for `probe sync`."""
+        What is left goes to the detached drain. An offline run's queue waits for `probe sync`. Whether
+        nothing of the run is left queued."""
         client = None
+        is_sent = False
         try:
             from ...delivery.transport.deadlines import deadline_scope, without_patience
             from .recovery import _recovery_client
 
             client, _journal = _recovery_client(self._record(shared_with=[]))
-            deadline = time.monotonic() + AFTER_FINISH_SEND_SECONDS
+            deadline = self._exit_send_deadline = time.monotonic() + AFTER_FINISH_SEND_SECONDS
             with without_patience(), deadline_scope(deadline):
                 while client is not None and time.monotonic() < deadline:
                     # Bounded on the drain lock too: a detached drain mid-pass may hold it, and then
@@ -405,6 +436,7 @@ class LogTeeMixin:
                     left = deadline - time.monotonic()
                     report = client._drain_for_close(self.run_id, lock_timeout=min(1.0, left))
                     if not report.lock_busy and not report.remaining:
+                        is_sent = not report.dead_lettered and self._has_nothing_left(client)
                         break
                     if report.unreachable or report.auth_blocked:
                         break  # left for the drain: nothing here will change that in seconds
@@ -415,6 +447,39 @@ class LogTeeMixin:
             if client is not None:
                 try:
                     client._kick_drainer(force=True)  # a no-op when nothing is left
+                    client.close()
+                except Exception:  # noqa: BLE001
+                    pass
+        return is_sent
+
+    def _has_nothing_left(self, client: Any) -> bool:
+        """Nothing of this run left in the outbox (the same check `finish()` makes before ending the token)."""
+        try:
+            from ...delivery.outbox.waiter.scan import has_nothing_left
+
+            return has_nothing_left(client.journal, self.run_id, min_epoch=self._log_write_epoch())
+        except Exception:  # noqa: BLE001 -- unknown is no
+            return False
+
+    def _send_token_end(self, send: Any) -> None:
+        """The held token end, as the run (its recorded credential), within what is left of AFTER_FINISH_SEND_SECONDS.
+        Never raises."""
+        client = None
+        try:
+            from ...delivery.transport.deadlines import deadline_scope, without_patience
+            from .recovery import _recovery_client
+
+            client, _journal = _recovery_client(self._record(shared_with=[]))
+            # What is left of the exit's send budget (`_send_before_exit`), at least a second for the one request.
+            spent_by = getattr(self, "_exit_send_deadline", None) or time.monotonic() + AFTER_FINISH_SEND_SECONDS
+            if client is not None:
+                with without_patience(), deadline_scope(max(spent_by, time.monotonic() + 1.0)):
+                    send(client)
+        except Exception:  # noqa: BLE001 -- the silence limit retires a token this missed
+            pass
+        finally:
+            if client is not None:
+                try:
                     client.close()
                 except Exception:  # noqa: BLE001
                     pass

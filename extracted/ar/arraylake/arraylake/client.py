@@ -140,6 +140,16 @@ def _validate_service_uri(service_uri: str) -> None:
         raise ValueError("service uri must start with http")
 
 
+def _vcap_visibility(visibility: RepoVisibility | None, public: bool | None) -> RepoVisibility | None:
+    if public is None:
+        return visibility
+    if visibility is not None:
+        raise ValueError("Pass visibility or public, not both.")
+    # stacklevel 3 points at the caller of the public client method.
+    warnings.warn("`public` is deprecated. Pass `visibility` instead.", DeprecationWarning, stacklevel=3)
+    return RepoVisibility.AUTHENTICATED_PUBLIC if public else RepoVisibility.PRIVATE
+
+
 class AsyncClient:
     """Asyncio Client for interacting with ArrayLake
 
@@ -612,26 +622,31 @@ class AsyncClient:
         return await get_or_refresh(key, fetch, use_cache=self._cache_credentials)
 
     async def _get_vcc_credentials_from_repo(
-        self, org: OrgName, repo_name: RepoName, vcc_prefix: BucketPrefix, platform: str
+        self, org: OrgName, repo_name: RepoName, vcc_prefix: BucketPrefix, platform: str, *, anonymous: bool
     ) -> TempCredentials:
         """Re-fetch one virtual chunk container's credentials through the cache, from the repo's ``bucket-credentials?container=``.
         The server applies the same authorization as the initial open, including cross-org (subscription / exchange) containers."""
-        key = self._credential_cache_key(scope="vcc", org=org, identifier=vcc_prefix, platform=platform, anonymous=False)
+        key = self._credential_cache_key(scope="vcc", org=org, identifier=vcc_prefix, platform=platform, anonymous=anonymous)
 
         async def fetch() -> TempCredentials:
+            # bucket-credentials needs a login, so a repo opened anonymously refreshes through /open.
+            if anonymous:
+                return await self._vcc_credentials_from_open(org, repo_name, vcc_prefix, anonymous=True)
             mstore = self._metastore_for_org(org)
             creds = await self._fetch_credentials(
                 key, mstore, lambda: mstore.get_bucket_credentials_from_repo(repo_name, container=vcc_prefix)
             )
             # Older servers ignore ``container`` and return the repo bucket's credentials, always without ``refresh``.
             if creds.refresh is None:
-                return await self._vcc_credentials_from_open(org, repo_name, vcc_prefix)
+                return await self._vcc_credentials_from_open(org, repo_name, vcc_prefix, anonymous=False)
             return creds
 
         return await get_or_refresh(key, fetch, use_cache=self._cache_credentials)
 
-    async def _vcc_credentials_from_open(self, org: OrgName, repo_name: RepoName, vcc_prefix: BucketPrefix) -> TempCredentials:
-        response = await self._open_repo_and_cache(self._metastore_config(org, anonymous=False), repo_name)
+    async def _vcc_credentials_from_open(
+        self, org: OrgName, repo_name: RepoName, vcc_prefix: BucketPrefix, *, anonymous: bool
+    ) -> TempCredentials:
+        response = await self._open_repo_and_cache(self._metastore_config(org, anonymous=anonymous), repo_name)
         vcc_creds = response.virtual_chunk_credentials.get(vcc_prefix)
         if vcc_creds is None or vcc_creds.credentials is None:
             raise ValueError(
@@ -641,14 +656,16 @@ class AsyncClient:
         return vcc_creds.credentials
 
     def _get_icechunk_s3_vcc_credentials_refresh_function(
-        self, org: OrgName, repo_name: RepoName, vcc_prefix: BucketPrefix, platform: str
+        self, org: OrgName, repo_name: RepoName, vcc_prefix: BucketPrefix, platform: str, *, anonymous: bool
     ) -> icechunk.S3StaticCredentials:
         """Synchronous, no-arg S3 refresh function for a virtual chunk container.
 
         Icechunk calls this (synchronously, with no event loop) when the container's
         credentials expire, so it bridges to the async fetch via ``asyncio_run``.
         """
-        credentials = asyncio_run(self._get_vcc_credentials_from_repo(org, repo_name, vcc_prefix, platform), timeout=None)
+        credentials = asyncio_run(
+            self._get_vcc_credentials_from_repo(org, repo_name, vcc_prefix, platform, anonymous=anonymous), timeout=None
+        )
         assert isinstance(credentials, S3Credentials)
         return icechunk.S3StaticCredentials(
             access_key_id=credentials.aws_access_key_id,
@@ -658,14 +675,16 @@ class AsyncClient:
         )
 
     def _get_icechunk_gcs_vcc_credentials_refresh_function(
-        self, org: OrgName, repo_name: RepoName, vcc_prefix: BucketPrefix, platform: str
+        self, org: OrgName, repo_name: RepoName, vcc_prefix: BucketPrefix, platform: str, *, anonymous: bool
     ) -> icechunk.GcsBearerCredential:
         """Synchronous, no-arg GCS refresh function for a virtual chunk container.
 
         Icechunk calls this (synchronously, with no event loop) when the container's
         credentials expire, so it bridges to the async fetch via ``asyncio_run``.
         """
-        credentials = asyncio_run(self._get_vcc_credentials_from_repo(org, repo_name, vcc_prefix, platform), timeout=None)
+        credentials = asyncio_run(
+            self._get_vcc_credentials_from_repo(org, repo_name, vcc_prefix, platform, anonymous=anonymous), timeout=None
+        )
         assert isinstance(credentials, GSCredentials)
         return icechunk.GcsBearerCredential(
             bearer=credentials.access_token,
@@ -673,7 +692,7 @@ class AsyncClient:
         )
 
     def _maybe_get_vcc_credential_refresh_func(
-        self, vcc_creds: VirtualChunkCredentials, org: OrgName, repo_name: RepoName, vcc_prefix: BucketPrefix
+        self, vcc_creds: VirtualChunkCredentials, org: OrgName, repo_name: RepoName, vcc_prefix: BucketPrefix, *, anonymous: bool
     ) -> Callable | None:
         """Build a refresh closure for a server-provided virtual chunk container, if its
         credentials are refreshable.
@@ -686,9 +705,13 @@ class AsyncClient:
         if credentials is None or credentials.expiration is None:
             return None
         if vcc_creds.platform in ("s3", "s3-compatible", "minio"):
-            return partial(self._get_icechunk_s3_vcc_credentials_refresh_function, org, repo_name, vcc_prefix, vcc_creds.platform)
+            return partial(
+                self._get_icechunk_s3_vcc_credentials_refresh_function, org, repo_name, vcc_prefix, vcc_creds.platform, anonymous=anonymous
+            )
         elif vcc_creds.platform == "gs":
-            return partial(self._get_icechunk_gcs_vcc_credentials_refresh_function, org, repo_name, vcc_prefix, vcc_creds.platform)
+            return partial(
+                self._get_icechunk_gcs_vcc_credentials_refresh_function, org, repo_name, vcc_prefix, vcc_creds.platform, anonymous=anonymous
+            )
         return None
 
     def _delegated_credential_platform(self, bucket: BucketResponse) -> Platform | None:
@@ -1105,7 +1128,6 @@ class AsyncClient:
         """Build and open the ``icechunk.Repository`` for an already-opened repo."""
         from arraylake import __version__ as arraylake_version
 
-        org = mstore_config.org
         warn_if_authorize_virtual_chunk_access_passed(authorize_virtual_chunk_access)
 
         if config is None:
@@ -1166,7 +1188,9 @@ class AsyncClient:
                     raise NotImplementedError(f"Azure virtual chunk credentials are not yet supported. (prefix: {vcc_prefix}).")
                 # Refresh delegated/temporary credentials by re-opening the repo; pass static
                 # credentials only when they aren't refreshable (icechunk forbids supplying both).
-                refresh_func = self._maybe_get_vcc_credential_refresh_func(vcc_creds, org, repo_name, vcc_prefix)
+                refresh_func = self._maybe_get_vcc_credential_refresh_func(
+                    vcc_creds, mstore_config.org, repo_name, vcc_prefix, anonymous=mstore_config.anonymous
+                )
                 # TODO: fix return type of get_icechunk_container_credentials (returns GcsBearerCredential
                 # which is not in icechunk's AnyGcsCredential union — icechunk typing gap)
                 credentials_map[vcc_prefix] = get_icechunk_container_credentials(  # type: ignore[assignment]
@@ -2290,7 +2314,8 @@ class AsyncClient:
         *,
         bucket_nickname: BucketNickname,
         subprefix: str = "",
-        public: bool = False,
+        visibility: RepoVisibility | None = None,
+        public: bool | None = None,
     ) -> ExplicitVirtualChunkAccessPolicyResponse:
         """Set an explicit virtual chunk access policy on this org.
 
@@ -2298,14 +2323,17 @@ class AsyncClient:
             org: Name of the organization.
             bucket_nickname: Nickname of the bucket config to associate with this VCAP.
             subprefix: Subprefix within the bucket for this VCAP.
-            public: Whether this VCAP allows public access.
+            visibility: ``PRIVATE`` (the default), ``AUTHENTICATED_PUBLIC``, or ``PUBLIC`` (also
+                readable without an account). Each level is a separate VCAP.
+            public: Deprecated. True gives ``AUTHENTICATED_PUBLIC``, False gives ``PRIVATE``.
         """
+        visibility = _vcap_visibility(visibility, public) or RepoVisibility.PRIVATE
         mstore = self._metastore_for_org(org)
         bucket_id = await self._bucket_id_for_nickname(mstore, bucket_nickname)
         vcap = await mstore.set_virtual_chunk_access_policy(
             bucket_id=str(bucket_id),
             subprefix=subprefix.strip("/"),
-            public=public,
+            visibility=visibility,
         )
         return ExplicitVirtualChunkAccessPolicyResponse.model_validate(vcap.model_dump())
 
@@ -2325,7 +2353,8 @@ class AsyncClient:
         *,
         bucket_nickname: BucketNickname,
         subprefix: str,
-        public: bool,
+        visibility: RepoVisibility | None = None,
+        public: bool | None = None,
     ) -> None:
         """Delete a virtual chunk access policy from this org (idempotent).
 
@@ -2333,14 +2362,18 @@ class AsyncClient:
             org: Name of the organization.
             bucket_nickname: Nickname of the bucket config for the VCAP.
             subprefix: Subprefix of the VCAP to delete.
-            public: Whether this VCAP allows public access.
+            visibility: Visibility level of the VCAP to delete.
+            public: Deprecated. True means ``AUTHENTICATED_PUBLIC``, False means ``PRIVATE``.
         """
+        visibility = _vcap_visibility(visibility, public)
+        if visibility is None:
+            raise ValueError("Pass visibility.")
         mstore = self._metastore_for_org(org)
         bucket_id = await self._bucket_id_for_nickname(mstore, bucket_nickname)
         await mstore.delete_virtual_chunk_access_policy(
             bucket_id=str(bucket_id),
             subprefix=subprefix.strip("/"),
-            public=public,
+            visibility=visibility,
         )
 
     async def login(self, *, browser: bool = False) -> None:
@@ -3363,7 +3396,8 @@ class Client:
         *,
         bucket_nickname: BucketNickname,
         subprefix: str,
-        public: bool,
+        visibility: RepoVisibility | None = None,
+        public: bool | None = None,
     ) -> ExplicitVirtualChunkAccessPolicyResponse:
         """Set an explicit virtual chunk access policy on this org.
 
@@ -3371,9 +3405,17 @@ class Client:
             org: Name of the organization.
             bucket_nickname: Nickname of the bucket config to associate with this VCAP.
             subprefix: Subprefix within the bucket for this VCAP.
-            public: Whether this VCAP allows public access.
+            visibility: ``PRIVATE`` (the default), ``AUTHENTICATED_PUBLIC``, or ``PUBLIC`` (also
+                readable without an account). Each level is a separate VCAP.
+            public: Deprecated. True gives ``AUTHENTICATED_PUBLIC``, False gives ``PRIVATE``.
         """
-        return sync(self.aclient.set_virtual_chunk_access_policy, org, bucket_nickname=bucket_nickname, subprefix=subprefix, public=public)
+        return sync(
+            self.aclient.set_virtual_chunk_access_policy,
+            org,
+            bucket_nickname=bucket_nickname,
+            subprefix=subprefix,
+            visibility=_vcap_visibility(visibility, public),
+        )
 
     def list_virtual_chunk_access_policies(self, org: OrgName) -> list[ExplicitVirtualChunkAccessPolicyResponse]:
         """List explicit virtual chunk access policies on this org.
@@ -3389,7 +3431,8 @@ class Client:
         *,
         bucket_nickname: BucketNickname,
         subprefix: str,
-        public: bool,
+        visibility: RepoVisibility | None = None,
+        public: bool | None = None,
     ) -> None:
         """Delete a virtual chunk access policy from this org.
 
@@ -3397,10 +3440,15 @@ class Client:
             org: Name of the organization.
             bucket_nickname: Nickname of the bucket config for the VCAP.
             subprefix: Subprefix of the VCAP to delete.
-            public: Whether this VCAP allows public access.
+            visibility: Visibility level of the VCAP to delete.
+            public: Deprecated. True means ``AUTHENTICATED_PUBLIC``, False means ``PRIVATE``.
         """
         return sync(
-            self.aclient.delete_virtual_chunk_access_policy, org, bucket_nickname=bucket_nickname, subprefix=subprefix, public=public
+            self.aclient.delete_virtual_chunk_access_policy,
+            org,
+            bucket_nickname=bucket_nickname,
+            subprefix=subprefix,
+            visibility=_vcap_visibility(visibility, public),
         )
 
     def login(self, *, browser: bool = False) -> None:

@@ -36,6 +36,103 @@ def test_integer_map_keys_preserved_across_dialects(dialect, optimize, accessor,
     assert lookup.expressions == [exp.convert(key)]
 
 
+@pytest.mark.parametrize("dialect", ["duckdb", "spark", "databricks", "trino", "clickhouse"])
+@pytest.mark.parametrize("optimize", [False, True])
+@pytest.mark.parametrize("accessor", ["getItem", "element_at", "chained"])
+@pytest.mark.parametrize("key", [10, 0, -1])
+@pytest.mark.parametrize("typed", [True, False])
+def test_map_from_entries_integer_keys_preserved_across_dialects(
+    dialect, optimize, accessor, key, typed
+):
+    session = StandaloneSession()
+    if typed:
+        session.catalog.add_table("entries", {"data": "ARRAY<STRUCT<k: INT, v: INT>>"})
+    else:
+        session.catalog.add_table("entries", {"data": "UNKNOWN"})
+    df = session.table("entries")
+    if accessor == "chained":
+        query = df.select(F.map_from_entries("data").alias("m")).select(F.col("m")[key].alias("v"))
+    elif accessor == "getItem":
+        query = df.select(F.map_from_entries("data").getItem(key).alias("v"))
+    else:
+        query = df.select(F.element_at(F.map_from_entries("data"), key).alias("v"))
+
+    # Parse with a zero-based dialect to inspect the emitted keys without rebasing them.
+    statement = sqlglot.parse_one(
+        query.sql(dialect=dialect, optimize=optimize, quote_identifiers=False),
+        read="spark",
+    )
+    lookup = statement.find(exp.Bracket)
+    assert lookup is not None
+    assert lookup.expressions == [exp.convert(key)]
+
+
+def test_container_type_annotator_preserves_metadata_and_schema_ownership():
+    from sqlglot.dialects.dialect import Dialect
+    from sqlglot.schema import MappingSchema
+
+    from sqlframe.base.transforms import ContainerTypeAnnotator
+
+    metadata_snapshot = {
+        expr_cls: dict(spec) if isinstance(spec, dict) else spec
+        for expr_cls, spec in Dialect.EXPRESSION_METADATA.items()
+    }
+
+    schema = MappingSchema(
+        {
+            "t": {
+                "m": "MAP<INT, STRUCT<k: INT, v: ARRAY<INT>>>",
+                "a": "ARRAY<STRUCT<k: INT, v: ARRAY<INT>>>",
+                "bad_arity": "ARRAY<STRUCT<a: INT, b: INT, c: INT>>",
+            }
+        },
+        dialect="spark",
+    )
+    schema_map_type = schema.get_column_type("t", "m")
+    assert isinstance(schema_map_type, exp.DataType)
+    schema_value_type = schema_map_type.expressions[1]
+    assert schema_value_type.parent is schema_map_type
+
+    schema_array_type = schema.get_column_type("t", "a")
+    assert isinstance(schema_array_type, exp.DataType)
+    schema_elem_type = schema_array_type.expressions[0]
+    assert schema_elem_type.parent is schema_array_type
+
+    tree = sqlglot.parse_one(
+        "SELECT MAP_FROM_ENTRIES(ARRAY(t.m[1]))[10][0], "
+        "MAP_FROM_ENTRIES(ARRAY(t.a[0], t.a[1]))[10][0], "
+        "MAP_FROM_ENTRIES(t.bad_arity) FROM t",
+        read="spark",
+    )
+    ContainerTypeAnnotator(schema=schema).annotate(tree)
+
+    assert schema_value_type.parent is schema_map_type
+    assert schema_elem_type.parent is schema_array_type
+    assert tree.expressions[2].type == exp.DataType(this=exp.DataType.Type.MAP)
+
+    from sqlglot.optimizer.annotate_types import TypeAnnotator
+
+    snowflake_schema = MappingSchema(dialect="snowflake")
+    snowflake_tree = sqlglot.parse_one("SELECT ARRAY_CONSTRUCT(1, 2)", read="snowflake")
+    expected_snowflake_tree = sqlglot.parse_one("SELECT ARRAY_CONSTRUCT(1, 2)", read="snowflake")
+    ContainerTypeAnnotator(schema=snowflake_schema).annotate(snowflake_tree)
+    TypeAnnotator(schema=snowflake_schema).annotate(expected_snowflake_tree)
+    assert snowflake_tree.expressions[0].type == expected_snowflake_tree.expressions[0].type
+
+    conflict_tree = sqlglot.parse_one(
+        "SELECT MAP_FROM_ENTRIES(ARRAY(STRUCT(5 AS k, MAP(0, 42) AS v), "
+        "STRUCT(10 AS k, ARRAY(42, 99) AS v))) AS m",
+        read="spark",
+    )
+    ContainerTypeAnnotator(schema=MappingSchema(dialect="spark")).annotate(conflict_tree)
+    conflict_map_type = conflict_tree.expressions[0].this.type
+    assert conflict_map_type is not None
+    assert conflict_map_type.is_type(exp.DataType.Type.MAP)
+    assert conflict_map_type.expressions[1].is_type(exp.DataType.Type.UNKNOWN)
+
+    assert Dialect.EXPRESSION_METADATA == metadata_snapshot
+
+
 def test_hash_select_expression(standalone_employee: StandaloneDataFrame):
     expression = exp.select("cola").from_("table")
     assert standalone_employee._create_hash_from_expression(expression) == "t17051938"
@@ -516,3 +613,179 @@ def test_join_hint_leaves_the_hinted_ctes_intact(standalone_session: StandaloneS
         for node in cte.walk():
             for child in node.iter_expressions():
                 assert child.parent is node
+
+
+def test_dropna_sql_avoids_num_nulls_helper_and_preserves_user_column(
+    standalone_session: StandaloneSession,
+):
+    standalone_session.catalog.add_table("events", {"id": "int", "payload": "int"})
+    standalone_session.catalog.add_table("metrics", {"id": "int", "num_nulls": "int"})
+
+    dropped_events = standalone_session.table("events").dropna()
+    for optimize in (False, True):
+        sql = dropped_events.sql(pretty=False, optimize=optimize)
+        assert "num_nulls" not in sql.lower()
+        parsed = sqlglot.parse_one(sql, read="spark").assert_is(exp.Select)
+        assert [expr.alias_or_name for expr in parsed.expressions] == ["id", "payload"]
+
+    metrics = standalone_session.table("metrics")
+    dropped_subset = metrics.dropna(subset=["id"])
+    for optimize in (False, True):
+        sql = dropped_subset.sql(pretty=False, optimize=optimize)
+        parsed = sqlglot.parse_one(sql, read="spark").assert_is(exp.Select)
+        assert [expr.alias_or_name for expr in parsed.expressions] == ["id", "num_nulls"]
+        assert parsed.args.get("where") is not None
+        where_cols = {col.name for col in parsed.args["where"].find_all(exp.Column)}
+        assert where_cols == {"id"}
+        assert not any(
+            isinstance(alias.this, exp.Case) and alias.alias.lower() == "num_nulls"
+            for alias in parsed.find_all(exp.Alias)
+        )
+
+    dropped_all = metrics.dropna()
+    parsed_all = sqlglot.parse_one(
+        dropped_all.sql(pretty=False, optimize=False), read="spark"
+    ).assert_is(exp.Select)
+    assert [expr.alias_or_name for expr in parsed_all.expressions] == ["id", "num_nulls"]
+    where_cols_all = {col.name for col in parsed_all.args["where"].find_all(exp.Column)}
+    assert where_cols_all == {"id", "num_nulls"}
+
+
+def test_dropna_after_select_or_limit_has_no_passthrough_cte(
+    standalone_session: StandaloneSession,
+):
+    standalone_session.catalog.add_table("items", {"id": "int", "num_nulls": "int"})
+    df = standalone_session.table("items")
+
+    after_select = df.select((F.col("id") + F.lit(1)).alias("value"), "num_nulls").dropna(
+        subset=["value"]
+    )
+    parsed_select = sqlglot.parse_one(
+        after_select.sql(pretty=False, optimize=False), read="spark"
+    ).assert_is(exp.Select)
+    assert len(parsed_select.ctes) == 2
+    source_cte, select_cte = parsed_select.ctes
+    assert source_cte.this.args["from_"].this.name == "items"
+    assert select_cte.this.args["from_"].this.name == source_cte.alias_or_name
+    assert [expr.alias_or_name for expr in select_cte.this.expressions] == ["value", "num_nulls"]
+    assert parsed_select.args["from_"].this.name == select_cte.alias_or_name
+    assert parsed_select.args.get("where") is not None
+
+    after_limit = df.orderBy("num_nulls").limit(1).dropna(subset=["id"])
+    parsed_limit = sqlglot.parse_one(
+        after_limit.sql(pretty=False, optimize=False), read="spark"
+    ).assert_is(exp.Select)
+    assert len(parsed_limit.ctes) == 2
+    limit_source_cte, limit_cte = parsed_limit.ctes
+    assert limit_source_cte.this.args["from_"].this.name == "items"
+    assert limit_cte.this.args["from_"].this.name == limit_source_cte.alias_or_name
+    assert limit_cte.this.args.get("order") is not None
+    assert limit_cte.this.args.get("limit") is not None
+    assert parsed_limit.args["from_"].this.name == limit_cte.alias_or_name
+    assert parsed_limit.args.get("where") is not None
+
+
+def test_dropna_before_join_creates_cte_boundary(standalone_session: StandaloneSession):
+    standalone_session.catalog.add_table("left_tbl", {"id": "int", "payload": "int"})
+    standalone_session.catalog.add_table("right_tbl", {"id": "int", "right_payload": "int"})
+
+    left = standalone_session.table("left_tbl")
+    right = standalone_session.table("right_tbl")
+    joined = left.dropna(subset=["payload"]).join(right, on="id", how="right")
+
+    parsed = sqlglot.parse_one(joined.sql(pretty=False, optimize=False), read="spark").assert_is(
+        exp.Select
+    )
+    assert parsed.args.get("where") is None
+    assert len(parsed.args.get("joins") or []) == 1
+    assert parsed.args["joins"][0].args.get("side") == "RIGHT"
+
+    from_cte_name = parsed.args["from_"].this.name
+    ctes_by_name = {cte.alias_or_name: cte for cte in parsed.ctes}
+    assert from_cte_name in ctes_by_name
+    left_filtered_cte = ctes_by_name[from_cte_name].this
+    assert left_filtered_cte.args.get("where") is not None
+    assert {col.name for col in left_filtered_cte.args["where"].find_all(exp.Column)} == {"payload"}
+
+
+def test_dropna_does_not_mutate_input_dataframe(standalone_session: StandaloneSession):
+    standalone_session.catalog.add_table("items", {"id": "int", "num_nulls": "int"})
+    base = standalone_session.table("items")
+
+    # Both WHERE (same op, no pre-CTE wrap) and SELECT (higher op) inputs must remain untouched.
+    for source in (
+        base.where(F.col("num_nulls") > 0),
+        base.select("id", "num_nulls"),
+    ):
+        sql_before = source.sql(pretty=False, optimize=False)
+        ctes_before = _cte_texts(source)
+        last_op_before = source.last_op
+
+        dropped_subset = source.dropna(subset=["id"])
+        dropped_all = source.dropna()
+
+        assert dropped_subset is not source
+        assert dropped_all is not source
+        assert source.sql(pretty=False, optimize=False) == sql_before
+        assert _cte_texts(source) == ctes_before
+        assert source.last_op == last_op_before
+        assert dropped_subset.sql(pretty=False, optimize=False) != sql_before
+        assert dropped_all.sql(pretty=False, optimize=False) != dropped_subset.sql(
+            pretty=False, optimize=False
+        )
+
+
+def test_dropna_with_subset_skips_outer_select_column_walk(
+    standalone_session: StandaloneSession,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from sqlframe.base.dataframe import BaseDataFrame
+
+    standalone_session.catalog.add_table("items", {"id": "int", "payload": "int"})
+    # Start in WHERE state so @operation(Operation.WHERE) does not call _convert_leaf_to_cte().
+    df = standalone_session.table("items").where(F.col("id") > 0)
+
+    calls = 0
+    original = BaseDataFrame._get_outer_select_columns.__func__
+
+    def spy(cls, item):
+        nonlocal calls
+        calls += 1
+        return original(cls, item)
+
+    monkeypatch.setattr(BaseDataFrame, "_get_outer_select_columns", classmethod(spy))
+
+    dropped = df.dropna(subset=["payload"])
+    assert calls == 0
+    parsed = sqlglot.parse_one(dropped.sql(pretty=False, optimize=False), read="spark").assert_is(
+        exp.Select
+    )
+    null_checks = list(parsed.args["where"].find_all(exp.Is))
+    assert len(null_checks) == 1
+    assert {col.name for col in null_checks[0].find_all(exp.Column)} == {"payload"}
+
+
+def test_dropna_without_subset_preserves_snowflake_quoted_identifier_after_session_switch():
+    from sqlframe.base.session import _BaseSession
+
+    snowflake_session = (
+        StandaloneSession.builder.config("sqlframe.input.dialect", "snowflake")
+        .config("sqlframe.output.dialect", "snowflake")
+        .getOrCreate()
+    )
+    snowflake_session.catalog.add_table("items", {"id": "int", '"MixedCol"': "int"})
+    df = snowflake_session.table("items").where(F.col("id") > 0)
+
+    _BaseSession._instance = None
+    spark_session = StandaloneSession()
+    assert spark_session is not snowflake_session
+
+    dropped = df.dropna()
+    parsed = sqlglot.parse_one(
+        dropped.sql(pretty=False, optimize=False), read="snowflake"
+    ).assert_is(exp.Select)
+    null_checks = list(parsed.args["where"].find_all(exp.Is))
+    checked_columns = [
+        col.sql(dialect="snowflake") for check in null_checks for col in check.find_all(exp.Column)
+    ]
+    assert checked_columns == ['"ID"', '"MixedCol"']

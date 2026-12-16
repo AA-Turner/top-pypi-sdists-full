@@ -73,6 +73,15 @@ HALFWAY_UNINSTALL = ("an uninstall of Probe stopped halfway; run `probe repair` 
 #: The end a command that never started carries: asked of the next service once.
 NOT_STARTED = "not_started"
 NO_HOST = "no_host"
+#: Commands whose work is this computer's Probe: its install, login and service, its agents' sessions and hooks, its
+#: daemon (`ask`) and its status. A private service inside a sandbox could not do it (it changes nothing outside the
+#: sandbox, and holds none of that state), so a fenced one keeps its refusal or the machine service's answer: run it
+#: outside the sandbox. Every other command the machine service fences runs privately (S15, `_run_privately`).
+MACHINE_COMMANDS = frozenset({
+    "install", "uninstall", "repair", "update", "setup", "login", "logout", "context", "token", "team-key",
+    "service", "daemon", "wizard", "session", "statusline", "agent-rules", "mcp", "companion", "approvals",
+    "capture", "import", "status", "doctor", "ask",
+})
 #: Commands whose program the shim starts (`commands.PERSON_RUNS`'s twin). Every service with `cli.run`
 #: hands it the program (the launcher channel came with `cli.run`): an exit before it did is the launch's.
 LAUNCH_COMMANDS = ("exec",)
@@ -84,17 +93,24 @@ NO_ANSWER = "Probe's local service did not answer"
 RELAUNCH_ADVICE = "launch it again, and if this repeats, run `probe repair`"
 
 
-#: A sandbox that may not write the drop folder: what fixes it, never a reinstall link.
+#: A sandbox that may not write the drop folder: what fixes it, never a reinstall link. Every command keeps it (not a
+#: private service): a one-time `install` gives that sandbox the machine service, warm.
 SANDBOX_CLOSED = (
     "this sandbox cannot reach the Probe service (it may not write {folder}).\n"
     f"  Run `{AGENT_COMMAND} install --yes --json` once outside your sandbox (your harness asks the\n"
     "  person to allow it): it lets your coding agent's sandbox reach Probe. Or run this command outside it."
 )
-#: No service took a sandboxed request (none running, none the OS starts): a sandbox never starts one.
+#: No service took a sandboxed request (none running, none the OS starts), for a command that changes this
+#: computer's Probe (MACHINE_COMMANDS): the machine's service is never started inside a sandbox (D19).
 SANDBOX_NO_SERVICE = (
-    "the Probe service is not running, and a sandboxed command cannot start it.\n"
+    "the Probe service is not running, and it is never started from inside a sandbox (it would stay inside it).\n"
     "  Run any `probe` command once outside your sandbox (your harness asks the person to allow it;\n"
     "  it starts the service), then try again."
+)
+#: The caller's own sandbox blocked what this command's private service needs (S15): what, and the way out.
+SANDBOX_BLOCKED = (
+    "your sandbox blocked {what}, which this command needs to run here.\n"
+    "  Run the same command again outside your sandbox (your harness asks the person to allow it)."
 )
 #: A sandbox that hides this machine's Probe folder (it mounts another over it): no drop folder to write.
 SANDBOX_HIDDEN = (
@@ -120,7 +136,12 @@ class ShimError(Exception):
         self.cause = cause
 
 
-class SandboxedError(ShimError):
+class FencedHereError(ShimError):
+    """The service here will not run this command for this process, or none could be started for it, because of
+    the sandbox it is in: a private service of its own can (S15, `_run_privately`)."""
+
+
+class SandboxedError(FencedHereError):
     """The service's fence refused a sandboxed agent's command (D30, `RefusedReason.SANDBOXED`)."""
 
 
@@ -137,9 +158,14 @@ def run_command(argv: list[str], version: str) -> int:
     try:
         choose_service_root(version)
         try:
-            return _run_handed_over_twice(argv, version)
-        except FencedShim:
-            return _run_fenced(argv, version)
+            try:
+                return _run_handed_over_twice(argv, version)
+            except FencedShim:
+                return _run_fenced(argv, version)
+        except FencedHereError:
+            if start.get_command_word(argv) in MACHINE_COMMANDS:
+                raise
+            return _run_privately(argv, version)
     except ShimError as exc:
         if exc.cause is not None and exc.status in PRELAUNCH_EXITS and _is_launch(argv):
             return _say_never_started(exc.status, exc.cause, argv)
@@ -161,11 +187,12 @@ def run_command(argv: list[str], version: str) -> int:
         return 128 + signal.SIGINT
 
 
-def _run_handed_over_twice(argv: list[str], version: str) -> int:
-    """The command handed over with this process's fds (a retry once when the service restarted)."""
+def _run_handed_over_twice(argv: list[str], version: str, connect=None) -> int:
+    """The command handed over with this process's fds (a retry once when the service restarted). `connect`:
+    how it reaches its service (`_connect`, or a private service's)."""
     for attempt in range(2):
         try:
-            door, connection, command_id, service_pid = _hand_over(argv, version)
+            door, connection, command_id, service_pid = _hand_over(argv, version, connect=connect)
         except RetryError as exc:
             if attempt == 0:
                 _wait_for_restart(exc.service_pid)
@@ -190,7 +217,7 @@ def _run_handed_over_twice(argv: list[str], version: str) -> int:
 def _run_fenced(argv: list[str], version: str) -> int:
     """A sandboxed agent's `probe` (D30): asked through the drop folder (`transports`, Q1 = A), its
     output captured into the answer and printed here (no fds cross a folder, so no terminal: the
-    service serves a fenced caller only commands that read or ask). Exit 2 when it is refused."""
+    service serves a fenced caller only commands that read or ask). SandboxedError when it is refused."""
     from probe.foundation.service_api import transports
 
     # The answer comes when the command ends (`probe ask --wait` may take minutes): one wait for it.
@@ -204,8 +231,7 @@ def _run_fenced(argv: list[str], version: str) -> int:
     except ServiceError as exc:
         said = exc.message if hasattr(exc, "message") else str(exc)
         if (getattr(exc, "data", None) or {}).get("reason") == RefusedReason.SANDBOXED:
-            print(f"probe: {said}", file=sys.stderr)
-            return _say_sandboxed(str(getattr(exc, "message", exc)))
+            raise SandboxedError(said, status=SANDBOXED_EXIT) from None
         print(f"probe: {_add_paper_find_hint(said, ShimExit.UNAVAILABLE, argv)}", file=sys.stderr)
         return _say_own_exit(argv, ShimExit.UNAVAILABLE, _add_paper_find_hint(str(exc), ShimExit.UNAVAILABLE, argv))
     finally:
@@ -215,6 +241,25 @@ def _run_fenced(argv: list[str], version: str) -> int:
     return _finish(answer, argv)
 
 
+def _run_privately(argv: list[str], version: str) -> int:
+    """A command the service here fences, run on a private service of its own (S15, audit 12-13): this process's
+    child, so inside its every sandbox, serving only this process, gone when the command ends. What it runs can
+    do nothing this process could not; what its sandbox blocks fails here, said plainly (SANDBOX_BLOCKED)."""
+    from probe.foundation.cli_shim.private_service import BlockedError, PrivateService
+
+    service = PrivateService()
+    try:
+        service.start()
+    except BlockedError as exc:
+        raise SandboxedError(SANDBOX_BLOCKED.format(what=exc.what), status=SANDBOXED_EXIT) from None
+    except OSError as exc:
+        raise ShimError(f"could not start this command's own Probe service: {exc}", cause=str(exc)) from None
+    try:
+        return _run_handed_over_twice(argv, version, service.connect)
+    finally:
+        service.stop()
+
+
 @contextlib.contextmanager
 def _explain_closed_sandbox():
     """A sandbox that may not write the drop folder (an agent set up before its entry existed,
@@ -222,7 +267,7 @@ def _explain_closed_sandbox():
     try:
         yield
     except ConnectionRefusedError:
-        raise ShimError(SANDBOX_NO_SERVICE) from None
+        raise FencedHereError(SANDBOX_NO_SERVICE) from None
     except OSError as exc:
         if exc.errno not in (errno.EROFS, errno.EACCES, errno.EPERM):
             raise
@@ -258,10 +303,12 @@ def is_same_install(python: str) -> bool:
         return False
 
 
-def _hand_over(argv: list[str], version: str) -> tuple[socket.socket, Connection, str, int | None]:
+def _hand_over(argv: list[str], version: str, *, connect=None) -> tuple[socket.socket, Connection, str, int | None]:
     """`cli.run` answered and the door connected: the door (its turn, then the exit status come
     there), the connection (signals go there), the command's id and the service's pid. One
-    more try when the service went away before it answered (a restart onto an update)."""
+    more try when the service went away before it answered (a restart onto an update). `connect`: `_connect`
+    unless named."""
+    connect = connect or _connect
     parameters = {
         "argv": list(argv), "argv0": sys.argv[0] if sys.argv else "probe", "cwd": _get_cwd(),
         "env": dict(os.environ), "stdio": CommandStdio.FDS,
@@ -270,7 +317,7 @@ def _hand_over(argv: list[str], version: str) -> tuple[socket.socket, Connection
     if nofile is not None:
         parameters["nofile"] = nofile  # the command gets this process's limit back
     for attempt in range(2):
-        connection = _connect(version, is_finishing_uninstall=start.get_command_word(argv) in start.FINISHING_COMMANDS)
+        connection = connect(version, is_finishing_uninstall=start.get_command_word(argv) in start.FINISHING_COMMANDS)
         try:
             hello, answer = _call_pipelined(connection, version, parameters)
         except ServiceError as exc:
@@ -327,7 +374,8 @@ class FencedShim(Exception):
 def _connect(version: str, *, is_finishing_uninstall: bool = False) -> Connection:
     """A connection to this machine's service, starting one when none answers (for `probe
     uninstall` / `probe repair` after an uninstall stopped halfway too: they finish it).
-    FencedShim when a sandbox refuses the socket: never a spawn from inside a fence (D19)."""
+    FencedShim when a sandbox refuses the socket, FencedHereError when this process's confinement kept the
+    machine's service from starting: it is never spawned from inside a fence (D19)."""
     try:
         connection = Connection.open(2.0)
     except PermissionError as exc:
@@ -349,6 +397,9 @@ def _connect(version: str, *, is_finishing_uninstall: bool = False) -> Connectio
             # A socket folder that is not this user's alone never heals by waiting (`require_private`).
             if outcome == start.Ensured.UNAVAILABLE and start.is_folder_hidden():
                 raise ShimError(SANDBOX_HIDDEN.format(folder=paths.service_dir())) from None
+            if outcome == start.Ensured.UNAVAILABLE and not start._is_spawnable():  # noqa: SLF001
+                # Confined unlike its ancestors, or no_new_privs where the units are (a Slurm job on a shared home).
+                raise FencedHereError(SANDBOX_NO_SERVICE) from None
             if outcome not in _STARTING or isinstance(exc, PermissionError) or not _can_wait(until):
                 why = _explain(outcome, exc)
                 raise ShimError(f"the Probe service is not running and did not start ({outcome}: {why}).\n"

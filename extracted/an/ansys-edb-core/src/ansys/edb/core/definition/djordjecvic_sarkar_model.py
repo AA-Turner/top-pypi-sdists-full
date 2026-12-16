@@ -1,4 +1,27 @@
+# Copyright (C) 2022 - 2026 Synopsys, Inc. and ANSYS, Inc. All rights reserved.
+# SPDX-License-Identifier: MIT
+#
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
 """Dielectric material definition."""
+
 from __future__ import annotations
 
 from ansys.api.edb.v1 import djordjecvic_sarkar_model_pb2_grpc
@@ -12,8 +35,8 @@ from ansys.edb.core.inner import messages
 class DjordjecvicSarkarModel(DielectricMaterialModel):
     """Represents a Djordjecvic-Sarkar dielectric material model."""
 
-    __stub: djordjecvic_sarkar_model_pb2_grpc.DjordjecvicSarkarModelServiceStub = (
-        session.StubAccessor(session.StubType.djordecvic_sarkar_model)
+    __stub: djordjecvic_sarkar_model_pb2_grpc.DjordjecvicSarkarModelServiceStub = session.StubAccessor(
+        session.StubType.djordecvic_sarkar_model
     )
 
     @classmethod
@@ -51,9 +74,7 @@ class DjordjecvicSarkarModel(DielectricMaterialModel):
 
     @relative_permittivity_at_frequency.setter
     def relative_permittivity_at_frequency(self, frequency: float):
-        self.__stub.SetRelativePermitivityAtFrequency(
-            messages.double_property_message(self, frequency)
-        )
+        self.__stub.SetRelativePermitivityAtFrequency(messages.double_property_message(self, frequency))
 
     @property
     def loss_tangent_at_frequency(self) -> float:
@@ -63,6 +84,15 @@ class DjordjecvicSarkarModel(DielectricMaterialModel):
     @loss_tangent_at_frequency.setter
     def loss_tangent_at_frequency(self, frequency: float):
         self.__stub.SetLossTangentAtFrequency(messages.double_property_message(self, frequency))
+
+    @property
+    def high_frequency_corner(self) -> float:
+        """:obj:`float`: High frequency corner value for the model."""
+        return self.__stub.GetHighFrequencyCorner(self.msg).value
+
+    @high_frequency_corner.setter
+    def high_frequency_corner(self, corner: float):
+        self.__stub.SetHighFrequencyCorner(messages.double_property_message(self, corner))
 
     @property
     def dc_relative_permittivity(self) -> float:

@@ -984,6 +984,10 @@ CREATE TABLE IF NOT EXISTS kb_chunk (ChunkId INTEGER PRIMARY KEY, DocId INTEGER,
 -- optional semantic search (kbembed.py): one unit-length float32 vector per passage, written only while the
 -- owner has it switched on. Keyed by the embedding MODEL: a changed model leaves old rows unread, then re-embedded.
 CREATE TABLE IF NOT EXISTS kb_vec (ChunkId INTEGER PRIMARY KEY, Model TEXT, Dim INTEGER, Vec BLOB);
+-- ...and what a knowledge card's own vector store (kbstores.py: LanceDB, Qdrant, Pinecone, Azure AI Search) holds of its passages: one row per
+-- passage sent to that TARGET (the card, the store, where, the model), with a hash of what was sent - so a changed passage goes again, one
+-- the index dropped is deleted there, and an unchanged one is never sent twice
+CREATE TABLE IF NOT EXISTS kb_sync (Target TEXT, ChunkId INTEGER, Hash INTEGER, PRIMARY KEY (Target, ChunkId));
 -- ...and the same embedder's vectors of the hub's own short texts (textsim.py): a task's title and summary, a memory line - keyed by what
 -- the text is ("task:12") and the model, with a hash of what it said, so a changed title is embedded again and an unchanged one never
 CREATE TABLE IF NOT EXISTS text_vec (Key TEXT, Model TEXT, Hash TEXT, Dim INTEGER, Vec BLOB, PRIMARY KEY (Key, Model));
@@ -1287,6 +1291,7 @@ DEFAULT_SETTINGS = {'attach_threshold': '0.42',
                     'suggest_by': 'off',
                     # optional semantic search over the knowledge base (kbembed.py). OFF: nothing is embedded or imported.
                     'kb_semantic': '0', 'kb_embed_url': 'http://127.0.0.1:11434', 'kb_embed_model': 'nomic-embed-text',
+                    'kb_embed_card': '',             # an AI card of his that embeds instead (kbembed.road): its id
                     'kb_semantic_min': '0.5',
                     # the assistant's POST on the Timeline (assistant.py): what it looks for, the silence and
                     # quiet that count as news, how much it says. Its clock and its instruction live on the
@@ -2917,14 +2922,10 @@ class SQLiteStore:
             self._exec("UPDATE idea SET Status='done', DecidedBy='task', DecidedAt=? WHERE Status IN ('open','snoozed') AND "
                        "IdeaId IN (SELECT CAST(substr(SourceRef,16) AS INTEGER) FROM task WHERE TaskId=? AND SourceRef LIKE 'assistant:idea:%')",
                        (_now(), task_id))
-        # ...and Done is the whole job: a task finished with three open boxes read as if the work were still
-        # owed (the owner, 2026-09-18). Dropped leaves them: nothing was done.
+        # Closing the task records a decision. Leave its individual checklist items as they were.
         if fields.get('Status') == 'done':
             # ...a batch's items with it: Done on the batch is the owner settling every line still open
             self._exec("UPDATE batch_item SET State='done', UpdatedAt=? WHERE TaskId=? AND State NOT IN ('done','ended')", (_now(), task_id))
-            items = self.task_checklist(task_id)
-            if any(not i.get('done') for i in items):
-                self._exec('UPDATE task SET Checklist=? WHERE TaskId=?', (json.dumps([{**i, 'done': True} for i in items]), task_id))
             self._tick_parent_step(task_id, actor)
         # THE LEDGER'S ONE CLOSE DOOR (outcomes.py): every road that closes a live task - Done, a batch, the chat, a self-close, a
         # pull request's end - passes here, so the "did it stay closed?" row is written once, from the same place. A write that
@@ -3820,6 +3821,9 @@ class SQLiteStore:
         return self._one('SELECT * FROM idea WHERE Key=?', (s['key'],))
     def set_idea_status(self, idea_id, status, by, until=None):
         self._exec('UPDATE idea SET Status=?, SnoozeUntil=?, DecidedBy=?, DecidedAt=? WHERE IdeaId=?', (status, until, by, _now(), idea_id))
+    def set_idea_text(self, idea_id, text, action):
+        "An idea's words and action said again in place - its status, its key and when it was first said as they were."
+        self._exec('UPDATE idea SET Text=?, ActionJson=? WHERE IdeaId=?', (text, json.dumps(action), idea_id))
     def set_idea_action(self, idea_id, action):
         self._exec('UPDATE idea SET ActionJson=? WHERE IdeaId=?', (json.dumps(action), idea_id))
     def set_ideas_message(self, ids, mid):
@@ -3883,6 +3887,16 @@ class SQLiteStore:
     def set_funnel_state(self, key, status, by='owner', until=None, note=None, *, expected_context=None, read=False, shown=None):
         from . import processing_reads
         stamp = _now()
+        # A filed FYI belongs to a closed task but has its own key, outside the processing
+        # aliases. Acknowledge just the folded messages up to the displayed one.
+        filed = []
+        if str(key).startswith('filed:') and (status == 'done' or status == 'surfaced' and read):
+            from .processing_unread import filed_news
+            if key[6:].isdigit():
+                for card in filed_news(self, datetime.now(), keys={key}, through=int(key[6:])):
+                    ids = card['member_ids']
+                    filed = processing_reads.units({'member_ids': ids, 'messages': [
+                        self.get_message(int(ref.split(':')[1])) for ref in ids]})
         # ...read ahead only for a write that reads the picture: Done, and a Surfaced that is a read or carries a note
         ahead = (self._ahead(lambda cur: processing_reads.active_version(cur) and (self._processing_read_target(cur, key) or (None,))[0])
                  if (status == 'done' or status == 'surfaced' and (read or note)) and not str(key).startswith('meeting:') else None)
@@ -3891,6 +3905,9 @@ class SQLiteStore:
             cur.execute('BEGIN IMMEDIATE')
             try:
                 version = processing_reads.active_version(cur)
+                if version and filed:
+                    processing_reads.record(cur, filed, version=version, at=stamp, by=by,
+                                            origin='explicit_done' if status == 'done' else 'surfaced')
                 clean = bool(version) and not self._processing_reconcile_status_cursor(cur)['pending']
                 if version and status in ('done', 'later', 'skip'):
                     calendar = str(key).startswith('meeting:')
@@ -5995,7 +6012,11 @@ class SQLiteStore:
         with self.lock: cid = self._add_comment(task_id, actor, actor_type, body, line_id, files)
         # ...and the open chat hears it (run-tail: its chat moved - never task-changed, which colds the rail for a note): a comment was the
         # one write a chat shows that pushed nothing, and every open chat read itself again every 30 s at rest for it
-        self._poke('run-tail', task_id=task_id)
+        # ...A LINE NO CHAT DRAWS MOVES NO CHAT (the owner, 2026-12-14: "next is still not instant why?"): the Assistant's discussion of an
+        # item, kept on its task (concierge._mirror), is in no chat of it - yet every Next and Back wrote one on the task it put up, and its
+        # wake-up let go of the read the page held for that task and had the view just drawn read its chat again behind the press
+        from .concierge import DISCUSSION_ASSISTANT_TYPE, DISCUSSION_USER_TYPE
+        if actor_type not in (DISCUSSION_ASSISTANT_TYPE, DISCUSSION_USER_TYPE): self._poke('run-tail', task_id=task_id)
         return cid
     def _add_comment(self, task_id, actor, actor_type, body, line_id, files):
         cid = self._exec('INSERT INTO comment (TaskId,Actor,ActorType,Body,CreatedAt,LineId,Files) VALUES (?,?,?,?,?,?,?)',
@@ -6460,7 +6481,7 @@ class SQLiteStore:
             try:
                 raw = self.cx.execute('SELECT * FROM review WHERE ReviewId=?', (rid,)).fetchone()
                 row = dict(raw) if raw else {}
-                fields = ('Status', 'DraftText', 'Deliver', 'ContextRevision', 'Stale', 'TaskId', 'MessageId', 'Kind')
+                fields = ('Status', 'DraftText', 'Deliver', 'ContextRevision', 'Stale', 'TaskId', 'MessageId', 'AnswersMid', 'Kind')
                 if (not row or row.get('Status') != 'pending' or row.get('DeliveryClaim')
                         or row.get('DeliveryState') == 'sent'
                         or any(row.get(k) != expected.get(k) for k in fields)):
@@ -6586,9 +6607,20 @@ class SQLiteStore:
         check, so message history alone can briefly (and falsely) look unanswered.
         """
         return next(iter(self.sent_replies(message_id=message_id, task_id=task_id, limit=1)), None)
-    def review_answers(self, rid: int, mid) -> None:
-        "Reply `rid`, still his to send and no send under way, answers message `mid` from now on (wrapup.by_email)."
-        self._exec("UPDATE review SET MessageId=?, AnswersMid=? WHERE ReviewId=? AND Status IN ('pending','held') AND DeliveryClaim IS NULL", (mid, mid, int(rid)))
+    def review_answers(self, expected: dict, mid: int, deliver: str) -> bool:
+        """Change channel and answer target together. A press or attachment edit can win the race while
+        wrapup.by_email resolves the person's mailbox. An uncertain attempt keeps its original target."""
+        rid = expected['ReviewId']
+        with _DELIVERY_LOCK, self.lock:
+            cur = self.cx.execute("UPDATE review SET MessageId=?, AnswersMid=?, Deliver=? WHERE ReviewId=? "
+                                  "AND Status IN ('pending','held') AND DeliveryClaim IS NULL "
+                                  "AND IFNULL(DeliveryState,'') NOT IN ('sending','unknown','sent') "
+                                  "AND TaskId IS ? AND MessageId IS ? AND AnswersMid IS ? AND Deliver IS ?",
+                                  (mid, mid, deliver, rid, expected['TaskId'], expected['MessageId'],
+                                   expected['AnswersMid'], expected['Deliver']))
+            self.cx.commit(); self._writes += 1
+        if cur.rowcount: self._review_changed(rid)
+        return bool(cur.rowcount)
     def sent_receipts(self) -> list:
         "Every review whose words went out, with words - {ReviewId, DecidedAt}: what the ledger's record of sends is backfilled from."
         return self._rows("SELECT ReviewId, DecidedAt FROM review WHERE (DeliveryState='sent' OR (DeliveryState IS NULL AND Status IN ('approved','edited','sent'))) "
@@ -6743,10 +6775,21 @@ class SQLiteStore:
     def set_review_sources(self, rid, sources):
         "What the claims on review `rid`'s card rest on (card.raising)."
         self._exec('UPDATE review SET Sources=? WHERE ReviewId=?', (sources, rid))
+    def begin_browser_press(self, rid, tid) -> bool:
+        """The delivery timestamp is a one-use claim for this approved browser action."""
+        with self.lock, self._undone():
+            cur = self.cx.execute("UPDATE review SET DeliveryAttemptedAt=? WHERE ReviewId=? AND TaskId=? "
+                                  "AND Kind='action' AND Status IN ('pending','held') AND DeliveryAttemptedAt IS NULL",
+                                  (_now(), rid, tid))
+            self.cx.commit()
+            return cur.rowcount == 1
+
     def review_act_failed(self, rid, error, by, retry: bool = False):
         """An act's press that failed: kept on the review, which still waits - with who pressed and when, as a failed send keeps them
         (finish_review_delivery). `retry`: its card offers Try again (ActRetry 1) - once: tried again it is 2, and the try that fails too is over."""
-        self._exec("UPDATE review SET ActError=?, ActTold=NULL, DecidedBy=?, DecidedAt=?, ActRetry=CASE WHEN ? THEN 1 ELSE ActRetry END WHERE ReviewId=? AND Status IN ('pending','held','superseded')",
+        self._exec("UPDATE review SET ActError=?, ActTold=NULL, DecidedBy=?, DecidedAt=?, "
+                   "DeliveryAttemptedAt=CASE WHEN Kind='action' AND Status IN ('pending','held') THEN NULL ELSE DeliveryAttemptedAt END, "
+                   "ActRetry=CASE WHEN ? THEN 1 ELSE ActRetry END WHERE ReviewId=? AND Status IN ('pending','held','superseded')",
                    (str(error or '')[:300] or None, by, _now(), bool(retry), rid))
         self._review_changed(rid)
     def review_told(self, rid):
@@ -6763,7 +6806,7 @@ class SQLiteStore:
                                  "c.Kind='card' AND (c.Key=? OR EXISTS (SELECT 1 FROM json_each(c.Body, '$.rids') WHERE value=r.ReviewId)) ORDER BY c.Id LIMIT 1",
                                  (rid, f'r:{int(rid)}')).fetchone()
             if not (at and self.cx.execute('SELECT 1 FROM chatlog WHERE TaskId=? AND Parent IS NULL AND Id>? LIMIT 1', (at['TaskId'], at['a'])).fetchone()):
-                cur = self.cx.execute("UPDATE review SET Status='pending', ActRetry=2, FinalText=NULL, Post=NULL, DecideNote=NULL WHERE ReviewId=? AND Status='superseded' AND ActRetry=1", (rid,))
+                cur = self.cx.execute("UPDATE review SET Status='pending', ActRetry=2, FinalText=NULL, Post=NULL, DecideNote=NULL, DeliveryAttemptedAt=NULL WHERE ReviewId=? AND Status='superseded' AND ActRetry=1", (rid,))
                 self.cx.commit(); self._writes += 1
                 if cur.rowcount: self._review_changed(rid)
                 return rid if cur.rowcount else 0
@@ -6772,7 +6815,7 @@ class SQLiteStore:
             rv = self.cx.execute('SELECT * FROM review WHERE ReviewId=?', (rid,)).fetchone() if cur.rowcount else None
         if not rv: return 0
         # ...as he pressed it (its failed press keeps that as its FinalText), and what he typed since
-        new = self.add_review({**{k: rv[k] for k in REVIEW_COLS if rv[k] is not None and k not in ('FinalText', 'Status')},
+        new = self.add_review({**{k: rv[k] for k in REVIEW_COLS if rv[k] is not None and k not in ('FinalText', 'Status', 'DeliveryAttemptedAt')},
                                'DraftText': rv['FinalText'] or rv['DraftText'], 'Status': 'pending'})
         if rv['OwnerEdit']: self.hold_review_edit(new, his_edit(dict(rv)))
         return new
@@ -6793,7 +6836,10 @@ class SQLiteStore:
     def review_result(self, rid, final, post=None) -> bool:
         "What came of an act already pressed (cardqueue.done): its FinalText, its status as it was - and, in that write, where its post stands now (`post`)."
         with self.lock:
-            cur = self.cx.execute("UPDATE review SET FinalText=?, Post=COALESCE(?, Post) WHERE ReviewId=? AND Kind='action' AND Status IN ('approved','edited')", (final, post, rid))
+            # A delayed handoff or missing-receipt report cannot undo a confirmed result.
+            cur = self.cx.execute("UPDATE review SET FinalText=?, Post=COALESCE(?, Post) WHERE ReviewId=? AND Kind='action' "
+                                  "AND Status IN ('approved','edited') AND (? IS NULL OR IFNULL(Post,'') NOT IN ('posted','done'))",
+                                  (final, post, rid, post))
             self.cx.commit(); self._writes += 1
         if cur.rowcount: self._review_changed(rid)
         return bool(cur.rowcount)
@@ -8009,6 +8055,40 @@ class SQLiteStore:
         w, p = (' JOIN kb_chunk c ON c.ChunkId=v.ChunkId JOIN kb_doc d ON d.DocId=c.DocId WHERE v.Model=? AND d.ConnectorId=?', (model, cid)) \
             if cid else (' WHERE v.Model=?', (model,))
         with self.lock: return [tuple(r) for r in self.cx.execute(f'SELECT v.ChunkId, v.Dim, v.Vec FROM kb_vec v{w}', p).fetchall()]
+    # ── a card's own vector store mirrors the passages (kbstores.sync) ──
+    def _kb_hash(self):
+        import zlib
+        self.cx.create_function('kb_hash', 1, lambda t: zlib.crc32(str(t or '').encode('utf-8', 'replace')), deterministic=True)
+    def kb_sync_owed(self, cid, target: str, model: str = '', limit: int = 64) -> list:
+        """Passages of card `cid` the target does not hold as they read now: [{ChunkId, Text, Name, Path, Source, Seq, Hash, Vec}] - Vec is the
+        passage's kb_vec blob from `model` (None when it has none yet; '' asks for none: a store that embeds the text itself)."""
+        with self.lock:
+            self._kb_hash()
+            return [dict(r) for r in self.cx.execute(
+                "SELECT c.ChunkId, c.Text, d.Name, d.Path, d.Source, c.Seq, kb_hash(d.Source || '/' || d.Path || char(10) || c.Text) Hash, v.Vec "
+                'FROM kb_chunk c JOIN kb_doc d ON d.DocId=c.DocId LEFT JOIN kb_vec v ON v.ChunkId=c.ChunkId AND v.Model=? '
+                'LEFT JOIN kb_sync s ON s.Target=? AND s.ChunkId=c.ChunkId '
+                "WHERE d.ConnectorId=? AND (s.ChunkId IS NULL OR s.Hash != kb_hash(d.Source || '/' || d.Path || char(10) || c.Text)) "
+                + ('AND v.Vec IS NOT NULL ' if model else '') + 'ORDER BY c.ChunkId LIMIT ?', (model, target, cid, limit)).fetchall()]
+    def kb_sync_gone(self, cid, target: str) -> list:
+        "ChunkIds the target holds that the index no longer has - a document deleted or re-read."
+        with self.lock:
+            return [r[0] for r in self.cx.execute('SELECT s.ChunkId FROM kb_sync s LEFT JOIN kb_chunk c ON c.ChunkId=s.ChunkId '
+                                                  'LEFT JOIN kb_doc d ON d.DocId=c.DocId WHERE s.Target=? AND (c.ChunkId IS NULL OR d.ConnectorId IS NOT ?)',
+                                                  (target, cid)).fetchall()]
+    def kb_sync_mark(self, target: str, sent: list = (), dropped: list = ()):
+        "sent: [(ChunkId, Hash)] now held by the target; dropped: ChunkIds deleted there. One transaction."
+        with self.lock:
+            self.cx.executemany('INSERT OR REPLACE INTO kb_sync (Target, ChunkId, Hash) VALUES (?,?,?)', [(target, c, h) for c, h in sent])
+            self.cx.executemany('DELETE FROM kb_sync WHERE Target=? AND ChunkId=?', [(target, c) for c in dropped])
+            self.cx.commit(); self._writes += 1
+    def kb_sync_count(self, target: str) -> int:
+        return self._one('SELECT COUNT(*) n FROM kb_sync WHERE Target=?', (target,))['n']
+    def kb_sync_forget(self, cid, keep: str = '') -> int:
+        "Drop the record of every other target of card `cid` (a store or model he moved away from): what they hold is theirs now."
+        with self.lock:
+            n = self.cx.execute('DELETE FROM kb_sync WHERE Target LIKE ? AND Target != ?', (f'{cid}|%', keep)).rowcount
+            self.cx.commit(); return n
     def kb_chunk_hits(self, chunk_ids: list) -> list:
         """The kb_search hit shape for these passages, in the order given (no snippet: nothing matched a WORD)."""
         if not chunk_ids: return []

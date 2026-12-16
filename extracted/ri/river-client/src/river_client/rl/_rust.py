@@ -38,6 +38,7 @@ from river_client.client import (
     _sampling_transport,
 )
 from river_client.sampling import MAX_SAMPLING_BATCH, result_transport
+from river_client.rl.rendering import sampler_stops
 from river_client.tokenizers import load_tokenizer
 from river_client.types import (
     Checkpoint,
@@ -221,7 +222,7 @@ class RustSampling:
             "temperature": float(engine.temperature),
             "top_p": float(engine.top_p),
             "top_k": int(engine.top_k),
-            "stop": list(engine.renderer.get_stop_strings()),
+            "stop": sampler_stops(engine.renderer),
             "logprobs": engine.top_logprobs if engine.top_logprobs else None,
             "return_expert_routing": bool(engine.return_expert_routing),
             "return_sampling_log_mass": bool(engine.filtered_sampling),

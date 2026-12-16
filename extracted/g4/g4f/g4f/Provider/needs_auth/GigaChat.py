@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+from typing import Any, Optional
 
 try:
     import ssl
@@ -20,7 +21,7 @@ from ...typing import AsyncResult, Messages
 from ..base_provider import AsyncGeneratorProvider, ProviderModelMixin
 from ...errors import MissingAuthError
 from ..helper import get_connector
-from ...cookies import get_cookies_dir
+from ...cookies import get_cache_path
 
 access_token = ""
 token_expires_at = 0
@@ -83,21 +84,20 @@ class GigaChat(AsyncGeneratorProvider, ProviderModelMixin):
         model: str,
         messages: Messages,
         stream: bool = True,
-        proxy: str = None,
-        api_key: str = None,
-        connector: BaseConnector = None,
+        proxy: Optional[str] = None,
+        api_key: Optional[str] = None,
+        connector: Optional[BaseConnector] = None,
         scope: str = "GIGACHAT_API_PERS",
         update_interval: float = 0,
-        **kwargs,
+        **kwargs: Any,
     ) -> AsyncResult:
         global access_token, token_expires_at
         model = cls.get_model(model)
         if not api_key:
             raise MissingAuthError('Missing "api_key"')
 
-        # Create certificate file in cookies directory
-        cookies_dir = Path(get_cookies_dir())
-        cert_file = cookies_dir / "russian_trusted_root_ca.crt"
+        # Create certificate file in the cache directory
+        cert_file = Path(get_cache_path("russian_trusted_root_ca.crt"))
 
         # Write certificate if it doesn't exist
         if not cert_file.exists():

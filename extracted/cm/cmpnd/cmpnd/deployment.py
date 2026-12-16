@@ -20,6 +20,8 @@ from typing import Any
 
 import httpx
 
+from cmpnd_ingest.endpoints import Endpoints
+
 from . import (
     _http,
     authored,
@@ -341,7 +343,7 @@ def _resolve_mcp_tool_references(client: httpx.Client, config, references: list[
     headers = {"X-API-Key": config.api_key}
 
     listing = _send_retrying(
-        lambda: client.get(f"{config.endpoint}{_TOOL_SERVERS_ROOT}", headers=headers),
+        lambda: client.get(config.endpoints.url("GET", _TOOL_SERVERS_ROOT), headers=headers),
         "list tool servers",
         may_resend_with_no_answer=lambda _: True,
         may_resend_after_answer=_repeatable_answer,
@@ -377,7 +379,7 @@ def _resolve_mcp_tool_references(client: httpx.Client, config, references: list[
             # Read once per server rather than once per tool: a program naming six tools
             # on one server is the ordinary case, and the answer carries all of them.
             answer = _send_retrying(
-                lambda: client.get(f"{config.endpoint}{_TOOL_SERVERS_ROOT}/{server_id}", headers=headers),
+                lambda: client.get(config.endpoints.url("GET", f"{_TOOL_SERVERS_ROOT}/{server_id}"), headers=headers),
                 "read a tool server",
                 may_resend_with_no_answer=lambda _: True,
                 may_resend_after_answer=_repeatable_answer,
@@ -448,7 +450,7 @@ def program_for(program_id: str | None, program_name: str | None, config: config
 
 def _program_by_name(name: str, config: configuration.Config) -> str | None:
     """The program id serve gives ``name``, or None when the server has no program names."""
-    answer = programs.send_resolve(_http.ApiClient(config.api_key, config.endpoint), name)
+    answer = programs.send_resolve(_http.ApiClient(config.api_key, config.endpoints), name)
     if answer is None:
         logger.warning(
             "cmpnd: program name %r is not used: the server has no program names, so the deploy has no program id.",
@@ -616,7 +618,9 @@ def deploy_module_under(
     # The bundle goes through the import check `cmpnd deploy <file>` runs, and the deploy
     # sends the facts that check reads off the program the bundle builds, including the
     # MCP tool references it resolves against the org's registry.
-    prepared = packaging.prepare_module(module, metric, api_key=config.api_key, endpoint=config.endpoint, routes=routes)
+    prepared = packaging.prepare_module(
+        module, metric, api_key=config.api_key, endpoint=config.endpoints, routes=routes
+    )
     return deploy_bundle_under(
         prepared.bundle,
         prepared.facts,
@@ -667,8 +671,6 @@ def _name_kernel_line(deploy_body: dict[str, Any], kernel_line: kernel_lines.Ker
         deploy_body["kernel_line"] = kernel_line.id
 
 
-# Deprecated program id input: the refusal of program_id= goes when the deprecated inputs are stripped out.
-@identity.refuses_deprecated_program_id("deploy_bundle(program_id=)", "pass program_name=PROGRAM_NAME.")
 def deploy_bundle(
     zip_bytes: bytes,
     facts: authored.ProgramFacts,
@@ -804,7 +806,7 @@ def _deploy_prepared(
     with _http.new_client(timeout=httpx.Timeout(_TIMEOUT_SECONDS, connect=_CONNECT_TIMEOUT_SECONDS)) as client:
         created = _send_retrying(
             lambda: client.post(
-                f"{config.endpoint}/api/v1/deployments",
+                config.endpoints.url("POST", "/api/v1/deployments"),
                 json=deploy_body,
                 headers=headers,
                 timeout=httpx.Timeout(_CREATE_TIMEOUT_SECONDS, connect=_CONNECT_TIMEOUT_SECONDS),
@@ -851,7 +853,7 @@ def _deploy_prepared(
         upload_url = answer["upload_url"]
         upload_headers = {
             "Content-Type": "application/zip",
-            **_http.upload_auth_headers(upload_url, config.endpoint, config.api_key),
+            **_http.upload_auth_headers(upload_url, config.endpoints, config.api_key),
         }
         uploaded = _send_retrying(
             lambda: client.put(
@@ -897,7 +899,7 @@ def redeploy(
     with _http.new_client(timeout=httpx.Timeout(_TIMEOUT_SECONDS, connect=_CONNECT_TIMEOUT_SECONDS)) as client:
         created = _send_retrying(
             lambda: client.post(
-                f"{config.endpoint}/api/v1/deployments/{deployment_id}/redeploy",
+                config.endpoints.url("POST", f"/api/v1/deployments/{deployment_id}/redeploy"),
                 json={"kernel_line": kernel_line.id},
                 headers=headers,
                 timeout=httpx.Timeout(_CREATE_TIMEOUT_SECONDS, connect=_CONNECT_TIMEOUT_SECONDS),
@@ -977,7 +979,7 @@ def _await_ready(
             continue
         try:
             response = client.get(
-                f"{config.endpoint}/api/v1/deployments/{deployment_id}",
+                config.endpoints.url("GET", f"/api/v1/deployments/{deployment_id}"),
                 headers=headers,
                 timeout=httpx.Timeout(
                     min(_TIMEOUT_SECONDS, remaining),
@@ -1001,7 +1003,7 @@ def _await_ready(
             signature = _read_deployment_signature(
                 client,
                 deployment_id,
-                endpoint=config.endpoint,
+                endpoints=config.endpoints,
                 headers=headers,
                 timeout=max(0.001, min(_TIMEOUT_SECONDS, remaining)),
             )
@@ -1098,14 +1100,14 @@ def _read_deployment_signature(
     client: httpx.Client,
     deployment_id: str,
     *,
-    endpoint: str,
+    endpoints: Endpoints,
     headers: dict[str, str],
     timeout: float,
 ) -> deployment_metadata.DeploymentSignatureResponse | None:
     """Read optional result metadata without changing a successful deploy."""
     try:
         response = client.get(
-            f"{endpoint}/api/v1/deployments/{deployment_id}/signature",
+            endpoints.url("GET", f"/api/v1/deployments/{deployment_id}/signature"),
             headers=headers,
             timeout=httpx.Timeout(timeout, connect=min(_CONNECT_TIMEOUT_SECONDS, timeout)),
         )

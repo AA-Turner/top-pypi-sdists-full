@@ -14,6 +14,8 @@ from __future__ import annotations
 import datetime
 from typing import Any
 
+from cmpnd_ingest.endpoints import Endpoints
+
 from . import _account, _http, configuration, programs
 
 
@@ -25,7 +27,7 @@ def default_name() -> str:
 
 
 def create(
-    program: str, *, name: str | None = None, api_key: str | None = None, endpoint: str | None = None
+    program: str, *, name: str | None = None, api_key: str | None = None, endpoint: str | Endpoints | None = None
 ) -> dict[str, Any]:
     """Create a valset owned by ``program``, a program name or ``p_`` id. ``name`` is auto-assigned when omitted."""
     client = _client(api_key, endpoint)
@@ -34,7 +36,12 @@ def create(
 
 
 def list(
-    program: str, *, limit: int = 50, offset: int = 0, api_key: str | None = None, endpoint: str | None = None
+    program: str,
+    *,
+    limit: int = 50,
+    offset: int = 0,
+    api_key: str | None = None,
+    endpoint: str | Endpoints | None = None,
 ) -> dict[str, Any]:
     """List the valsets of ``program``, a program name or ``p_`` id, newest first.
 
@@ -47,13 +54,18 @@ def list(
     return client.get("/api/v1/valsets", params=params)
 
 
-def get(valset_id: str, *, api_key: str | None = None, endpoint: str | None = None) -> dict[str, Any]:
+def get(valset_id: str, *, api_key: str | None = None, endpoint: str | Endpoints | None = None) -> dict[str, Any]:
     """Fetch one valset with its field shape and current version."""
     return _client(api_key, endpoint).get(f"/api/v1/valsets/{valset_id}")
 
 
 def list_entries(
-    valset_id: str, *, limit: int = 50, offset: int = 0, api_key: str | None = None, endpoint: str | None = None
+    valset_id: str,
+    *,
+    limit: int = 50,
+    offset: int = 0,
+    api_key: str | None = None,
+    endpoint: str | Endpoints | None = None,
 ) -> dict[str, Any]:
     """List a valset's active entries.
 
@@ -72,7 +84,7 @@ def create_entry(
     inputs: dict[str, Any] | None = None,
     from_assessment: str | None = None,
     api_key: str | None = None,
-    endpoint: str | None = None,
+    endpoint: str | Endpoints | None = None,
 ) -> dict[str, Any]:
     """Add one entry to a valset.
 
@@ -91,16 +103,18 @@ def create_entry(
     return _client(api_key, endpoint).post(f"/api/v1/valsets/{valset_id}/entries", json=payload)
 
 
-def delete_entry(entry_id: str, *, api_key: str | None = None, endpoint: str | None = None) -> dict[str, Any]:
+def delete_entry(
+    entry_id: str, *, api_key: str | None = None, endpoint: str | Endpoints | None = None
+) -> dict[str, Any]:
     """Retire an entry (versioned, not a hard delete)."""
     _client(api_key, endpoint).delete(f"/api/v1/valsets/entries/{entry_id}")
     return {"deleted": entry_id}
 
 
-def _client(api_key: str | None, endpoint: str | None) -> _http.ApiClient:
+def _client(api_key: str | None, endpoint: str | Endpoints | None) -> _http.ApiClient:
     cfg = configuration.get_config()
-    resolved_endpoint = _account.endpoint(endpoint, cfg.endpoint if cfg else None)
-    resolved_key = _account.api_key(api_key, resolved_endpoint, cfg.api_key if cfg else None)
+    addresses = _account.endpoints(endpoint, cfg.endpoints if cfg else None)
+    resolved_key = _account.api_key(api_key, addresses.app, cfg.api_key if cfg else None)
     if not resolved_key:
-        raise _http.ApiError(_account.missing_key_message(resolved_endpoint))
-    return _http.ApiClient(resolved_key, resolved_endpoint)
+        raise _http.ApiError(_account.missing_key_message(addresses.app))
+    return _http.ApiClient(resolved_key, addresses)

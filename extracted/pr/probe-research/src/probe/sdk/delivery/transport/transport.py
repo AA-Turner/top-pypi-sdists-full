@@ -616,7 +616,9 @@ class Transport(_TransportParts):
         return self.request("PATCH", path, json_body=json_body).json()
 
     def put(self, path: str, json_body: Any) -> Any:
-        return self.request("PUT", path, json_body=json_body, idempotent=True).json()
+        """The parsed body, None on a 204 (a route that only records, like the queue address)."""
+        response = self.request("PUT", path, json_body=json_body, idempotent=True)
+        return response.json() if response.content else None
 
     def delete(self, path: str) -> Any:
         """The parsed body when the route sends one (a run, group or project delete says

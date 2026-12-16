@@ -22,6 +22,9 @@ class PartnerCustomer:
         created_org (bool): Whether we made this organization for you, or the customer already had one.
         has_registrant (bool): Whether a registrant contact is on file. An order is refused until it is.
         email (str):
+        country (str): ISO 3166-1 alpha-2 country we hold for this customer (tax and invoice), or empty when none is on
+            file — every order and plan is then refused `billing_country_required`. Re-POST the customer with `country` to
+            fill a blank one; a country already held is never replaced by a re-POST.
     """
 
     external_id: str
@@ -30,6 +33,7 @@ class PartnerCustomer:
     created_org: bool
     has_registrant: bool
     email: str
+    country: str
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -45,6 +49,8 @@ class PartnerCustomer:
 
         email = self.email
 
+        country = self.country
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -55,6 +61,7 @@ class PartnerCustomer:
                 "created_org": created_org,
                 "has_registrant": has_registrant,
                 "email": email,
+                "country": country,
             }
         )
 
@@ -75,6 +82,8 @@ class PartnerCustomer:
 
         email = d.pop("email")
 
+        country = d.pop("country")
+
         partner_customer = cls(
             external_id=external_id,
             org_id=org_id,
@@ -82,6 +91,7 @@ class PartnerCustomer:
             created_org=created_org,
             has_registrant=has_registrant,
             email=email,
+            country=country,
         )
 
         partner_customer.additional_properties = d

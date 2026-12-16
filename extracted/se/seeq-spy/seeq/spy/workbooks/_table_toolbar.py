@@ -31,6 +31,10 @@ _DEFAULT_TABLE_STATE: Dict[str, Any] = {
     'columns': {
         'condition': [],
         'simple': []
+    },
+    # Workbench defaults condition tables to transposed; upgrade44 kept SPy's untransposed
+    'isTransposed': {
+        'condition': False
     }
 }
 
@@ -165,7 +169,13 @@ class TableToolbar(ContextSwitchable, Generic[ColsT]):
         return table_config.get(table_mode, default)
 
     @staticmethod
+    def _set_default_table_mode(workstep, table_mode: str):
+        # Editing a table implies its mode; upgrade34 used to set it for SPy's worksteps
+        TableToolbar._get_table_store(workstep).setdefault('mode', table_mode)
+
+    @staticmethod
     def set_config_for_table_mode(workstep, attribute: str, table_mode: str, value):
+        TableToolbar._set_default_table_mode(workstep, table_mode)
         table_store = TableToolbar._get_table_store(workstep)
         table_config = _common.get(table_store, attribute, default=dict(), assign_default=True)
         table_config[table_mode] = value
@@ -374,7 +384,9 @@ class ConditionTableColumn(TableColumn):
         return _common.get(self._get_column_definition(), key, default=default)
 
     def _set_column_attribute(self, key: str, value: Any):
-        condition_columns = ConditionTableColumns.get_column_store(self._setter_workstep)
+        workstep = self._setter_workstep
+        TableToolbar._set_default_table_mode(workstep, ConditionTableColumns.TABLE_MODE)
+        condition_columns = ConditionTableColumns.get_column_store(workstep)
         column = next(column for column in condition_columns if column['key'] == self.key)
         # column attributes never read False or empty lists, the key is just removed
         if value or value == 0:
@@ -777,7 +789,9 @@ class TableColumns(ABC, ContextSwitchable, MutableSequence, Generic[ColT]):
         return TableToolbar.get_config_for_table_mode(workstep, 'columns', cls.TABLE_MODE)
 
     def _add_column(self, column_definition: dict) -> TableColumn:
-        column_store = self.get_column_store(self._setter_workstep)
+        workstep = self._setter_workstep
+        TableToolbar._set_default_table_mode(workstep, self.TABLE_MODE)
+        column_store = self.get_column_store(workstep)
         # if column already exists, just return the column
         if column_definition['key'] in [column['key'] for column in column_store]:
             return self._column_factory(column_definition)
@@ -786,7 +800,9 @@ class TableColumns(ABC, ContextSwitchable, MutableSequence, Generic[ColT]):
         return self._column_factory(column_definition)
 
     def _remove_column(self, key: str):
-        column_store = self.get_column_store(self._setter_workstep)
+        workstep = self._setter_workstep
+        TableToolbar._set_default_table_mode(workstep, self.TABLE_MODE)
+        column_store = self.get_column_store(workstep)
         column_to_remove = next(
             column for column in column_store if column['key'] == key)
         column_store.remove(column_to_remove)

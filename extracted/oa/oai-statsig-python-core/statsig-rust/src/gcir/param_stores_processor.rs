@@ -49,7 +49,7 @@ pub(crate) fn get_serializeable_param_stores(
         }
 
         if options.previous_response_hash.is_some() {
-            hash_array.push(store.create_hash(name));
+            hash_array.push(store.create_hash(name, false));
         }
 
         let hash_algorithm = options.get_hash_algorithm();

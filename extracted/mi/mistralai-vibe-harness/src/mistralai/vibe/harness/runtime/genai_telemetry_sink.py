@@ -50,6 +50,7 @@ from .genai_semconv import (
 )
 from .logging import get_logger
 from .observability import (
+    CallbackWaitFinished,
     ContextCompactionFinished,
     ModelAttemptFinished,
     ModelAttemptStarted,
@@ -106,6 +107,8 @@ ATTR_MISTRAL_HOOK_REASON = "mistral.hook.reason"
 # The Session inputs of an agent span's Session, as one JSON object. GenAI
 # conventions define no such attribute.
 ATTR_MISTRAL_SESSION_INPUTS = "mistral.session.inputs"
+# Whether the agent span's Turn offered the model `search_tool_functions`, read when it ended.
+ATTR_MISTRAL_TOOL_DISCOVERY_OFFERED = "mistral.tool_discovery.offered"
 
 
 def _load_observability_api() -> "tuple[Observability, ModuleType]":
@@ -199,6 +202,7 @@ class GenAITelemetrySink:
                 | ModelAttemptFinished()
                 | SessionCommandFinished()
                 | TurnFinished()
+                | CallbackWaitFinished()
                 | ContextCompactionFinished()
             ):
                 return
@@ -269,6 +273,7 @@ class GenAITelemetrySink:
                 ATTR_MISTRAL_SESSION_INPUTS,
                 _structured_attribute(self._capped_object(event.session_inputs, "session_inputs")),
             )
+        operation.set_attribute(ATTR_MISTRAL_TOOL_DISCOVERY_OFFERED, event.tool_discovery_offered)
         error_type: str | None = None
         error_message: str | None = None
         match event.outcome:

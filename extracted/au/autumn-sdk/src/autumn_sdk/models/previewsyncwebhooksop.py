@@ -21,7 +21,7 @@ class PreviewSyncWebhooksGlobals(BaseModel):
         Optional[str],
         pydantic.Field(alias="x-api-version"),
         FieldMetadata(header=HeaderMetadata(style="simple", explode=False)),
-    ] = "2.6.0"
+    ] = "2.7.0"
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
@@ -209,7 +209,7 @@ class ChangeWebhook4(BaseModel):
         return m
 
 
-class Change6TypedDict(TypedDict):
+class PreviewSyncWebhooksChange6TypedDict(TypedDict):
     id: str
     skipped: Skipped
     r"""What sync would have done without `skip_updates`."""
@@ -218,7 +218,7 @@ class Change6TypedDict(TypedDict):
     action: Literal["skip"]
 
 
-class Change6(BaseModel):
+class PreviewSyncWebhooksChange6(BaseModel):
     id: str
 
     skipped: Skipped
@@ -287,13 +287,13 @@ class ChangeWebhook3(BaseModel):
         return m
 
 
-class Change5TypedDict(TypedDict):
+class PreviewSyncWebhooksChange5TypedDict(TypedDict):
     id: str
     webhook: ChangeWebhook3TypedDict
     action: Literal["delete"]
 
 
-class Change5(BaseModel):
+class PreviewSyncWebhooksChange5(BaseModel):
     id: str
 
     webhook: ChangeWebhook3
@@ -358,13 +358,13 @@ class ChangeWebhook2(BaseModel):
         return m
 
 
-class Change4TypedDict(TypedDict):
+class PreviewSyncWebhooksChange4TypedDict(TypedDict):
     id: str
     webhook: ChangeWebhook2TypedDict
     action: Literal["unmanaged"]
 
 
-class Change4(BaseModel):
+class PreviewSyncWebhooksChange4(BaseModel):
     id: str
 
     webhook: ChangeWebhook2
@@ -483,14 +483,14 @@ class PreviewSyncWebhooksAfter2(BaseModel):
         return m
 
 
-class Change3TypedDict(TypedDict):
+class PreviewSyncWebhooksChange3TypedDict(TypedDict):
     id: str
     before: PreviewSyncWebhooksBefore2TypedDict
     after: PreviewSyncWebhooksAfter2TypedDict
     action: Literal["adopt"]
 
 
-class Change3(BaseModel):
+class PreviewSyncWebhooksChange3(BaseModel):
     id: str
 
     before: PreviewSyncWebhooksBefore2
@@ -611,14 +611,14 @@ class PreviewSyncWebhooksAfter1(BaseModel):
         return m
 
 
-class Change2TypedDict(TypedDict):
+class PreviewSyncWebhooksChange2TypedDict(TypedDict):
     id: str
     before: PreviewSyncWebhooksBefore1TypedDict
     after: PreviewSyncWebhooksAfter1TypedDict
     action: Literal["update"]
 
 
-class Change2(BaseModel):
+class PreviewSyncWebhooksChange2(BaseModel):
     id: str
 
     before: PreviewSyncWebhooksBefore1
@@ -685,13 +685,13 @@ class ChangeWebhook1(BaseModel):
         return m
 
 
-class Change1TypedDict(TypedDict):
+class PreviewSyncWebhooksChange1TypedDict(TypedDict):
     id: str
     webhook: ChangeWebhook1TypedDict
     action: Literal["create"]
 
 
-class Change1(BaseModel):
+class PreviewSyncWebhooksChange1(BaseModel):
     id: str
 
     webhook: ChangeWebhook1
@@ -702,21 +702,21 @@ class Change1(BaseModel):
     ] = "create"
 
 
-ChangeUnionTypedDict = TypeAliasType(
-    "ChangeUnionTypedDict",
+ChangeTypedDict = TypeAliasType(
+    "ChangeTypedDict",
     Union[
-        Change1TypedDict,
-        Change4TypedDict,
-        Change5TypedDict,
-        Change2TypedDict,
-        Change3TypedDict,
-        Change6TypedDict,
+        PreviewSyncWebhooksChange1TypedDict,
+        PreviewSyncWebhooksChange4TypedDict,
+        PreviewSyncWebhooksChange5TypedDict,
+        PreviewSyncWebhooksChange2TypedDict,
+        PreviewSyncWebhooksChange3TypedDict,
+        PreviewSyncWebhooksChange6TypedDict,
     ],
 )
 
 
-class UnknownChangeUnion(BaseModel):
-    r"""A ChangeUnion variant the SDK doesn't recognize. Preserves the raw payload."""
+class UnknownChange(BaseModel):
+    r"""A Change variant the SDK doesn't recognize. Preserves the raw payload."""
 
     action: Literal["UNKNOWN"] = "UNKNOWN"
     raw: Any
@@ -725,25 +725,33 @@ class UnknownChangeUnion(BaseModel):
     model_config = ConfigDict(frozen=True)
 
 
-_CHANGE_UNION_VARIANTS: dict[str, Any] = {
-    "create": Change1,
-    "update": Change2,
-    "adopt": Change3,
-    "unmanaged": Change4,
-    "delete": Change5,
-    "skip": Change6,
+_CHANGE_VARIANTS: dict[str, Any] = {
+    "create": PreviewSyncWebhooksChange1,
+    "update": PreviewSyncWebhooksChange2,
+    "adopt": PreviewSyncWebhooksChange3,
+    "unmanaged": PreviewSyncWebhooksChange4,
+    "delete": PreviewSyncWebhooksChange5,
+    "skip": PreviewSyncWebhooksChange6,
 }
 
 
-ChangeUnion = Annotated[
-    Union[Change1, Change2, Change3, Change4, Change5, Change6, UnknownChangeUnion],
+Change = Annotated[
+    Union[
+        PreviewSyncWebhooksChange1,
+        PreviewSyncWebhooksChange2,
+        PreviewSyncWebhooksChange3,
+        PreviewSyncWebhooksChange4,
+        PreviewSyncWebhooksChange5,
+        PreviewSyncWebhooksChange6,
+        UnknownChange,
+    ],
     BeforeValidator(
         partial(
             parse_open_union,
             disc_key="action",
-            variants=_CHANGE_UNION_VARIANTS,
-            unknown_cls=UnknownChangeUnion,
-            union_name="ChangeUnion",
+            variants=_CHANGE_VARIANTS,
+            unknown_cls=UnknownChange,
+            union_name="Change",
         )
     ),
 ]
@@ -763,7 +771,7 @@ class PreviewSyncWebhooksError(BaseModel):
 class PreviewSyncWebhooksResponseTypedDict(TypedDict):
     r"""OK"""
 
-    changes: List[ChangeUnionTypedDict]
+    changes: List[ChangeTypedDict]
     r"""What `webhooks.sync` would do. `adopt` takes over a webhook made in the dashboard with the same URL, keeping its signing secret. `unmanaged` webhooks exist but aren't listed, so sync leaves them alone. `delete` webhooks aren't listed and `skip_deletions` is false, so sync deletes them. `skip` rows are what `skip_updates` held back."""
     errors: List[PreviewSyncWebhooksErrorTypedDict]
     r"""Listed webhooks `webhooks.sync` would refuse, e.g. when several dashboard webhooks share the URL."""
@@ -774,7 +782,7 @@ class PreviewSyncWebhooksResponseTypedDict(TypedDict):
 class PreviewSyncWebhooksResponse(BaseModel):
     r"""OK"""
 
-    changes: List[ChangeUnion]
+    changes: List[Change]
     r"""What `webhooks.sync` would do. `adopt` takes over a webhook made in the dashboard with the same URL, keeping its signing secret. `unmanaged` webhooks exist but aren't listed, so sync leaves them alone. `delete` webhooks aren't listed and `skip_deletions` is false, so sync deletes them. `skip` rows are what `skip_updates` held back."""
 
     errors: List[PreviewSyncWebhooksError]
@@ -801,26 +809,26 @@ class PreviewSyncWebhooksResponse(BaseModel):
 
 
 try:
-    Change6.model_rebuild()
+    PreviewSyncWebhooksChange6.model_rebuild()
 except NameError:
     pass
 try:
-    Change5.model_rebuild()
+    PreviewSyncWebhooksChange5.model_rebuild()
 except NameError:
     pass
 try:
-    Change4.model_rebuild()
+    PreviewSyncWebhooksChange4.model_rebuild()
 except NameError:
     pass
 try:
-    Change3.model_rebuild()
+    PreviewSyncWebhooksChange3.model_rebuild()
 except NameError:
     pass
 try:
-    Change2.model_rebuild()
+    PreviewSyncWebhooksChange2.model_rebuild()
 except NameError:
     pass
 try:
-    Change1.model_rebuild()
+    PreviewSyncWebhooksChange1.model_rebuild()
 except NameError:
     pass

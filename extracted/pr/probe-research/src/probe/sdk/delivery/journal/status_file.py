@@ -212,7 +212,7 @@ class StatusFileMixin:
             pending_bytes=pending_bytes,
             failed=failed_count,
             oldest_pending=oldest,
-            paused=self.paused,
+            paused=self.is_paused(should_follow=False),  # under the append lock: never the network home
             auth_blocked_since=previous.get(StatusField.AUTH_BLOCKED_SINCE),
             # Per-credential refusals (#2041 review): fingerprint -> when the API last refused it.
             # Carried like the block above.
@@ -293,8 +293,12 @@ class StatusFileMixin:
         if known is None and extra.get("recount", True):
             known = {}
             self._count_queue(known)
-        with file_lock(self.append_lock):
-            self._write_status_locked(known=known, **extra)
+
+        def write() -> None:
+            with file_lock(self.append_lock):
+                self._write_status_locked(known=known, **extra)
+
+        self._retry_if_folder_gone(write)
 
     @staticmethod
     def read_status(
@@ -303,14 +307,16 @@ class StatusFileMixin:
         include_receipts: bool = True,
         credential_queues: bool = True,
         keep_idle_refusals: bool = False,
+        should_follow_pause: bool = True,
         _pause: bool = True,
     ) -> QueueStatus | None:
         """Banner-grade counts, including the fenced delivery namespace and (``credential_queues``)
         every credential queue under this root. A queue holding no writes reads with no refusal and
         nothing held (`_forget_idle_refusals`), each judged on its own before any is folded in.
         ``keep_idle_refusals``: the file as written, for the drain, whose cooldowns count from
-        those stamps. ``_pause``: read the pause marker (outermost call only; folded queues' copy
-        is never used)."""
+        those stamps. ``should_follow_pause`` False: a copied pause by its own marker, never its network-home
+        source (`PauseMixin.is_paused`), for the SDK's own writer-side reads. ``_pause``: read the pause marker
+        (outermost call only; folded queues' copy is never used)."""
         root = Path(directory).expanduser() if directory else default_dir()
         path = root / "status.json"
         try:
@@ -335,7 +341,7 @@ class StatusFileMixin:
                     child.get(StatusField.PENDING_BYTES) or 0
                 )
                 status[StatusField.DELIVERY_PAUSED] = (
-                    _pause and _pause_marker(root / DELIVERY_NAMESPACE) is not None
+                    _pause and _pause_marker(root / DELIVERY_NAMESPACE, should_follow=should_follow_pause) is not None
                 )
                 status[StatusField.DELIVERY_LAST_ERROR] = child.get(StatusField.LAST_ERROR)
                 status[StatusField.AUTH_BLOCKED_SINCE] = status.get(
@@ -386,7 +392,7 @@ class StatusFileMixin:
         if status is not None and _pause:
             # From the marker, never status.json: a pause that ran out is over, whatever the last
             # status write saw.
-            pause = _pause_in_effect(root)
+            pause = _pause_in_effect(root, should_follow=should_follow_pause)
             status[StatusField.PAUSED] = pause is not None
             status[StatusField.PAUSED_UNTIL] = pause["until"] if pause else None
             if StatusField.DELIVERY_PAUSED in status:

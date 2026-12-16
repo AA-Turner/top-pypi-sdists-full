@@ -1,8 +1,34 @@
+# Copyright (C) 2022 - 2026 Synopsys, Inc. and ANSYS, Inc. All rights reserved.
+# SPDX-License-Identifier: MIT
+#
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
 """Net."""
 
 from ansys.edb.core.edb_defs import LayoutObjType
-from ansys.edb.core.inner import layout_obj, messages, utils
-from ansys.edb.core.session import NetServiceStub, StubAccessor, StubType
+from ansys.edb.core.inner import layout_obj
+from ansys.edb.core.inner import messages
+from ansys.edb.core.inner import utils
+from ansys.edb.core.session import NetServiceStub
+from ansys.edb.core.session import StubAccessor
+from ansys.edb.core.session import StubType
 
 
 class Net(layout_obj.LayoutObj):
@@ -87,13 +113,15 @@ class Net(layout_obj.LayoutObj):
     @property
     def padstack_instances(self):
         """:obj:`list` of :class:`.PadstackInstance`: All padstack instances on the net \
-        object instance."""
+        object instance.
+        """
         return self._layout_objs(LayoutObjType.PADSTACK_INSTANCE)
 
     @property
     def terminals(self):
         """:obj:`list` of :class:`.Terminal`: All terminal instances on the \
-            net object instance."""
+            net object instance.
+        """
         return self._layout_objs(LayoutObjType.TERMINAL)
 
     @property

@@ -365,7 +365,14 @@ UpdateQueueLimitAssociationStatusType = Literal[
 ]
 UpdatedWorkerStatusType = Literal["STARTED", "STOPPED", "STOPPING"]
 UsageGroupByFieldType = Literal[
-    "FLEET_ID", "INSTANCE_TYPE", "JOB_ID", "LICENSE_PRODUCT", "QUEUE_ID", "USAGE_TYPE", "USER_ID"
+    "FLEET_ID",
+    "INSTANCE_TYPE",
+    "JOB_ID",
+    "LICENSE_PRODUCT",
+    "QUEUE_ID",
+    "REGION",
+    "USAGE_TYPE",
+    "USER_ID",
 ]
 UsageStatisticType = Literal["AVG", "MAX", "MIN", "SUM"]
 UsageTypeType = Literal["COMPUTE", "LICENSE", "PERSISTENT_VOLUME"]

@@ -1,3 +1,25 @@
+# Copyright (C) 2022 - 2026 Synopsys, Inc. and ANSYS, Inc. All rights reserved.
+# SPDX-License-Identifier: MIT
+#
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
 """Component group."""
 
 from enum import Enum
@@ -8,7 +30,8 @@ import ansys.api.edb.v1.edb_defs_pb2 as edb_defs_pb2
 from ansys.edb.core.definition import component_property
 from ansys.edb.core.hierarchy.group import Group
 from ansys.edb.core.inner import messages
-from ansys.edb.core.session import StubAccessor, StubType
+from ansys.edb.core.session import StubAccessor
+from ansys.edb.core.session import StubType
 
 
 class ComponentType(Enum):
@@ -47,9 +70,7 @@ class ComponentGroup(Group):
         ComponentGroup
             Component group created.
         """
-        return ComponentGroup(
-            cls.__stub.Create(messages.component_group_create_message(layout, name, comp_name))
-        )
+        return ComponentGroup(cls.__stub.Create(messages.component_group_create_message(layout, name, comp_name)))
 
     @property
     def num_pins(self):
@@ -79,10 +100,7 @@ class ComponentGroup(Group):
             return RLCComponentProperty(comp_prop.msg)
         if comp_type == edb_defs_pb2.ComponentType.IC:
             return ICComponentProperty(comp_prop.msg)
-        if (
-            comp_type == edb_defs_pb2.ComponentType.IO
-            or comp_type == edb_defs_pb2.ComponentType.OTHER
-        ):
+        if comp_type == edb_defs_pb2.ComponentType.IO or comp_type == edb_defs_pb2.ComponentType.OTHER:
             return IOComponentProperty(comp_prop.msg)
         else:
             return None
@@ -118,7 +136,5 @@ class ComponentGroup(Group):
         list[ComponentGroup]
             List of component groups that are found.
         """
-        objs = cls.__stub.FindByDef(
-            messages.object_name_in_layout_message(layout, comp_def_name)
-        ).items
+        objs = cls.__stub.FindByDef(messages.object_name_in_layout_message(layout, comp_def_name)).items
         return [ComponentGroup(cg) for cg in objs]

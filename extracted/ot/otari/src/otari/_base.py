@@ -19,26 +19,30 @@ import json
 import os
 import re
 import urllib.parse
-from typing import TYPE_CHECKING, Any, Protocol, TypeVar, cast
+from typing import Any, Protocol, TypedDict, TypeVar, cast
 
+import httpx
 import urllib3
 
+import otari
 from otari._client.exceptions import ApiException
+from otari._timeouts import RequestOptions, TimeoutPlan, Timeouts
 from otari.errors import (
     AuthenticationError,
     BatchNotCompleteError,
+    BudgetExceededError,
     GatewayTimeoutError,
     InsufficientFundsError,
     ModelNotFoundError,
     OtariError,
+    PermissionDeniedError,
+    ProviderSetupError,
     RateLimitError,
     RedirectError,
     UnsupportedCapabilityError,
     UpstreamProviderError,
 )
-
-if TYPE_CHECKING:
-    import httpx
+from otari.types import BatchResult, BatchResultItem
 
 PROVIDER_NAME = "gateway"
 API_KEY_HEADER_NAME = "Otari-Key"
@@ -46,6 +50,23 @@ API_KEY_HEADER_NAME = "Otari-Key"
 # Otari sets these on inference responses. Lookup is case-insensitive, so the casing is documentary.
 REQUEST_ID_HEADER_NAME = "Otari-Request-ID"
 ATTEMPT_ID_HEADER_NAME = "Otari-Attempt-ID"
+ERROR_CODE_HEADER_NAME = "Otari-Error-Code"
+BUDGET_SCOPE_HEADER_NAME = "Otari-Budget-Scope"
+END_USER_BUDGET_HEADER_NAME = "Otari-End-User-Budget"
+IDEMPOTENCY_KEY_HEADER_NAME = "Idempotency-Key"
+IDEMPOTENT_REPLAYED_HEADER_NAME = "Otari-Idempotent-Replayed"
+
+# The gateway accepts 1 to 255 printable ASCII characters (0x20 to 0x7E) with no
+# leading or trailing whitespace; anything else is a 400 before admission.
+MAX_IDEMPOTENCY_KEY_LENGTH = 255
+_IDEMPOTENCY_KEY_RE = re.compile(r"[\x21-\x7e](?:[\x20-\x7e]{0,253}[\x21-\x7e])?")
+
+# A gateway error code is a short snake_case token. Anything else (a number, a
+# provider's own code shape, a proxy's garbage) is treated as no code at all.
+_GATEWAY_CODE_RE = re.compile(r"[a-z][a-z0-9_]{0,63}")
+# Identifiers echoed from headers: printable, non-whitespace ASCII, bounded.
+_HEADER_ID_RE = re.compile(r"[\x21-\x7e]{1,128}")
+_MAX_END_USER_LENGTH = 256
 
 # Locked phrasing used by the gateway to signal that the selected
 # provider does not support a moderation request.
@@ -115,16 +136,19 @@ class _BaseOtariClient:
         # own operation paths and so is configured with the bare origin.
         cleaned = raw_base.rstrip("/")
         if cleaned.endswith(API_ROOT):
+            # The supplied URL is not echoed: it may carry userinfo credentials.
             msg = (
                 f"api_base must be the gateway origin, without the {API_ROOT} "
-                f"path prefix. Pass {cleaned.removesuffix(API_ROOT).rstrip('/')!r} instead."
+                f"path prefix. Remove {API_ROOT} from the end of api_base."
             )
             raise ValueError(msg)
 
         self._gateway_root_url = cleaned
         self._base_url = f"{self._gateway_root_url}{API_ROOT}"
 
-        headers: dict[str, str] = {**(default_headers or {})}
+        headers = {"User-Agent": sdk_user_agent()}
+        for name, value in (default_headers or {}).items():
+            headers["User-Agent" if name.lower() == "user-agent" else name] = value
 
         # Auth resolution (same logic as TS SDK / Python GatewayProvider):
         # 1. Explicit platform_token -> platform mode (Bearer Authorization)
@@ -152,10 +176,73 @@ class _BaseOtariClient:
         # ``Otari-Key`` virtual key used for inference. In platform mode the
         # platform token already serves as that bearer; for a self-hosted
         # gateway the caller passes the master key as ``admin_key`` (or via
-        # ``OTARI_ADMIN_KEY``).
+        # ``OTARI_ADMIN_KEY``). The fallback is the mode-scoped
+        # ``self._platform_token`` (None in self-hosted mode), never the raw
+        # ``resolved_platform_token``: the platform token is not used as an
+        # automatic fallback in self-hosted mode, so a hosted token found in the
+        # environment is not sent to a self-hosted gateway (a different host).
+        # An explicit ``admin_key`` or ``OTARI_ADMIN_KEY`` still applies.
         self._admin_token: str | None = (
-            admin_key or os.environ.get(_ENV_ADMIN_KEY) or resolved_platform_token
+            admin_key or os.environ.get(_ENV_ADMIN_KEY) or self._platform_token
         )
+
+    # -- Timeouts -----------------------------------------------------------
+
+    def _init_timeouts(self, timeout: float | Timeouts | None) -> float | None:
+        """Record the client's timeout settings; return the legacy value for httpx.
+
+        A :class:`Timeouts` sets the explicit knobs (applied to every
+        transport). Anything else is the legacy ``timeout=`` value, handed
+        unchanged to the raw httpx client and to nothing else.
+        """
+        if isinstance(timeout, Timeouts):
+            self._client_timeouts = timeout
+            legacy = None
+        else:
+            self._client_timeouts = Timeouts()
+            legacy = timeout
+        self._legacy_timeout = httpx.Timeout(legacy)
+        return legacy
+
+    def _timeout_plan(self, request_options: RequestOptions | None) -> TimeoutPlan:
+        """Resolve the timeouts for one call (per-call options over client settings)."""
+        return TimeoutPlan.resolve(self._legacy_timeout, self._client_timeouts, request_options)
+
+    # -- Idempotency --------------------------------------------------------
+
+    def _idempotency_key(self, key: str | None, *, stream: bool | None) -> str | None:
+        """Validate a caller's ``Idempotency-Key`` before any I/O; return it unchanged.
+
+        ``None`` (the default) sends no header. A key is accepted only on a
+        buffered call: the gateway silently ignores it on a stream, which would
+        suggest a protection the request does not have. It is also refused when
+        ``default_headers`` already carries the header, so exactly one value is
+        sent and it is the one passed here.
+        """
+        if key is None:
+            return None
+        if not isinstance(key, str):
+            msg = f"idempotency_key must be a str, not {type(key).__name__}"
+            raise TypeError(msg)
+        if stream:
+            msg = (
+                "idempotency_key is not supported for streaming requests: the gateway "
+                "ignores the key on a stream, so a retry would run and bill again."
+            )
+            raise ValueError(msg)
+        if not _IDEMPOTENCY_KEY_RE.fullmatch(key):
+            msg = (
+                f"idempotency_key must be 1 to {MAX_IDEMPOTENCY_KEY_LENGTH} printable ASCII "
+                "characters with no leading or trailing whitespace."
+            )
+            raise ValueError(msg)
+        if any(name.lower() == IDEMPOTENCY_KEY_HEADER_NAME.lower() for name in self._default_headers):
+            msg = (
+                f"default_headers already sets {IDEMPOTENCY_KEY_HEADER_NAME}; pass the key "
+                "only as idempotency_key, one per request."
+            )
+            raise ValueError(msg)
+        return key
 
     # -- Error handling -----------------------------------------------------
 
@@ -195,6 +282,11 @@ class _BaseOtariClient:
 # ---------------------------------------------------------------------------
 
 _REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
+
+
+def sdk_user_agent() -> str:
+    """Build the User-Agent after the package has initialized its version."""
+    return f"otari-python/{otari.__version__}"
 
 
 def no_redirect_retries() -> urllib3.Retry:
@@ -259,6 +351,17 @@ def _as_dict(result: Any) -> dict[str, Any]:
         return result
     msg = f"Unexpected response type: {type(result).__name__}"
     raise TypeError(msg)
+
+
+def _without_userinfo(url: str) -> str:
+    """Return ``url`` with any ``user:password@`` part removed, for messages."""
+    try:
+        parts = urllib.parse.urlsplit(url)
+    except ValueError:
+        return "<unparseable location>"
+    if "@" not in parts.netloc:
+        return url
+    return urllib.parse.urlunsplit(parts._replace(netloc=parts.netloc.rpartition("@")[2]))
 
 
 def _parse_unsupported_provider(detail: str) -> str:
@@ -330,6 +433,131 @@ def extract_detail(error: ApiException) -> str:
     return error.reason or "An error occurred"
 
 
+def _parse_body(error: ApiException) -> dict[str, Any] | None:
+    """Return the error body as a JSON object, or ``None`` when it is not one."""
+    body = error.body
+    if isinstance(body, (bytes, bytearray)):
+        body = body.decode("utf-8", "replace")
+    if not isinstance(body, str) or not body:
+        return None
+    try:
+        parsed = json.loads(body)
+    except (ValueError, TypeError):
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
+def _valid_code(value: Any) -> str | None:
+    """Return ``value`` as a gateway error code if it is well formed, else ``None``."""
+    if not isinstance(value, str):
+        return None
+    candidate = value.strip()
+    return candidate if _GATEWAY_CODE_RE.fullmatch(candidate) else None
+
+
+def _valid_header_id(value: str | None) -> str | None:
+    """Return a header identifier if it is printable, non-whitespace ASCII of at most 128 chars."""
+    if value is None:
+        return None
+    candidate = value.strip()
+    return candidate if _HEADER_ID_RE.fullmatch(candidate) else None
+
+
+def extract_error_code(headers: Any, body: dict[str, Any] | None) -> str | None:
+    """Return the gateway's stable error code for a failed response, if any.
+
+    Precedence: the ``Otari-Error-Code`` header, then ``code`` at the top level
+    of the body (both the ``{"detail", "code"}`` shape and the Messages envelope
+    ``{"type": "error", "error": {...}, "code": ...}``), then ``detail.code``
+    when ``detail`` is an object (a guardrail refusal). A malformed value at one
+    level counts as absent there, so the next level is consulted; a well-formed
+    header always wins over the body.
+    """
+    code = _valid_code(_header_get(headers, ERROR_CODE_HEADER_NAME))
+    if code is not None:
+        return code
+    if body is None:
+        return None
+    code = _valid_code(body.get("code"))
+    if code is not None:
+        return code
+    detail = body.get("detail")
+    if isinstance(detail, dict):
+        return _valid_code(detail.get("code"))
+    return None
+
+
+def _end_user(body: dict[str, Any] | None) -> str | None:
+    """Return the ``end_user`` a refusal names at the top level of the body, if any."""
+    if body is None:
+        return None
+    value = body.get("end_user")
+    if isinstance(value, str) and 0 < len(value) <= _MAX_END_USER_LENGTH:
+        return value
+    return None
+
+
+class _ErrorFields(TypedDict):
+    """Keyword arguments every mapped HTTP error receives."""
+
+    status_code: int
+    original_error: ApiException
+    provider_name: str
+    code: str | None
+    request_id: str | None
+
+
+_PERMISSION_DENIED_CODES = frozenset(
+    {
+        "model_not_allowed",
+        "model_not_serving",
+        "user_blocked",
+        "user_mismatch",
+        "private_inference_not_allowed",
+        "country_not_supported",
+        "web_access_disabled",
+        "end_user_budget_not_allowed",
+        "end_user_limit_reached",
+        "guardrail_violation",
+    }
+)
+_PROVIDER_SETUP_CODES = frozenset(
+    {"provider_not_configured", "provider_credential_rejected", "guardrail_not_configured"}
+)
+_RATE_LIMIT_CODES = frozenset({"rate_limited", "upstream_rate_limited"})
+_INSUFFICIENT_FUNDS_CODES = frozenset({"insufficient_funds", "pricing_required"})
+_MODEL_NOT_FOUND_CODES = frozenset({"model_not_found", "invalid_model"})
+
+
+def batch_result_from(data: Any) -> BatchResult:
+    """Build a :class:`~otari.types.BatchResult` from the generated core's answer.
+
+    The core returns a typed ``BatchResultsResponse`` whose items are models; a
+    plain dict is accepted too. Items are flattened to plain dicts (the shape of
+    ``BatchResultItem.result`` and ``.error``).
+    """
+    raw = data.get("results") if isinstance(data, dict) else getattr(data, "results", None)
+    items: list[BatchResultItem] = []
+    for entry in raw or []:
+        to_dict = getattr(entry, "to_dict", None)
+        row: dict[str, Any] = to_dict() if callable(to_dict) else entry
+        items.append(
+            BatchResultItem(custom_id=row["custom_id"], result=row.get("result"), error=row.get("error"))
+        )
+    return BatchResult(results=items)
+
+
+def batch_list_from(data: Any) -> list[Any]:
+    """Return the batches from the generated core's ``list_batches`` answer.
+
+    The core returns a typed ``BatchListResponse`` whose ``data`` items are
+    ``BatchResponse`` models (the type ``retrieve_batch`` returns); a plain dict
+    is accepted too, in which case the items stay dicts.
+    """
+    raw = data.get("data") if isinstance(data, dict) else getattr(data, "data", None)
+    return list(raw or [])
+
+
 def map_api_exception(error: ApiException) -> OtariError:
     """Map a generated ``ApiException`` to a typed otari exception.
 
@@ -337,84 +565,127 @@ def map_api_exception(error: ApiException) -> OtariError:
     string the gateway returned) plus ``.headers``. The gateway encodes the
     human-readable reason under the ``detail`` key (FastAPI convention).
 
-    Most status mappings only apply in platform mode; in non-platform mode
-    the generic :class:`OtariError` is raised so the caller still gets a
-    single SDK exception type. The one cross-mode case is
-    :class:`UnsupportedCapabilityError`, surfaced in both modes.
+    The mapping is the same in platform and self-hosted mode. Classification
+    order:
+
+    1. A redirect status raises :class:`RedirectError`.
+    2. A 400 naming a provider that does not support moderation raises
+       :class:`UnsupportedCapabilityError`.
+    3. A known gateway error code (see :func:`extract_error_code`) picks the
+       class, whatever the status.
+    4. Otherwise the status picks it. An unknown code never raises on its own:
+       it falls back to the status and is still exposed as ``code``.
+
+    Every mapped error carries ``status_code``, ``code`` and ``request_id``
+    (from ``Otari-Request-ID``; ``None`` when absent or malformed).
     """
     status = error.status if isinstance(error.status, int) else 0
     headers = error.headers or {}
     detail = extract_detail(error)
+    body = _parse_body(error)
+    code = extract_error_code(headers, body)
+    request_id = _valid_header_id(_header_get(headers, REQUEST_ID_HEADER_NAME))
     attempt_id = _header_get(headers, ATTEMPT_ID_HEADER_NAME)
     retry_after = _header_get(headers, "retry-after")
 
     full = f"{detail} (attempt_id={attempt_id})" if attempt_id else detail
+    common: _ErrorFields = {
+        "status_code": status,
+        "original_error": error,
+        "provider_name": PROVIDER_NAME,
+        "code": code,
+        "request_id": request_id,
+    }
 
     if status in _REDIRECT_STATUSES:
         location = _header_get(headers, "location")
-        target = f" to {location}" if location else ""
+        # The message may be logged, so it never repeats userinfo from the target.
+        target = f" to {_without_userinfo(location)}" if location else ""
         return RedirectError(
             f"The gateway answered with a redirect{target}, which the SDK does not follow. "
             "Set api_base to the address the gateway answers on.",
-            status_code=status,
-            original_error=error,
-            provider_name=PROVIDER_NAME,
             location=location,
+            **common,
         )
 
     # Unsupported-capability is surfaced regardless of mode.
     if status == 400 and _UNSUPPORTED_MODERATION_RE.search(detail):
         provider = _parse_unsupported_provider(detail)
         capability = "multimodal_moderation" if "multimodal" in detail else "moderation"
-        return UnsupportedCapabilityError(
-            full,
-            status_code=status,
-            original_error=error,
-            provider_name=PROVIDER_NAME,
-            provider=provider,
-            capability=capability,
-        )
+        return UnsupportedCapabilityError(full, provider=provider, capability=capability, **common)
 
+    by_code = _map_known_code(code, full, headers, body, retry_after, common)
+    if by_code is not None:
+        return by_code
+
+    return _map_status(status, full, detail, retry_after, common)
+
+
+def _map_known_code(
+    code: str | None,
+    full: str,
+    headers: Any,
+    body: dict[str, Any] | None,
+    retry_after: str | None,
+    common: _ErrorFields,
+) -> OtariError | None:
+    """Return the error for a known gateway code, or ``None`` to fall back to the status."""
+    if code is None:
+        return None
+    if code == "budget_exceeded":
+        return BudgetExceededError(
+            full,
+            end_user=_end_user(body),
+            budget_scope=_valid_code(_header_get(headers, BUDGET_SCOPE_HEADER_NAME)),
+            retry_after=retry_after,
+            end_user_budget=_valid_header_id(_header_get(headers, END_USER_BUDGET_HEADER_NAME)),
+            **common,
+        )
+    if code in _PERMISSION_DENIED_CODES:
+        return PermissionDeniedError(full, end_user=_end_user(body), **common)
+    if code in _PROVIDER_SETUP_CODES:
+        return ProviderSetupError(full, **common)
+    if code in _RATE_LIMIT_CODES:
+        return RateLimitError(full, retry_after=retry_after, **common)
+    if code in _INSUFFICIENT_FUNDS_CODES:
+        return InsufficientFundsError(full, **common)
+    if code in _MODEL_NOT_FOUND_CODES:
+        return ModelNotFoundError(full, **common)
+    return None
+
+
+def _map_status(
+    status: int,
+    full: str,
+    detail: str,
+    retry_after: str | None,
+    common: _ErrorFields,
+) -> OtariError:
+    """Classify by HTTP status alone, for a response with no known gateway code."""
     if status in (401, 403):
-        return AuthenticationError(
-            full, status_code=status, original_error=error, provider_name=PROVIDER_NAME
-        )
+        # A 403 with no code, or one this SDK does not know, stays an
+        # AuthenticationError for compatibility with earlier releases.
+        return AuthenticationError(full, **common)
     if status == 402:
-        return InsufficientFundsError(
-            full, status_code=status, original_error=error, provider_name=PROVIDER_NAME
-        )
+        return InsufficientFundsError(full, **common)
     if status == 404:
-        return ModelNotFoundError(
-            full, status_code=status, original_error=error, provider_name=PROVIDER_NAME
-        )
+        return ModelNotFoundError(full, **common)
     if status == 409:
         return BatchNotCompleteError(
             full,
-            status_code=status,
-            original_error=error,
-            provider_name=PROVIDER_NAME,
             batch_id=_extract_batch_id(detail),
             batch_status=_extract_status(detail),
+            **common,
         )
+    if status == 424:
+        # The gateway answers 424 only for setup failures an operator must fix.
+        return ProviderSetupError(full, **common)
     if status == 429:
-        return RateLimitError(
-            full,
-            status_code=status,
-            original_error=error,
-            provider_name=PROVIDER_NAME,
-            retry_after=retry_after,
-        )
+        return RateLimitError(full, retry_after=retry_after, **common)
     if status == 504:
-        return GatewayTimeoutError(
-            full, status_code=status, original_error=error, provider_name=PROVIDER_NAME
-        )
+        return GatewayTimeoutError(full, **common)
     # 502 and any other 5xx are upstream-provider failures.
     if status == 502 or 500 <= status < 600:
-        return UpstreamProviderError(
-            full, status_code=status, original_error=error, provider_name=PROVIDER_NAME
-        )
+        return UpstreamProviderError(full, **common)
 
-    return OtariError(
-        full, status_code=status, original_error=error, provider_name=PROVIDER_NAME
-    )
-
+    return OtariError(full, **common)

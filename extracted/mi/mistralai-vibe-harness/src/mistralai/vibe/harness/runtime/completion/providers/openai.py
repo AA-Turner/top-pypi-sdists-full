@@ -9,7 +9,7 @@ import os
 from collections.abc import AsyncIterator, Mapping
 from contextvars import ContextVar
 from functools import partial
-from typing import Annotated, Any, ClassVar, Literal
+from typing import Annotated, Any, ClassVar, Literal, Self
 
 import httpx
 from pydantic import Field, StringConstraints, field_validator
@@ -116,6 +116,10 @@ class OpenAICompletionConfig(RuntimeModel, ModelFactSettings):
 
     def configured_reasoning(self) -> str | None:
         return self.reasoning_effort
+
+    def with_reasoning(self, setting: str) -> Self:
+        """Copy with standard reasoning `setting` written; inverse of `configured_reasoning`."""
+        return self.model_copy(deep=True, update={"reasoning_effort": setting})
 
     def pinned_max_tokens(self) -> int | None:
         return self.max_tokens

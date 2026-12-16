@@ -10,7 +10,7 @@ latter silently drops tool_calls in streaming mode.
 import json
 from collections.abc import AsyncIterator, Mapping
 from contextvars import ContextVar
-from typing import Annotated, Any, ClassVar, Literal
+from typing import Annotated, Any, ClassVar, Literal, Self
 
 import httpx
 from pydantic import Field, StringConstraints
@@ -83,6 +83,10 @@ class OllamaCompletionConfig(RuntimeModel, ModelFactSettings):
         if isinstance(self.think, bool):
             return str(self.think).lower()
         return self.think
+
+    def with_reasoning(self, setting: str) -> Self:
+        """Copy with standard reasoning `setting` written; inverse of `configured_reasoning`."""
+        return self.model_copy(deep=True, update={"think": setting})
 
 
 class OllamaAPIError(utils.StreamHTTPError):

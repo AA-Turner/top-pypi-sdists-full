@@ -5,20 +5,17 @@ Makefile options for stanc and C++ compilers
 import io
 import json
 import os
-import platform
 import shutil
 import subprocess
-from copy import copy
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Iterable, Optional, Union
+from typing import Any, Iterable
 
 from cmdstanpy.utils import get_logger
 from cmdstanpy.utils.cmdstan import (
     EXTENSION,
     cmdstan_path,
-    cmdstan_version,
-    cmdstan_version_before,
+    make_command,
     stanc_path,
 )
 from cmdstanpy.utils.command import do_command
@@ -36,12 +33,6 @@ STANC_OPTS = [
     'name',
     'warn-pedantic',
 ]
-
-# TODO(2.0): remove
-STANC_DEPRECATED_OPTS = {
-    'allow_undefined': 'allow-undefined',
-    'include_paths': 'include-paths',
-}
 
 STANC_IGNORE_OPTS = [
     'debug-lex',
@@ -64,10 +55,9 @@ STANC_IGNORE_OPTS = [
     'version',
 ]
 
-OptionalPath = Union[str, os.PathLike, None]
+OptionalPath = str | os.PathLike | None
 
 
-# TODO(2.0): can remove add function and other logic
 class CompilerOptions:
     """
     User-specified flags for stanc and C++ compiler.
@@ -81,8 +71,8 @@ class CompilerOptions:
     def __init__(
         self,
         *,
-        stanc_options: Optional[dict[str, Any]] = None,
-        cpp_options: Optional[dict[str, Any]] = None,
+        stanc_options: dict[str, Any] | None = None,
+        cpp_options: dict[str, Any] | None = None,
         user_header: OptionalPath = None,
     ) -> None:
         """Initialize object."""
@@ -95,35 +85,15 @@ class CompilerOptions:
             self._stanc_options, self._cpp_options
         )
 
-    def __eq__(self, other: Any) -> bool:
-        """Overrides the default implementation"""
-        if self.is_empty() and other is None:  # equiv w/r/t compiler
-            return True
-        if not isinstance(other, CompilerOptions):
-            return False
-        return (
-            self._stanc_options == other.stanc_options
-            and self._cpp_options == other.cpp_options
-            and self._user_header == other.user_header
-        )
-
-    def is_empty(self) -> bool:
-        """True if no options specified."""
-        return (
-            self._stanc_options == {}
-            and self._cpp_options == {}
-            and self._user_header == ''
-        )
-
     @property
-    def stanc_options(self) -> dict[str, Union[bool, int, str, Iterable[str]]]:
+    def stanc_options(self) -> dict[str, bool | int | str | Iterable[str]]:
         """Stanc compiler options."""
         return self._stanc_options
 
     @property
-    def cpp_options(self) -> dict[str, Union[bool, int]]:
+    def cpp_options(self) -> dict[str, bool | int]:
         """C++ compiler options."""
-        return self._cpp_options
+        return self._cpp_options  # type: ignore
 
     @property
     def user_header(self) -> str:
@@ -144,31 +114,12 @@ class CompilerOptions:
         Check stanc compiler args and consistency between stanc and C++ options.
         Raise ValueError if bad config is found.
         """
-        # pylint: disable=no-member
         if self._stanc_options is None:
             return
         ignore = []
         paths = None
         has_o_flag = False
 
-        for deprecated, replacement in STANC_DEPRECATED_OPTS.items():
-            if deprecated in self._stanc_options:
-                if replacement:
-                    get_logger().warning(
-                        'compiler option "%s" is deprecated, use "%s" instead',
-                        deprecated,
-                        replacement,
-                    )
-                    self._stanc_options[replacement] = copy(
-                        self._stanc_options[deprecated]
-                    )
-                    del self._stanc_options[deprecated]
-                else:
-                    get_logger().warning(
-                        'compiler option "%s" is deprecated and should '
-                        'not be used',
-                        deprecated,
-                    )
         for key, val in self._stanc_options.items():
             if key in STANC_IGNORE_OPTS:
                 get_logger().info('ignoring compiler option: %s', key)
@@ -248,8 +199,11 @@ class CompilerOptions:
                 )
             if "allow-undefined" not in self._stanc_options:
                 self._stanc_options["allow-undefined"] = True
-            # set full path
-            self._user_header = os.path.abspath(self._user_header)
+            # CmdStan's make/program does not apply its usual
+            # $(subst \,/,...) to USER_HEADER, and Stan Math sets SHELL on
+            # Windows, so recipes run through sh, which eats the backslashes
+            # before the compiler sees the -include path
+            self._user_header = Path(self._user_header).absolute().as_posix()
 
             if ' ' in self._user_header:
                 raise ValueError(
@@ -267,38 +221,7 @@ class CompilerOptions:
 
             self._cpp_options['USER_HEADER'] = self._user_header
 
-    def add(self, new_opts: "CompilerOptions") -> None:  # noqa: disable=Q000
-        """Adds options to existing set of compiler options."""
-        if new_opts.stanc_options is not None:
-            if self._stanc_options is None:
-                self._stanc_options = new_opts.stanc_options
-            else:
-                for key, val in new_opts.stanc_options.items():
-                    if key == 'include-paths':
-                        if isinstance(val, Iterable) and not isinstance(
-                            val, str
-                        ):
-                            for path in val:
-                                self.add_include_path(str(path))
-                        else:
-                            self.add_include_path(str(val))
-                    else:
-                        self._stanc_options[key] = val
-        if new_opts.cpp_options is not None:
-            for key, val in new_opts.cpp_options.items():
-                self._cpp_options[key] = val
-        if new_opts._user_header != '' and self._user_header == '':
-            self._user_header = new_opts._user_header
-
-    def add_include_path(self, path: str) -> None:
-        """Adds include path to existing set of compiler options."""
-        path = os.path.abspath(os.path.expanduser(path))
-        if 'include-paths' not in self._stanc_options:
-            self._stanc_options['include-paths'] = [path]
-        elif path not in self._stanc_options['include-paths']:
-            self._stanc_options['include-paths'].append(path)
-
-    def compose_stanc(self, filename_in_msg: Optional[str]) -> list[str]:
+    def compose_stanc(self, filename_in_msg: str | None) -> list[str]:
         opts = []
 
         if filename_in_msg is not None:
@@ -322,7 +245,7 @@ class CompilerOptions:
                     opts.append(f'--{key}')
         return opts
 
-    def compose(self, filename_in_msg: Optional[str] = None) -> list[str]:
+    def compose(self, filename_in_msg: str | None = None) -> list[str]:
         """
         Format makefile options as list of strings.
 
@@ -343,7 +266,8 @@ class CompilerOptions:
 
 
 def src_info(
-    stan_file: str, compiler_options: CompilerOptions
+    stan_file: str,
+    stanc_options: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """
     Get source info for Stan program file.
@@ -354,7 +278,7 @@ def src_info(
     cmd = (
         [stanc_path()]
         # handle include-paths, allow-undefined etc
-        + compiler_options.compose_stanc(None)
+        + CompilerOptions(stanc_options=stanc_options).compose_stanc(None)
         + ['--info', str(stan_file)]
     )
     proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
@@ -368,10 +292,10 @@ def src_info(
 
 
 def compile_stan_file(
-    src: Union[str, Path],
+    src: str | Path,
     force: bool = False,
-    stanc_options: Optional[dict[str, Any]] = None,
-    cpp_options: Optional[dict[str, Any]] = None,
+    stanc_options: dict[str, Any] | None = None,
+    cpp_options: dict[str, Any] | None = None,
     user_header: OptionalPath = None,
 ) -> str:
     """
@@ -407,12 +331,26 @@ def compile_stan_file(
     )
     compiler_options.validate()
 
+    # if program has include directives, record path
+    if '#include' in src.read_text():
+        path = os.fspath(src.parent.resolve())
+        if 'include-paths' not in compiler_options.stanc_options:
+            compiler_options.stanc_options['include-paths'] = [path]
+        else:
+            paths: list[str] = compiler_options.stanc_options[
+                'include-paths'
+            ]  # type: ignore
+            if path not in paths:
+                paths.append(path)
+
     exe_target = src.with_suffix(EXTENSION)
     if exe_target.exists():
         exe_time = os.path.getmtime(exe_target)
         included_files = [src]
         included_files.extend(
-            src_info(str(src), compiler_options).get('included_files', [])
+            src_info(str(src), compiler_options.stanc_options).get(
+                'included_files', []
+            )
         )
         out_of_date = any(
             os.path.getmtime(included_file) > exe_time
@@ -441,10 +379,7 @@ def compile_stan_file(
             exe_target,
         )
 
-        make = os.getenv(
-            'MAKE',
-            'make' if platform.system() != 'Windows' else 'mingw32-make',
-        )
+        make = make_command()
         cmd = [make]
         cmd.extend(compiler_options.compose(filename_in_msg=src.name))
         cmd.append(Path(exe_file).as_posix())
@@ -482,17 +417,17 @@ def compile_stan_file(
             raise ValueError(
                 f"Failed to compile Stan model '{src}'. Console:\n{console}"
             )
-        return str(exe_target)
+        return os.fspath(exe_target)
 
 
 def format_stan_file(
-    stan_file: Union[str, os.PathLike],
+    stan_file: str | os.PathLike,
     *,
     overwrite_file: bool = False,
-    canonicalize: Union[bool, str, Iterable[str]] = False,
+    canonicalize: bool | str | Iterable[str] = False,
     max_line_length: int = 78,
     backup: bool = True,
-    stanc_options: Optional[dict[str, Any]] = None,
+    stanc_options: dict[str, Any] | None = None,
 ) -> None:
     """
     Run stanc's auto-formatter on the model code. Either saves directly
@@ -503,7 +438,7 @@ def format_stan_file(
         than printing it. By default False
     :param canonicalize: Whether or not the compiler should 'canonicalize'
         the Stan model, removing things like deprecated syntax. Default is
-        False. If True, all canonicalizations are run. If it is a list of
+        False. If True, all canonicalization are run. If it is a list of
         strings, those options are passed to stanc (new in Stan 2.29)
     :param max_line_length: Set the wrapping point for the formatter. The
         default value is 78, which wraps most lines by the 80th character.
@@ -511,6 +446,27 @@ def format_stan_file(
         writing to the file. Only disable this if you're sure you have other
         copies of the file or are using a version control system like Git.
     :param stanc_options: Additional options to pass to the stanc compiler.
+        If the Stan program uses ``#include`` statements, the directories
+        that contain the included files must be passed as ``include-paths``,
+        otherwise formatting fails.
+
+    For example, to format a program whose included files are in the
+    directory ``stan``:
+
+    .. code-block:: python
+
+        from pathlib import Path
+        from cmdstanpy import format_stan_file
+
+        format_stan_file(
+            "model.stan",
+            stanc_options={"include-paths": [Path("stan").resolve()]},
+        )
+
+    The ``#include`` statements are kept in the formatted output. To replace
+    them with the contents of the included files, also pass
+    ``canonicalize="includes"``. Note that ``canonicalize`` must be given as
+    an argument of this function, not inside ``stanc_options``.
     """
     stan_file = Path(stan_file).resolve()
 
@@ -526,38 +482,15 @@ def format_stan_file(
         )
 
         if canonicalize:
-            if cmdstan_version_before(2, 29):
-                if isinstance(canonicalize, bool):
-                    cmd.append('--print-canonical')
-                else:
-                    raise ValueError(
-                        "Invalid arguments passed for current CmdStan"
-                        + " version({})\n".format(
-                            cmdstan_version() or "Unknown"
-                        )
-                        + "--canonicalize requires 2.29 or higher"
-                    )
+            if isinstance(canonicalize, str):
+                cmd.append('--canonicalize=' + canonicalize)
+            elif isinstance(canonicalize, Iterable):
+                cmd.append('--canonicalize=' + ','.join(canonicalize))
             else:
-                if isinstance(canonicalize, str):
-                    cmd.append('--canonicalize=' + canonicalize)
-                elif isinstance(canonicalize, Iterable):
-                    cmd.append('--canonicalize=' + ','.join(canonicalize))
-                else:
-                    cmd.append('--print-canonical')
+                cmd.append('--print-canonical')
 
-        # before 2.29, having both --print-canonical
-        # and --auto-format printed twice
-        if not (cmdstan_version_before(2, 29) and canonicalize):
-            cmd.append('--auto-format')
-
-        if not cmdstan_version_before(2, 29):
-            cmd.append(f'--max-line-length={max_line_length}')
-        elif max_line_length != 78:
-            raise ValueError(
-                "Invalid arguments passed for current CmdStan version"
-                + " ({})\n".format(cmdstan_version() or "Unknown")
-                + "--max-line-length requires 2.29 or higher"
-            )
+        cmd.append('--auto-format')
+        cmd.append(f'--max-line-length={max_line_length}')
 
         out = subprocess.run(cmd, capture_output=True, text=True, check=True)
         if out.stderr:
@@ -576,5 +509,29 @@ def format_stan_file(
         else:
             print(result)
 
+    except subprocess.CalledProcessError as e:
+        raise RuntimeError(
+            f"Stanc formatting failed for '{stan_file}'. Console:\n{e.stderr}"
+        ) from e
     except (ValueError, RuntimeError) as e:
         raise RuntimeError("Stanc formatting failed") from e
+
+
+def resolve_cpp_options(
+    cpp_options: dict[str, Any] | None, multithreading: bool
+) -> dict[str, Any]:
+    out = cpp_options or {}
+    out = out.copy()
+    if multithreading and "STAN_THREADS" not in out:
+        out["STAN_THREADS"] = "TRUE"
+    return out
+
+
+def resolve_stanc_options(
+    stanc_options: dict[str, Any] | None, stanc_optimizations: bool
+) -> dict[str, Any]:
+    out = stanc_options or {}
+    out = out.copy()
+    if stanc_optimizations and "O" not in out:
+        out["O"] = 1
+    return out

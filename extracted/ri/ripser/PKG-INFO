@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: ripser
-Version: 0.6.16
+Version: 0.7.0
 Summary: A Lean Persistent Homology Library for Python
 Author-email: Chris Tralie <chris.tralie@gmail.com>, Nathaniel Saul <nat@riverasaul.com>
 Maintainer-email: Chris Tralie <chris.tralie@gmail.com>, Nathaniel Saul <nat@riverasaul.com>, Michael Catanzaro <catanzaromj@pm.me>
@@ -29,6 +29,9 @@ Requires-Dist: scikit-learn
 Provides-Extra: testing
 Requires-Dist: pytest; extra == "testing"
 Requires-Dist: pytest-cov; extra == "testing"
+Provides-Extra: benchmarking
+Requires-Dist: pytest; extra == "benchmarking"
+Requires-Dist: pytest-benchmark; extra == "benchmarking"
 Provides-Extra: docs
 Requires-Dist: sktda_docs_config; extra == "docs"
 Requires-Dist: sphinx<8.2.0; extra == "docs"

@@ -10,6 +10,7 @@ import asyncio
 import contextlib
 import json
 import sys
+from collections import Counter
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from contextlib import (
     AbstractAsyncContextManager,
@@ -29,7 +30,7 @@ from pydantic import JsonValue
 
 from ...app_server.session.models.events import HistoryRewoundEvent
 from ...core import protocol as core_protocol
-from ...core import provided_tool_permission_decision
+from ...core import provided_tool_hook_arguments_rejection, provided_tool_permission_decision
 from ...session_values import (
     CancelledCause,
     CancelledTermination,
@@ -65,7 +66,12 @@ from ..agents.models import (
 )
 from ..agents.results import AgentResultDelivery, ChildHoldDelivery
 from ..backoff import capped_backoff_seconds
-from ..capabilities.app_tool_calls import AppToolCallRefusedError, check_app_tool
+from ..capabilities.app_tool_calls import (
+    AppToolCallNotRecordedError,
+    AppToolCallRefusedError,
+    check_app_tool,
+    run_app_tool_call,
+)
 from ..capabilities.callbacks import (
     CapabilityCallbackPort,
     describe_tool_from_revisions,
@@ -85,6 +91,7 @@ from ..capabilities.manager import (
     requests_same_capabilities,
 )
 from ..capabilities.models import (
+    ActionExecutionRoute,
     CapabilityConfiguration,
     CapabilityInvocationResult,
     FailedMcpSourceSnapshot,
@@ -94,11 +101,11 @@ from ..capabilities.models import (
     McpSourceSnapshot,
     McpStdioSourceConfiguration,
     MistralConnectorSourceSnapshot,
+    ProvidedToolExecutionRoute,
     ProvidedToolInvocation,
     ProvidedToolInvocationSucceeded,
     ProvidedToolKey,
     SessionMaterialization,
-    ToolNameHookMatcher,
 )
 from ..capabilities.partial_results import ActionResultPublisher
 from ..capabilities.plugins.mcp import (
@@ -152,6 +159,7 @@ from ..observability import (
     ObservabilitySink,
     SessionCommandFinished,
     TurnFinished,
+    TurnTimeSplit,
     classify_command_result,
     classify_turn_result,
     guarded_sink,
@@ -166,7 +174,7 @@ from ..processes import (
 )
 from ..task_ownership import wait_for_owned_task
 from ..tools.processes import BackgroundProcessToolHandler
-from ..turn_failures import INTERNAL_ERROR_CODE, report_unlisted_turn_failure
+from ..turn_failures import INTERNAL_ERROR_CODE, HarnessApiOutcome, report_unlisted_turn_failure
 from .actions.approvals import ApprovalActionExecutor
 from .actions.executor import (
     ActionExecutor,
@@ -284,6 +292,7 @@ from .transaction import (
     session_uuid_namespace,
 )
 from .turn_policy import DEFAULT_TURN_EXECUTION_POLICY, TurnExecutionPolicy
+from .turn_times import TurnTimes
 from .turns import (
     NeverRequestTurnContinuation,
     TurnCompleted,
@@ -459,7 +468,9 @@ class KeptRestore:
     differs: bool
     """Whether the requested agent differs from the saved one, which the Session runs."""
     capability_notices: tuple[tuple[str, str, JsonValue], ...]
-    """One error notice per saved Tool or Hook this build lacks."""
+    """One error notice per saved Tool this build lacks."""
+    dropped_hooks: tuple[HookExecutionRoute, ...]
+    """Each saved Hook this build lacks: it is skipped, with one warning notice."""
     builtin_notices: tuple[tuple[str, str, JsonValue], ...]
     """One error notice per saved built-in tool group this Host does not serve."""
 
@@ -521,6 +532,7 @@ class SessionRuntime(SessionCommandHandler):
         notification_policy: BackgroundNotificationPolicy = DEFAULT_BACKGROUND_NOTIFICATION_POLICY,
         process_watcher_policy: ProcessWatcherPolicy = DEFAULT_PROCESS_WATCHER_POLICY,
         sink: ObservabilitySink | None = None,
+        turn_times: TurnTimes,
         background_process_handler: BackgroundProcessToolHandler | None = None,
         agents: AgentRuntimeBinding | None = None,
         wake_idle_on_commands: bool = False,
@@ -529,6 +541,7 @@ class SessionRuntime(SessionCommandHandler):
         is_cancellation: Callable[[Exception], bool] | None = None,
     ) -> None:
         self._transaction = transaction
+        self._turn_times = turn_times
         # Exceptions the Host raises to cancel a Turn's driver; asyncio's own are not `Exception`.
         self._is_cancellation = is_cancellation or _never_a_cancellation
         self._condition_waiter = condition_waiter
@@ -603,14 +616,6 @@ class SessionRuntime(SessionCommandHandler):
             )
             if background_process_handler is not None
             else None
-        )
-        handler = background_process_handler
-        self.background_processes = BackgroundProcessControl(
-            gateway=None if handler is None else handler.gateway,
-            limit=DEFAULT_BACKGROUND_PROCESS_LIMIT if handler is None else handler.limit,
-            state=lambda: transaction.committed_state,
-            commit=self._commit_process_record,
-            closing=lambda: self._closing or self._closed or self._disposing,
         )
         self._sink = guarded_sink(sink)
         self._capability_executor = CapabilityActionExecutor(
@@ -696,14 +701,27 @@ class SessionRuntime(SessionCommandHandler):
         self._logged_abandonment_failure: str | None = None
         self._logged_live_output_failure: str | None = None
         self._logged_process_supervision_errors: set[str] = set()
-        # App tool calls running now: a View's call is work for the idle stop of plugin servers.
-        self._app_calls_in_flight = 0
+        # App tool calls running now, by the capability revision each pinned: a View's call is work
+        # for the idle stop of plugin servers, and its revision must outlive it, since the call
+        # resolves its tool and its post_tool_call Hooks against it after the tool has run.
+        self._app_calls_in_flight: Counter[int] = Counter()
         self._closing = False
         self._closed = False
         # In memory only: a Host that restores a stopping Session closes the intake again.
         self._message_intake_closed = False
         # In memory only, as above: a single-turn Host sets it again on every run.
         self._intake_closes_at_turn_end = False
+
+    @property
+    def background_processes(self) -> BackgroundProcessControl:
+        handler = self._background_process_handler
+        return BackgroundProcessControl(
+            gateway=None if handler is None else handler.gateway,
+            limit=DEFAULT_BACKGROUND_PROCESS_LIMIT if handler is None else handler.limit,
+            state=lambda: self._transaction.committed_state,
+            commit=self._commit_process_record,
+            closing=lambda: self._closing or self._closed or self._disposing,
+        )
 
     @classmethod
     async def _open_from_host(
@@ -730,6 +748,7 @@ class SessionRuntime(SessionCommandHandler):
         notification_policy: BackgroundNotificationPolicy = DEFAULT_BACKGROUND_NOTIFICATION_POLICY,
         process_watcher_policy: ProcessWatcherPolicy = DEFAULT_PROCESS_WATCHER_POLICY,
         sink: ObservabilitySink | None = None,
+        turn_times: TurnTimes,
         start_new_actions: bool = True,
         background_process_handler: BackgroundProcessToolHandler | None = None,
         session_inputs: dict[str, JsonValue] | None = None,
@@ -983,12 +1002,18 @@ class SessionRuntime(SessionCommandHandler):
                         revision = _skill_read_revision(pending)
                         if revision is not None:
                             skill_revisions_to_restore.add(revision)
+                    # A Hook call left pending (waiting on an approval, say) whose Hook this
+                    # build lost refuses its one tool call; any later call of it passes.
+                    pending_action_ids = frozenset(
+                        pending.action.action_id for pending in restored_state.pending_actions
+                    )
                     for revision in sorted(restored_state.capability_materializations):
                         prepared.append(
                             await capability_manager.restore(
                                 restored_state.capability_materializations[revision],
                                 restore_skills=revision in skill_revisions_to_restore,
                                 tolerate_unbound=keep_saved_agent,
+                                pending_action_ids=pending_action_ids,
                             )
                         )
                 effective_config = _with_runtime_limits(
@@ -1003,9 +1028,12 @@ class SessionRuntime(SessionCommandHandler):
                     kept_restore = KeptRestore(
                         differs=config_differs,
                         capability_notices=tuple(
-                            _unavailable_capability_notices(
+                            _unavailable_tool_notices(
                                 prepared, restored_state.active_capability_revision
                             )
+                        ),
+                        dropped_hooks=tuple(
+                            _unavailable_hooks(prepared, restored_state.active_capability_revision)
                         ),
                         builtin_notices=tuple(_unserved_builtin_notice(g) for g in unserved),
                     )
@@ -1078,6 +1106,7 @@ class SessionRuntime(SessionCommandHandler):
             notification_policy=notification_policy,
             process_watcher_policy=process_watcher_policy,
             sink=sink,
+            turn_times=turn_times,
             background_process_handler=background_process_handler,
             agents=agents,
             wake_idle_on_commands=wake_idle_on_commands,
@@ -1090,6 +1119,19 @@ class SessionRuntime(SessionCommandHandler):
         runtime._route_executor = executor
         runtime._kept_restore = kept_restore
         try:
+            if interrupt_restored_tool_calls and restored_state is not None and start_new_actions:
+                async with runtime._input_lock:
+                    restored_pending = transaction.committed_state.pending_command
+                    if (
+                        restored_pending is not None
+                        and restored_pending.action_id
+                        in transaction.committed_state.event_producer.completion_events
+                    ):
+                        await runtime._apply_staged_action_result(start_new_actions=False)
+                    if (active_turn_id := transaction.inspection.active_turn_id) is not None:
+                        await transaction.record_resumed_turn(
+                            turn_id=active_turn_id, determinism=runtime._determinism.next()
+                        )
             restored_pending = transaction.committed_state.pending_command
             if (
                 restored_pending is not None
@@ -1194,6 +1236,16 @@ class SessionRuntime(SessionCommandHandler):
         )
 
     @property
+    def app_calls_in_flight(self) -> bool:
+        """Whether an MCP App's tool call runs now, outside every Turn.
+
+        Such a call uses the sandbox like a Turn's tool call, and stages no pending Action, so a
+        Host that asks whether anything needs the sandbox reads this too.
+        """
+
+        return bool(self._app_calls_in_flight)
+
+    @property
     def unfinished_action_ids(self) -> frozenset[str]:
         """Actions Core asked for whose result Core has not accepted yet."""
 
@@ -1209,10 +1261,15 @@ class SessionRuntime(SessionCommandHandler):
 
         Hosts must serialize owner selection and cleanup with their command
         ingress. Retained history, settled receipts, and child identities are
-        not live work; pending model input and process supervision are. Held
-        context is not: the saved state keeps it until the next Turn takes it.
+        not live work; pending model input, process supervision and an app's
+        tool call are. Held context is not: the saved state keeps it until the
+        next Turn takes it.
         """
-        return self._is_safely_idle(capability_context_is_work=True)
+        # An app's call runs outside any Turn and stages no pending Action, so nothing else here
+        # counts it.
+        return (
+            self._is_safely_idle(capability_context_is_work=True) and not self._app_calls_in_flight
+        )
 
     @property
     def rewindable(self) -> bool:
@@ -1317,11 +1374,13 @@ class SessionRuntime(SessionCommandHandler):
         tool_name: str,
         arguments: dict[str, JsonValue],
         call_id: str,
-    ) -> CapabilityInvocationResult:
+    ) -> core_protocol.ToolResult:
         """Call one plugin tool outside the model's turns, as an MCP App's View does.
 
         The tool runs in the Session's active capabilities, as a model's call of it would, with
-        no Turn: the model does not see the call. Raises `AppToolCallRefusedError` for a tool that
+        no Turn: the model does not see the call. The tool guardrails and Hooks that match the
+        tool run around it, as for a model's call, with no Turn. The result is what they leave,
+        and the call's history entry carries it. Raises `AppToolCallRefusedError` for a tool that
         is not a plugin's or that its `_meta.ui.visibility` hides from apps. Experimental.
         """
 
@@ -1329,41 +1388,178 @@ class SessionRuntime(SessionCommandHandler):
         materialization = self._capability_installation.materialization(revision)
         if materialization is None:
             raise AppToolCallRefusedError("The Session has no active capabilities")
-        check_app_tool(materialization, group_name, tool_name)
+        input_schema = check_app_tool(materialization, group_name, tool_name)
         resolved = self._capability_installation.resolve_provided_tool(
             revision, group_name, tool_name
         )
         if resolved is None:
             raise AppToolCallRefusedError(f"The Session has no tool {group_name}.{tool_name}")
         self._check_app_tool_permission(group_name, tool_name, arguments)
-        _check_app_tool_hooks(materialization, group_name, tool_name)
         _route, handler = resolved
-        self._app_calls_in_flight += 1
-        self._condition_waiter.notify_changed()
-        try:
-            result = await handler.invoke(
+        action_id = f"app:{call_id}"
+        # Stays the app's own arguments while no Hook has left others and the tool has not run, so
+        # a call that ends before the tool records what the app sent, not what a Hook proposed.
+        ran_with = arguments
+
+        app_arguments_json = json.dumps(arguments, sort_keys=True)
+
+        def schema_rejection(candidate: dict[str, JsonValue]) -> tuple[str, str] | None:
+            """Core's code and sentence for how ``candidate`` misses the tool's schema.
+
+            ``None`` when it meets the schema. Core words the failure and names it, so the
+            Session states it as a Turn does without writing either itself.
+            """
+
+            return provided_tool_hook_arguments_rejection(
+                f"{group_name}.{tool_name}",
+                json.dumps(input_schema),
+                model_arguments_json=app_arguments_json,
+                arguments_json=json.dumps(candidate),
+            )
+
+        def admit(
+            effective_arguments: dict[str, JsonValue],
+        ) -> core_protocol.ToolFailureResult | None:
+            nonlocal ran_with
+            # Core admits a model's call again on the arguments its Hooks leave: it checks them
+            # against the tool's schema first, then the permission policy. The app's own arguments
+            # went through the policy above, but through no schema check, so a rewrite is checked
+            # against both and a set a Hook passed on unchanged against neither. What counts as
+            # unchanged is the JSON text, which is what the policy matches: `1` and `True` are one
+            # value to Python and two to the policy.
+            if json.dumps(effective_arguments, sort_keys=True) != app_arguments_json:
+                rejection = schema_rejection(effective_arguments)
+                # A Hook answers for what it changed, and for nothing else. Core reaches this check
+                # with arguments it has already read against the schema, so only a Hook can make
+                # them miss it; the app's own arguments meet no such check, so they can miss it
+                # first. The call then runs as the same call with no Hook runs, and the tool
+                # answers for the arguments it was given, instead of a Hook answering for them.
+                if rejection is not None and schema_rejection(arguments) is None:
+                    # Fails the call, as Core fails a model's call whose Hook leaves arguments the
+                    # tool does not take, and under the same code; the Session is not refusing the
+                    # request. `ran_with` stays the app's arguments: the tool does not run.
+                    code, message = rejection
+                    return core_protocol.ToolFailureResult(
+                        content=[core_protocol.TextContentBlock(text=message)],
+                        error=core_protocol.ProtocolError(
+                            code=code,
+                            message=message,
+                            retryable=False,
+                        ),
+                    )
+                self._check_app_tool_permission(group_name, tool_name, effective_arguments)
+            ran_with = effective_arguments
+            return None
+
+        async def invoke(effective_arguments: dict[str, JsonValue]) -> CapabilityInvocationResult:
+            return await handler.invoke(
                 ProvidedToolInvocation(
-                    action_id=f"app:{call_id}",
+                    action_id=action_id,
                     turn_id="",
                     call_id=call_id,
                     tool=ProvidedToolKey(namespace=group_name, name=tool_name),
-                    arguments=arguments,
+                    arguments=effective_arguments,
                 )
             )
+
+        # The call is the Session's activity, which its idle sandbox release reads. Counted here,
+        # after the refusals above, which take no await: a call the Session will not run must not
+        # invalidate its sandbox checkpoint, which a View that polls a tool it no longer has would
+        # otherwise make it take again at every poll. The next line must follow with no await: a
+        # Host's idle sandbox release reads the count in flight after its own last wait, and a call
+        # admitted between the two would lose the sandbox it is about to run in.
+        self._sandbox_app_call_received()
+        self._app_calls_in_flight[materialization.revision] += 1
+        self._condition_waiter.notify_changed()
+        try:
+            result = await run_app_tool_call(
+                materialization,
+                core_protocol.HookToolCall(
+                    action_id=action_id,
+                    call_id=call_id,
+                    call=core_protocol.ProvidedToolCall(
+                        group_name=group_name, tool_name=tool_name, arguments=arguments
+                    ),
+                ),
+                admit=admit,
+                invoke=invoke,
+                hooks=self._capability_installation,
+                session_inputs=self._transaction.committed_state.session_inputs,
+                time_unix_ms=self._determinism.time_unix_ms,
+            )
+        except AppToolCallRefusedError as refusal:
+            # The permission re-check in `admit` refused the arguments a `pre_tool_call` Hook
+            # left. Those Hooks have run and the tool has not, so without the entry and this line
+            # the call would end with nothing anywhere to say that it stopped here, or why.
+            logger.warning(
+                "app_tool_call_refused_after_pre_hooks",
+                tool=f"{group_name}.{tool_name}",
+                call_id=call_id,
+                reason=str(refusal),
+            )
+            # A Session that closes under this entry must not answer in the refusal's place. The
+            # tool never ran, since the re-check refuses before `handler.invoke`, so "could not
+            # record the app's tool call" would leave the caller to believe that it may have.
+            with contextlib.suppress(AppToolCallNotRecordedError):
+                await self._record_app_tool_call(
+                    group_name,
+                    tool_name,
+                    call_id=call_id,
+                    # The app's own arguments: the ones the Hooks left are what the Session
+                    # refused. `ran_with` takes them only once the re-check has passed.
+                    arguments=arguments,
+                    result=core_protocol.ToolFailureResult(
+                        content=[core_protocol.TextContentBlock(text=str(refusal))],
+                        error=core_protocol.ProtocolError(
+                            code="app_tool_call_refused", message=str(refusal), retryable=False
+                        ),
+                    ),
+                )
+            raise
         finally:
-            self._app_calls_in_flight -= 1
+            self._app_calls_in_flight[materialization.revision] -= 1
+            self._app_calls_in_flight += Counter()  # Drops the revisions no call holds now.
             self._condition_waiter.notify_changed()
+        # The `finally` above dropped the in-flight count before this line writes the call's entry,
+        # so the Session looks idle for that span. That costs nothing: the drop restarts the idle
+        # clock, so a full idle period must pass before either limit fires, and this line runs in
+        # the Session, not in the sandbox.
+        await self._record_app_tool_call(
+            group_name, tool_name, call_id=call_id, arguments=ran_with, result=result
+        )
+        return result
+
+    async def _record_app_tool_call(
+        self,
+        group_name: str,
+        tool_name: str,
+        *,
+        call_id: str,
+        arguments: dict[str, JsonValue],
+        result: core_protocol.ToolResult,
+    ) -> None:
+        """Write the `app_tool_call` history entry of one app's call, whatever ended it.
+
+        Raises `AppToolCallNotRecordedError` when the Session closed while the tool ran: the caller
+        has earned a result that the history cannot keep. Each host answers that with its own
+        refusal. Every other failure keeps its own type, because it says something else: a commit
+        failure after the entry is written leaves the entry in the history, and a lost sandbox
+        carries its own retry verdict.
+        """
+
         async with self._input_lock:
-            self._ensure_open()
+            try:
+                self._ensure_open()
+            except RuntimeError as closed:
+                raise AppToolCallNotRecordedError(str(closed)) from closed
             await self._transaction.record_app_tool_call(
                 tool=f"{group_name}.{tool_name}",
                 call_id=call_id,
                 arguments=arguments,
-                is_error=not isinstance(result, ProvidedToolInvocationSucceeded),
+                result=result,
                 emitted_at=self._determinism.time_unix_ms(),
             )
             await self._after_state_commit(start_new_actions=False)
-        return result
 
     def _check_app_tool_permission(
         self, group_name: str, tool_name: str, arguments: dict[str, JsonValue]
@@ -1440,6 +1636,12 @@ class SessionRuntime(SessionCommandHandler):
         self._sandbox_coordinator.command_received(
             starts_turn=isinstance(command, StartTurnCommand | SendMessageCommand) and not answered
         )
+
+    def _sandbox_app_call_received(self) -> None:
+        # As `_sandbox_command_received`, for a call that never passes command admission.
+        if self._sandbox_coordinator is None:
+            return
+        self._sandbox_coordinator.app_call_received()
 
     def bind_turn_scope(
         self, turn_scope: Callable[[str], AbstractAsyncContextManager[None]]
@@ -3675,16 +3877,30 @@ class SessionRuntime(SessionCommandHandler):
         Actions, may refresh it to the requested agent, then calls this. ``adopted``: the
         refresh applied, so only the built-in groups this Host turned off still show a
         notice. With ``not_adopted``, the reason a refresh to the requested agent was
-        refused, the Session also shows that it keeps its saved agent.
+        refused, the Session also shows that it keeps its saved agent. Each saved Hook this
+        build lacks is skipped, adopted or not: the Session logs it (``session_hook_dropped``)
+        and shows it as a warning.
         """
 
         self._ensure_open()
         kept = self._kept_restore
         notices: list[tuple[str, str, JsonValue]] = []
+        warnings: list[tuple[str, str, JsonValue]] = []
         if kept is not None:
             notices.extend(kept.builtin_notices)
             if not adopted:
                 notices.extend(kept.capability_notices)
+            # Adopted or not: an adopted Session still runs the work it left pending on its
+            # saved revision, where the lost Hook is skipped too.
+            for hook in kept.dropped_hooks:
+                logger.warning(
+                    "session_hook_dropped",
+                    session_id=self._session_id_for_logs(),
+                    hook_id=hook.hook_id,
+                    hook_point=hook.point,
+                    adopted=adopted,
+                )
+                warnings.append(_dropped_hook_notice(hook))
         if not_adopted is not None:
             notices.append(
                 (
@@ -3694,11 +3910,13 @@ class SessionRuntime(SessionCommandHandler):
                     {"reason": "agent_not_adopted", "error": not_adopted},
                 )
             )
-        if notices:
+        if notices or warnings:
             async with self._input_lock:
                 self._ensure_open()
-                await self._transaction.append_error_notices_once(
-                    notices, emitted_at=self._determinism.next().time_unix_ms
+                await self._transaction.append_notices_once(
+                    errors=notices,
+                    warnings=warnings,
+                    emitted_at=self._determinism.next().time_unix_ms,
                 )
         await self._after_state_commit(start_new_actions=start_new_actions)
 
@@ -3869,6 +4087,8 @@ class SessionRuntime(SessionCommandHandler):
         finally:
             # A close cancelled during the install still closes the Runtime.
             task = await self._ensure_lifecycle_task(dispose=False)
+        if task is None:
+            return
         _, cancellation = await wait_for_owned_task(
             task,
             failure_note="Runtime close also failed",
@@ -3880,6 +4100,8 @@ class SessionRuntime(SessionCommandHandler):
         """Stop Session processes, persist their final status, and close the Runtime."""
 
         task = await self._ensure_lifecycle_task(dispose=True)
+        if task is None:
+            return
         _, cancellation = await wait_for_owned_task(
             task,
             failure_note="Runtime disposal also failed",
@@ -3934,17 +4156,13 @@ class SessionRuntime(SessionCommandHandler):
 
         waiter = self._condition_waiter
 
-        def idle() -> bool:
-            # An app's call runs outside any Turn: it is work too, and restarts the idle time.
-            return self.safely_idle and self._app_calls_in_flight == 0
-
         while not self._closing:
             # Only a Session with plugin servers waits out the idle time: no timer for the others.
             await waiter.wait_for_condition(
-                lambda: (idle() and self.has_plugin_servers) or self._closing
+                lambda: (self.safely_idle and self.has_plugin_servers) or self._closing
             )
             busy_again = await waiter.wait_for_condition(
-                lambda: not idle() or self._closing, timeout_seconds=idle_seconds
+                lambda: not self.safely_idle or self._closing, timeout_seconds=idle_seconds
             )
             if self._closing:
                 return
@@ -3953,7 +4171,7 @@ class SessionRuntime(SessionCommandHandler):
             if self.has_plugin_servers:
                 await self.stop_plugin_servers()
             # Stopped until the Session works again: no new stop while it stays idle.
-            await waiter.wait_for_condition(lambda: not idle() or self._closing)
+            await waiter.wait_for_condition(lambda: not self.safely_idle or self._closing)
 
     async def _stop_stdio_mcp_sources(self, sources: list[McpStdioSourceConfiguration]) -> None:
         """Stop the processes of the stdio sources a committed refresh replaced.
@@ -4572,10 +4790,18 @@ class SessionRuntime(SessionCommandHandler):
             )
             if state.event_producer.active_turn is not None:
                 callback_turns.add(state.event_producer.active_turn.turn_id)
+            if self._app_calls_in_flight:
+                # An app's call runs its Hooks in no Turn, so a Hook the caller answers opens its
+                # callback under the empty turn id. The call stages no pending Action, so nothing
+                # above holds that id, and dropping it here would fail a Hook that is still being
+                # answered, as a guardrail that broke rather than one that gave a verdict.
+                callback_turns.add("")
             self._capability_manager.retain_callback_turns(
                 frozenset(turn_id for turn_id in callback_turns if turn_id is not None)
             )
-            retired = await self._transaction.prune_capability_materializations()
+            retired = await self._transaction.prune_capability_materializations(
+                frozenset(self._app_calls_in_flight)
+            )
             # These tasks outlive the Turn that may be committing, so they log without its id,
             # as does the retirement of capability revisions, which no Turn owns.
             with self._log_ids(None):
@@ -4803,8 +5029,19 @@ class SessionRuntime(SessionCommandHandler):
                             if isinstance(observation, core_protocol.TurnFailedObservation)
                             else None
                         ),
+                        time_split=self._take_time_split(observation.turn_id, outcome, times),
                     )
                 )
+
+    def _take_time_split(
+        self, turn_id: str, outcome: HarnessApiOutcome, times: tuple[int, int]
+    ) -> TurnTimeSplit | None:
+        if outcome != "success":
+            # The Turn ended before its tool calls and callback waits settled: their time
+            # would show as overhead.
+            self._turn_times.forget(turn_id)
+            return None
+        return self._turn_times.take_split(turn_id, *times)
 
     def _emit_unended_turn(self, turn_id: str, error: BaseException) -> None:
         """Report a Turn whose driver raised before Core ended it: cancelled when its task was
@@ -4827,6 +5064,7 @@ class SessionRuntime(SessionCommandHandler):
                 error=error,
             )
         started_at_unix_ms = self._transaction.committed_state.turn_started_at_unix_ms.get(turn_id)
+        self._turn_times.forget(turn_id)
         if self._sink is None or started_at_unix_ms is None:
             return
         classification: HarnessApiClassification = (
@@ -4889,6 +5127,7 @@ class SessionRuntime(SessionCommandHandler):
                     observation=observation,
                     operations=state.genai_agent_operations,
                     session_inputs=state.session_inputs,
+                    tool_discovery_offered=self._transaction.offers_tool_discovery,
                 )
                 if terminal is not None:
                     sink.emit(terminal)
@@ -5348,8 +5587,12 @@ class SessionRuntime(SessionCommandHandler):
         self._ensure_open()
         await self._commit_process_state_update(ProcessStateUpdate(records=[record]))
 
-    async def _ensure_lifecycle_task(self, *, dispose: bool) -> asyncio.Task[None]:
+    async def _ensure_lifecycle_task(self, *, dispose: bool) -> asyncio.Task[None] | None:
         async with self._close_lock:
+            if self._closed:
+                if dispose and not self._disposing:
+                    raise RuntimeError("Session Runtime is closed")
+                return None
             if self._lifecycle_task is None:
                 self._ensure_open()
             if dispose and not self._disposing:
@@ -5373,10 +5616,19 @@ class SessionRuntime(SessionCommandHandler):
         try:
             await self._stop_owned_resources()
         finally:
+            self._closed = True
+            self._lifecycle_task = None
             if self._sandbox_coordinator is not None:
                 # Also after a failed step: a local Session reloads into a new Runtime over the
                 # same sandbox, whose coordinator then listens for its losses.
                 self._sandbox_coordinator.close()
+                self._sandbox_coordinator = None
+            self._result_delivery = None
+            self._child_hold_delivery = None
+            self._agent_executor.unbind_children()
+            self._compaction.unbind()
+            self._command_observer = None
+            self._turn_scope = None
 
     async def _stop_owned_resources(self) -> None:
         if self._result_delivery is not None:
@@ -5410,8 +5662,6 @@ class SessionRuntime(SessionCommandHandler):
             await self._capability_installation.close()
         except BaseException as error:
             close_error = error
-        finally:
-            self._closed = True
         if primary_error is not None:
             if close_error is not None:
                 primary_error.add_note(f"Runtime close also failed: {close_error}")
@@ -5743,6 +5993,7 @@ def _with_runtime_limits(
             "max_sleep_ms": program_policy.max_sleep_ms,
             "max_effects": program_policy.max_effects,
             "max_operations": program_policy.max_operations,
+            "max_round_ms": program_policy.max_round_ms,
         }
     )
     tools = config.settings.tools.model_copy(
@@ -5786,6 +6037,7 @@ def _with_model_facts_of(
             "compaction": wanted.compaction,
             "compaction_model_input_modalities": wanted.compaction_model_input_modalities,
             "compaction_model_window": wanted.compaction_model_window,
+            "compaction_model_max_images": wanted.compaction_model_max_images,
         }
     )
     settings = config.settings.model_copy(update={"context": context})
@@ -5899,70 +6151,54 @@ def _without_builtins_not_served(
     )
 
 
-def _check_app_tool_hooks(
-    materialization: SessionMaterialization, group_name: str, tool_name: str
-) -> None:
-    """Refuse an app's call of a tool that a tool guardrail or Hook of the agent may check.
-
-    An app's call runs outside any Turn, where no guardrail or Hook runs: one that checks the tool
-    would not see it, so the call is refused rather than let past it. A Hook with the always
-    matcher counts as checking every tool, as an Agents SDK Hook does, whose `match_tools` only
-    its own callback reads: such an agent takes no app call until app calls run the Hooks.
-    """
-
-    names = {f"{group_name}.{tool_name}", tool_name}
-    configuration = materialization.configuration
-    checks = [
-        *(("Guardrail", guardrail) for guardrail in configuration.guardrails),
-        *(("Hook", hook) for hook in configuration.hooks),
+def _unavailable_routes(
+    prepared: Sequence[PreparedCapabilities], active_revision: int
+) -> list[ActionExecutionRoute]:
+    """The routes of the active revision bound to no handler in this build."""
+    return [
+        route
+        for candidate in prepared
+        if candidate.materialization.revision == active_revision
+        for route in candidate.materialization.routes.values()
+        if route.binding.id in candidate.bindings.unavailable
     ]
-    for kind, hook in checks:
-        if hook.point not in ("pre_tool_call", "post_tool_call"):
-            continue
-        if isinstance(hook.matcher, ToolNameHookMatcher) and not names & set(
-            hook.matcher.tool_names
-        ):
-            continue
-        raise AppToolCallRefusedError(
-            f"{kind} {hook.id!r} checks {group_name}.{tool_name}, and an app's call runs no "
-            "guardrail or Hook"
-        )
 
 
-def _unavailable_capability_notices(
+def _unavailable_tool_notices(
     prepared: Sequence[PreparedCapabilities], active_revision: int
 ) -> list[tuple[str, str, JsonValue]]:
-    """One notice per route of the active revision bound to no handler in this build."""
-    notices: list[tuple[str, str, JsonValue]] = []
-    for candidate in prepared:
-        if candidate.materialization.revision != active_revision:
-            continue
-        for route in candidate.materialization.routes.values():
-            if route.binding.id not in candidate.bindings.unavailable:
-                continue
-            if isinstance(route, HookExecutionRoute):
-                effect = (
-                    "the tool calls it checks are skipped"
-                    if route.point == "pre_tool_call"
-                    else "it no longer runs"
-                )
-                notices.append(
-                    (
-                        f"unavailable_on_build:hook:{route.hook_id}",
-                        f"Hook {route.hook_id!r} is not available on this build: {effect}",
-                        {"reason": "unavailable_on_build", "hook": route.hook_id},
-                    )
-                )
-            else:
-                name = route.tool.qualified_name
-                notices.append(
-                    (
-                        f"unavailable_on_build:tool:{name}",
-                        f"Tool {name!r} is not available on this build: its calls fail",
-                        {"reason": "unavailable_on_build", "tool": name},
-                    )
-                )
-    return notices
+    """One error notice per Tool of the active revision bound to no handler in this build."""
+    return [
+        (
+            f"unavailable_on_build:tool:{route.tool.qualified_name}",
+            f"Tool {route.tool.qualified_name!r} is not available on this build: its calls fail",
+            {"reason": "unavailable_on_build", "tool": route.tool.qualified_name},
+        )
+        for route in _unavailable_routes(prepared, active_revision)
+        if isinstance(route, ProvidedToolExecutionRoute)
+    ]
+
+
+def _unavailable_hooks(
+    prepared: Sequence[PreparedCapabilities], active_revision: int
+) -> list[HookExecutionRoute]:
+    """The Hooks of the active revision bound to no handler in this build."""
+    return [
+        route
+        for route in _unavailable_routes(prepared, active_revision)
+        if isinstance(route, HookExecutionRoute)
+    ]
+
+
+def _dropped_hook_notice(route: HookExecutionRoute) -> tuple[str, str, JsonValue]:
+    """The warning that a saved Hook this build lacks is skipped."""
+    return (
+        # Not the `unavailable_on_build:hook:` key of the error a lost Hook showed when it
+        # failed closed: a Session that showed it still shows that its Hook is now skipped.
+        f"dropped_on_build:hook:{route.hook_id}",
+        f"Hook {route.hook_id!r} is not in this build: it is skipped",
+        {"reason": "dropped_on_build", "hook": route.hook_id},
+    )
 
 
 def _unserved_builtin_notice(group: str) -> tuple[str, str, JsonValue]:
@@ -6110,6 +6346,7 @@ def _genai_agent_terminal_observation(
     observation: core_protocol.Observation,
     operations: Mapping[str, GenAIAgentOperation],
     session_inputs: dict[str, JsonValue],
+    tool_discovery_offered: Callable[[], bool],
 ) -> AgentOperationFinished | None:
     if isinstance(observation, core_protocol.TurnCompletedObservation):
         outcome = AgentOperationCompleted(
@@ -6128,6 +6365,7 @@ def _genai_agent_terminal_observation(
         outcome=outcome,
         operation=operations.get(observation.turn_id),
         session_inputs=session_inputs,
+        tool_discovery_offered=tool_discovery_offered(),
     )
 
 

@@ -1,18 +1,29 @@
-"""The upgrade guide lists every removed top-level call the SDK still answers for."""
+"""The upgrade guide's table of removed calls matches the SDK, and the guide names the warning's variable."""
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
+
+import pytest
 
 import cmpnd
 
 GUIDE = Path(__file__).resolve().parents[1] / "docs" / "upgrading.md"
+ROWS = re.findall(r"^\| `cmpnd\.(Client\(\)\.)?(\w+)\(\)` \| (.+) \|$", GUIDE.read_text(), re.MULTILINE)
 
 
-def test_the_guide_lists_each_removed_call() -> None:
-    guide = GUIDE.read_text()
-    missing = [name for name in cmpnd._REPLACED_NAMES if f"| `cmpnd.{name}()` |" not in guide]
-    assert not missing, f"docs/upgrading.md lacks a row for {missing}"
+def test_the_guide_lists_the_removed_calls() -> None:
+    assert len(ROWS) == 11
+
+
+@pytest.mark.parametrize(("on_client", "name", "replacement"), ROWS)
+def test_a_removed_call_is_gone_and_its_replacement_exists(on_client: str, name: str, replacement: str) -> None:
+    assert not hasattr(cmpnd.Client if on_client else cmpnd, name)
+    methods = re.findall(r"cmpnd\.Client\(\)\.(\w+)\(", replacement)
+    assert methods
+    for method in methods:
+        assert callable(getattr(cmpnd.Client, method))
 
 
 def test_the_guide_names_the_variable_that_silences_the_warning() -> None:

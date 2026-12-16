@@ -444,6 +444,20 @@ def is_auto_chat(session_id: str, config: "dict | None" = None) -> bool:
     return move is not None and move["auto"]
 
 
+#: Who sets an auto machine's chat's switch (`get_switch_holder`): its agent (`is_auto_chat`), or the researcher, who
+#: took it (a typed `/probe`, a terminal, pi's command).
+HOLDER_AGENT, HOLDER_RESEARCHER = "agent", "researcher"
+
+
+def get_switch_holder(session_id: str) -> "str | None":
+    """Who sets this chat's switch on an auto machine (`HOLDER_AGENT` or `HOLDER_RESEARCHER`), or None on a manual
+    machine (no auto mode to tell apart). One config read, as `is_auto_chat`'s."""
+    config = _read_config()
+    if not valid_session_id(session_id) or not is_auto_machine(config):
+        return None
+    return HOLDER_AGENT if is_auto_chat(session_id, config) else HOLDER_RESEARCHER
+
+
 # ---------------------------------------------------------------------------
 # THE SWITCH, AS EVERY WRITE REPORTS IT (`X-Probe-Agent-Switch`)
 # ---------------------------------------------------------------------------
@@ -527,6 +541,65 @@ def claim_first_prompt(session_id: str) -> bool:
     """True once per chat: the first researcher prompt of an auto chat (the hook's first line,
     `AUTO_FIRST_PROMPT_LINE`); an unwritable folder claims nothing (the plain state line goes instead)."""
     return _claim_once(session_id, AUTO_PROMPTED_SUFFIX)
+
+
+#: A chat the researcher took on an auto machine: the switch change its agent was last told of (`claim_manual_line`),
+#: as this file's mtime set to the `.state` file's; a compaction drops it (`forget_manual_line`). It holds the claim's
+#: own id: two claims of one switch change (one per compaction) carry the same mtime, never the same id.
+MANUAL_TOLD_SUFFIX = ".manual-told"
+
+
+def claim_manual_line(session_id: str) -> "str | None":
+    """The claim's id (`get_manual_line_claim` reads it back) once per change of this chat's switch (its `.state` mtime)
+    and once more after a compaction: the researcher's state line (`MANUAL_STATE_LINE`) is due. None otherwise: two
+    stats when nothing changed; an unwritable folder or a chat with no `.state` claims nothing."""
+    if not valid_session_id(session_id):
+        return None
+    try:
+        changed = state_path(session_id).stat().st_mtime_ns
+    except OSError:
+        return None
+    told = sessions_dir() / (session_id + MANUAL_TOLD_SUFFIX)
+    try:
+        if told.stat().st_mtime_ns == changed:
+            return None
+    except OSError:
+        pass  # never told in this chat, or since its compaction
+    claim = os.urandom(8).hex()
+    # Named by the claim too: hook routes run on threads of one process, and a shared name lets one claim's replace
+    # publish another's id (or fail), so a caller could return an id the mark does not hold.
+    partial = "%s.%d.%s.tmp" % (told, os.getpid(), claim)
+    try:
+        with open(partial, "w", encoding="utf-8") as handle:
+            handle.write(claim)
+        os.utime(partial, ns=(changed, changed))
+        os.replace(partial, told)  # its id and its mtime land together
+    except OSError:
+        try:
+            os.unlink(partial)
+        except OSError:
+            pass
+        return None
+    return claim
+
+
+def get_manual_line_claim(told: "str | os.PathLike[str]") -> "str | None":
+    """The id of the claim a told mark (`claim_manual_line`) holds now, None without one (a mark from before ids
+    holds none). A receipt's give-back deletes the mark only while it still holds that receipt's claim."""
+    try:
+        with open(told, encoding="utf-8") as handle:
+            return handle.read(64).strip() or None
+    except (OSError, ValueError):
+        return None
+
+
+def forget_manual_line(session_id: str) -> None:
+    """A compaction took the researcher's state line out of the agent's context: the next prompt says it again."""
+    if valid_session_id(session_id):
+        try:
+            (sessions_dir() / (session_id + MANUAL_TOLD_SUFFIX)).unlink()
+        except OSError:
+            pass
 
 
 def claim_run_note(session_id: str) -> "str | None":

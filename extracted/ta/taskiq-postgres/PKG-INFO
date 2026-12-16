@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: taskiq-postgres
-Version: 0.11.0
+Version: 0.11.1
 Summary: PostgreSQL integration for taskiq
 Keywords: taskiq,tasks,distributed,async,postgresql
 Author: Anfimov Dima

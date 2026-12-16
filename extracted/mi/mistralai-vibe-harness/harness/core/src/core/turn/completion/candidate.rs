@@ -2,9 +2,11 @@ use crate::core::error::CoreError;
 use std::collections::BTreeSet;
 
 use crate::core::config::OutputLimitRecovery;
+use crate::core::features::compaction::{reply_context_usage, reported_context_tokens};
 use crate::core::features::output_limit_recovery;
 use crate::core::features::text_tool_call_recovery::{self, TextToolCall};
-use crate::core::hooks::{CompletionHookOutput, HookPoint, PreLlmCallOutput};
+use crate::core::hooks::{CompletionHookOutput, HookContextUsage, HookPoint, PreLlmCallOutput};
+use crate::core::state::HarnessState;
 use crate::core::step_protocol::{DeterminismContext, TurnStopReason};
 use crate::core::tools::context::ToolContext;
 use crate::core::tools::execution::batch::{ToolBatchTransition, start_tool_batch};
@@ -28,7 +30,7 @@ use crate::core::turn::lifecycle_hooks::{
 
 pub(in crate::core::turn) struct CandidateContext<'a> {
     turn: CandidateTurn,
-    hooks: CandidateHooks,
+    hooks: CandidateHooks<'a>,
     tools: ToolContext<'a>,
     determinism: DeterminismContext,
 }
@@ -36,7 +38,7 @@ pub(in crate::core::turn) struct CandidateContext<'a> {
 impl<'a> CandidateContext<'a> {
     pub(in crate::core::turn) fn new(
         turn: CandidateTurn,
-        hooks: CandidateHooks,
+        hooks: CandidateHooks<'a>,
         tools: ToolContext<'a>,
         determinism: DeterminismContext,
     ) -> Self {
@@ -87,19 +89,24 @@ impl CandidateTurn {
     }
 }
 
-pub(in crate::core::turn) struct CandidateHooks {
+pub(in crate::core::turn) struct CandidateHooks<'a> {
     post_llm_binding_ids: Vec<String>,
     post_agent_binding_ids: Vec<String>,
+    /// The state, before the reply joins its context, in which a hook reading the
+    /// reply measures how full the context is.
+    state: &'a HarnessState,
 }
 
-impl CandidateHooks {
+impl<'a> CandidateHooks<'a> {
     pub(in crate::core::turn) fn new(
         post_llm_binding_ids: Vec<String>,
         post_agent_binding_ids: Vec<String>,
+        state: &'a HarnessState,
     ) -> Self {
         Self {
             post_llm_binding_ids,
             post_agent_binding_ids,
+            state,
         }
     }
 }
@@ -212,11 +219,13 @@ pub(in crate::core::turn) fn resolve_completion(
             }
             settle_cut_off_tool_calls(&mut candidate);
             let resolution = if context.hooks.post_llm_binding_ids.is_empty() {
-                resolve_after_post_llm(&context, action_id, candidate)?
+                resolve_after_post_llm(&context, action_id, candidate, None)?
             } else {
                 wait_for_hook(
+                    &context,
                     action_id,
                     candidate,
+                    None,
                     HookPoint::PostLlmCall,
                     context.hooks.post_llm_binding_ids.clone(),
                 )?
@@ -257,14 +266,18 @@ fn resolve_completion_hook(
             stage,
             completion_action_id,
             mut candidate,
+            context: reading,
             output,
         } => match output {
             CompletionHookOutput::Accept { acceptance } => {
                 apply_acceptance(&mut candidate, acceptance)?;
                 match stage {
-                    CompletionHookStage::PostLlm => {
-                        resolve_after_post_llm(context, completion_action_id, candidate)
-                    }
+                    CompletionHookStage::PostLlm => resolve_after_post_llm(
+                        context,
+                        completion_action_id,
+                        candidate,
+                        Some(reading),
+                    ),
                     CompletionHookStage::PostAgent => {
                         resolve_accepted(context, completion_action_id, candidate)
                     }
@@ -287,16 +300,24 @@ fn resolve_completion_hook(
     }
 }
 
+/// Resolves `candidate` once the `post_llm_call` hooks accepted it, or without them.
+/// `reading` is what those hooks read of the context, which a `post_agent_turn` hook
+/// reads too: while the hook was pending nothing it is measured from could change, as
+/// context waits for the next model call, a reconfiguration waits for no pending Action,
+/// and an accepted replacement keeps the candidate's usage.
 fn resolve_after_post_llm(
     context: &CandidateContext<'_>,
     action_id: String,
     candidate: CompletionCandidate,
+    reading: Option<HookContextUsage>,
 ) -> Result<CompletionResolution, CoreError> {
     if candidate.message.tool_calls().is_empty() && !context.hooks.post_agent_binding_ids.is_empty()
     {
         return wait_for_hook(
+            context,
             action_id,
             candidate,
+            reading,
             HookPoint::PostAgentTurn,
             context.hooks.post_agent_binding_ids.clone(),
         );
@@ -304,16 +325,26 @@ fn resolve_after_post_llm(
     resolve_accepted(context, action_id, candidate)
 }
 
+/// Waits for the hooks at `point` to read `candidate` and how full the context is
+/// with it: `reading` when an earlier hook read it, or measured now, before the reply
+/// joins the context.
 fn wait_for_hook(
+    context: &CandidateContext<'_>,
     action_id: String,
     candidate: CompletionCandidate,
+    reading: Option<HookContextUsage>,
     point: HookPoint,
     hook_binding_ids: Vec<String>,
 ) -> Result<CompletionResolution, CoreError> {
+    let usage = match reading {
+        Some(usage) => usage,
+        None => reply_context_usage(context.hooks.state, &candidate)?,
+    };
     Ok(CompletionResolution::Wait(Box::new(
         CompletionWait::LifecycleHook(Box::new(PendingLifecycleHook::completion_candidate(
             action_id,
             candidate,
+            usage,
             hook_binding_ids,
             point,
         )?)),
@@ -447,7 +478,7 @@ fn resolve_accepted(
             "maximum completion iterations exceeded",
         ));
     }
-    let context_tokens = candidate.usage.as_ref().map(|usage| usage.total_tokens);
+    let context_tokens = candidate.usage.as_ref().and_then(reported_context_tokens);
     let input_tokens = candidate.usage.as_ref().map(|usage| usage.input_tokens);
     let message = Message::assistant(candidate.message.content.clone());
     message.validate()?;

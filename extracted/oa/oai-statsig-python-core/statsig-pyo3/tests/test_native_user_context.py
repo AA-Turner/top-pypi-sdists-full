@@ -15,7 +15,6 @@ import re
 import subprocess
 import sys
 import textwrap
-import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
@@ -34,7 +33,7 @@ from statsig_python_core import (
     StatsigUser,
     StatsigUserContext,
 )
-from utils import get_test_data_resource
+from utils import get_test_data_resource, wait_for_specs_revision
 from werkzeug import Response
 
 
@@ -652,21 +651,10 @@ def test_config_refresh_uses_prepared_fields_that_become_relevant(make_sdk):
     metadata = {"custom": {"future_field": "kept"}}
     context = StatsigUserContext(**metadata)
     assert sdk.check_gate_with_context(context, "context_future_field") is False
-    refreshed = threading.Event()
     newer = _specs()
     newer["time"] += 100
-    sdk.subscribe(
-        "specs_updated",
-        lambda event: (
-            refreshed.set()
-            if event["data"]["values"]["time"] == newer["time"]
-            else None
-        ),
-    )
     current["specs"] = newer
-    assert refreshed.wait(10), (
-        "The local HTTP config update did not reach the native SDK"
-    )
+    wait_for_specs_revision(sdk, "context_future_field", newer["time"], timeout=10)
     assert sdk.check_gate_with_context(context, "context_future_field") is True
     _compare(sdk, context, metadata, names={"feature_gate": ["context_future_field"]})
 

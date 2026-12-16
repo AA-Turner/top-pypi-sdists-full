@@ -299,7 +299,7 @@ pub struct SessionReplayPrivacySetting {
 }
 
 impl GCIRHashable for SessionReplayTrigger {
-    fn create_hash(&self, name: &InternedString) -> u64 {
+    fn create_hash(&self, name: &InternedString, _: bool) -> u64 {
         let mut hash_array = Vec::new();
         hash_array.push(name.hash);
         hash_array.push(opt_bool_to_hashable(&self.passes_sampling));
@@ -396,7 +396,7 @@ macro_rules! response_struct {
         flatten_struct!(
             $name,
             {
-                pub experiment_to_layer: HashMap<String, String>,
+                pub experiment_to_layer: Arc<HashMap<String, String>>,
                 pub app_id: Option<DynamicValue>,
                 pub cmab_configs: Option<HashMap<String, CMABConfig>>,
                 pub default_environment: Option<String>,

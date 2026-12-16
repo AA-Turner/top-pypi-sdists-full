@@ -10,8 +10,8 @@ Quick start:
     probe.log({"loss": 0.42, "dockq": 0.71}, step=42)   # from anywhere, any thread
     probe.finish()
 
-`project=probe.FROM_ENV` takes the project from PROBE_PROJECT, this chat's project or
-`probe project use`; a run naming none of them reads none.
+A run naming no project takes it from PROBE_PROJECT, this chat's project or
+`probe project use` (`project=probe.FROM_ENV` says the same, for older scripts).
 
 `probe.log()` reaches the run without a handle being threaded through call
 frames, which is what makes instrumenting code you do not own practical. The
@@ -210,6 +210,12 @@ __all__ = [
 # The distribution name and its installed version (foundation/version/version.py).
 from .foundation.version.version import DISTRIBUTION as _DISTRIBUTION  # noqa: E402, F401 -- probe._DISTRIBUTION
 from .foundation.version.version import VERSION as __version__  # noqa: E402
+
+# A process running from a CLI version folder marks it, so no host's update prunes it from under this
+# process (foundation/install_mark, audit F12). Anywhere else a no-op; never raises.
+from .foundation.install_mark import install_mark as _install_mark  # noqa: E402
+
+_install_mark.mark_current_process()
 
 # A script's output is teed from here, so the run it opens later keeps what it printed first
 # (sdk/capture/logs/early.py, never raises). Only a `.py` `__main__` can need it: the `probe` command

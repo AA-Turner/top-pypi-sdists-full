@@ -8,7 +8,7 @@ import platform
 import re
 import shutil
 import tempfile
-from typing import Any, Iterator, Mapping, Optional, Union
+from typing import Any, Iterator, Mapping, Sequence
 
 import numpy as np
 
@@ -18,6 +18,12 @@ from .json import write_stan_json
 from .logging import get_logger
 
 EXTENSION = '.exe' if platform.system() == 'Windows' else ''
+
+
+def accompanying_json(output_file: str | os.PathLike, kind: str) -> str:
+    """Name CmdStan gives a JSON written for an output CSV."""
+    stem, _ = os.path.splitext(os.fspath(output_file))
+    return f'{stem}_{kind}.json'
 
 
 def windows_short_path(path: str) -> str:
@@ -107,8 +113,8 @@ def pushd(new_dir: str) -> Iterator[None]:
 
 
 def _temp_single_json(
-    data: Union[str, os.PathLike, Mapping[str, Any], None],
-) -> Iterator[Optional[str]]:
+    data: str | os.PathLike | Mapping[str, Any] | None,
+) -> Iterator[str | None]:
     """Context manager for json files."""
     if data is None:
         yield None
@@ -131,10 +137,12 @@ temp_single_json = contextlib.contextmanager(_temp_single_json)
 
 
 def _temp_multiinput(
-    input: Union[str, os.PathLike, Mapping[str, Any], list[Any], None],
+    input: str | os.PathLike | Mapping[str, Any] | Sequence[Any] | None,
     base: int = 1,
-) -> Iterator[Optional[str]]:
-    if isinstance(input, list):
+) -> Iterator[str | None]:
+    if isinstance(input, Sequence) and not isinstance(
+        input, (str, os.PathLike)
+    ):
         # most complicated case: list of inits
         # for multiple chains, we need to create multiple files
         # which look like somename_{i}.json and then pass somename.json
@@ -169,12 +177,17 @@ def _temp_multiinput(
 
 @contextlib.contextmanager
 def temp_metrics(
-    metrics: Union[
-        str, os.PathLike, Mapping[str, Any], np.ndarray, list[Any], None
-    ],
+    metrics: (
+        str
+        | os.PathLike
+        | Mapping[str, Any]
+        | np.ndarray
+        | Sequence[Any]
+        | None
+    ),
     *,
     id: int = 1,
-) -> Iterator[Union[str, None]]:
+) -> Iterator[str | None]:
     if isinstance(metrics, dict):
         if 'inv_metric' not in metrics:
             raise ValueError('Entry "inv_metric" not found in metric dict.')
@@ -199,20 +212,28 @@ def temp_metrics(
 
 @contextlib.contextmanager
 def temp_inits(
-    inits: Union[
-        str, os.PathLike, Mapping[str, Any], float, int, list[Any], None
-    ],
+    inits: (
+        str
+        | os.PathLike
+        | Mapping[str, Any]
+        | float
+        | int
+        | Sequence[Any]
+        | None
+    ),
     *,
     allow_multiple: bool = True,
     id: int = 1,
-) -> Iterator[Union[str, float, int, None]]:
+) -> Iterator[str | float | int | None]:
     if isinstance(inits, (float, int)):
         yield inits
         return
     if allow_multiple:
         yield from _temp_multiinput(inits, base=id)
     else:
-        if isinstance(inits, list):
+        if isinstance(inits, Sequence) and not isinstance(
+            inits, (str, os.PathLike)
+        ):
             raise ValueError('Expected single initialization, got list')
         yield from _temp_single_json(inits)
 

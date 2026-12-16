@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import dataclasses
 import urllib.parse
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from functools import wraps
 from typing import Any, Literal, ParamSpec, TypeVar
 
@@ -33,6 +33,7 @@ from . import (
     _deployments,
     _exporter_pool,
     _http,
+    _timespec,
     _traces,
     _valsets,
     callback,
@@ -91,7 +92,7 @@ def _run_id_of(run: Any) -> str:
 class Client:
     """Scoped, membership-based DSPy/GEPA tracing, orthogonal to auto_instrument."""
 
-    # Deprecated program id input: the refusal of program_id= goes when the deprecated inputs are stripped out.
+    # The extra keywords build a Config, whose program_id only a worker sets, so this refuses a caller's program_id=.
     @identity.refuses_deprecated_program_id(
         "Client(program_id=)", f"run a {identity.PROGRAM_NAME_FORM} through the client."
     )
@@ -104,10 +105,10 @@ class Client:
         **config_kwargs: Any,
     ) -> None:
         # The same order as the CLI: argument, CMPND_API_KEY, then `cmpnd login`'s key.
-        resolved_endpoint = _account.endpoint(endpoint)
-        resolved_key = _account.api_key(api_key, resolved_endpoint)
+        addresses = _account.endpoints(endpoint)
+        resolved_key = _account.api_key(api_key, addresses.app)
         if not resolved_key:
-            raise ValueError(_account.missing_key_message(resolved_endpoint))
+            raise ValueError(_account.missing_key_message(addresses.app))
         resolved_tags = configuration._validate_project_tags(project_tags) if project_tags is not None else None
         if "max_queue_bytes" not in config_kwargs:
             env_max_queue_bytes = configuration.max_queue_bytes_from_environment()
@@ -123,13 +124,13 @@ class Client:
             config_kwargs["default_tags"] = dict(tags)
         self._config = configuration.Config(
             api_key=resolved_key,
-            endpoint=resolved_endpoint,
+            endpoint=addresses.app,
             project_tags=resolved_tags,
             # Resolved as configure() resolves it, from CMPND_PROGRAM_ID.
             program_id=configuration._resolve_program_id(None),
             **config_kwargs,
         )
-        configuration.warn_about_sending(resolved_endpoint)
+        configuration.warn_about_sending(self._config.endpoint)
         # One recorder per client, fixed to this config. Every call the client
         # scopes installs this same instance, so its tags and credentials ride
         # into DSPy's eval / parallel threads with it.
@@ -244,13 +245,6 @@ class Client:
 
         with dspy.context(callbacks=self._scoped_callbacks(), **self._declared(program)):
             return dspy.Evaluate(devset=devset, metric=metric, **evaluate_kwargs)(program)
-
-    def run_optimization(self, *_args: Any, **_kwargs: Any) -> None:
-        """No longer available: optimize a program locally with ``optimize_program(program, optimizer, ...)``."""
-        raise TypeError(
-            "cmpnd.Client.run_optimization() is no longer available: use "
-            "cmpnd.Client().optimize_program(program, optimizer, ...), which takes the program first."
-        )
 
     def optimize_program(
         self,
@@ -556,7 +550,7 @@ class Client:
 
         if isinstance(deployment_or_id, versions.ProgramAddress):
             return versions.resolve_version(
-                _http.ApiClient(self._config.api_key, self._config.endpoint), deployment_or_id
+                _http.ApiClient(self._config.api_key, self._config.endpoints), deployment_or_id
             )
         return deployment_runs.deployment_id_of(deployment_or_id)
 
@@ -1234,7 +1228,7 @@ class Client:
         its fields from, so a ``p_`` id waits for them too.
         """
         _exporter_pool.flush(self._config)
-        return programs.program_id_for(_http.ApiClient(self._config.api_key, self._config.endpoint), program)
+        return programs.program_id_for(_http.ApiClient(self._config.api_key, self._config.endpoints), program)
 
     def deploy_candidate(self, run_id: str, candidate_id: str) -> dict[str, Any]:
         """Create the version of an optimization's program that runs one of its candidates.
@@ -1271,15 +1265,25 @@ class Client:
         return optimization.list_candidates(run_id, cfg=self._config)
 
     def list_deployments(
-        self, *, status: str | None = None, since: str | None = None, limit: int = 50, offset: int = 0
-    ) -> list[dict[str, Any]]:
-        """The organization's deployments, newest first.
+        self,
+        *,
+        status: str | None = None,
+        since: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+        cursor: str | None = None,
+    ) -> _deployments.DeploymentList:
+        """One page of the organization's deployments, newest first.
 
-        Returns the list itself, not the response envelope. ``status`` is one of
-        ``pending``, ``parsing``, ``optimizing``, ``ready`` or ``failed``, and
-        ``since`` is an ISO 8601 timestamp. ``offset`` must be a whole multiple of
-        ``limit``, because the route pages by page number. ``limit`` must not
-        exceed 500, the most deployments the route returns per page.
+        Returns the list itself, not the response envelope. The list's
+        ``next_cursor`` continues after its last deployment: pass it as
+        ``cursor`` to read the next page, or call :meth:`iter_deployments` to
+        walk every page. ``next_cursor`` is ``None`` on the last page.
+        ``status`` is one of ``pending``, ``parsing``, ``optimizing``, ``ready``
+        or ``failed``, and ``since`` is an ISO 8601 timestamp. ``limit`` is the
+        page's size and must not exceed 500, the most deployments the route
+        returns per page. ``offset`` is deprecated: it reads by page number,
+        warns, and must be a multiple of ``limit``.
         """
         self._check_active()
         page = _deployments.list_deployments(
@@ -1287,15 +1291,40 @@ class Client:
             since=since,
             limit=limit,
             offset=offset,
+            cursor=cursor,
             api_key=self._config.api_key,
-            endpoint=self._config.endpoint,
+            endpoint=self._config.endpoints,
         )
-        return page.get("deployments", [])
+        return _deployments.DeploymentList.of(page)
+
+    def iter_deployments(
+        self,
+        *,
+        status: str | None = None,
+        since: str | None = None,
+        page_size: int = 50,
+    ) -> Iterator[dict[str, Any]]:
+        """Every deployment :meth:`list_deployments` matches, newest first, a page at a time.
+
+        Takes :meth:`list_deployments`'s filters. Each page continues after the
+        last deployment of the page before, so a deployment made during the walk
+        does not shift it, and the walk visits each deployment it reaches once.
+        ``page_size`` is how many deployments each request reads, at most 500.
+        The walk reads the next page only when the caller reaches the end of the
+        one before.
+        """
+        cursor: str | None = None
+        while True:
+            page = self.list_deployments(status=status, since=since, limit=page_size, cursor=cursor)
+            yield from page
+            if page.next_cursor is None:
+                return
+            cursor = page.next_cursor
 
     def get_deployment(self, deployment_id: str) -> dict[str, Any]:
         """Fetch one deployment's record: its status, program, model and metadata."""
         self._check_active()
-        return _deployments.get_deployment(deployment_id, api_key=self._config.api_key, endpoint=self._config.endpoint)
+        return _deployments.get_deployment(deployment_id, api_key=self._config.api_key, endpoint=self._config.endpoints)
 
     def get_deployment_source(self, deployment_id: str, path: str | None = None) -> str:
         """Read the program source a deployment stores, as text.
@@ -1308,7 +1337,7 @@ class Client:
         """
         self._check_active()
         return _deployments.get_source(
-            deployment_id, path=path, api_key=self._config.api_key, endpoint=self._config.endpoint
+            deployment_id, path=path, api_key=self._config.api_key, endpoint=self._config.endpoints
         )
 
     def get_deployment_lineage(self, deployment_id: str) -> dict[str, Any]:
@@ -1322,7 +1351,7 @@ class Client:
         run the version runs, with its ``candidate_index`` and ``candidate_score``.
         """
         self._check_active()
-        return _deployments.get_lineage(deployment_id, api_key=self._config.api_key, endpoint=self._config.endpoint)
+        return _deployments.get_lineage(deployment_id, api_key=self._config.api_key, endpoint=self._config.endpoints)
 
     def get_deployment_state(self, deployment_id: str) -> dict[str, Any]:
         """The program state a deployment runs, and its state hash.
@@ -1334,7 +1363,7 @@ class Client:
         ``pending`` means serve has not recorded the state yet.
         """
         self._check_active()
-        return _deployments.get_state(deployment_id, api_key=self._config.api_key, endpoint=self._config.endpoint)
+        return _deployments.get_state(deployment_id, api_key=self._config.api_key, endpoint=self._config.endpoints)
 
     def diff_deployments(self, a: str, b: str) -> dict[str, Any]:
         """Compare two deployments of one program, section by section.
@@ -1346,7 +1375,7 @@ class Client:
         raise the refusal ``diff_across_programs``.
         """
         self._check_active()
-        return _deployments.diff(a, b, api_key=self._config.api_key, endpoint=self._config.endpoint)
+        return _deployments.diff(a, b, api_key=self._config.api_key, endpoint=self._config.endpoints)
 
     def get_deployment_signature(self, deployment_id: str) -> DeploymentSignatureResponse:
         """Fetch one deployment's persisted artifact metadata."""
@@ -1354,7 +1383,7 @@ class Client:
         return _deployments.get_signature(
             deployment_id,
             api_key=self._config.api_key,
-            endpoint=self._config.endpoint,
+            endpoint=self._config.endpoints,
         )
 
     def get_provider(self, name: str) -> credentials.Provider:
@@ -1565,10 +1594,14 @@ class Client:
         all_history: bool = False,
         limit: int = 50,
         offset: int = 0,
-    ) -> list[dict[str, Any]]:
-        """The traces on this client's account, newest first.
+        cursor: str | None = None,
+    ) -> _traces.TraceList:
+        """One page of the traces on this client's account, newest first.
 
         Returns the list itself, not the ``{traces, total, …}`` response envelope.
+        The list's ``next_cursor`` continues after its last trace: pass it as
+        ``cursor`` to read the next page, or call :meth:`iter_traces` to walk every
+        page. ``next_cursor`` is ``None`` on the last page.
         The filters are ``cmpnd traces list``'s: ``labels`` maps a label key to a
         value, or to a list of values any of which matches, such as
         ``{"env": "prod"}``; ``program`` is a program name or ``p_`` id, and
@@ -1576,8 +1609,8 @@ class Client:
         raises ``ValueError`` before anything is sent; ``module``
         is the root module's class and ``tags`` the projects. ``since`` and
         ``until`` take an ISO 8601 timestamp, a date or a duration such as
-        ``30d``. ``limit`` and ``offset`` page the list, and ``offset`` must be a
-        multiple of ``limit``.
+        ``30d``. ``limit`` is the page's size. ``offset`` is deprecated: it reads by
+        row number, warns, and must be a multiple of ``limit``.
 
         The call first sends the traces this client has exported. Serve folds a
         trace into the list after it stores it, so a trace exported just before
@@ -1605,10 +1638,72 @@ class Client:
             all_history=all_history,
             limit=limit,
             offset=offset,
+            cursor=cursor,
             api_key=self._config.api_key,
-            endpoint=self._config.endpoint,
+            endpoint=self._config.endpoints,
         )
-        return page.get("traces", [])
+        return _traces.TraceList.of(page)
+
+    def iter_traces(
+        self,
+        *,
+        status: str | None = None,
+        query: str | None = None,
+        model: str | None = None,
+        program: str | None = None,
+        module: str | None = None,
+        deployment: str | None = None,
+        tags: list[str] | None = None,
+        labels: Mapping[str, str | list[str]] | None = None,
+        since: str | None = None,
+        until: str | None = None,
+        all_history: bool = False,
+        page_size: int = 50,
+    ) -> Iterator[dict[str, Any]]:
+        """Every trace :meth:`list_traces` matches, newest first, a page at a time.
+
+        Takes :meth:`list_traces`'s filters. Each page continues after the last
+        trace of the page before, so a trace that arrives during the walk does not
+        shift it, and the walk visits each trace it reaches once. ``page_size`` is
+        how many traces each request reads. The walk reads the next page only when
+        the caller reaches the end of the one before.
+
+        The walk reads the window of its first page to the end: the server's
+        default window and a relative ``since`` or ``until`` resolve once, when
+        the walk starts, so a slow walk keeps the older traces that matched then.
+        With ``all_history`` each page reads the widest window the server allows.
+        """
+        # Resolve the caller's bounds once, at full precision, so every page sends
+        # the same ones.
+        if since is not None:
+            since = _timespec.resolve_search_time(since)
+        if until is not None:
+            until = _timespec.resolve_search_time(until, end_of_day=True)
+        cursor: str | None = None
+        while True:
+            page = self.list_traces(
+                status=status,
+                query=query,
+                model=model,
+                program=program,
+                module=module,
+                deployment=deployment,
+                tags=tags,
+                labels=labels,
+                since=since,
+                until=until,
+                all_history=all_history,
+                limit=page_size,
+                cursor=cursor,
+            )
+            if cursor is None and since is None and not all_history:
+                # The server chose the window: read every later page over it. The
+                # answer names it in whole seconds, which widens it by less than one.
+                since = page.start_time_from
+            yield from page
+            if page.next_cursor is None:
+                return
+            cursor = page.next_cursor
 
     def list_labels(
         self,
@@ -1669,7 +1764,7 @@ class Client:
         """A transport on this client's credentials."""
         from . import _http
 
-        return _http.ApiClient(self._config.api_key, self._config.endpoint)
+        return _http.ApiClient(self._config.api_key, self._config.endpoints)
 
     def get_trace(self, trace_id: str, *, expand: bool = False) -> dict[str, Any]:
         """Fetch one trace and every span, walking the route's pages.
@@ -1681,7 +1776,7 @@ class Client:
         """
         self._check_active()
         _exporter_pool.flush(self._config)
-        return _traces.show(trace_id, expand=expand, api_key=self._config.api_key, endpoint=self._config.endpoint)
+        return _traces.show(trace_id, expand=expand, api_key=self._config.api_key, endpoint=self._config.endpoints)
 
     def create_assessment(
         self,
@@ -1707,7 +1802,7 @@ class Client:
             body=body,
             annotations=annotations,
             api_key=self._config.api_key,
-            endpoint=self._config.endpoint,
+            endpoint=self._config.endpoints,
         )
 
     def list_assessments(
@@ -1727,19 +1822,19 @@ class Client:
             limit=limit,
             offset=offset,
             api_key=self._config.api_key,
-            endpoint=self._config.endpoint,
+            endpoint=self._config.endpoints,
         )
         return page.get("assessments", [])
 
     def get_assessment(self, assessment_id: str) -> dict[str, Any]:
         """Fetch one assessment with its annotations."""
         self._check_active()
-        return _assessments.get(assessment_id, api_key=self._config.api_key, endpoint=self._config.endpoint)
+        return _assessments.get(assessment_id, api_key=self._config.api_key, endpoint=self._config.endpoints)
 
     def delete_assessment(self, assessment_id: str) -> None:
         """Delete one assessment. Raises if it does not exist."""
         self._check_active()
-        _assessments.delete(assessment_id, api_key=self._config.api_key, endpoint=self._config.endpoint)
+        _assessments.delete(assessment_id, api_key=self._config.api_key, endpoint=self._config.endpoints)
 
     def push_eval(
         self, program: str, name: str, evaluate: Any, *, lms: dict[str, Any] | None = None
@@ -1754,20 +1849,19 @@ class Client:
         """
         self._check_active()
         return program_evals.push(
-            _http.ApiClient(self._config.api_key, self._config.endpoint),
+            _http.ApiClient(self._config.api_key, self._config.endpoints),
             self._program_id(program),
             name,
             evaluate,
             lms,
             api_key=self._config.api_key,
-            endpoint=self._config.endpoint,
         )
 
     def list_evals(self, program: str) -> list[program_evals.ProgramEval]:
         """The ready evals of ``program``, a program name or ``p_`` id."""
         self._check_active()
         return program_evals.list_evals(
-            _http.ApiClient(self._config.api_key, self._config.endpoint), self._program_id(program)
+            _http.ApiClient(self._config.api_key, self._config.endpoints), self._program_id(program)
         )
 
     def run_eval(self, program: str, name: str, deployment: Any) -> program_evals.EvalRun:
@@ -1778,7 +1872,7 @@ class Client:
         ``evals:run`` starts it. The run starts ``running`` or ``queued``.
         """
         self._check_active()
-        api = _http.ApiClient(self._config.api_key, self._config.endpoint)
+        api = _http.ApiClient(self._config.api_key, self._config.endpoints)
         deployment_id = self._deployment_id(deployment)
         return program_evals.run(api, deployment_id, name, self._program_id(program), program)
 
@@ -1786,7 +1880,7 @@ class Client:
         """The state of an eval run, from its ``EvalRun`` or id."""
         self._check_active()
         return program_evals.get_run(
-            _http.ApiClient(self._config.api_key, self._config.endpoint), getattr(run, "id", run)
+            _http.ApiClient(self._config.api_key, self._config.endpoints), getattr(run, "id", run)
         )
 
     def cancel_eval(self, run: Any) -> program_evals.EvalRun:
@@ -1797,14 +1891,14 @@ class Client:
         """
         self._check_active()
         return program_evals.cancel(
-            _http.ApiClient(self._config.api_key, self._config.endpoint), getattr(run, "id", run)
+            _http.ApiClient(self._config.api_key, self._config.endpoints), getattr(run, "id", run)
         )
 
     def create_valset(self, program: str, *, name: str | None = None) -> dict[str, Any]:
         """Create a valset owned by ``program``, a program name or ``p_`` id; name auto-assigned when omitted."""
         self._check_active()
         return _valsets.create(
-            self._program_id(program), name=name, api_key=self._config.api_key, endpoint=self._config.endpoint
+            self._program_id(program), name=name, api_key=self._config.api_key, endpoint=self._config.endpoints
         )
 
     def list_valsets(self, program: str, *, limit: int = 50, offset: int = 0) -> list[dict[str, Any]]:
@@ -1815,20 +1909,20 @@ class Client:
             limit=limit,
             offset=offset,
             api_key=self._config.api_key,
-            endpoint=self._config.endpoint,
+            endpoint=self._config.endpoints,
         )
         return page.get("valsets", [])
 
     def get_valset(self, valset_id: str) -> dict[str, Any]:
         """Fetch one valset with its field shape and current version."""
         self._check_active()
-        return _valsets.get(valset_id, api_key=self._config.api_key, endpoint=self._config.endpoint)
+        return _valsets.get(valset_id, api_key=self._config.api_key, endpoint=self._config.endpoints)
 
     def list_valset_entries(self, valset_id: str, *, limit: int = 50, offset: int = 0) -> list[dict[str, Any]]:
         """A valset's active entries (paged by limit/offset)."""
         self._check_active()
         page = _valsets.list_entries(
-            valset_id, limit=limit, offset=offset, api_key=self._config.api_key, endpoint=self._config.endpoint
+            valset_id, limit=limit, offset=offset, api_key=self._config.api_key, endpoint=self._config.endpoints
         )
         return page.get("entries", [])
 
@@ -1849,13 +1943,13 @@ class Client:
             inputs=inputs,
             from_assessment=from_assessment,
             api_key=self._config.api_key,
-            endpoint=self._config.endpoint,
+            endpoint=self._config.endpoints,
         )
 
     def delete_valset_entry(self, entry_id: str) -> dict[str, Any]:
         """Retire an entry (versioned, not a hard delete)."""
         self._check_active()
-        return _valsets.delete_entry(entry_id, api_key=self._config.api_key, endpoint=self._config.endpoint)
+        return _valsets.delete_entry(entry_id, api_key=self._config.api_key, endpoint=self._config.endpoints)
 
     def _run_gepa(
         self,

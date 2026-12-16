@@ -1,19 +1,34 @@
-Metadata-Version: 2.1
+Metadata-Version: 2.4
 Name: langchain-unstructured
-Version: 1.0.1
+Version: 1.1.0
 Summary: An integration package connecting Unstructured and LangChain
-Home-page: https://github.com/langchain-ai/langchain-unstructured
 License: MIT
-Requires-Python: >=3.10.0,<4.0.0
+License-File: LICENSE
+Requires-Python: >=3.11.5,<4.0.0
 Classifier: License :: OSI Approved :: MIT License
 Classifier: Programming Language :: Python :: 3
-Classifier: Programming Language :: Python :: 3.10
-Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
+Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
 Provides-Extra: local
-Requires-Dist: langchain-core (>=1.0.5,<2.0.0)
-Requires-Dist: unstructured-client (>=0.27.0,<1)
-Requires-Dist: unstructured[all-docs] (>=0.15.7,<0.16.0) ; (python_version < "3.13") and (extra == "local")
+Requires-Dist: click (>=8.3.3)
+Requires-Dist: filelock (==4.3.0)
+Requires-Dist: fonttools (>=4.60.2)
+Requires-Dist: fsspec (>=2026.6.0)
+Requires-Dist: jinja2 (>=3.1.6)
+Requires-Dist: langchain-core (>=1.3.3,<2.0.0)
+Requires-Dist: langsmith (>=0.6.3)
+Requires-Dist: markdown (>=3.8.1)
+Requires-Dist: marshmallow (>=3.26.2)
+Requires-Dist: pdfminer-six (>=20251230)
+Requires-Dist: pi-heif (>=1.3.0)
+Requires-Dist: pillow (>=13.0.0)
+Requires-Dist: pygments (>=2.20.0)
+Requires-Dist: requests (>=2.32.4)
+Requires-Dist: setuptools (>=84.1.0)
+Requires-Dist: torch (>2.12.0) ; (python_version < "3.13") and (extra == "local")
+Requires-Dist: unstructured-client (>=0.27.0)
+Requires-Dist: unstructured[all-docs] (>=0.24.0) ; (python_version >= "3.11" and python_version < "3.13") and (extra == "local")
 Project-URL: Repository, https://github.com/langchain-ai/langchain-unstructured
 Project-URL: Release Notes, https://github.com/langchain-ai/langchain-unstructured/releases
 Project-URL: Source Code, https://github.com/langchain-ai/langchain-unstructured/tree/main/libs/unstructured
@@ -68,7 +83,7 @@ Instantiate:
 from langchain_unstructured import UnstructuredLoader
 
 loader = UnstructuredLoader(
-    file_path = ["example.pdf", "fake.pdf"],
+    file_path=["example.pdf", "fake.pdf"],
     api_key=UNSTRUCTURED_API_KEY,
     partition_via_api=True,
     chunking_strategy="by_title",

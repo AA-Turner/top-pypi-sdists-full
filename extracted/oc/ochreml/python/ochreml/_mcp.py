@@ -86,6 +86,14 @@ _TOOLS_SCHEMA: List[Dict[str, Any]] = [
                 "data_path": {"type": "string", "description": "Path to input dataset"},
                 "out_path": {"type": "string", "description": "Optional output CSV/JSON path"},
                 "target": {"type": "string", "description": "Optional target column to exclude if present"},
+                "id_column": {"type": "string", "description": "Optional ID column from input dataset to include in output CSV/JSON"},
+                "include_columns": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Optional list of input columns to carry over to output CSV/JSON",
+                },
+                "pred_col": {"type": "string", "default": "prediction", "description": "Name of the prediction column in output CSV/JSON"},
+                "as_int": {"type": "boolean", "default": False, "description": "Format predictions as integers (useful for classification submissions)"},
             },
             "required": ["model_path", "data_path"],
         },
@@ -130,9 +138,133 @@ _TOOLS_SCHEMA: List[Dict[str, Any]] = [
             },
         },
     },
+    {
+        "name": "ochreml_llm_generate",
+        "description": "Generate text from a .dit, .gguf, or local SafeTensors CausalLM directory contained within --root.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "model": {"type": "string", "description": "Path to .dit/.gguf file or SafeTensors directory inside --root"},
+                "prompt": {"type": "string", "description": "User prompt text (required if messages is omitted)"},
+                "messages": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "role": {"type": "string"},
+                            "content": {"type": "string"},
+                        },
+                        "required": ["role", "content"],
+                    },
+                    "description": "Optional list of chat messages",
+                },
+                "tokenizer_path": {"type": "string", "description": "Optional path to tokenizer.json inside --root"},
+                "system": {"type": "string", "description": "Optional system prompt"},
+                "device": {"type": "string", "default": "auto"},
+                "dtype": {"type": "string", "default": "bf16"},
+                "quant": {"type": "string", "description": "Optional weight quantization (nf4, f16, bf16, q8_0, q4_0, q4_k, q6_k)"},
+                "kv_dtype": {"type": "string", "enum": ["f32", "f16", "q8_0"], "default": "f16"},
+                "max_seq_len": {"type": "integer"},
+                "max_tokens": {"type": "integer", "default": 64},
+                "temperature": {"type": "number", "default": 0.7},
+                "top_k": {"type": "integer", "default": 40},
+                "top_p": {"type": "number", "default": 0.9},
+                "seed": {"type": "integer", "default": 42},
+            },
+            "required": ["model"],
+        },
+    },
+    {
+        "name": "ochreml_llm_finetune",
+        "description": "Fine-tune a .dit, .gguf, or local SafeTensors CausalLM with QLoRA and save a .dit adapter inside --root.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "model": {"type": "string", "description": "Path to .dit/.gguf file or SafeTensors directory inside --root"},
+                "data_path": {"type": "string", "description": "Path to .jsonl, .txt, or .bin corpus inside --root"},
+                "out_path": {"type": "string", "description": "Output .dit LoRA adapter path inside --root"},
+                "lora_rank": {"type": "integer", "default": 8},
+                "lora_alpha": {"type": "number", "default": 16.0},
+                "target_modules": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Optional list of target projection names",
+                },
+                "quant": {"type": "string", "default": "nf4", "description": "Weight quantization (nf4, bf16, f16, f32, q8_0, q4_0, q4_k, q6_k, none)"},
+                "dtype": {"type": "string", "default": "bf16"},
+                "optimizer": {"type": "string", "enum": ["adamw8bit", "adamw", "muon"], "default": "adamw8bit"},
+                "lr": {"type": "number", "default": 2e-4},
+                "min_lr": {"type": "number"},
+                "warmup_steps": {"type": "integer", "default": 0},
+                "weight_decay": {"type": "number", "default": 0.01},
+                "grad_clip": {"type": "number", "default": 1.0},
+                "checkpoint": {"type": "boolean", "default": True},
+                "grad_accum_steps": {"type": "integer", "default": 1},
+                "seq_len": {"type": "integer", "default": 256},
+                "batch_size": {"type": "integer", "default": 1},
+                "steps": {"type": "integer", "default": 50},
+                "tokenizer_path": {"type": "string", "description": "Optional path to tokenizer.json inside --root"},
+                "device": {"type": "string", "default": "auto"},
+                "max_seq_len": {"type": "integer"},
+                "text_field": {"type": "string"},
+                "bin_dtype": {"type": "string", "enum": ["u16", "u32"], "default": "u16"},
+                "seed": {"type": "integer", "default": 42},
+                "save_safetensors": {"type": "string", "description": "Optional .safetensors export path inside --root"},
+            },
+            "required": ["model", "data_path", "out_path"],
+        },
+    },
+    {
+        "name": "ochreml_explain",
+        "description": "Explain a fitted .dit model by returning ranked feature importances or coefficients (using feature_names_in_ when available).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "Path to .dit model file inside --root"},
+                "top_k": {"type": "integer", "description": "Optional limit on number of top features returned"},
+            },
+            "required": ["path"],
+        },
+    },
+    {
+        "name": "ochreml_diff_dit",
+        "description": "Compare two .dit models across model type, tag, size, metadata/hyperparameters, and optional side-by-side dataset evaluation.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path_a": {"type": "string", "description": "Path to first .dit model inside --root"},
+                "path_b": {"type": "string", "description": "Path to second .dit model inside --root"},
+                "data_path": {"type": "string", "description": "Optional labeled dataset path inside --root"},
+                "target": {"type": "string", "description": "Optional target column name (required with data_path)"},
+                "task": {"type": "string", "enum": ["auto", "classification", "regression"], "default": "auto"},
+            },
+            "required": ["path_a", "path_b"],
+        },
+    },
+    {
+        "name": "ochreml_export",
+        "description": "Export a .dit model to ONNX (.onnx), zero-heap C99 header (c-header), or #![no_std] Rust (rust-nostd) inside --root.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "model_path": {"type": "string", "description": "Path to source .dit model inside --root"},
+                "format": {"type": "string", "enum": ["onnx", "c-header", "rust-nostd"]},
+                "out_path": {"type": "string", "description": "Destination output file path inside --root"},
+                "opset": {"type": "integer", "default": 15},
+                "prefix": {"type": "string", "default": "ochreml"},
+            },
+            "required": ["model_path", "format", "out_path"],
+        },
+    },
 ]
 
 _RESOURCES_LIST: List[Dict[str, Any]] = [
+    {
+        "uri": "ochreml://catalog",
+        "name": "OchreML Full API Catalog",
+        "description": "Complete catalog of OchreML Classical ML estimators, ochreml.nn deep learning modules, and ochreml.rl reinforcement learning agents (TAG 110-123).",
+        "mimeType": "application/json",
+    },
     {
         "uri": "ochreml://catalog/estimators",
         "name": "OchreML Classical ML Estimators Catalog",
@@ -143,6 +275,12 @@ _RESOURCES_LIST: List[Dict[str, Any]] = [
         "uri": "ochreml://catalog/nn",
         "name": "OchreML Deep Learning (ochreml.nn) Catalog",
         "description": "Concise catalog of ochreml.nn modules, activations, optimizers, Transformer/LLM, and LoRA APIs.",
+        "mimeType": "application/json",
+    },
+    {
+        "uri": "ochreml://catalog/rl",
+        "name": "OchreML Reinforcement Learning (ochreml.rl) Catalog",
+        "description": "Concise catalog of ochreml.rl environments, bandits, tabular TD agents, experience buffers, and deep RL agents (DQN/PPO/SAC/TD3).",
         "mimeType": "application/json",
     },
 ]
@@ -227,6 +365,10 @@ class OchreMCPServer:
                 data_path=data_path,
                 out_path=out_path,
                 target=args.get("target"),
+                id_column=args.get("id_column"),
+                include_columns=args.get("include_columns"),
+                pred_col=args.get("pred_col", "prediction"),
+                as_int=bool(args.get("as_int", False)),
             )
 
         if name == "ochreml_eval":
@@ -257,6 +399,107 @@ class OchreMCPServer:
 
         if name == "ochreml_bench":
             return _ops.op_bench(device=args.get("device", "auto"))
+
+        if name == "ochreml_llm_generate":
+            model_path = self._resolve_contained(args["model"])
+            tok_path = (
+                self._resolve_contained(args["tokenizer_path"])
+                if args.get("tokenizer_path") is not None
+                else None
+            )
+            return _ops.op_llm_generate(
+                model_ref=model_path,
+                prompt=args.get("prompt"),
+                messages=args.get("messages"),
+                tokenizer_path=tok_path,
+                device=args.get("device", "auto"),
+                dtype=args.get("dtype", "bf16"),
+                quant=args.get("quant"),
+                max_seq_len=args.get("max_seq_len"),
+                max_tokens=int(args.get("max_tokens", 64)),
+                temperature=float(args.get("temperature", 0.7)),
+                top_k=int(args.get("top_k", 40)),
+                top_p=float(args.get("top_p", 0.9)),
+                kv_dtype=args.get("kv_dtype", "f16"),
+                seed=int(args.get("seed", 42)),
+                system=args.get("system"),
+            )
+
+        if name == "ochreml_llm_finetune":
+            model_path = self._resolve_contained(args["model"])
+            data_path = self._resolve_contained(args["data_path"])
+            out_path = self._resolve_contained(args["out_path"], require_dit=True)
+            tok_path = (
+                self._resolve_contained(args["tokenizer_path"])
+                if args.get("tokenizer_path") is not None
+                else None
+            )
+            st_path = (
+                self._resolve_contained(args["save_safetensors"])
+                if args.get("save_safetensors") is not None
+                else None
+            )
+            return _ops.op_llm_finetune(
+                model_ref=model_path,
+                data_path=data_path,
+                out_path=out_path,
+                lora_rank=int(args.get("lora_rank", 8)),
+                lora_alpha=float(args.get("lora_alpha", 16.0)),
+                target_modules=args.get("target_modules"),
+                quant=args.get("quant", "nf4"),
+                dtype=args.get("dtype", "bf16"),
+                optimizer=args.get("optimizer", "adamw8bit"),
+                lr=float(args.get("lr", 2e-4)),
+                min_lr=args.get("min_lr"),
+                warmup_steps=int(args.get("warmup_steps", 0)),
+                weight_decay=float(args.get("weight_decay", 0.01)),
+                grad_clip=args.get("grad_clip", 1.0),
+                checkpoint=bool(args.get("checkpoint", True)),
+                grad_accum_steps=int(args.get("grad_accum_steps", 1)),
+                seq_len=int(args.get("seq_len", 256)),
+                batch_size=int(args.get("batch_size", 1)),
+                steps=int(args.get("steps", 50)),
+                tokenizer_path=tok_path,
+                device=args.get("device", "auto"),
+                max_seq_len=args.get("max_seq_len"),
+                text_field=args.get("text_field"),
+                bin_dtype=args.get("bin_dtype", "u16"),
+                seed=int(args.get("seed", 42)),
+                save_safetensors=st_path,
+                progress_cb=None,
+            )
+
+        if name == "ochreml_explain":
+            model_path = self._resolve_contained(args["path"], require_dit=True)
+            top_k = int(args["top_k"]) if args.get("top_k") is not None else None
+            return _ops.op_explain(model_path, top_k=top_k)
+
+        if name == "ochreml_diff_dit":
+            path_a = self._resolve_contained(args["path_a"], require_dit=True)
+            path_b = self._resolve_contained(args["path_b"], require_dit=True)
+            data_path = (
+                self._resolve_contained(args["data_path"])
+                if args.get("data_path") is not None
+                else None
+            )
+            return _ops.op_diff_dit(
+                path_a=path_a,
+                path_b=path_b,
+                data_path=data_path,
+                target=args.get("target"),
+                task=args.get("task", "auto"),
+            )
+
+        if name == "ochreml_export":
+            model_path = self._resolve_contained(args["model_path"], require_dit=True)
+            out_path = self._resolve_contained(args["out_path"])
+            return _ops.op_export(
+                model_path=model_path,
+                fmt=args["format"],
+                out_path=out_path,
+                opset=int(args.get("opset", 15)),
+                prefix=str(args.get("prefix", "ochreml")),
+            )
 
         raise ValueError(f"Unknown MCP tool '{name}' ( >_< )")
 
@@ -323,7 +566,9 @@ class OchreMCPServer:
             if method == "resources/read":
                 uri = params.get("uri")
                 catalog = _ops.op_catalog()
-                if uri == "ochreml://catalog/estimators":
+                if uri == "ochreml://catalog":
+                    payload = catalog
+                elif uri == "ochreml://catalog/estimators":
                     payload = {
                         "version": catalog["version"],
                         "persistence": catalog["persistence"],
@@ -334,6 +579,12 @@ class OchreMCPServer:
                         "version": catalog["version"],
                         "persistence": catalog["persistence"],
                         "nn": catalog["nn"],
+                    }
+                elif uri == "ochreml://catalog/rl":
+                    payload = {
+                        "version": catalog["version"],
+                        "persistence": catalog["persistence"],
+                        "rl": catalog["rl"],
                     }
                 else:
                     return self._err(req_id, -32602, f"Unknown resource URI: {uri!r}")

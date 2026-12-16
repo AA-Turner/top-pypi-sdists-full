@@ -14,13 +14,14 @@ from aiohttp import (
     ClientTimeout,
     BaseConnector,
     TCPConnector,
-    FormData,
+    FormData as FormData,
     TraceConfig,
 )
 from typing import AsyncIterator, Any, Optional
 
 from .defaults import DEFAULT_HEADERS, has_brotli
 from .tracking import start_request
+from .pass_hop import add_pass_hop
 from ..errors import MissingRequirementsError
 
 _loop_connectors: weakref.WeakKeyDictionary[
@@ -33,7 +34,7 @@ _ssl_contexts: dict[str, ssl.SSLContext] = {}
 CA_BUNDLE_ENV_VARS = ("G4F_CA_BUNDLE", "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE")
 
 
-def resolve_ca_bundle(ca_bundle: str = None) -> Optional[str]:
+def resolve_ca_bundle(ca_bundle: Optional[str] = None) -> Optional[str]:
     """Return the custom CA bundle path to use, or None for system roots.
 
     An explicit ``ca_bundle`` wins; otherwise ``G4F_CA_BUNDLE``,
@@ -48,7 +49,7 @@ def resolve_ca_bundle(ca_bundle: str = None) -> Optional[str]:
     return None
 
 
-def get_ssl_context(ca_bundle: str = None) -> Optional[ssl.SSLContext]:
+def get_ssl_context(ca_bundle: Optional[str] = None) -> Optional[ssl.SSLContext]:
     """Build (and cache) an SSL context trusting the given CA bundle.
 
     Returns None when no custom bundle is configured, meaning aiohttp's
@@ -68,13 +69,15 @@ def get_ssl_context(ca_bundle: str = None) -> Optional[ssl.SSLContext]:
     return context
 
 
-async def _on_request_start(session, trace_config_ctx, params) -> None:
+async def _on_request_start(session: ClientSession, trace_config_ctx: Any, params: Any) -> None:
+    # aiohttp builds the request from this same headers object afterwards.
+    add_pass_hop(params.url, params.headers)
     trace_config_ctx.tracker = start_request(
         params.method, params.url, params.headers
     )
 
 
-async def _on_request_end(session, trace_config_ctx, params) -> None:
+async def _on_request_end(session: ClientSession, trace_config_ctx: Any, params: Any) -> None:
     tracker = getattr(trace_config_ctx, "tracker", None)
     if tracker is not None:
         response = params.response
@@ -85,7 +88,7 @@ async def _on_request_end(session, trace_config_ctx, params) -> None:
         )
 
 
-async def _on_request_exception(session, trace_config_ctx, params) -> None:
+async def _on_request_exception(session: ClientSession, trace_config_ctx: Any, params: Any) -> None:
     tracker = getattr(trace_config_ctx, "tracker", None)
     if tracker is not None:
         tracker.finish(error=params.exception)
@@ -99,7 +102,7 @@ def _outgoing_trace_config() -> TraceConfig:
     return trace_config
 
 
-def get_shared_connector(ca_bundle: str = None) -> Optional[TCPConnector]:
+def get_shared_connector(ca_bundle: Optional[str] = None) -> Optional[TCPConnector]:
     """Retrieve or create a loop-bound TCPConnector with keep-alive and DNS caching.
 
     Connectors are shared per event loop and per CA bundle, so sessions
@@ -148,13 +151,13 @@ class HttpProxyConnector(TCPConnector):
     turned into the ``Proxy-Authorization`` header by aiohttp itself.
     """
 
-    def __init__(self, proxy: str, **kwargs):
+    def __init__(self, proxy: str, **kwargs: Any) -> None:
         from yarl import URL
 
         self._proxy_url = URL(proxy)
         super().__init__(**kwargs)
 
-    async def connect(self, req, traces, timeout):
+    async def connect(self, req: Any, traces: Any, timeout: Any) -> Any:
         if req.proxy is None:
             req.update_proxy(self._proxy_url, None, None)
         return await super().connect(req, traces, timeout)
@@ -169,10 +172,10 @@ class StreamResponse(ClientResponse):
         async for chunk in self.content.iter_any():
             yield chunk
 
-    async def json(self, content_type: str = None) -> Any:
+    async def json(self, content_type: Optional[str] = None) -> Any:
         return await super().json(content_type=content_type)
 
-    async def sse(self) -> AsyncIterator[dict]:
+    async def sse(self) -> AsyncIterator[dict[str, Any]]:
         """Asynchronously iterate over the Server-Sent Events of the response."""
         async for line in self.content:
             if line.startswith(b"data: "):
@@ -188,16 +191,16 @@ class StreamResponse(ClientResponse):
 class StreamSession:
     def __init__(
         self,
-        headers=None,
+        headers: Any = None,
         timeout: int = 0,
-        connector: BaseConnector = None,
-        proxy: str = None,
-        proxies=None,
-        ca_bundle: str = None,
-        impersonate=None,
-        connector_owner: bool = None,
-        **kwargs,
-    ):
+        connector: Optional[BaseConnector] = None,
+        proxy: Optional[str] = None,
+        proxies: Any = None,
+        ca_bundle: Optional[str] = None,
+        impersonate: Any = None,
+        connector_owner: Optional[bool] = None,
+        **kwargs: Any,
+    ) -> None:
         if proxies is None:
             proxies = {}
         if headers is None:
@@ -238,15 +241,15 @@ class StreamSession:
     async def __aenter__(self) -> ClientSession:
         return self.inner
 
-    async def __aexit__(self, *args, **kwargs) -> None:
+    async def __aexit__(self, *args: Any, **kwargs: Any) -> None:
         await self.inner.close()
 
 
 def get_connector(
-    connector: BaseConnector = None,
-    proxy: str = None,
+    connector: Optional[BaseConnector] = None,
+    proxy: Optional[str] = None,
     rdns: bool = False,
-    ca_bundle: str = None,
+    ca_bundle: Optional[str] = None,
 ) -> Optional[BaseConnector]:
     """Return a connector for ``proxy`` and/or a custom CA bundle.
 

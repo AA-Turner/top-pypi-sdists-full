@@ -35,6 +35,8 @@ class ListWorkspaceRolesResponse200RolesItemCapabilities:
             tools). Without it a role is view-only. Schedules and triggers keep their own rights; resuming a suspended step
             is not a run.
         fork (bool): Fork the workspace.
+        fork_data (bool): Fork with the rows of data tables, not only their schema. Withheld unless set; an admin always
+            holds it. Never covers a data table under roles.
         visibility (ListWorkspaceRolesResponse200RolesItemCapabilitiesVisibility): Pages a role sees. Not enforced.
     """
 
@@ -45,6 +47,7 @@ class ListWorkspaceRolesResponse200RolesItemCapabilities:
     manage_triggers: bool
     run: bool
     fork: bool
+    fork_data: bool
     visibility: "ListWorkspaceRolesResponse200RolesItemCapabilitiesVisibility"
     additional_properties: Dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -58,6 +61,7 @@ class ListWorkspaceRolesResponse200RolesItemCapabilities:
         manage_triggers = self.manage_triggers
         run = self.run
         fork = self.fork
+        fork_data = self.fork_data
         visibility = self.visibility.to_dict()
 
         field_dict: Dict[str, Any] = {}
@@ -71,6 +75,7 @@ class ListWorkspaceRolesResponse200RolesItemCapabilities:
                 "manage_triggers": manage_triggers,
                 "run": run,
                 "fork": fork,
+                "fork_data": fork_data,
                 "visibility": visibility,
             }
         )
@@ -98,6 +103,8 @@ class ListWorkspaceRolesResponse200RolesItemCapabilities:
 
         fork = d.pop("fork")
 
+        fork_data = d.pop("fork_data")
+
         visibility = ListWorkspaceRolesResponse200RolesItemCapabilitiesVisibility.from_dict(d.pop("visibility"))
 
         list_workspace_roles_response_200_roles_item_capabilities = cls(
@@ -108,6 +115,7 @@ class ListWorkspaceRolesResponse200RolesItemCapabilities:
             manage_triggers=manage_triggers,
             run=run,
             fork=fork,
+            fork_data=fork_data,
             visibility=visibility,
         )
 

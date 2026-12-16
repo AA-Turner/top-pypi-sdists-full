@@ -299,7 +299,6 @@ class BusinessProcessEndpoint:
 
     def _monitor_attachment(self, connection) -> None:
         from adp_operator.c2c.socket_channel import read_json_response_line
-        from adp_operator.c2c.node_context import C2CNodeTransport
 
         try:
             while True:
@@ -362,30 +361,12 @@ class BusinessProcessEndpoint:
                             break
                         request_id = response.get("request_id")
                         command = response.get("command")
-                        if command == "topology_route_lookup":
-                            routes = C2CNodeTransport(
-                                self.parent_runtime,
-                                self._startup_cancel.is_set,
-                            )._topology_route_group(
-                                response.get("target_identifier")
-                            )
-                            control_response = {
-                                "type": "generation_parent_response",
-                                "request_id": request_id,
-                                "status": (
-                                    "ok" if routes is not None
-                                    else "unavailable"
-                                ),
-                                "routes": routes or [],
-                                "complete": routes is not None,
-                            }
-                        else:
-                            control_response = {
-                                "type": "generation_parent_response",
-                                "request_id": request_id,
-                                "status": "unsupported",
-                                "error": f"不支持的父层控制指令: {command}",
-                            }
+                        control_response = {
+                            "type": "generation_parent_response",
+                            "request_id": request_id,
+                            "status": "unsupported",
+                            "error": f"不支持的父层控制指令: {command}",
+                        }
                         send_json(connection, control_response)
                     if (
                         response.get("type")
@@ -754,11 +735,6 @@ def _business_process_main(
                 background_thread = threading.Thread(
                     target=background, daemon=True
                 )
-            topology_route_lookup = getattr(
-                controller, "topology_route_lookup", None
-            )
-            if callable(topology_route_lookup):
-                executor.topology_route_lookup = topology_route_lookup
         if background_thread is not None:
             runtime.threads.append(background_thread)
             background_thread.start()

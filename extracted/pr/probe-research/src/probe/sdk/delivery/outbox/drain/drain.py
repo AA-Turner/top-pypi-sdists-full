@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import json
+import os
 from pathlib import Path
 from typing import Any, Callable, TYPE_CHECKING
 
@@ -231,6 +232,9 @@ def _add_part_report(combined: DrainReport, part: DrainReport) -> None:
     combined.lane_refs.update(part.lane_refs)
     combined.held_again += part.held_again
     combined.lane_held += part.lane_held
+    combined.chat_held += part.chat_held
+    combined.chat_lanes.update(part.chat_lanes)
+    combined.chat_homes.update(part.chat_homes)
     combined.answered_servers |= part.answered_servers
     combined.failing_servers |= part.failing_servers
     combined.server_storing.update(part.server_storing)
@@ -329,6 +333,10 @@ class DrainPass(_DrainPassParts):
             self.report.remaining = journal._count_dir(journal.ops_dir)[0]
             self.report.spilled = count_spilled(journal.dir)
             return False
+        if os.path.lexists(journal.paused_file):
+            # A copied pause whose source resumed (`copy_pause_from`): writers go by the marker alone, so the
+            # drain, which read the source just now, removes it. A rank or job queue has no other sweeper.
+            journal.lift_stale_pause(wait=False)
         if not journal.receipt_enabled:
             # Uploads queued before their credential scan become ops first: every new-version drain
             # (worker, barrier, `probe outbox drain`) is a promoter. An item another process holds
@@ -523,12 +531,19 @@ class DrainPass(_DrainPassParts):
                     **{fp: at for fp, at in on_disk.items() if fp not in self.delivered_fps},
                     **{fp: at for fp, at in self.refused_now.items() if fp not in cleared},
                 },
-                last_error=(report.errors[-1] if report.errors else self.held_note),
+                last_error=_get_last_error(report) or self.held_note,
                 new_dead_letters=report.dead_letter_records + report.retried_letter_records,
                 discarded_delta=sum(counts.writes for counts in report.set_aside.values()),
                 replaced_delta=report.replaced,
                 repeated_closes_delta=report.repeated_closes,
             )
+def _get_last_error(report: DrainReport) -> str | None:
+    """The pass's last error for status.json, never a run's wait for its chat's project (`is_waiting_for_chat`):
+    that run waits by design, so `probe outbox status` must not read it as something wrong (12-15 smoke)."""
+    waits = {stall.error for stall in report.stalled_runs.values() if getattr(stall, "is_waiting_for_chat", False)}
+    return next((error for error in reversed(report.errors) if error not in waits), None)
+
+
 def _read_queue_marks(journal: Journal) -> tuple:
     """What a write to the queue changes besides status.json's `generation`: `.seq` (bumped before an op is
     published, so a writer that died before its status rewrite still shows, Codex on #6809) and `ops/`'s time."""

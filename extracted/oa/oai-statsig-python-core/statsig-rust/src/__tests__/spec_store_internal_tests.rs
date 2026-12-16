@@ -1,6 +1,6 @@
 use super::{
-    ConfigResponseType, ConfigSyncCursor, DELTAS_USED_HEADER, SpecDecodeStats, SpecStore,
-    SpecStoreData, build_live_overlay_target_app_index,
+    ConfigResponseType, DELTAS_USED_HEADER, SpecStore, SpecStoreData,
+    build_live_overlay_target_app_index,
 };
 use crate::data_store_interface::{DataStoreResponse, DataStoreTrait, RequestPath};
 use crate::hashing::HashUtil;
@@ -13,7 +13,7 @@ use crate::statsig_runtime::StatsigRuntime;
 use crate::{SpecsSource, SpecsUpdate, StatsigErr, StatsigOptions};
 use async_trait::async_trait;
 use std::collections::HashMap;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 struct CacheCapabilityDataStore(bool, bool);
@@ -463,26 +463,7 @@ fn only_config_only_snapshots_prepare_evaluation_metadata() {
 
 #[test]
 fn spec_store_data_reuses_gcir_evaluation_plan_cache_across_clones() {
-    let data = SpecStoreData {
-        source: SpecsSource::Network,
-        source_api: Some("/v2/download_config_specs".to_string()),
-        time_received_at: Some(1),
-        snapshot: Arc::new(SpecsResponseFull::default()),
-        id_lists: Arc::new(HashMap::new()),
-        has_id_list_conditions: false,
-        may_have_time_dependent_evaluations: true,
-        id_list_lookup_conditions: Arc::new(OnceLock::new()),
-        id_list_dependencies: Arc::new(Default::default()),
-        auto_capture_settings_value: None,
-        auto_capture_settings_hash: 0,
-        live_overlay_target_app_index: Arc::new(Default::default()),
-        gcir_evaluation_plan: Arc::new(OnceLock::new()),
-        sync_cursor: ConfigSyncCursor::default(),
-        spec_decode_stats: SpecDecodeStats::default(),
-        field_checksums: Default::default(),
-        verified_remote_values: Arc::new(Default::default()),
-        blob_repair: None,
-    };
+    let data = SpecStoreData::default();
     let hashing = HashUtil::new();
 
     let first = data.gcir_evaluation_plan(&hashing);
@@ -638,4 +619,118 @@ fn live_target_app_index_ignores_unscoped_and_non_live_entities() {
 
     assert!(index.has_live_entities);
     assert!(index.target_app_ids.is_empty());
+}
+
+#[test]
+fn compiled_evaluation_is_opt_in_and_published_per_snapshot() {
+    // Test the actual environment switch without mutating a process that may
+    // concurrently be running other SDK tests.
+    const CHILD: &str = "TEST_COMPILED_EVALUATION_EXPECTED";
+    const OPTION: &str = "STATSIG_COMPILED_EVALUATION";
+    let Ok(expected) = std::env::var(CHILD) else {
+        for value in [
+            None,
+            Some(""),
+            Some("0"),
+            Some("false"),
+            Some(" 1"),
+            Some("1"),
+        ] {
+            let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+            child
+                .arg("compiled_evaluation_is_opt_in_and_published_per_snapshot")
+                .env(CHILD, if value == Some("1") { "on" } else { "off" })
+                .env_remove(OPTION);
+            if let Some(s) = value {
+                child.env(OPTION, s);
+            }
+            let output = child.output().unwrap();
+            assert!(output.status.success(), "{value:?} {output:?}");
+            assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+        }
+        return;
+    };
+    let make_store = |flag: Option<&str>, config_only_mode| {
+        let options = flag.map(|name| StatsigOptions {
+            experimental_flags: Some([name.to_owned()].into_iter().collect()),
+            ..Default::default()
+        });
+        SpecStore::new_with_snapshot_evaluation_session_options(
+            "test-compiled-evaluation",
+            "compiled".into(),
+            StatsigRuntime::get_runtime(),
+            Arc::new(SdkEventEmitter::default()),
+            options.as_ref(),
+            &SnapshotEvaluationSessionInitOptions {
+                config_only_mode,
+                ..Default::default()
+            },
+        )
+    };
+    let process_on = expected == "on";
+    assert_eq!(make_store(None, false).compile_evaluation, process_on);
+    assert_eq!(
+        make_store(Some("compiled_evaluation "), false).compile_evaluation,
+        process_on
+    );
+    assert!(!make_store(Some("compiled_evaluation"), true).compile_evaluation);
+
+    // Missing env lets the client opt in. Any explicit env value except 1
+    // disables the feature even on clients that have opted in.
+    let expected = process_on || std::env::var_os(OPTION).is_none();
+    let store = make_store(Some("compiled_evaluation"), false);
+    assert_eq!(store.compile_evaluation, expected);
+    assert!(store.load_data().compiled.is_none());
+    let mut specs: serde_json::Value =
+        serde_json::from_slice(include_bytes!("../../tests/data/eval_proj_dcs.json")).unwrap();
+    let publish = |specs: &serde_json::Value| {
+        store
+            .set_values(SpecsUpdate {
+                data: ResponseData::from_bytes(serde_json::to_vec(specs).unwrap()),
+                source: SpecsSource::Network,
+                received_at: 1,
+                source_api: None,
+                has_updates: None,
+            })
+            .unwrap();
+        let data = store.load_data();
+        assert_eq!(data.compiled.is_some(), expected);
+        if let Some(plan) = &data.compiled {
+            assert!(Arc::ptr_eq(plan.source(), &data.snapshot));
+        }
+        data
+    };
+    specs["time"] = serde_json::json!(101);
+    let before = publish(&specs);
+    let lists = make_store(None, false);
+    let synced = store.load_data_with_shared_id_lists(&lists);
+    assert!(Arc::ptr_eq(&synced.id_lists, &lists.load_data().id_lists));
+    assert_eq!(synced.compiled.is_some(), expected);
+    if expected {
+        assert!(Arc::ptr_eq(
+            before.compiled.as_ref().unwrap(),
+            synced.compiled.as_ref().unwrap()
+        ));
+    }
+    specs["time"] = serde_json::json!(102);
+    let cursor_only = publish(&specs);
+    assert!(Arc::ptr_eq(&before.snapshot, &cursor_only.snapshot));
+    if expected {
+        assert!(Arc::ptr_eq(
+            before.compiled.as_ref().unwrap(),
+            cursor_only.compiled.as_ref().unwrap()
+        ));
+    }
+    specs["time"] = serde_json::json!(103);
+    specs["checksum"] = serde_json::json!("changed-content");
+    specs["feature_gates"] = serde_json::json!({});
+    let after = publish(&specs);
+    assert!(!before.snapshot.feature_gates.is_empty());
+    assert!(after.snapshot.feature_gates.is_empty());
+    if expected {
+        assert!(!Arc::ptr_eq(
+            before.compiled.as_ref().unwrap(),
+            after.compiled.as_ref().unwrap()
+        ));
+    }
 }

@@ -20,8 +20,8 @@ Assistant content and reasoning are left alone: the template reads inline
 reasoning from assistant content, and a rejected call block written back into
 it is markup the model produced.
 
-River's server applies the same rule to GLM chat requests
-(``rust/river-serve/python/src/tokenizer.rs``), so both produce the same ids.
+River's server applies the same rule to GLM chat requests, so both produce
+the same ids.
 """
 
 from __future__ import annotations

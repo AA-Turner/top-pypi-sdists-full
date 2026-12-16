@@ -185,9 +185,7 @@ class StatusMixin:
             self._closed_status = self._sent_verdict = status
             # This process ended the run (written, or journaled to land): tell
             # the session's daemon. Fire-and-forget, never raises.
-            from ..launch import daemon_channel
-
-            daemon_channel.run_ended(self.id, status)
+            _daemon_channel.run_ended(self.id, status)
         return data
 
     def _recorded_status(self) -> str | None:
@@ -197,3 +195,4 @@ class StatusMixin:
         row = self._client.get_run(self.id)
         return row.get("closing_status") or row.get("status")
 from probe.sdk.run.summary import _one_summary, _summary_wire  # noqa: E402 -- pieces need each other; the front door loads this one first
+import probe.sdk.run.launch.daemon_channel as _daemon_channel  # noqa: E402 -- loaded before a close: a frozen home holds an import (S6b)

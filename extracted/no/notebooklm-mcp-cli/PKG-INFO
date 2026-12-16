@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: notebooklm-mcp-cli
-Version: 0.19.4
+Version: 0.20.1
 Summary: Unified CLI and MCP server for Google NotebookLM
 Project-URL: Homepage, https://github.com/jacob-bd/gemini-notebook-mcp-cli
 Project-URL: Repository, https://github.com/jacob-bd/gemini-notebook-mcp-cli
@@ -25,7 +25,7 @@ Requires-Dist: keyring>=24.0.0
 Requires-Dist: packaging<27,>=24
 Requires-Dist: platformdirs<5.0,>=4.0.0
 Requires-Dist: pydantic<3.0,>=2.0.0
-Requires-Dist: pypdf<7.0,>=5.0.0
+Requires-Dist: pypdf<8.0,>=5.0.0
 Requires-Dist: pyyaml<7.0,>=6.0
 Requires-Dist: questionary<3,>=2.1
 Requires-Dist: rich<16.0,>=13.0.0

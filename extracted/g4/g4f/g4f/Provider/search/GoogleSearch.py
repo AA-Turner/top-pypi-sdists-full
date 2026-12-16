@@ -9,6 +9,7 @@ from ...providers.response import SearchResults, format_link
 from ...requests.cdp import CDPSession
 from ... import debug
 from ..helper import get_last_user_message
+from typing import Any
 
 
 class GoogleSearch(AsyncGeneratorProvider, ProviderModelMixin):
@@ -25,7 +26,7 @@ class GoogleSearch(AsyncGeneratorProvider, ProviderModelMixin):
         cls,
         model: str,
         messages: Messages,
-        **kwargs,
+        **kwargs: Any,
     ) -> AsyncResult:
         query = get_last_user_message(messages)
         search_url = f"{cls.url}/search?q={urllib.parse.quote(query)}"
@@ -65,8 +66,9 @@ class GoogleSearch(AsyncGeneratorProvider, ProviderModelMixin):
         finally:
             await session.close()
 
-    async def _read_search_results(session: CDPSession) -> list:
-        return await session.evaluate_js("""
+    @staticmethod
+    async def _read_search_results(session: CDPSession) -> list[Any]:
+        results: list[Any] = await session.evaluate_js("""
             (() => {
                 const results = [];
                 const seen = new Set();
@@ -119,3 +121,4 @@ class GoogleSearch(AsyncGeneratorProvider, ProviderModelMixin):
                 return results;
             })()
             """)
+        return results

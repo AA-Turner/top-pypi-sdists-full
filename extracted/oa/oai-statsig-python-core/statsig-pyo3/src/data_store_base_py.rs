@@ -1,13 +1,13 @@
 use async_trait::async_trait;
 use pyo3::exceptions::{PyAttributeError, PyTypeError};
 use pyo3::types::{PyAny, PyAnyMethods, PyBytes, PyDict, PyModule};
-use pyo3::{Borrowed, FromPyObject, Py, PyErr, PyResult, prelude::Bound, pyclass, pymethods};
+use pyo3::{Borrowed, Bound, FromPyObject, Py, PyErr, PyResult, pyclass, pymethods};
 use pyo3_stub_gen::derive::*;
 use statsig_rust::{
     StatsigErr,
     data_store_interface::{
         DataStoreBytesResponse, DataStoreGetBytesRequest, DataStoreResponse, DataStoreTrait,
-        RequestPath,
+        RequestPath, RoleCheck,
     },
     log_e, log_w,
 };
@@ -70,8 +70,9 @@ impl DataStoreBasePy {
         Self::default()
     }
 
-    /// Override to skip preparing and writing cached specs while retaining reads.
-    /// The result should remain stable during an update; stores are writable by default.
+    /// Return True if this instance only reads cached config specs.
+    /// When bootstrapping, the worker checks this before initialize().
+    /// A reader must stay read-only while the SDK runs.
     pub fn is_read_only(&self) -> bool {
         false
     }
@@ -81,6 +82,28 @@ impl DataStoreBasePy {
     /// ID-list writes are unaffected; later full responses are writable by default.
     pub fn write_once(&self) -> bool {
         false
+    }
+}
+
+impl DataStoreBasePy {
+    fn read_only_status(&self) -> Option<bool> {
+        let Some(callback) = &self.is_read_only_fn else {
+            return Some(false);
+        };
+        SafeGil::run(|py| {
+            let py = py?;
+            callback
+                .call0(py)
+                .and_then(|value| value.extract::<bool>(py))
+                .inspect_err(|error| {
+                    log_e!(
+                        TAG,
+                        "Failed to call DataStoreBasePy.is_read_only: {:?}",
+                        error
+                    )
+                })
+                .ok()
+        })
     }
 }
 
@@ -112,30 +135,12 @@ impl DataStoreTrait for DataStoreBasePy {
     }
 
     fn is_read_only(&self) -> bool {
-        let Some(is_read_only_fn) = &self.is_read_only_fn else {
-            return false;
-        };
+        // Suppress writes while the store cannot establish its role.
+        self.read_only_status().unwrap_or(true)
+    }
 
-        SafeGil::run(|py| {
-            let Some(py) = py else {
-                return true;
-            };
-            match is_read_only_fn
-                .call0(py)
-                .and_then(|value| value.extract::<bool>(py))
-            {
-                Ok(read_only) => read_only,
-                Err(error) => {
-                    log_e!(
-                        TAG,
-                        "Failed to call DataStoreBasePy.is_read_only: {:?}",
-                        error
-                    );
-                    // Do not attempt writes when a store cannot establish its role.
-                    true
-                }
-            }
-        })
+    fn try_is_read_only(&self, _: RoleCheck) -> Option<bool> {
+        self.read_only_status()
     }
 
     async fn initialize(&self) -> Result<(), StatsigErr> {

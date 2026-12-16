@@ -18,10 +18,10 @@ class Accounts(BaseSDK):
         server_url: Optional[str] = None,
         timeout_ms: Optional[int] = None,
         http_headers: Optional[Mapping[str, str]] = None,
-    ) -> models.Account:
+    ) -> models.GetAccountAccount:
         r"""Gets an account: a group of customers that belong to the same business. Look it up by its `account_id`, or by the `customer_id` of any customer linked to it. Accounts only organize customers — each customer keeps its own plans, billing and Stripe customer.
 
-        :param account_id: The account's ID, if one was set. Pass this or `customer_id`.
+        :param account_id: The account's ID. Pass this or `customer_id`.
         :param customer_id: Your unique identifier for the customer
         :param retries: Override the default retry configuration for this method
         :param server_url: Override the default server URL for this method
@@ -88,7 +88,7 @@ class Accounts(BaseSDK):
         )
 
         if utils.match_response(http_res, "200", "application/json"):
-            return unmarshal_json_response(models.Account, http_res)
+            return unmarshal_json_response(models.GetAccountAccount, http_res)
         if utils.match_response(http_res, "4XX", "*"):
             http_res_text = utils.stream_to_text(http_res)
             raise errors.AutumnDefaultError(
@@ -111,10 +111,10 @@ class Accounts(BaseSDK):
         server_url: Optional[str] = None,
         timeout_ms: Optional[int] = None,
         http_headers: Optional[Mapping[str, str]] = None,
-    ) -> models.Account:
+    ) -> models.GetAccountAccount:
         r"""Gets an account: a group of customers that belong to the same business. Look it up by its `account_id`, or by the `customer_id` of any customer linked to it. Accounts only organize customers — each customer keeps its own plans, billing and Stripe customer.
 
-        :param account_id: The account's ID, if one was set. Pass this or `customer_id`.
+        :param account_id: The account's ID. Pass this or `customer_id`.
         :param customer_id: Your unique identifier for the customer
         :param retries: Override the default retry configuration for this method
         :param server_url: Override the default server URL for this method
@@ -181,7 +181,205 @@ class Accounts(BaseSDK):
         )
 
         if utils.match_response(http_res, "200", "application/json"):
-            return unmarshal_json_response(models.Account, http_res)
+            return unmarshal_json_response(models.GetAccountAccount, http_res)
+        if utils.match_response(http_res, "4XX", "*"):
+            http_res_text = await utils.stream_to_text_async(http_res)
+            raise errors.AutumnDefaultError(
+                "API error occurred", http_res, http_res_text
+            )
+        if utils.match_response(http_res, "5XX", "*"):
+            http_res_text = await utils.stream_to_text_async(http_res)
+            raise errors.AutumnDefaultError(
+                "API error occurred", http_res, http_res_text
+            )
+
+        raise errors.AutumnDefaultError("Unexpected response received", http_res)
+
+    def create(
+        self,
+        *,
+        customer_ids: List[str],
+        account_id: Optional[str] = None,
+        name: Optional[str] = None,
+        move: Optional[bool] = None,
+        retries: OptionalNullable[utils.RetryConfig] = UNSET,
+        server_url: Optional[str] = None,
+        timeout_ms: Optional[int] = None,
+        http_headers: Optional[Mapping[str, str]] = None,
+    ) -> models.CreateAccountAccount:
+        r"""Creates an account: a group of customers that belong to the same business. Pass the customers to link, and optionally a name and an `account_id` of your own. Account IDs are optional and only ever set by you. A customer belongs to at most one account, so a customer that is already in another account fails the request unless you pass `move: true`. Accounts only organize customers — each customer keeps its own plans, billing and Stripe customer.
+
+        :param customer_ids: The customers to link. An account has at least one customer.
+        :param account_id: An ID for the account, unique in this environment. Optional: Autumn generates one if you leave it out, and you can change it later with `accounts.update`.
+        :param name: A display name for the account.
+        :param move: Move customers in `customer_ids` out of any other account they belong to. Without it, a customer that's in another account fails the request.
+        :param retries: Override the default retry configuration for this method
+        :param server_url: Override the default server URL for this method
+        :param timeout_ms: Override the default request timeout configuration for this method in milliseconds
+        :param http_headers: Additional headers to set or replace on requests.
+        """
+        base_url = None
+        url_variables = None
+        if timeout_ms is None:
+            timeout_ms = self.sdk_configuration.timeout_ms
+
+        if server_url is not None:
+            base_url = server_url
+        else:
+            base_url = self._get_url(base_url, url_variables)
+
+        request = models.CreateAccountParams(
+            account_id=account_id,
+            name=name,
+            customer_ids=customer_ids,
+            move=move,
+        )
+
+        req = self._build_request(
+            method="POST",
+            path="/v1/accounts.create",
+            base_url=base_url,
+            url_variables=url_variables,
+            request=request,
+            request_body_required=True,
+            request_has_path_params=False,
+            request_has_query_params=True,
+            user_agent_header="user-agent",
+            accept_header_value="application/json",
+            http_headers=http_headers,
+            _globals=models.CreateAccountGlobals(
+                x_api_version=self.sdk_configuration.globals.x_api_version,
+            ),
+            security=self.sdk_configuration.security,
+            get_serialized_body=lambda: utils.serialize_request_body(
+                request, False, False, "json", models.CreateAccountParams
+            ),
+            allow_empty_value=None,
+            timeout_ms=timeout_ms,
+        )
+
+        if retries == UNSET:
+            if self.sdk_configuration.retry_config is not UNSET:
+                retries = self.sdk_configuration.retry_config
+
+        retry_config = None
+        if isinstance(retries, utils.RetryConfig):
+            retry_config = (retries, ["429", "500", "502", "503", "504"])
+
+        http_res = self.do_request(
+            hook_ctx=HookContext(
+                config=self.sdk_configuration,
+                base_url=base_url or "",
+                operation_id="createAccount",
+                oauth2_scopes=None,
+                security_source=self.sdk_configuration.security,
+            ),
+            request=req,
+            is_error_status_code=lambda c: utils.match_status_codes(["4XX", "5XX"], c),
+            retry_config=retry_config,
+        )
+
+        if utils.match_response(http_res, "200", "application/json"):
+            return unmarshal_json_response(models.CreateAccountAccount, http_res)
+        if utils.match_response(http_res, "4XX", "*"):
+            http_res_text = utils.stream_to_text(http_res)
+            raise errors.AutumnDefaultError(
+                "API error occurred", http_res, http_res_text
+            )
+        if utils.match_response(http_res, "5XX", "*"):
+            http_res_text = utils.stream_to_text(http_res)
+            raise errors.AutumnDefaultError(
+                "API error occurred", http_res, http_res_text
+            )
+
+        raise errors.AutumnDefaultError("Unexpected response received", http_res)
+
+    async def create_async(
+        self,
+        *,
+        customer_ids: List[str],
+        account_id: Optional[str] = None,
+        name: Optional[str] = None,
+        move: Optional[bool] = None,
+        retries: OptionalNullable[utils.RetryConfig] = UNSET,
+        server_url: Optional[str] = None,
+        timeout_ms: Optional[int] = None,
+        http_headers: Optional[Mapping[str, str]] = None,
+    ) -> models.CreateAccountAccount:
+        r"""Creates an account: a group of customers that belong to the same business. Pass the customers to link, and optionally a name and an `account_id` of your own. Account IDs are optional and only ever set by you. A customer belongs to at most one account, so a customer that is already in another account fails the request unless you pass `move: true`. Accounts only organize customers — each customer keeps its own plans, billing and Stripe customer.
+
+        :param customer_ids: The customers to link. An account has at least one customer.
+        :param account_id: An ID for the account, unique in this environment. Optional: Autumn generates one if you leave it out, and you can change it later with `accounts.update`.
+        :param name: A display name for the account.
+        :param move: Move customers in `customer_ids` out of any other account they belong to. Without it, a customer that's in another account fails the request.
+        :param retries: Override the default retry configuration for this method
+        :param server_url: Override the default server URL for this method
+        :param timeout_ms: Override the default request timeout configuration for this method in milliseconds
+        :param http_headers: Additional headers to set or replace on requests.
+        """
+        base_url = None
+        url_variables = None
+        if timeout_ms is None:
+            timeout_ms = self.sdk_configuration.timeout_ms
+
+        if server_url is not None:
+            base_url = server_url
+        else:
+            base_url = self._get_url(base_url, url_variables)
+
+        request = models.CreateAccountParams(
+            account_id=account_id,
+            name=name,
+            customer_ids=customer_ids,
+            move=move,
+        )
+
+        req = self._build_request_async(
+            method="POST",
+            path="/v1/accounts.create",
+            base_url=base_url,
+            url_variables=url_variables,
+            request=request,
+            request_body_required=True,
+            request_has_path_params=False,
+            request_has_query_params=True,
+            user_agent_header="user-agent",
+            accept_header_value="application/json",
+            http_headers=http_headers,
+            _globals=models.CreateAccountGlobals(
+                x_api_version=self.sdk_configuration.globals.x_api_version,
+            ),
+            security=self.sdk_configuration.security,
+            get_serialized_body=lambda: utils.serialize_request_body(
+                request, False, False, "json", models.CreateAccountParams
+            ),
+            allow_empty_value=None,
+            timeout_ms=timeout_ms,
+        )
+
+        if retries == UNSET:
+            if self.sdk_configuration.retry_config is not UNSET:
+                retries = self.sdk_configuration.retry_config
+
+        retry_config = None
+        if isinstance(retries, utils.RetryConfig):
+            retry_config = (retries, ["429", "500", "502", "503", "504"])
+
+        http_res = await self.do_request_async(
+            hook_ctx=HookContext(
+                config=self.sdk_configuration,
+                base_url=base_url or "",
+                operation_id="createAccount",
+                oauth2_scopes=None,
+                security_source=self.sdk_configuration.security,
+            ),
+            request=req,
+            is_error_status_code=lambda c: utils.match_status_codes(["4XX", "5XX"], c),
+            retry_config=retry_config,
+        )
+
+        if utils.match_response(http_res, "200", "application/json"):
+            return unmarshal_json_response(models.CreateAccountAccount, http_res)
         if utils.match_response(http_res, "4XX", "*"):
             http_res_text = await utils.stream_to_text_async(http_res)
             raise errors.AutumnDefaultError(
@@ -205,24 +403,20 @@ class Accounts(BaseSDK):
         add_customer_ids: Optional[List[str]] = None,
         remove_customer_ids: Optional[List[str]] = None,
         move: Optional[bool] = None,
-        share_billing_customer: Optional[bool] = None,
-        shared_features: Optional[List[str]] = None,
         retries: OptionalNullable[utils.RetryConfig] = UNSET,
         server_url: Optional[str] = None,
         timeout_ms: Optional[int] = None,
         http_headers: Optional[Mapping[str, str]] = None,
     ) -> models.UpdateAccountResponse:
-        r"""Updates an account's name or ID, and links or unlinks customers. Account IDs are optional and only ever set by you. A customer belongs to at most one account. Look the account up by `account_id` or by any linked customer's `customer_id`; when that customer has no account yet, linking customers to it creates one. Linking a customer that is already in another account fails unless you pass `move: true`. Removing the last customer deletes the account and returns `null`.
+        r"""Updates an account's name or ID, and links or unlinks customers. To make a new account, use `accounts.create`. Account IDs are optional and only ever set by you. A customer belongs to at most one account. Look the account up by `account_id` or by any linked customer's `customer_id`; when that customer has no account yet, linking customers to it creates one. Linking a customer that is already in another account fails unless you pass `move: true`. Removing the last customer deletes the account and returns `null`.
 
-        :param account_id: The account's ID, if one was set. Pass this or `customer_id`.
+        :param account_id: The account's ID. Pass this or `customer_id`.
         :param customer_id: Your unique identifier for the customer
         :param name: A display name for the account. Pass `null` to clear it.
-        :param new_account_id: Set the account's ID, unique in this environment. Pass `null` to clear it. Accounts have no ID until you set one.
-        :param add_customer_ids: Customers to link. When looking up by `customer_id` and that customer has no account yet, linking creates one.
+        :param new_account_id: Set the account's ID, unique in this environment. Pass `null` to go back to the ID Autumn generated.
+        :param add_customer_ids: Customers to link. When looking up by `customer_id` and that customer has no account yet, linking creates one; `accounts.create` is the direct way to make an account.
         :param remove_customer_ids: Customers to unlink. The customers themselves are unchanged. Removing the last customer deletes the account.
         :param move: Move customers in `add_customer_ids` out of any other account they belong to. Without it, linking a customer that's in another account fails.
-        :param share_billing_customer: Bill every customer in the account that has no billing customer through the customer that holds the account's billing customer: the account becomes a billing group with that payer and no shared features, so their plans go on the payer's subscription and invoice. Fails unless the account uses exactly one billing customer, held by one customer or a group's payer.
-        :param shared_features: Billing groups only: replace the features the payer shares with its members, as billing.set_plans' shared_features does. Pass [] to stop sharing.
         :param retries: Override the default retry configuration for this method
         :param server_url: Override the default server URL for this method
         :param timeout_ms: Override the default request timeout configuration for this method in milliseconds
@@ -246,8 +440,6 @@ class Accounts(BaseSDK):
             add_customer_ids=add_customer_ids,
             remove_customer_ids=remove_customer_ids,
             move=move,
-            share_billing_customer=share_billing_customer,
-            shared_features=shared_features,
         )
 
         req = self._build_request(
@@ -319,24 +511,20 @@ class Accounts(BaseSDK):
         add_customer_ids: Optional[List[str]] = None,
         remove_customer_ids: Optional[List[str]] = None,
         move: Optional[bool] = None,
-        share_billing_customer: Optional[bool] = None,
-        shared_features: Optional[List[str]] = None,
         retries: OptionalNullable[utils.RetryConfig] = UNSET,
         server_url: Optional[str] = None,
         timeout_ms: Optional[int] = None,
         http_headers: Optional[Mapping[str, str]] = None,
     ) -> models.UpdateAccountResponse:
-        r"""Updates an account's name or ID, and links or unlinks customers. Account IDs are optional and only ever set by you. A customer belongs to at most one account. Look the account up by `account_id` or by any linked customer's `customer_id`; when that customer has no account yet, linking customers to it creates one. Linking a customer that is already in another account fails unless you pass `move: true`. Removing the last customer deletes the account and returns `null`.
+        r"""Updates an account's name or ID, and links or unlinks customers. To make a new account, use `accounts.create`. Account IDs are optional and only ever set by you. A customer belongs to at most one account. Look the account up by `account_id` or by any linked customer's `customer_id`; when that customer has no account yet, linking customers to it creates one. Linking a customer that is already in another account fails unless you pass `move: true`. Removing the last customer deletes the account and returns `null`.
 
-        :param account_id: The account's ID, if one was set. Pass this or `customer_id`.
+        :param account_id: The account's ID. Pass this or `customer_id`.
         :param customer_id: Your unique identifier for the customer
         :param name: A display name for the account. Pass `null` to clear it.
-        :param new_account_id: Set the account's ID, unique in this environment. Pass `null` to clear it. Accounts have no ID until you set one.
-        :param add_customer_ids: Customers to link. When looking up by `customer_id` and that customer has no account yet, linking creates one.
+        :param new_account_id: Set the account's ID, unique in this environment. Pass `null` to go back to the ID Autumn generated.
+        :param add_customer_ids: Customers to link. When looking up by `customer_id` and that customer has no account yet, linking creates one; `accounts.create` is the direct way to make an account.
         :param remove_customer_ids: Customers to unlink. The customers themselves are unchanged. Removing the last customer deletes the account.
         :param move: Move customers in `add_customer_ids` out of any other account they belong to. Without it, linking a customer that's in another account fails.
-        :param share_billing_customer: Bill every customer in the account that has no billing customer through the customer that holds the account's billing customer: the account becomes a billing group with that payer and no shared features, so their plans go on the payer's subscription and invoice. Fails unless the account uses exactly one billing customer, held by one customer or a group's payer.
-        :param shared_features: Billing groups only: replace the features the payer shares with its members, as billing.set_plans' shared_features does. Pass [] to stop sharing.
         :param retries: Override the default retry configuration for this method
         :param server_url: Override the default server URL for this method
         :param timeout_ms: Override the default request timeout configuration for this method in milliseconds
@@ -360,8 +548,6 @@ class Accounts(BaseSDK):
             add_customer_ids=add_customer_ids,
             remove_customer_ids=remove_customer_ids,
             move=move,
-            share_billing_customer=share_billing_customer,
-            shared_features=shared_features,
         )
 
         req = self._build_request_async(

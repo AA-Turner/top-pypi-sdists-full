@@ -1,10 +1,34 @@
+# Copyright (C) 2022 - 2026 Synopsys, Inc. and ANSYS, Inc. All rights reserved.
+# SPDX-License-Identifier: MIT
+#
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
 """Net class."""
 
 import ansys.api.edb.v1.net_class_pb2 as nc_pb2
 
 from ansys.edb.core.edb_defs import LayoutObjType
-from ansys.edb.core.inner import layout_obj, messages
-from ansys.edb.core.session import StubAccessor, StubType
+from ansys.edb.core.inner import layout_obj
+from ansys.edb.core.inner import messages
+from ansys.edb.core.session import StubAccessor
+from ansys.edb.core.session import StubType
 
 
 class NetClass(layout_obj.LayoutObj):
@@ -30,9 +54,7 @@ class NetClass(layout_obj.LayoutObj):
         NetClass
             Net class created.
         """
-        return NetClass(
-            cls.__stub.Create(nc_pb2.NetClassCreationMessage(layout=layout.msg, name=name))
-        )
+        return NetClass(cls.__stub.Create(nc_pb2.NetClassCreationMessage(layout=layout.msg, name=name)))
 
     @classmethod
     def find_by_name(cls, layout, name):
@@ -128,6 +150,4 @@ class NetClass(layout_obj.LayoutObj):
         bool
             ``True`` if the net is in the net class, ``False`` otherwise.
         """
-        return self.__stub.ContainsNet(
-            nc_pb2.NetClassEditMessage(netclass=self.msg, net=net.msg)
-        ).value
+        return self.__stub.ContainsNet(nc_pb2.NetClassEditMessage(netclass=self.msg, net=net.msg)).value

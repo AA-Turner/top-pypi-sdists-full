@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pypsrp
-Version: 0.9.1
+Version: 0.10.0
 Summary: PowerShell Remoting Protocol and WinRM for Python
 Author-email: Jordan Borean <jborean93@gmail.com>
 License-Expression: MIT
@@ -13,37 +13,24 @@ Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Requires-Python: >=3.10
 Description-Content-Type: text/markdown
 License-File: LICENSE
 Requires-Dist: cryptography>=3.1
 Requires-Dist: pyspnego<1.0.0,>=0.7.0
 Requires-Dist: requests>=2.27.0
+Requires-Dist: urllib3>=1.21.1
 Provides-Extra: credssp
 Requires-Dist: requests-credssp>=2.0.0; extra == "credssp"
 Provides-Extra: kerberos
 Requires-Dist: pyspnego[kerberos]; extra == "kerberos"
-Provides-Extra: dev
-Requires-Dist: black==25.11.0; extra == "dev"
-Requires-Dist: build; extra == "dev"
-Requires-Dist: isort==6.1.0; extra == "dev"
-Requires-Dist: mypy==1.19.0; extra == "dev"
-Requires-Dist: pre-commit; extra == "dev"
-Requires-Dist: pyspnego[kerberos]; extra == "dev"
-Requires-Dist: pytest; extra == "dev"
-Requires-Dist: pytest-cov; extra == "dev"
-Requires-Dist: pytest-mock; extra == "dev"
-Requires-Dist: PyYAML; extra == "dev"
-Requires-Dist: requests-credssp; extra == "dev"
-Requires-Dist: types-requests; extra == "dev"
-Requires-Dist: types-PyYAML; extra == "dev"
-Requires-Dist: xmldiff; extra == "dev"
 Dynamic: license-file
 
 # pypsrp - Python PowerShell Remoting Protocol Client library
 
 [![Test workflow](https://github.com/jborean93/pypsrp/actions/workflows/ci.yml/badge.svg)](https://github.com/jborean93/pypsrp/actions/workflows/ci.yml)
-[![codecov](https://codecov.io/gh/jborean93/pypsrp/branch/master/graph/badge.svg)](https://codecov.io/gh/jborean93/pypsrp)
+[![codecov](https://codecov.io/gh/jborean93/pypsrp/branch/main/graph/badge.svg)](https://codecov.io/gh/jborean93/pypsrp)
 [![PyPI version](https://badge.fury.io/py/pypsrp.svg)](https://badge.fury.io/py/pypsrp)
 
 pypsrp is a Python client for the PowerShell Remoting Protocol (PSRP) and
@@ -482,20 +469,16 @@ information and should only be used for debugging purposes._
 
 ## Testing
 
-Any changes are more than welcome in pull request form, you can run the current
-test suite with:
+Any changes are more than welcome in pull request form. Dependencies are
+managed with [uv](https://docs.astral.sh/uv/), you can run the current test
+suite with:
 
 ```bash
-pip install -e .[dev]
-
-python -m pytest \
-    tests/tests_pypsrp \
-    --verbose \
-    --junitxml junit/test-results.xml \
-    --cov pypsrp \
-    --cov-report xml \
-    --cov-report term-missing
+uv sync
+uv run pytest -v --cov pypsrp --cov-report term-missing
 ```
+
+Run `uv lock` after changing the dependencies in `pyproject.toml`.
 
 A lot of the tests either simulate a remote Windows host but you can also run a
 lot of them against a real Windows host. To do this, set the following
@@ -553,6 +536,13 @@ tests;
 
 From here you can run the normal test suite and it will run all the integration
 tests.
+
+
+## Releasing
+
+1. Set the version in `pyproject.toml` and push a matching `v*` tag.
+2. CI builds and tests the release and attaches it to a draft GitHub release.
+3. Publishing the draft release uploads it to PyPI.
 
 
 ## Backlog

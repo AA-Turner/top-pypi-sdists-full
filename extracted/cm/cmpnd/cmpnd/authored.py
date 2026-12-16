@@ -30,7 +30,9 @@ from io import BytesIO
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from . import labels
+from cmpnd_ingest.endpoints import Endpoints
+
+from . import _account, labels
 
 _MAX_BUNDLE_BYTES = 50 * 1024 * 1024
 _CHECK_TIMEOUT_SECONDS = 60.0
@@ -112,7 +114,7 @@ def prepare_file(
     includes: list[str | Path] | None = None,
     entrypoint: str = "program",
     api_key: str | None = None,
-    endpoint: str | None = None,
+    endpoint: str | Endpoints | None = None,
 ) -> PreparedSource:
     """Stage one authored Python file and its explicit includes."""
     members, program = _stage(source, source_root, includes, "program")
@@ -147,7 +149,7 @@ def prepare_stdin(
     *,
     entrypoint: str = "program",
     api_key: str | None = None,
-    endpoint: str | None = None,
+    endpoint: str | Endpoints | None = None,
 ) -> PreparedSource:
     """Stage stdin as the single authored ``program.py`` member."""
     raw = source.encode() if isinstance(source, str) else source
@@ -160,7 +162,7 @@ def _prepare(
     entrypoint: str,
     *,
     api_key: str | None,
-    endpoint: str | None,
+    endpoint: str | Endpoints | None,
     manifest_extra: dict[str, Any] | None = None,
     lm_capabilities: dict[str, Any] | None = None,
 ) -> PreparedSource:
@@ -273,7 +275,7 @@ def prepare_optimize_file(
     includes: list[str | Path] | None = None,
     program_allowed: bool = True,
     api_key: str | None = None,
-    endpoint: str | None = None,
+    endpoint: str | Endpoints | None = None,
 ) -> PreparedOptimize:
     """Stage one authored optimize file and its explicit includes."""
     members, entry = _stage(source, source_root, includes, "optimize file")
@@ -293,7 +295,7 @@ def prepare_optimize_stdin(
     optimizer: str,
     program_allowed: bool = True,
     api_key: str | None = None,
-    endpoint: str | None = None,
+    endpoint: str | Endpoints | None = None,
 ) -> PreparedOptimize:
     """Stage stdin as the single authored ``program.py`` member."""
     raw = source.encode() if isinstance(source, str) else source
@@ -314,7 +316,7 @@ def _prepare_optimize(
     optimizer: str,
     program_allowed: bool,
     api_key: str | None,
-    endpoint: str | None,
+    endpoint: str | Endpoints | None,
 ) -> PreparedOptimize:
     """Build both bundles from one import of the staged bytes.
 
@@ -419,7 +421,7 @@ def prepare_eval_file(
     source_root: str | Path | None = None,
     includes: list[str | Path] | None = None,
     api_key: str | None = None,
-    endpoint: str | None = None,
+    endpoint: str | Endpoints | None = None,
 ) -> PreparedEval:
     """Stage one authored eval file and its explicit includes."""
     members, entry = _stage(source, source_root, includes, "eval file")
@@ -430,7 +432,7 @@ def prepare_eval_stdin(
     source: bytes | str,
     *,
     api_key: str | None = None,
-    endpoint: str | None = None,
+    endpoint: str | Endpoints | None = None,
 ) -> PreparedEval:
     """Stage stdin as the single authored ``eval.py`` member.
 
@@ -441,7 +443,9 @@ def prepare_eval_stdin(
     return _prepare_eval({"eval.py": raw}, "eval.py", api_key=api_key, endpoint=endpoint)
 
 
-def _prepare_eval(members: dict[str, bytes], entry: str, *, api_key: str | None, endpoint: str | None) -> PreparedEval:
+def _prepare_eval(
+    members: dict[str, bytes], entry: str, *, api_key: str | None, endpoint: str | Endpoints | None
+) -> PreparedEval:
     """Build the eval bundle from one import of the staged bytes.
 
     The manifest the child imports under names the file only, because the metric's name
@@ -611,11 +615,13 @@ def _add_path(members: dict[str, bytes], root: Path, path: Path) -> None:
 
 #: The import check's answers for bundles this process already checked, by
 #: :func:`_memo_key`, oldest first. A notebook that deploys one program twice checks it once.
-_CHECKED: dict[tuple[str, str | None, bool, str], dict[str, Any]] = {}
+_CHECKED: dict[tuple[str, str | Endpoints | None, bool, str], dict[str, Any]] = {}
 _CHECKED_LIMIT = 64
 
 
-def _memo_key(bundle: bytes, *, api_key: str | None, endpoint: str | None) -> tuple[str, str | None, bool, str]:
+def _memo_key(
+    bundle: bytes, *, api_key: str | None, endpoint: str | Endpoints | None
+) -> tuple[str, str | Endpoints | None, bool, str]:
     """What the child's answer depends on, for a bundle that does not import cmpnd.
 
     The child reads the bundle, the endpoint and the key, and imports it with this
@@ -627,7 +633,9 @@ def _memo_key(bundle: bytes, *, api_key: str | None, endpoint: str | None) -> tu
     return (hashlib.sha256(bundle).hexdigest(), endpoint, bool(api_key), sys.executable)
 
 
-def _check_bundle(bundle: bytes, *, api_key: str | None, endpoint: str | None, memo: bool = False) -> ProgramFacts:
+def _check_bundle(
+    bundle: bytes, *, api_key: str | None, endpoint: str | Endpoints | None, memo: bool = False
+) -> ProgramFacts:
     """Import the exact ZIP in a fresh child with no user environment.
 
     With ``memo``, a bundle this process already checked with the same inputs is
@@ -654,7 +662,7 @@ def _run_check(
     bundle: bytes,
     *,
     api_key: str | None,
-    endpoint: str | None,
+    endpoint: str | Endpoints | None,
     ask: dict[str, Any] | None = None,
     collect: tuple[str, ...] = (),
     ask_key: str = "optimize",
@@ -676,7 +684,7 @@ def _run_check(
         request: dict[str, Any] = {
             "bundle": str(bundle_path),
             "api_key": api_key,
-            "endpoint": endpoint,
+            "endpoint": _account.endpoints(endpoint).app if endpoint is not None else None,
             "work_dir": str(work),
         }
         if ask is not None:

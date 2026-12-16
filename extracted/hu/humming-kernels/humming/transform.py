@@ -270,6 +270,12 @@ def check_and_pad_tensors(config: LayerConfig, tensors: dict[str, torch.Tensor])
     for key, attrs in tensors_attrs.items():
         shape = attrs["shape"]
         tensor = tensors[key]
+        if key == "weight":
+            shape = (
+                *shape[:-2],
+                config.weight_shape_n,
+                config.weight_shape_k * config.b_dtype.num_bits // 32,
+            )
         if (
             key == "weight_scale"
             and config.use_fused_e8m0_scale
@@ -362,7 +368,19 @@ def process_fused_e8m0_scale(
     scale_range = scale_range.minimum(max_range)
     scale_min_new = scale_max - scale_range
     delta_scale_offsets = weight_scale.maximum(scale_min_new) - weight_scale
-    delta_scale_offsets = delta_scale_offsets.view(num_experts, -1)
+    weight_n = weight.size(-2)
+    weight_k = weight.size(-1) * 32 // config.b_dtype.num_bits
+    num_weight_groups = weight_k // config.weight_scale_group_size
+    delta_scale_offsets = delta_scale_offsets.reshape(num_experts, config.shape_n, -1)
+    delta_scale_offsets = delta_scale_offsets[:, :weight_n, :num_weight_groups]
+    # Repacking can store more rows or K groups than the scale tensor used by GEMM.
+    missing_rows = weight_n - delta_scale_offsets.size(-2)
+    missing_groups = num_weight_groups - delta_scale_offsets.size(-1)
+    if missing_rows or missing_groups:
+        delta_scale_offsets = torch.nn.functional.pad(
+            delta_scale_offsets, (0, missing_groups, 0, missing_rows)
+        )
+    delta_scale_offsets = delta_scale_offsets.contiguous().view(num_experts, -1)
     weight_scale = weight_scale.maximum(scale_min_new) - scale_min_new
     if config.a_dtype == dtypes.float8e4m3:
         weight_scale = weight_scale + 1
@@ -416,8 +434,14 @@ def transform_humming_weight(
     padded_shape_k = shape_k if padded_shape_k is None else padded_shape_k
     packed_block_size_k = 256 // a_dtype.num_bits
 
-    assert padded_shape_n % 64 == 0
-    assert padded_shape_k % (2 * packed_block_size_k) == 0
+    if use_raw_weight:
+        assert padded_shape_n % 8 == 0
+    else:
+        assert padded_shape_n % 64 == 0
+    if use_raw_weight or use_flat_weight:
+        assert padded_shape_k * b_dtype.num_bits % 128 == 0
+    else:
+        assert padded_shape_k % (2 * packed_block_size_k) == 0
 
     has_matching_integer_operands = a_dtype in (dtypes.int4, dtypes.int8) and b_dtype in (
         a_dtype,
@@ -519,12 +543,17 @@ def transform_humming_weight(
     return repacked_weight if is_moe else repacked_weight.squeeze(0)
 
 
+def _has_native_weight_scale(config: LayerConfig) -> bool:
+    return config.use_block_scaled_mma and (config.is_group_weight_scale or config.is_block_weight_scale)
+
+
 def prepare_fp16_e8m0_scale(
     config: LayerConfig, tensors: dict[str, torch.Tensor]
 ) -> tuple[LayerConfig, dict[str, torch.Tensor]]:
     """Extract a tensor scale only when E8M0 exceeds the padded E5M0 range."""
     use_e5m0 = config.bs_dtype == dtypes.float8e8m0 and config.c_dtype == dtypes.float16
-    use_e5m0 &= not config.use_fused_e8m0_scale and not config.use_block_scaled_mma
+    has_native_weight_scale = _has_native_weight_scale(config)
+    use_e5m0 &= not config.use_fused_e8m0_scale and not has_native_weight_scale
     if not use_e5m0 or config.is_tensor_weight_scale:
         return config, tensors
 
@@ -679,6 +708,8 @@ def transform_humming_tensors(
         tensors = tensors.copy()
 
     weight = tensors["weight"]
+    weight_words = config.weight_shape_k * config.b_dtype.num_bits // 32
+    weight = weight[..., : config.weight_shape_n, :weight_words].contiguous()
     zero_point = tensors["zero_point"] if config.has_zero_point else None
     bias = tensors["bias"] if config.has_bias else None
     weight_scale = None
@@ -705,11 +736,23 @@ def transform_humming_tensors(
     if config.use_fused_e8m0_scale and config.a_dtype == dtypes.float8e4m3:
         interleave_mode = 2
 
+    repack_zero_point = zero_point
+    if zero_point is not None:
+        zero_point_rows = config.weight_shape_n
+        if not config.is_fp_zero_point:
+            zero_point_rows = zero_point_rows * config.b_dtype.num_bits // 32
+        group_size = config.weight_scale_group_size or config.weight_shape_k
+        num_groups = (config.weight_shape_k + group_size - 1) // group_size
+        repack_zero_point = zero_point[..., :zero_point_rows, :num_groups].contiguous()
+        missing_groups = num_groups - repack_zero_point.size(-1)
+        if missing_groups:
+            repack_zero_point = torch.nn.functional.pad(repack_zero_point, (0, missing_groups))
+
     weight = transform_humming_weight(
         weight=weight,
         b_dtype=config.b_dtype,
         a_dtype=config.a_dtype,
-        zero_point=zero_point,
+        zero_point=repack_zero_point,
         use_fused_e8m0_scale=config.use_fused_e8m0_scale,
         packed=True,
         interleave_mode=interleave_mode,
@@ -721,26 +764,24 @@ def transform_humming_tensors(
         allow_inplace=allow_inplace,
     )
 
+    has_native_weight_scale = _has_native_weight_scale(config)
     if weight_scale is not None and config.bs_dtype == dtypes.float8e8m0:
-        uses_software_scale = not config.use_fused_e8m0_scale and not config.use_block_scaled_mma
+        uses_software_scale = not config.use_fused_e8m0_scale and not has_native_weight_scale
         if config.c_dtype == dtypes.float16 and uses_software_scale:
             weight_scale = pack_e8m0_scale_for_fp16(weight_scale)
 
     if weight_scale is not None:
-        is_mxmma = config.use_block_scaled_mma and (
-            config.is_group_weight_scale or config.is_block_weight_scale
-        )
         mxmma_scale_vec = None
-        if is_mxmma:
+        if has_native_weight_scale:
             mxmma_scale_vec = 256 // config.a_dtype.num_bits // config.weight_scale_group_size
 
         weight_scale = transform_humming_weight_scale(
             weight_scale,
             to_apply_on_c=config.should_apply_bs_on_c,
             is_blockwise=config.weight_scale_type == WeightScaleType.BLOCK,
-            is_mxmma=is_mxmma,
+            is_mxmma=has_native_weight_scale,
             mxmma_scale_vec=mxmma_scale_vec,
-            is_umma=is_mxmma and config.sm_version // 10 in (10, 11),
+            is_umma=has_native_weight_scale and config.sm_version // 10 in (10, 11),
         )
 
     if zero_point is not None:

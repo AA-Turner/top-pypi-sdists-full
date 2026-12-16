@@ -3,17 +3,18 @@ import hashlib
 import json
 import base64
 from datetime import datetime, timezone
+from typing import Optional, Any
 
 
 def generate_proof_token(
     required: bool,
     seed: str = "",
     difficulty: str = "",
-    user_agent: str = None,
-    proof_token: str = None,
-):
+    user_agent: Optional[str] = None,
+    proof_token: Optional[list[Any]] = None,
+) -> Optional[str]:
     if not required:
-        return
+        return None
 
     if proof_token is None:
         screen = random.choice([3008, 4010, 6000]) * random.choice([1, 2, 4])

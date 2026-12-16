@@ -59,6 +59,20 @@ def _binding(*, required: bool = True) -> "_Binding | None":
                 f"and is still opening the next one after {_REINIT_FLUSH_CAP_S:g}s"
             )
     if found is None and required:
+        closed = get_last_closed()
+        if closed is not None and closed.nested_inits > 0:
+            raise errors.RosError(
+                f"no active run — run {closed.label} was closed by finish() after a nested "
+                "probe.init() shared its binding (nested calls share one lifecycle; keep "
+                "init()/finish() ownership in one layer, or use the explicit API: "
+                "probe.Client().run(experiment=...))."
+            )
+        if closed is not None:
+            raise errors.RosError(
+                f"no active run — run {closed.label} was already closed by finish(); "
+                "call probe.init() to open a new run, or use the explicit API: "
+                "probe.Client().run(experiment=...)."
+            )
         raise errors.RosError(
             "no active run — call probe.init() first, or use the explicit API: "
             "probe.Client().run(experiment=...)."
@@ -103,21 +117,28 @@ def _replace_previous(reinit_mode: str, given: dict, open_new: "Callable[[], Run
     global _reinit_dropped, _reinit_new_run
     previous = _previous_in_scope()
     if previous is not None and (reinit_mode == "return_previous" or previous.attached):
+        previous.nested_inits += 1
         ignored = sorted(k for k, v in given.items() if v is not None)
         if ignored:
-            why = (
-                "it joined PROBE_RUN_ID, whose launcher owns the run"
-                if previous.attached
-                else 'reinit="return_previous"'
-            )
+            label = previous.run.slug or previous.run.id
+            if previous.attached:
+                message = (
+                    f"probe.init() returned the run already open in this scope ({label}) "
+                    "because it joined PROBE_RUN_ID, whose launcher owns the run, and ignored "
+                    f"{', '.join(ignored)}. Both callers share this binding, so an inner "
+                    "probe.finish() closes it for the outer caller too; keep init()/finish() "
+                    "ownership in one layer."
+                )
+            else:
+                message = (
+                    f"probe.init() returned the run already open in this scope ({label}) "
+                    f'because reinit="return_previous", and ignored {", ".join(ignored)}. '
+                    "Both callers share this binding, so probe.finish() closes it for both. "
+                    "Call probe.finish() first to open a new run."
+                )
             from ...foundation.safe_warn import safe_warn
 
-            safe_warn.warn(
-                f"probe.init() returned the run already open in this scope "
-                f"({previous.run.slug or previous.run.id}) because {why}, and ignored "
-                f"{', '.join(ignored)}. Call probe.finish() first to open a new run.",
-                stacklevel=3,
-            )
+            safe_warn.warn(message, stacklevel=3)
         return previous.run
     if previous is not None and reinit_mode == "finish_previous":
         with _reinit_lock:
@@ -289,4 +310,5 @@ from probe.sdk.fluent.bindings import (  # noqa: E402 -- pieces need each other;
     _open_binding,
     _previous_in_scope,
     _release_quietly,
+    get_last_closed,
 )

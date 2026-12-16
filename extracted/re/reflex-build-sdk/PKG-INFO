@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: reflex-build-sdk
-Version: 0.1.7
+Version: 0.1.8
 Summary: Python client for the Reflex Build API.
 Author-email: Khaleel Al-Adhami <khaleel@reflex.dev>
 Maintainer-email: Khaleel Al-Adhami <khaleel@reflex.dev>
@@ -208,6 +208,7 @@ from reflex_build_sdk import ReflexBuild
 with ReflexBuild() as client:
     login = client.auth.begin_login()
     print(f"Approve the login at {login.url}")
+    print(f"Your login code is {login.code}. Enter it on that page to approve.")
     webbrowser.open(login.url)
     token = client.auth.finish_login(login, timeout=600)
 

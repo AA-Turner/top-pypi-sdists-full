@@ -123,6 +123,42 @@ public class AutomatorServiceDisplayTest {
             calls.add("pressKeyCode:" + keyCode + "," + metaState + "," + displayId);
             return true;
         }
+
+        @Override
+        public boolean longPressKey(String key, int displayId) {
+            calls.add("longPressKey:" + key + "," + displayId);
+            return true;
+        }
+
+        @Override
+        public boolean longPressKeyCode(int keyCode, int displayId) {
+            calls.add("longPressKeyCode:" + keyCode + "," + displayId);
+            return true;
+        }
+
+        @Override
+        public boolean sendText(String text, int displayId) {
+            calls.add("sendText:" + text + "," + displayId);
+            return true;
+        }
+
+        @Override
+        public int[] getImeWindow(int displayId) {
+            calls.add("getImeWindow:" + displayId);
+            return new int[]{0, 1000, 1080, 1600};
+        }
+
+        @Override
+        public boolean setDisplayImePolicy(int displayId, int policy) {
+            calls.add("setDisplayImePolicy:" + displayId + "," + policy);
+            return true;
+        }
+
+        @Override
+        public int getDisplayImePolicy(int displayId) {
+            calls.add("getDisplayImePolicy:" + displayId);
+            return DisplayImePolicy.HIDE;
+        }
     }
 
     /**
@@ -159,6 +195,12 @@ public class AutomatorServiceDisplayTest {
         @Override public boolean pressKeyCode(int keyCode) { return false; }
         @Override public boolean pressKeyCode(int keyCode, int metaState) { return false; }
         @Override public boolean pressKeyCode(int keyCode, int metaState, int displayId) { return false; }
+        @Override public boolean longPressKey(String key, int displayId) { return false; }
+        @Override public boolean longPressKeyCode(int keyCode, int displayId) { return false; }
+        @Override public boolean sendText(String text, int displayId) { return false; }
+        @Override public int[] getImeWindow(int displayId) { return null; }
+        @Override public boolean setDisplayImePolicy(int displayId, int policy) { return false; }
+        @Override public int getDisplayImePolicy(int displayId) { return -1; }
         @Override public void wakeUp() {}
         @Override public void sleep() {}
         @Override public boolean isScreenOn() { return false; }
@@ -300,6 +342,60 @@ public class AutomatorServiceDisplayTest {
                 "pressKey:back,5",
                 "pressKeyCode:4,0,5"
         ), service.calls);
+    }
+
+    @Test
+    public void directedKeyTextAndImeWindowJsonRpc() throws IOException {
+        RecordingService service = new RecordingService();
+        JsonRpcServer rpc = new JsonRpcServer(MAPPER, service, AutomatorService.class);
+
+        assertTrue(invokeJsonRpc(rpc, "longPressKey", "[\"back\",5]").get("result").asBoolean());
+        assertTrue(invokeJsonRpc(rpc, "longPressKeyCode", "[4,5]").get("result").asBoolean());
+        assertTrue(invokeJsonRpc(rpc, "sendText", "[\"hello\",5]").get("result").asBoolean());
+        assertEquals(1600, invokeJsonRpc(rpc, "getImeWindow", "[0]")
+                .get("result").get(3).asInt());
+
+        assertEquals(Arrays.asList(
+                "longPressKey:back,5",
+                "longPressKeyCode:4,5",
+                "sendText:hello,5",
+                "getImeWindow:0"
+        ), service.calls);
+    }
+
+    @Test
+    public void displayImePolicyJsonRpc() throws IOException {
+        RecordingService service = new RecordingService();
+        JsonRpcServer rpc = new JsonRpcServer(MAPPER, service, AutomatorService.class);
+
+        assertTrue(invokeJsonRpc(rpc, "setDisplayImePolicy", "[5,2]").get("result").asBoolean());
+        assertEquals(DisplayImePolicy.HIDE, invokeJsonRpc(rpc, "getDisplayImePolicy", "[5]")
+                .get("result").asInt());
+
+        assertEquals(Arrays.asList(
+                "setDisplayImePolicy:5,2",
+                "getDisplayImePolicy:5"
+        ), service.calls);
+    }
+
+    /**
+     * DisplayImePolicy guards the RPCs; the platform constants are stable and
+     * the JSON-RPC layer must keep using them.
+     */
+    @Test
+    public void displayImePolicyGuardRules() {
+        assertTrue(DisplayImePolicy.isValid(DisplayImePolicy.LOCAL));
+        assertTrue(DisplayImePolicy.isValid(DisplayImePolicy.FALLBACK_DISPLAY));
+        assertTrue(DisplayImePolicy.isValid(DisplayImePolicy.HIDE));
+        assertFalse(DisplayImePolicy.isValid(DisplayImePolicy.UNKNOWN));
+        assertFalse(DisplayImePolicy.isValid(3));
+
+        assertFalse(DisplayImePolicy.isSettable(0));
+        assertTrue(DisplayImePolicy.isSettable(5));
+
+        assertTrue(DisplayImePolicy.verify(DisplayImePolicy.HIDE, DisplayImePolicy.HIDE));
+        assertFalse(DisplayImePolicy.verify(DisplayImePolicy.HIDE, DisplayImePolicy.LOCAL));
+        assertFalse(DisplayImePolicy.verify(DisplayImePolicy.HIDE, DisplayImePolicy.UNKNOWN));
     }
 
     @Test

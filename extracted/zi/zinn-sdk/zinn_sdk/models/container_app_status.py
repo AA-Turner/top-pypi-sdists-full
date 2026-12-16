@@ -8,6 +8,7 @@ class ContainerAppStatus(StrEnum):
     DEPLOYING = "deploying"
     FAILED = "failed"
     RUNNING = "running"
+    SUSPENDED = "suspended"
 
     def __str__(self) -> str:
         return str(self.value)

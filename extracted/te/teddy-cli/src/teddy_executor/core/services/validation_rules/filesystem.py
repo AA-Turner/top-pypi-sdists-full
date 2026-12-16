@@ -13,6 +13,10 @@ from teddy_executor.core.services.validation_rules.helpers import (
     ValidationResult,
     validate_path_is_safe,
 )
+from teddy_executor.core.utils.images import (
+    ACCEPTED_IMAGE_FORMATS,
+    unsupported_image_suffix,
+)
 
 
 class CreateActionValidator(BaseActionValidator):
@@ -65,15 +69,30 @@ class ReadActionValidator(BaseActionValidator):
             and not src_resource.startswith("http://")
             and not src_resource.startswith("https://")
         ):
-            if not self._file_system_manager.path_exists(src_resource):
+            unsupported = unsupported_image_suffix(src_resource)
+            if unsupported:
                 return [
                     ValidationError(
-                        message=f"File to read does not exist: {src_resource}",
+                        message=(
+                            f"Unsupported image format '{unsupported}': "
+                            f"{src_resource}. **Hint:** READ accepts "
+                            f"{ACCEPTED_IMAGE_FORMATS}; convert the image or "
+                            "supply a supported one."
+                        ),
                         file_path=src_resource,
                         offending_node=action.node,
                     )
                 ]
-            if self._file_system_manager.is_dir(src_resource):
+            if not self._file_system_manager.path_exists(src_resource):
+                if not action.params.get("allow_missing"):
+                    return [
+                        ValidationError(
+                            message=f"File to read does not exist: {src_resource}",
+                            file_path=src_resource,
+                            offending_node=action.node,
+                        )
+                    ]
+            elif self._file_system_manager.is_dir(src_resource):
                 return [
                     ValidationError(
                         message=(
@@ -144,13 +163,14 @@ class MoveActionValidator(BaseActionValidator):
                 ]
 
         if not self._file_system_manager.path_exists(source):
-            return [
-                ValidationError(
-                    message=f"Source path does not exist: {source}",
-                    file_path=source,
-                    offending_node=action.node,
-                )
-            ]
+            if not action.params.get("allow_missing"):
+                return [
+                    ValidationError(
+                        message=f"Source path does not exist: {source}",
+                        file_path=source,
+                        offending_node=action.node,
+                    )
+                ]
 
         if self._file_system_manager.path_exists(destination):
             return [
@@ -200,13 +220,15 @@ class DeleteActionValidator(BaseActionValidator):
 
         file_system_manager = self._file_system_manager
         if not file_system_manager.path_exists(path_str):
-            return [
-                ValidationError(
-                    message=f"Path to delete does not exist: {path_str}",
-                    file_path=path_str,
-                    offending_node=action.node,
-                )
-            ]
+            if not action.params.get("allow_missing"):
+                return [
+                    ValidationError(
+                        message=f"Path to delete does not exist: {path_str}",
+                        file_path=path_str,
+                        offending_node=action.node,
+                    )
+                ]
+            return []
 
         recursive = action.params.get("recursive", False)
         if (

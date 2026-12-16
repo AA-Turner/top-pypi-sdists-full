@@ -47,12 +47,12 @@ DEFAULT_TEMPLATE: Dict[str, Any] = {
 
 
 class BXUAGenerator:
-    def __init__(self):
+    def __init__(self) -> None:
         self.version = "231"
         self.aes_key = None
         self.aes_iv = None
 
-    def _generate_key_iv(self, seed_data: str) -> tuple:
+    def _generate_key_iv(self, seed_data: str) -> tuple[Any, ...]:
         """Generate AES key and IV from seed data"""
         # Create deterministic key/IV from seed
         seed_hash = hashlib.sha256(seed_data.encode()).digest()
@@ -64,7 +64,7 @@ class BXUAGenerator:
         """Encrypt data using AES-CBC"""
         cipher = AES.new(key, AES.MODE_CBC, iv)
         padded_data = pad(data, AES.block_size)
-        encrypted = cipher.encrypt(padded_data)
+        encrypted: bytes = cipher.encrypt(padded_data)
         return encrypted
 
     def _create_payload(
@@ -162,7 +162,7 @@ def generate_hash() -> int:
     return random.randint(0, 0xFFFFFFFF)
 
 
-def generate_fingerprint(options: Dict[str, Any] = None) -> str:
+def generate_fingerprint(options: Optional[Dict[str, Any]] = None) -> str:
     if options is None:
         options = {}
 
@@ -248,7 +248,7 @@ def generate_fingerprint(options: Dict[str, Any] = None) -> str:
 # =========================
 
 
-def example_usage():
+def example_usage() -> Any:
     """Example of how to generate bx-ua headers"""
 
     # Initialize generators
@@ -304,7 +304,7 @@ def example_usage():
     return bx_ua
 
 
-def batch_example():
+def batch_example() -> Any:
     """Example of batch generation"""
     fp_gen = BXUAGenerator()
 

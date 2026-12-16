@@ -1,8 +1,12 @@
 from __future__ import annotations
 
-from ._api import Renderer, close, from_html, webshot
+from ._api import Renderer, capture, close, from_html, webshot
 from ._browser import Chrome, find_chrome
+from ._capture import Capture
+from ._diagnostics import Diagnostic
 from ._errors import (
+    BlockedError,
+    CaptureProblemError,
     CDPError,
     ChromeNotFoundError,
     ChromeStartError,
@@ -17,6 +21,9 @@ from ._types import PaperSize
 
 __all__ = [
     "Renderer",
+    "capture",
+    "Capture",
+    "Diagnostic",
     "webshot",
     "from_html",
     "close",
@@ -25,6 +32,8 @@ __all__ = [
     "Chrome",
     "Session",
     "NokapError",
+    "BlockedError",
+    "CaptureProblemError",
     "CDPError",
     "ChromeNotFoundError",
     "ChromeStartError",

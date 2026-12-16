@@ -24,16 +24,17 @@ from ...providers.response import JsonConversation, FinishReason
 from ...cookies import get_cookies
 from ...config import COOKIES_DIR, CUSTOM_COOKIES_DIR
 from ... import debug
+from typing import Any, Optional
 
 
 class Conversation(JsonConversation):
     """Tracks the anonymous (lightweight) chat session state."""
 
-    def __init__(self, model: str):
+    def __init__(self, model: str) -> None:
         self.model = model
         self.oai_did = str(uuid.uuid4())
-        self.conversation_id: str = None
-        self.message_id: str = None
+        self.conversation_id: Optional[str] = None
+        self.message_id: Optional[str] = None
 
 
 _RE_CONVERSATION_ID = re.compile(r'data-conversation-id="([\w-]+)"')
@@ -98,7 +99,7 @@ class ChatGPTLightweight(AsyncGeneratorProvider, ProviderModelMixin):
     # turnstile VM probes them with regexes (op 11); without the real
     # sentinel sdk.js URL the resolved token is short and the gate rejects
     # the chat with 403.
-    _script_srcs: list = []
+    _script_srcs: list[Any] = []
 
     # Static fingerprint headers worth copying from a captured session.
     # Session-bound headers are deliberately NOT copied:
@@ -152,7 +153,7 @@ class ChatGPTLightweight(AsyncGeneratorProvider, ProviderModelMixin):
         })
 
     @classmethod
-    def _get_proof_config(cls, user_agent: str, kind: str = "proof") -> list:
+    def _get_proof_config(cls, user_agent: str, kind: str = "proof") -> list[Any]:
         """Build the sentinel config in the shape the guest surface sends.
 
         Captured from a real guest session: the mweb surface uses the full
@@ -183,7 +184,7 @@ class ChatGPTLightweight(AsyncGeneratorProvider, ProviderModelMixin):
             feature_probe = "cookieEnabled−true"
             early_intent = "__webMobileConversationAnnouncements"
             event_probe = "onclick"
-            perf_now = random.randint(800, 3000)
+            perf_now: float = random.randint(800, 3000)
         else:
             # Context: the octane home bundle that mints the proof token
             # (captured).
@@ -225,11 +226,11 @@ class ChatGPTLightweight(AsyncGeneratorProvider, ProviderModelMixin):
         cls,
         model: str,
         messages: Messages,
-        proxy: str = None,
+        proxy: Optional[str] = None,
         timeout: int = 120,
-        conversation: Conversation = None,
+        conversation: Optional[Conversation] = None,
         return_conversation: bool = True,
-        **kwargs,
+        **kwargs: Any,
     ) -> AsyncResult:
         model = cls.get_model(model)
         prompt = format_prompt(messages)
@@ -262,7 +263,7 @@ class ChatGPTLightweight(AsyncGeneratorProvider, ProviderModelMixin):
         raise RuntimeError("ChatGPTLightweight: no reply received (verification gate)")
 
     @classmethod
-    def _har_paths(cls) -> list:
+    def _har_paths(cls) -> list[Any]:
         from ...mcp.pa_provider import get_workspace_dir
         paths = []
         seen = set()
@@ -279,7 +280,7 @@ class ChatGPTLightweight(AsyncGeneratorProvider, ProviderModelMixin):
         return paths
 
     @classmethod
-    def _load_auth_state(cls) -> tuple:
+    def _load_auth_state(cls) -> tuple[Any, ...]:
         """Collect chatgpt.com cookies and app headers from real sessions.
 
         Sources, in order: the g4f cookie cache (populated from HAR files by
@@ -293,7 +294,7 @@ class ChatGPTLightweight(AsyncGeneratorProvider, ProviderModelMixin):
             return cls._auth_state
 
         cookies = {}
-        headers = {}
+        headers: dict[str, Any] = {}
         try:
             cookies.update(get_cookies("chatgpt.com", raise_requirements_error=False))
         except Exception:
@@ -337,7 +338,7 @@ class ChatGPTLightweight(AsyncGeneratorProvider, ProviderModelMixin):
         return cls._auth_state
 
     @classmethod
-    async def _harvest_via_cdp(cls, proxy: str = None) -> tuple:
+    async def _harvest_via_cdp(cls, proxy: Optional[str] = None) -> tuple[Any, ...]:
         """Harvest fresh chatgpt.com cookies and headers via a CDP browser.
 
         Opens a real browser, waits for the Cloudflare gate to clear and
@@ -389,7 +390,7 @@ class ChatGPTLightweight(AsyncGeneratorProvider, ProviderModelMixin):
                 # Fall back to whatever the current page holds.
                 cookies = await session.get_cookies()
             # Copy headers from requests the browser itself sent to chatgpt.com.
-            headers = {}
+            headers: dict[str, Any] = {}
             for params in session.network_requests:
                 request = params.get("request", {})
                 if "https://chatgpt.com/unauth-mweb/conversation/" not in request.get("url", ""):
@@ -459,9 +460,9 @@ class ChatGPTLightweight(AsyncGeneratorProvider, ProviderModelMixin):
         cls,
         prompt: str,
         conversation: Conversation,
-        proxy: str = None,
+        proxy: Optional[str] = None,
         timeout: int = 120,
-    ) -> str:
+    ) -> Optional[str]:
         if cls._auth_state is None:
             # Harvest fresh cookies and headers from a real browser before
             # falling back to cached HAR captures: a cf_clearance minted for
@@ -650,7 +651,7 @@ class ChatGPTLightweight(AsyncGeneratorProvider, ProviderModelMixin):
         return cls._parse_dpu(text, conversation)
 
     @classmethod
-    def _parse_dpu(cls, text: str, conversation: Conversation) -> str:
+    def _parse_dpu(cls, text: str, conversation: Conversation) -> Optional[str]:
         """Extract the assistant reply from the DPU partial document.
 
         Returns None when the upstream verification gate rejected the chat
@@ -686,7 +687,7 @@ if __name__ == "__main__":
     debug.logging = True
     import asyncio
 
-    async def main():
+    async def main() -> None:
         # Exercise the full retry path (fresh sessions + re-harvests), not
         # just a single _fetch_reply attempt.
         async for chunk in ChatGPTLightweight.create_async_generator(

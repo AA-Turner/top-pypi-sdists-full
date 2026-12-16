@@ -20,6 +20,12 @@ from urllib.parse import urlsplit
 import httpx
 
 from cmpnd_ingest import client_floor, network, retry, user_agent
+from cmpnd_ingest.endpoints import (
+    Endpoints,
+    PlatformAddressesRefused,
+    PlatformAddressesUnavailable,
+    answers_a_missing_route,
+)
 
 from . import kernel_lines
 
@@ -304,14 +310,15 @@ def _origin(url: str) -> tuple[str, str, int] | None:
     return scheme, parts.hostname.lower(), port if port is not None else _DEFAULT_PORTS[scheme]
 
 
-def upload_auth_headers(upload_url: str, endpoint: str, api_key: str) -> dict[str, str]:
+def upload_auth_headers(upload_url: str, endpoints: Endpoints, api_key: str) -> dict[str, str]:
     """The authentication header for a PUT to an ``upload_url`` serve advertised.
 
-    Serve authenticates its upload routes with the API key. The SDK sends the URL
-    as given, so the key goes only to a URL on the configured endpoint's origin:
-    the same scheme, host and port. Any other origin gets no key.
+    Serve authenticates its upload routes with the API key and names them on the
+    address the request that asked for them arrived on, the API address. The SDK
+    sends the URL as given, so the key goes only to a URL on the API address's
+    origin: the same scheme, host and port. Any other origin gets no key.
     """
-    own = _origin(endpoint)
+    own = _origin(endpoints.with_key(api_key).addresses().api)
     if not api_key or own is None or _origin(upload_url) != own:
         return {}
     return {"X-API-Key": api_key}
@@ -320,10 +327,22 @@ def upload_auth_headers(upload_url: str, endpoint: str, api_key: str) -> dict[st
 class ApiClient:
     """Thin HTTP client for the cmpnd backend API."""
 
-    def __init__(self, api_key: str, endpoint: str, *, timeout: float | None = None):
+    def __init__(self, api_key: str, endpoint: str | Endpoints, *, timeout: float | None = None):
+        """``endpoint`` is the platform, or its address.
+
+        Each request goes to the address that answers its route (:meth:`Endpoints.url`).
+        ``_endpoint`` stays the platform's address, which names stored logins and
+        the web pages the CLI links to.
+        """
         self._api_key = api_key
-        self._endpoint = endpoint.rstrip("/")
+        self._endpoints = (endpoint if isinstance(endpoint, Endpoints) else Endpoints(endpoint)).with_key(api_key)
+        self._endpoint = self._endpoints.app
         self._timeout = timeout
+
+    @property
+    def endpoints(self) -> Endpoints:
+        """The platform's addresses this client sends to."""
+        return self._endpoints
 
     def configured_timeout(self) -> float:
         """The request timeout in seconds: the constructor's, else ``CMPND_HTTP_TIMEOUT``.
@@ -379,6 +398,48 @@ class ApiClient:
         # `(kind, server, name)`, and neither spells safely into a URL segment.
         return self._request("DELETE", path, json=json)
 
+    def _moved_base(self, method: str, path: str, base: str) -> str | None:
+        """The route's address after asking the platform again, or None when it did not move."""
+        moved = self._endpoints.rediscover(method, path, base)
+        return None if moved is None else moved.base_for(method, path)
+
+    def _send_or_raise(
+        self,
+        method: str,
+        url: str,
+        params: QueryParams | None,
+        json: dict[str, Any] | None,
+        timeout: float,
+        base: str,
+    ) -> httpx.Response:
+        try:
+            return self._send(method, url, params, json, timeout)
+        except httpx.ConnectError:
+            raise ApiError(f"Could not connect to {base}. Check CMPND_ENDPOINT.")
+        except httpx.TimeoutException:
+            raise ApiError(f"Request timed out connecting to {base}.")
+
+    def _send(
+        self, method: str, url: str, params: QueryParams | None, json: dict[str, Any] | None, timeout: float
+    ) -> httpx.Response:
+        with new_client(
+            headers={"X-API-Key": self._api_key, "Content-Type": "application/json"},
+            timeout=timeout,
+        ) as client:
+            if method == "GET":
+                return client.get(url, params=params)
+            if method == "DELETE":
+                # `request` rather than `client.delete`, which takes no body: httpx
+                # omits the parameter on the verbs RFC 9110 gives no defined body
+                # semantics. Two routes here identify what to remove by a composite
+                # key, so dropping the body silently revokes nothing.
+                return client.request("DELETE", url, json=json)
+            if method == "PATCH":
+                return client.patch(url, json=json)
+            if method == "PUT":
+                return client.put(url, json=json)
+            return client.post(url, json=json)
+
     def _request(
         self,
         method: str,
@@ -388,31 +449,30 @@ class ApiClient:
         decode: bool | None = True,
         return_response: bool = False,
     ) -> Any:
-        url = f"{self._endpoint}{path}"
         timeout = self.configured_timeout()
         try:
-            with new_client(
-                headers={"X-API-Key": self._api_key, "Content-Type": "application/json"},
-                timeout=timeout,
-            ) as client:
-                if method == "GET":
-                    response = client.get(url, params=params)
-                elif method == "DELETE":
-                    # `request` rather than `client.delete`, which takes no body: httpx
-                    # omits the parameter on the verbs RFC 9110 gives no defined body
-                    # semantics. Two routes here identify what to remove by a composite
-                    # key, so dropping the body silently revokes nothing.
-                    response = client.request("DELETE", url, json=json)
-                elif method == "PATCH":
-                    response = client.patch(url, json=json)
-                elif method == "PUT":
-                    response = client.put(url, json=json)
-                else:
-                    response = client.post(url, json=json)
+            base = self._endpoints.base_for(method, path)
+        except PlatformAddressesRefused as exc:
+            raise ApiError(f"Invalid or missing API key: {exc}", status_code=401) from exc
+        except PlatformAddressesUnavailable as exc:
+            raise ApiError(f"Cmpnd: {exc}") from exc
+        try:
+            response = self._send(method, base + path, params, json, timeout)
         except httpx.ConnectError:
-            raise ApiError(f"Could not connect to {self._endpoint}. Check CMPND_ENDPOINT.")
+            # A kept address that does not connect may have moved: ask the platform again.
+            moved = self._moved_base(method, path, base)
+            if moved is None:
+                raise ApiError(f"Could not connect to {base}. Check CMPND_ENDPOINT.")
+            base = moved
+            response = self._send_or_raise(method, base + path, params, json, timeout, base)
         except httpx.TimeoutException:
-            raise ApiError(f"Request timed out connecting to {self._endpoint}.")
+            raise ApiError(f"Request timed out connecting to {base}.")
+        if answers_a_missing_route(response):
+            # This address does not serve the route: it may have moved.
+            moved = self._moved_base(method, path, base)
+            if moved is not None:
+                base = moved
+                response = self._send_or_raise(method, base + path, params, json, timeout, base)
 
         run_id = response_deployment_run_id(response) if response.status_code >= 400 else None
 

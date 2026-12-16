@@ -15,6 +15,16 @@ PATH_USD_DECIMALS = 6
 # Testnet (Moderato)
 TESTNET_CHAIN_ID = 42431
 TESTNET_RPC_URL = "https://rpc.moderato.tempo.xyz"
+TESTNET_FAUCET_URL = "https://tempo.com/developers/docs/quickstart/faucet"
+
+# Lowercase address -> (symbol, decimals) of the stablecoins errors name by symbol.
+KNOWN_TOKENS: MappingProxyType[str, tuple[str, int]] = MappingProxyType(
+    {
+        PATH_USD.lower(): ("pathUSD", PATH_USD_DECIMALS),
+        USDC.lower(): ("USDC.e", 6),
+        OUSD.lower(): ("OUSD", 6),
+    }
+)
 
 # Chain ID -> default currency mapping
 # Mainnet defaults to USDC, testnet defaults to pathUSD
@@ -26,7 +36,7 @@ DEFAULT_CURRENCIES: MappingProxyType[int, str] = MappingProxyType(
 )
 
 # Chain ID -> currencies a server accepts by default, in offer order.
-# OUSD is offered first; it is not a fee token.
+# OUSD is offered first.
 DEFAULT_ACCEPTED_CURRENCIES: MappingProxyType[int, tuple[str, ...]] = MappingProxyType(
     {
         CHAIN_ID: (OUSD, USDC),
@@ -34,11 +44,13 @@ DEFAULT_ACCEPTED_CURRENCIES: MappingProxyType[int, tuple[str, ...]] = MappingPro
     }
 )
 
+# Chain ID -> tokens a payer pays gas in by default, in preference order (as
+# mppx's defaultFeeTokens): OUSD, the chain's default currency, then pathUSD.
 # MACH is closed-loop payment credit, not a supported Tempo gas token.
 FEE_TOKENS: MappingProxyType[int, tuple[str, ...]] = MappingProxyType(
     {
-        CHAIN_ID: (PATH_USD, USDC),
-        TESTNET_CHAIN_ID: (PATH_USD,),
+        CHAIN_ID: (OUSD, USDC, PATH_USD),
+        TESTNET_CHAIN_ID: (OUSD, PATH_USD),
     }
 )
 
@@ -57,6 +69,12 @@ ESCROW_CONTRACTS: MappingProxyType[int, str] = MappingProxyType(
         TESTNET_CHAIN_ID: "0xe1c4d3dce17bc111181ddf716f75bae49e61a336",
     }
 )
+
+
+def token_label(address: str) -> str:
+    """Return ``address`` followed by its symbol when it is a known stablecoin."""
+    known = KNOWN_TOKENS.get(address.lower())
+    return f"{address} ({known[0]})" if known else address
 
 
 def rpc_url_for_chain(chain_id: int) -> str:
@@ -99,8 +117,13 @@ def default_currencies_for_chain(chain_id: int | None) -> tuple[str, ...]:
 
 
 def fee_tokens_for_chain(chain_id: int) -> tuple[str, ...]:
-    """Return supported Tempo fee tokens in preference order."""
-    return FEE_TOKENS.get(chain_id, (PATH_USD,))
+    """Return supported Tempo fee tokens in preference order.
+
+    Returns OUSD, the chain's default currency, then pathUSD: OUSD, USDC.e,
+    then pathUSD for mainnet (4217) and OUSD then pathUSD for Moderato (42431)
+    and other chains.
+    """
+    return FEE_TOKENS.get(chain_id, (OUSD, PATH_USD))
 
 
 def escrow_contract_for_chain(chain_id: int) -> str:

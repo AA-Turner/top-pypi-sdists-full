@@ -115,23 +115,28 @@ class TestResolveId:
         with pytest.raises(CliError):
             top._resolve_id(c, "abc")
 
-    def test_paginates_until_match_found(self):
-        # Server caps per_page at 200; an org with >200 deployments would
-        # silently miss any prefix outside the most-recent page without
-        # follow-up fetches. has_more drives the loop.
+    def test_follows_next_cursor_until_the_last_page(self):
+        # An org with more deployments than one page would miss any prefix
+        # outside the first page without follow-up reads. next_cursor drives
+        # the loop.
         c = _fake_client()
         c.get.side_effect = [
             {
                 "deployments": [{"deployment_id": "zzz999-aaa", "status": "ready"}],
                 "has_more": True,
+                "next_cursor": "after-zzz",
             },
             {
                 "deployments": [{"deployment_id": "abc123-target", "status": "ready"}],
                 "has_more": False,
+                "next_cursor": None,
             },
         ]
         assert top._resolve_id(c, "abc123") == "abc123-target"
-        assert c.get.call_count == 2
+        assert [call[1]["params"] for call in c.get.call_args_list] == [
+            {"per_page": "200"},
+            {"per_page": "200", "cursor": "after-zzz"},
+        ]
 
 
 # --------------------------------------------------------------------------
@@ -140,6 +145,27 @@ class TestResolveId:
 
 
 class TestPs:
+    @pytest.mark.parametrize(
+        ("page", "params"),
+        [
+            ({"offset": 0, "cursor": "2026-12-14T16:46:00Z~d_1"}, {"cursor": "2026-12-14T16:46:00Z~d_1"}),
+            ({"offset": 40, "cursor": None}, {"page": "3"}),
+        ],
+    )
+    def test_the_request_names_its_page(self, page, params):
+        sent: list[httpx.Request] = []
+
+        def handle(request: httpx.Request) -> httpx.Response:
+            sent.append(request)
+            return httpx.Response(200, json={"deployments": []})
+
+        real = httpx.Client
+        with mock.patch("httpx.Client", lambda **kwargs: real(**kwargs, transport=httpx.MockTransport(handle))):
+            client = ApiClient(api_key="k", endpoint="http://serve.test")
+            top.cmd_ps(client, argparse.Namespace(status=None, limit=20, json=True, **page))
+        assert [(r.method, r.url.path) for r in sent] == [("GET", "/api/v1/deployments")]
+        assert dict(sent[0].url.params) == {"per_page": "20", **params}
+
     def test_program_filters_the_table(self, capsys):
         c = _fake_client(get_returns={"deployments": []})
         top.cmd_ps(c, argparse.Namespace(status=None, limit=50, offset=0, json=False, program="trend-spotter"))
@@ -916,13 +942,10 @@ def _cli_client() -> ApiClient:
     return ApiClient("ct_test_key", "http://localhost:3000")
 
 
-def _deploy_args(
-    source: str, program_name: str | None = PROGRAM_NAME, program_id: str | None = None
-) -> argparse.Namespace:
+def _deploy_args(source: str, program_name: str | None = PROGRAM_NAME) -> argparse.Namespace:
     return argparse.Namespace(
         source=source,
         program_name=program_name,
-        program_id=program_id,
         run=None,
         json=False,
         metadata=None,
@@ -968,29 +991,6 @@ class TestDeployNamesItsProgram:
 
         assert "cmpnd deploy SOURCE PROGRAM_NAME" in str(refused.value)
         assert "cmpnd.Program" in str(refused.value)
-
-    def test_the_id_flag_is_refused_before_staging(self, monkeypatch):
-        prepare_file, _, deploy = self._stubs(monkeypatch)
-
-        with pytest.raises(CliError, match=r"--program-id is deprecated and no longer accepted.*cmpnd deploy"):
-            top.cmd_deploy(_fake_client(), _deploy_args("program.py", program_name=None, program_id=PROGRAM_ID))
-
-        prepare_file.assert_not_called()
-        deploy.assert_not_called()
-
-    def test_the_environment_id_without_a_name_is_refused_before_staging(self, monkeypatch):
-        prepare_file, _, deploy = self._stubs(monkeypatch)
-        monkeypatch.setenv("CMPND_PROGRAM_ID", PROGRAM_ID)
-
-        with pytest.raises(CliError, match=r"CMPND_PROGRAM_ID is deprecated and no longer accepted"):
-            top.cmd_deploy(_fake_client(), _deploy_args("program.py", program_name=None))
-
-        prepare_file.assert_not_called()
-        deploy.assert_not_called()
-
-    def test_the_flag_is_parsed_so_that_it_can_be_refused(self):
-        args = _parse_optimize(["deploy", "program.py", "--program-id", PROGRAM_ID])
-        assert args.program_id == PROGRAM_ID
 
 
 class TestOptimizeLabels:
@@ -1071,16 +1071,6 @@ class TestOptimizeNamesItsProgram:
             top.cmd_optimize(_fake_client(), args)
         assert m_opt.call_args.kwargs["program_name"] == PROGRAM_NAME
         assert "program_id" not in m_opt.call_args.kwargs
-
-    def test_the_id_flag_is_refused_before_staging(self, monkeypatch):
-        monkeypatch.setattr("sys.stdin", _stdin(_OPTIMIZE_FILE))
-        args = _parse_optimize(["optimize", "gepa", "-", "--program-id", PROGRAM_ID])
-        with (
-            mock.patch("cmpnd.authored.prepare_optimize_stdin", autospec=True) as m_stage,
-            pytest.raises(CliError, match=r"--program-id is deprecated and no longer accepted.*cmpnd optimize"),
-        ):
-            top.cmd_optimize(_fake_client(), args)
-        m_stage.assert_not_called()
 
     def test_a_reused_deployment_needs_no_name(self, monkeypatch):
         monkeypatch.setattr("sys.stdin", _stdin(_OPTIMIZE_FILE))

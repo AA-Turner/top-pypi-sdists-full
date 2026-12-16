@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: oai_statsig_python_core
-Version: 0.48.0
+Version: 0.50.0
 Classifier: Programming Language :: Rust
 Classifier: Programming Language :: Python :: Implementation :: CPython
 Classifier: Programming Language :: Python :: Implementation :: PyPy
@@ -47,7 +47,6 @@ To try the CDN after proxy retries fail, enable fallback:
 
 ```rust
 let options = statsig_rust::StatsigOptions {
-    enable_id_lists: Some(true),
     download_id_list_file_api: Some("http://statsig-proxy:8080".to_string()),
     fallback_to_statsig_api: Some(true),
     ..Default::default()

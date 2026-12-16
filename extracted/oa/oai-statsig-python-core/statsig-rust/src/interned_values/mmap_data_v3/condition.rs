@@ -1,7 +1,15 @@
+//! Rebuild condition metadata while keeping target values in the archive.
+//! Conditions that share a target reuse one handle when loaded. Identify
+//! shared targets by address so a hash collision cannot merge distinct values.
+
 use super::spec::*;
 use crate::{
-    StatsigErr, evaluation::evaluator_value::MemoizedEvaluatorValue,
-    interned_values::mmap_data_v2::MmapEvaluatorValueType, specs_response::spec_types::Condition,
+    StatsigErr,
+    evaluation::evaluator_value::{
+        DirectEvaluatorHandle, EvaluatorValue, EvaluatorValueType, MemoizedEvaluatorValue,
+    },
+    interned_values::mmap_data_v2::MmapEvaluatorValueType,
+    specs_response::spec_types::{Condition, ConditionOperator, ConditionType},
 };
 use rkyv::{Archive, Serialize};
 use std::{collections::HashMap, sync::Arc};
@@ -49,6 +57,50 @@ impl DirectCondition {
     }
 }
 
+impl ArchivedDirectCondition {
+    pub(super) fn restore(
+        &'static self,
+        targets: &mut HashMap<usize, Arc<DirectEvaluatorHandle>>,
+    ) -> Condition {
+        let target_value = self.target.as_ref().map(|p| {
+            let target = &*p.1;
+            let handle = targets
+                .entry(target as *const _ as usize)
+                .or_insert_with(|| Arc::new(DirectEvaluatorHandle::new(target)));
+            EvaluatorValue::from_direct(p.0.to_native(), Arc::clone(handle))
+        });
+        let condition_type = self.condition_type.to_interned();
+        let operator = self
+            .operator
+            .as_ref()
+            .map(ArchivedDirectString::to_interned);
+        let mut condition = Condition {
+            compiled_cron_window: None,
+            compiled_condition_type: ConditionType::from_str(condition_type.as_str()),
+            compiled_operator: ConditionOperator::from_str(operator.as_deref()),
+            condition_type,
+            operator,
+            target_value,
+            field: self
+                .field
+                .as_ref()
+                .map(ArchivedDirectDynamicString::to_dynamic),
+            id_type: self.id_type.to_dynamic(),
+            additional_values: self.additional_values.as_ref().map(|v| {
+                v.iter()
+                    .map(|e| (e.0.to_interned(), e.1.to_interned()))
+                    .collect()
+            }),
+            checksum: self
+                .checksum
+                .as_ref()
+                .map(ArchivedDirectString::to_interned),
+        };
+        condition.compile_cron_window();
+        condition
+    }
+}
+
 #[derive(Archive, Serialize)]
 pub(crate) struct DirectTarget {
     ty: MmapEvaluatorValueType,
@@ -93,5 +145,38 @@ impl DirectTarget {
                 .as_ref()
                 .map(|a| a.iter().map(|(k, s)| (k.to_string(), s.into())).collect()),
         })
+    }
+}
+impl ArchivedDirectTarget {
+    pub(crate) fn value_type(&self) -> EvaluatorValueType {
+        self.ty.to_native()
+    }
+    pub(crate) fn to_memoized(&'static self) -> MemoizedEvaluatorValue {
+        MemoizedEvaluatorValue {
+            value_type: self.value_type(),
+            bool_value: self.bool_value.as_ref().copied(),
+            float_value: self.float_value.as_ref().map(|v| v.to_native()),
+            string_value: self
+                .string_value
+                .as_ref()
+                .map(ArchivedDirectDynamicString::to_dynamic),
+            regex_value: None,
+            timestamp_value: self.timestamp_value.as_ref().map(|v| v.to_native()),
+            array_value: self.array_value.as_ref().map(|a| {
+                a.iter()
+                    .map(|(k, p)| {
+                        (
+                            super::intern_key(k),
+                            (p.0.to_native() as usize, p.1.to_interned()),
+                        )
+                    })
+                    .collect()
+            }),
+            object_value: self.object_value.as_ref().map(|a| {
+                a.iter()
+                    .map(|(k, s)| (super::intern_key(k), s.to_dynamic()))
+                    .collect()
+            }),
+        }
     }
 }

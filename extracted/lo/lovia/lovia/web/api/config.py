@@ -837,7 +837,12 @@ def build_assistant_router(
         not something an intermediary should hold on to.
         """
         response.headers["Cache-Control"] = "no-store"
-        roots = await asyncio.to_thread(scan_skills_status, runtime.config.skills)
+        roots = await asyncio.to_thread(
+            scan_skills_status,
+            runtime.config.skills,
+            runtime.deployment.home,
+            runtime.extension_skills,
+        )
         return {
             # The conventional root, so the pane can offer restoring a
             # removed default without hardcoding the path client-side.

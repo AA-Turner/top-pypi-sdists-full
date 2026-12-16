@@ -87,10 +87,29 @@ class LayerConfig(BaseHummingConfig):
         "use_native_dequant",
         "use_block_scaled_mma",
         "mma_scale_group_size",
+        "weight_shape_n",
+        "weight_shape_k",
     )
 
     @property
+    def weight_shape_n(self):
+        alignment = 8 if self.use_raw_weight else 64
+        return round_up(self.shape_n - self.pad_shape_n, alignment)
+
+    @property
+    def weight_shape_k(self):
+        if self.use_raw_weight or self.use_flat_weight:
+            alignment = 128 // self.b_dtype.num_bits
+            if self.use_raw_weight and self.a_dtype.num_bits == 8 and self.b_dtype.num_bits < 8:
+                alignment = 128
+        else:
+            alignment = 64 if self.use_packed_k_layout else 512 // self.a_dtype.num_bits
+        return round_up(self.shape_k - self.pad_shape_k, alignment)
+
+    @property
     def is_umma_supported(self):
+        if self.use_fused_e8m0_scale:
+            return False
         if self.sm_version // 10 not in (10, 11):
             return False
         has_fp8_epilogue_scales = (
@@ -167,11 +186,8 @@ class LayerConfig(BaseHummingConfig):
 
     @property
     def supports_umma_split_async_loads(self) -> bool:
-        has_mx_operands = self.a_dtype == dtypes.float8e4m3 and self.b_dtype == dtypes.float4e2m1
-        has_mx_scales = self.as_dtype == self.bs_dtype == dtypes.float8e8m0
-        has_group_scales = self.input_scale_group_size == self.weight_scale_group_size == 32
-        has_supported_scales = has_mx_scales and has_group_scales and not self.has_input_scale_2
-        return self.use_raw_weight and has_mx_operands and has_supported_scales and not self.has_zero_point
+        has_supported_zero_point = not self.has_zero_point or self.is_group_weight_scale
+        return self.is_umma_supported and has_supported_zero_point
 
     @property
     def use_flat_weight(self):
@@ -231,6 +247,8 @@ class LayerConfig(BaseHummingConfig):
     @property
     def mxmma_supported(self):
         assert self.sm_version is not None
+        if self.use_fused_e8m0_scale:
+            return False
         if self.sm_version // 10 != 12:
             return False
         if self.input_quant_mode == InputQuantizationMode.DynamicGroupToken:
@@ -467,7 +485,7 @@ class LayerConfig(BaseHummingConfig):
 
     @property
     def weight_nbytes(self):
-        nbytes1 = self.shape_n * self.shape_k * self.b_dtype.num_bits // 8
+        nbytes1 = self.weight_shape_n * self.weight_shape_k * self.b_dtype.num_bits // 8
         num_groups = self.shape_k / (self.weight_scale_group_size or self.shape_k)
         assert self.bs_dtype is not None
         nbytes2 = self.shape_n * num_groups * self.bs_dtype.num_bits // 8

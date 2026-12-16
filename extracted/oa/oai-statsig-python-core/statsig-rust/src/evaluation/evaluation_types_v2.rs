@@ -27,7 +27,7 @@ pub struct GateEvaluationV2 {
 }
 
 impl GCIRHashable for GateEvaluationV2 {
-    fn create_hash(&self, name: &InternedString) -> u64 {
+    fn create_hash(&self, name: &InternedString, _: bool) -> u64 {
         let version_hashes = optional_version_hash_values(&self.base.version);
         let hash_array = [
             name.hash,
@@ -56,7 +56,7 @@ pub struct DynamicConfigEvaluationV2 {
 }
 
 impl GCIRHashable for DynamicConfigEvaluationV2 {
-    fn create_hash(&self, name: &InternedString) -> u64 {
+    fn create_hash(&self, name: &InternedString, _: bool) -> u64 {
         let version_hashes = optional_version_hash_values(&self.base.version);
         let hash_array = [
             name.hash,
@@ -101,7 +101,7 @@ pub struct ExperimentEvaluationV2 {
 }
 
 impl GCIRHashable for ExperimentEvaluationV2 {
-    fn create_hash(&self, name: &InternedString) -> u64 {
+    fn create_hash(&self, name: &InternedString, _: bool) -> u64 {
         let version_hashes = optional_version_hash_values(&self.base.version);
         let hash_array = [
             name.hash,
@@ -129,10 +129,10 @@ pub enum AnyConfigEvaluationV2 {
 }
 
 impl GCIRHashable for AnyConfigEvaluationV2 {
-    fn create_hash(&self, name: &InternedString) -> u64 {
+    fn create_hash(&self, name: &InternedString, _: bool) -> u64 {
         match self {
-            AnyConfigEvaluationV2::DynamicConfig(eval) => eval.create_hash(name),
-            AnyConfigEvaluationV2::Experiment(eval) => eval.create_hash(name),
+            AnyConfigEvaluationV2::DynamicConfig(eval) => eval.create_hash(name, false),
+            AnyConfigEvaluationV2::Experiment(eval) => eval.create_hash(name, false),
         }
     }
 }
@@ -166,7 +166,7 @@ pub struct LayerEvaluationV2 {
 }
 
 impl GCIRHashable for LayerEvaluationV2 {
-    fn create_hash(&self, name: &InternedString) -> u64 {
+    fn create_hash(&self, name: &InternedString, _: bool) -> u64 {
         let version_hashes = optional_version_hash_values(&self.base.version);
         let hash_array = [
             name.hash,

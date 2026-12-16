@@ -33,6 +33,7 @@ from typing import Any, TextIO
 import httpx
 
 from cmpnd_ingest import retry
+from cmpnd_ingest.endpoints import Endpoints, PlatformAddressesRefused, PlatformAddressesUnavailable
 
 from ... import _http
 from .. import api_client, credentials
@@ -143,6 +144,16 @@ def _json_body(response: httpx.Response) -> dict[str, Any]:
     return body if isinstance(body, dict) else {}
 
 
+def _url(endpoints: Endpoints, path: str, what: str) -> str:
+    """The URL of ``POST path``, or a CLI error when the platform's addresses cannot be learned."""
+    try:
+        return endpoints.url("POST", path)
+    except PlatformAddressesRefused as exc:
+        raise api_client.CliError(f"Could not {what}: {exc}", status_code=401) from exc
+    except PlatformAddressesUnavailable as exc:
+        raise api_client.CliError(f"Could not {what}: {exc}") from exc
+
+
 def _post(client: httpx.Client, url: str, body: dict[str, Any], what: str) -> httpx.Response:
     try:
         return client.post(url, json=body)
@@ -151,19 +162,19 @@ def _post(client: httpx.Client, url: str, body: dict[str, Any], what: str) -> ht
 
 
 def start_sign_in(
-    client: httpx.Client, endpoint: str, *, hostname: str, admin: bool = False, org: str | None = None
+    client: httpx.Client, endpoints: Endpoints, *, hostname: str, admin: bool = False, org: str | None = None
 ) -> DeviceSignIn:
-    """Start a device sign-in and return what the CLI keeps and shows.
+    """Start a device sign-in on the API address and return what the CLI keeps and shows.
 
-    serve names the link on its public origin. A serve with no public origin
-    configured answers a path, which the CLI completes with its endpoint.
+    serve names the link, a web page, on its public origin. A serve with no public
+    origin configured answers a path, which the CLI completes with the app address.
     """
     body: dict[str, Any] = {"hostname": hostname}
     if admin:
         body["scope_group"] = ADMIN_SCOPE_GROUP
     if org:
         body["org"] = org
-    response = _post(client, endpoint.rstrip("/") + START_PATH, body, "start the sign-in")
+    response = _post(client, _url(endpoints, START_PATH, "start the sign-in"), body, "start the sign-in")
     if response.status_code >= 400:
         detail = _http.server_detail(response) or f"HTTP {response.status_code}"
         raise _refusal(response, f"Could not start the sign-in: {detail}")
@@ -175,7 +186,7 @@ def start_sign_in(
     return DeviceSignIn(
         device_code=device_code,
         user_code=user_code,
-        link=urllib.parse.urljoin(endpoint.rstrip("/") + "/", link),
+        link=urllib.parse.urljoin(endpoints.app + "/", link),
         expires_in=float(answer.get("expires_in") or 600),
         interval=float(answer.get("interval") or 5),
     )
@@ -183,13 +194,13 @@ def start_sign_in(
 
 def poll_for_key(
     client: httpx.Client,
-    endpoint: str,
+    endpoints: Endpoints,
     sign_in: DeviceSignIn,
     *,
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], float] = time.monotonic,
 ) -> SignedIn:
-    """Poll the exchange until the sign-in is approved, refused or expired.
+    """Poll the exchange on the API address until the sign-in is approved, refused or expired.
 
     Each wait is the sign-in's interval, raised by the ``Retry-After`` or
     ``interval`` an answer names, and by five seconds on slow_down. A server
@@ -198,7 +209,7 @@ def poll_for_key(
     claimed the key ends as device_code_not_found, which says to run
     ``cmpnd login`` again.
     """
-    url = endpoint.rstrip("/") + EXCHANGE_PATH
+    url = _url(endpoints, EXCHANGE_PATH, "finish the sign-in")
     interval = sign_in.interval
     deadline = clock() + sign_in.expires_in
     while True:
@@ -316,7 +327,7 @@ def _show(sign_in: DeviceSignIn, stdout: TextIO, *, as_json: bool) -> None:
 
 
 def run_device_sign_in(
-    endpoint: str,
+    endpoints: Endpoints,
     *,
     admin: bool = False,
     org: str | None = None,
@@ -335,15 +346,16 @@ def run_device_sign_in(
     """
     out = stdout or sys.stdout
     hostname = socket.gethostname() or "unknown"
+    # The sign-in runs on the API address. The link it prints is a page on the app address.
     with _http.new_client(headers={"Accept": "application/json"}, timeout=30) as client:
-        sign_in = start_sign_in(client, endpoint, hostname=hostname, admin=admin, org=org)
+        sign_in = start_sign_in(client, endpoints, hostname=hostname, admin=admin, org=org)
         _show(sign_in, out, as_json=as_json)
         if not no_browser and not as_json and _can_open_a_browser(out, environ):
             try:
                 open_url(sign_in.link)
             except Exception:
                 pass
-        return poll_for_key(client, endpoint, sign_in, sleep=sleep, clock=clock)
+        return poll_for_key(client, endpoints, sign_in, sleep=sleep, clock=clock)
 
 
 def _store(endpoint: str, signed_in: SignedIn, *, admin: bool) -> None:
@@ -360,9 +372,10 @@ def _store(endpoint: str, signed_in: SignedIn, *, admin: bool) -> None:
     )
 
 
-def _verify_and_store(endpoint: str, api_key: str, requested_org: str | None = None) -> dict[str, Any]:
-    """Check a pasted key with ``/api/v1/auth/me`` and store it under its org."""
-    client = api_client.ApiClient(api_key, endpoint)
+def _verify_and_store(endpoints: Endpoints, api_key: str, requested_org: str | None = None) -> dict[str, Any]:
+    """Check a pasted key with ``/api/v1/auth/me`` and store it under its org and the platform's address."""
+    endpoint = endpoints.app
+    client = api_client.ApiClient(api_key, endpoints)
     info = client.get("/api/v1/auth/me")  # raises CliError on 401, etc.
     org = info.get("organization") if isinstance(info, dict) else None
     org = org if isinstance(org, dict) else {}
@@ -381,6 +394,8 @@ def _verify_and_store(endpoint: str, api_key: str, requested_org: str | None = N
         org_name=name if isinstance(name, str) else None,
         org_slug=slug if isinstance(slug, str) else None,
     )
+    # The platform may state other addresses for this key: learn them now.
+    endpoints.with_key(api_key).refresh()
     return info
 
 
@@ -392,7 +407,7 @@ class _LoggedIn:
     user: dict[str, Any]
 
 
-def _login_with_pasted_key(endpoint: str, args: Any, *, admin: bool, as_json: bool) -> _LoggedIn:
+def _login_with_pasted_key(endpoints: Endpoints, args: Any, *, admin: bool, as_json: bool) -> _LoggedIn:
     if admin:
         raise api_client.CliError("--admin applies to signing in; a pasted key keeps the scopes it was created with.")
     if sys.stdin.isatty():
@@ -408,7 +423,7 @@ def _login_with_pasted_key(endpoint: str, args: Any, *, admin: bool, as_json: bo
         token = sys.stdin.read().strip()
     if not token:
         raise api_client.CliError("No API key provided.", error_code="api_key_missing")
-    info = _verify_and_store(endpoint, token, getattr(args, "org", None))
+    info = _verify_and_store(endpoints, token, getattr(args, "org", None))
     org = (info or {}).get("organization") or {}
     user = (info or {}).get("user") or {}
     return _LoggedIn(
@@ -419,15 +434,17 @@ def _login_with_pasted_key(endpoint: str, args: Any, *, admin: bool, as_json: bo
     )
 
 
-def _login_through_the_link(endpoint: str, args: Any, *, admin: bool, as_json: bool) -> _LoggedIn:
+def _login_through_the_link(endpoints: Endpoints, args: Any, *, admin: bool, as_json: bool) -> _LoggedIn:
     signed_in = run_device_sign_in(
-        endpoint,
+        endpoints,
         admin=admin,
         org=getattr(args, "org", None),
         no_browser=getattr(args, "no_browser", False),
         as_json=as_json,
     )
-    _store(endpoint, signed_in, admin=admin)
+    _store(endpoints.app, signed_in, admin=admin)
+    # The platform may state other addresses for this key: learn them now.
+    endpoints.with_key(signed_in.api_key).refresh()
     return _LoggedIn(
         who=signed_in.user_email or "(unknown user)",
         where=signed_in.org_name or "(unknown org)",
@@ -445,7 +462,8 @@ def _print_json_failure(err: api_client.CliError) -> None:
 
 
 def handle_login(_unused_client: api_client.ApiClient | None, args: Any) -> None:
-    endpoint = api_client.resolve_endpoint(args)
+    endpoints = api_client.resolve_endpoints(args)
+    endpoint = endpoints.app
     admin = getattr(args, "admin", False)
     as_json = getattr(args, "json", False)
 
@@ -455,9 +473,9 @@ def handle_login(_unused_client: api_client.ApiClient | None, args: Any) -> None
     try:
         api_client.require_home_org(endpoint)
         if getattr(args, "with_token", False):
-            logged_in = _login_with_pasted_key(endpoint, args, admin=admin, as_json=as_json)
+            logged_in = _login_with_pasted_key(endpoints, args, admin=admin, as_json=as_json)
         else:
-            logged_in = _login_through_the_link(endpoint, args, admin=admin, as_json=as_json)
+            logged_in = _login_through_the_link(endpoints, args, admin=admin, as_json=as_json)
     except KeyboardInterrupt:
         if as_json:
             print(json.dumps({"status": "interrupted", "error_code": "interrupted"}), flush=True)

@@ -1,9 +1,12 @@
-
-
-from .._compat import to_unicode
 from ..models.dom import ObjectDocumentModel, Paragraph, Sentence
 from ..utils import cached_property
 from .parser import DocumentParser
+
+
+def _to_text(value):
+    if isinstance(value, bytes):
+        return value.decode("utf-8-sig")
+    return str(value)
 
 
 class PlaintextParser(DocumentParser):
@@ -28,12 +31,12 @@ class PlaintextParser(DocumentParser):
 
     @classmethod
     def from_file(cls, file_path, tokenizer):
-        with open(file_path, encoding="utf-8") as file:
+        with open(file_path, encoding="utf-8-sig") as file:
             return cls(file.read(), tokenizer)
 
     def __init__(self, text, tokenizer):
         super().__init__(tokenizer)
-        self._text = to_unicode(text).strip()
+        self._text = _to_text(text).strip()
 
     @cached_property
     def significant_words(self):
@@ -42,14 +45,11 @@ class PlaintextParser(DocumentParser):
             for heading in paragraph.headings:
                 words.extend(heading.words)
 
-        if words:
-            return tuple(words)
-        else:
-            return self.SIGNIFICANT_WORDS
+        return tuple(words)
 
     @cached_property
     def stigma_words(self):
-        return self.STIGMA_WORDS
+        return ()
 
     @cached_property
     def document(self):

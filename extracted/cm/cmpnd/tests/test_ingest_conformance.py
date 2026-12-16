@@ -84,12 +84,6 @@ NOT_EXERCISED_BY_THE_SDK = {
         "the exporter has no method for it; `cmpnd traces update` calls it through the "
         "CLI's own client, out-of-band, to stamp a correlation id learned after the run"
     ),
-    ("POST", "/api/v1/optimizations/{optimization_run_id}/progress"): (
-        "an accepted alias — the exporter uses the PATCH verb on this path"
-    ),
-    ("PATCH", "/api/v1/optimizations/{optimization_run_id}"): (
-        "an accepted alias — the exporter uses PUT for the terminal write"
-    ),
     ("PUT", "/api/v1/optimizations/{optimization_run_id}/checkpoint"): (
         "a capability difference, not an alias and not a harness limitation: the SDK's "
         "optimizer runs in the user's own process, and a run continues from the state GEPA "

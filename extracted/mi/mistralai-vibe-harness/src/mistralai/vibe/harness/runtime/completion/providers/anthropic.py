@@ -11,7 +11,7 @@ import re
 from collections.abc import AsyncIterator, Mapping, Sequence
 from contextvars import ContextVar
 from functools import cache, partial
-from typing import Annotated, Any, ClassVar, Literal, TypeGuard
+from typing import Annotated, Any, ClassVar, Literal, Self, TypeGuard
 
 import httpx
 from pydantic import Field, StringConstraints
@@ -149,6 +149,10 @@ class AnthropicCompletionConfig(RuntimeModel, ModelFactSettings):
 
     def configured_reasoning(self) -> str | None:
         return self.thinking
+
+    def with_reasoning(self, setting: str) -> Self:
+        """Copy with standard reasoning `setting` written; inverse of `configured_reasoning`."""
+        return self.model_copy(deep=True, update={"thinking": setting})
 
     def pinned_max_tokens(self) -> int | None:
         return self.max_tokens

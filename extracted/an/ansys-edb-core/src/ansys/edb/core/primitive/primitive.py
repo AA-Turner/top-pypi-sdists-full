@@ -1,14 +1,42 @@
+# Copyright (C) 2022 - 2026 Synopsys, Inc. and ANSYS, Inc. All rights reserved.
+# SPDX-License-Identifier: MIT
+#
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
 """Primitive classes."""
+
 from __future__ import annotations
 
 from enum import Enum
 
-from ansys.api.edb.v1 import primitive_pb2, primitive_pb2_grpc
+from ansys.api.edb.v1 import primitive_pb2
+from ansys.api.edb.v1 import primitive_pb2_grpc
 
 from ansys.edb.core.edb_defs import LayoutObjType
-from ansys.edb.core.inner import conn_obj, factory, messages, utils
+from ansys.edb.core.inner import conn_obj
+from ansys.edb.core.inner import factory
+from ansys.edb.core.inner import messages
+from ansys.edb.core.inner import utils
 from ansys.edb.core.layer.layer import Layer
-from ansys.edb.core.session import StubAccessor, StubType
+from ansys.edb.core.session import StubAccessor
+from ansys.edb.core.session import StubType
 
 
 class PrimitiveType(Enum):
@@ -59,9 +87,7 @@ class Primitive(conn_obj.ConnObj):
         hole : .Primitive
             Void to add.
         """
-        self.__stub.AddVoid(
-            primitive_pb2.PrimitiveVoidCreationMessage(target=self.msg, hole=hole.msg)
-        )
+        self.__stub.AddVoid(primitive_pb2.PrimitiveVoidCreationMessage(target=self.msg, hole=hole.msg))
 
     def set_hfss_prop(self, material: str, solve_inside: bool):
         """Set HFSS properties.
@@ -74,9 +100,7 @@ class Primitive(conn_obj.ConnObj):
             Whether to solve inside.
         """
         self.__stub.SetHfssProp(
-            primitive_pb2.PrimitiveHfssPropMessage(
-                target=self.msg, material_name=material, solve_inside=solve_inside
-            )
+            primitive_pb2.PrimitiveHfssPropMessage(target=self.msg, material_name=material, solve_inside=solve_inside)
         )
 
     @property
@@ -87,9 +111,7 @@ class Primitive(conn_obj.ConnObj):
 
     @layer.setter
     def layer(self, layer: Layer):
-        self.__stub.SetLayer(
-            primitive_pb2.SetLayerMessage(target=self.msg, layer=messages.layer_ref_message(layer))
-        )
+        self.__stub.SetLayer(primitive_pb2.SetLayerMessage(target=self.msg, layer=messages.layer_ref_message(layer)))
 
     @property
     def is_negative(self) -> bool:
@@ -98,9 +120,7 @@ class Primitive(conn_obj.ConnObj):
 
     @is_negative.setter
     def is_negative(self, is_negative: bool):
-        self.__stub.SetIsNegative(
-            primitive_pb2.SetIsNegativeMessage(target=self.msg, is_negative=is_negative)
-        )
+        self.__stub.SetIsNegative(primitive_pb2.SetIsNegativeMessage(target=self.msg, is_negative=is_negative))
 
     @property
     def is_void(self) -> bool:

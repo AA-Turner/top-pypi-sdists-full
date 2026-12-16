@@ -68,6 +68,13 @@ class TestTasksV1Api(unittest.TestCase):
         """
         pass
 
+    def test_post_task_evals(self) -> None:
+        """Test case for post_task_evals
+
+        Apply Onboarding Checks And Evals To A Task
+        """
+        pass
+
     def test_project_create_model_link_task(self) -> None:
         """Test case for project_create_model_link_task
 

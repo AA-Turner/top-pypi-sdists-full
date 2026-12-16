@@ -14,7 +14,6 @@ from cmpnd.cli.commands import programs, valsets
 from cmpnd.cli.commands.programs import (
     handle_registry_list,
     handle_registry_show,
-    handle_select,
 )
 
 
@@ -336,19 +335,35 @@ class TestProgramsReadsByNameOrID:
                 "POST /api/v1/traces/search": _ok({"traces": []}),
             }
         )
-        assert serve.run("traces", "triage", "--limit", "10", "--offset", "20") == {"traces": []}
+        assert serve.run("traces", "triage", "--limit", "10", "--cursor", "c") == {"traces": []}
+        assert json.loads(serve.sent[-1].content) == {
+            "program_id": PROGRAM_ID,
+            "page_size": 10,
+            "cursor": "c",
+            "max_window": True,
+        }
+
+    def test_traces_offset_is_deprecated_and_still_reads_its_page(self, capsys):
+        serve = _Serve(
+            {
+                "GET /api/v1/programs/by-name/triage": _ok(NAMED),
+                "POST /api/v1/traces/search": _ok({"traces": []}),
+            }
+        )
+        serve.run("traces", "triage", "--limit", "10", "--offset", "20")
         assert json.loads(serve.sent[-1].content) == {
             "program_id": PROGRAM_ID,
             "page": 3,
             "page_size": 10,
             "max_window": True,
         }
+        assert "'--offset' is deprecated; use '--cursor' instead." in capsys.readouterr().err
 
     def test_traces_refuse_a_page_larger_than_search_returns(self):
         # Trace search reads a page_size above 500 as 50, which would answer other rows than the ones asked for.
         serve = _Serve({})
         with pytest.raises(CliError, match="--limit is at most 500"):
-            serve.run("traces", PROGRAM_ID, "--limit", "1000", "--offset", "1000")
+            serve.run("traces", PROGRAM_ID, "--limit", "1000")
         assert serve.sent == []
 
     @pytest.mark.parametrize("verb", ["traces", "stats", "usage"])
@@ -450,6 +465,12 @@ class TestProgramsOptimizedReads:
         serve.run("optimized", "traces", "abc", "--limit", "10", "--offset", "5")
         assert dict(serve.sent[0].url.params) == {"limit": "10", "offset": "5"}
 
+    def test_traces_sends_no_offset_unless_given(self):
+        # The route marks offset deprecated, so the first page leaves it off.
+        serve = _Serve({"GET /api/v1/programs/abc/traces": _ok({"traces": []})})
+        serve.run("optimized", "traces", "abc", "--limit", "10")
+        assert dict(serve.sent[0].url.params) == {"limit": "10"}
+
     def test_stats(self):
         serve = _Serve({"GET /api/v1/programs/abc/execution-stats": _ok({"trace_count": 12})})
         serve.run("optimized", "stats", "abc")
@@ -483,18 +504,6 @@ class TestProgramsRegistry:
         parser = _build_parser()
         assert parser.parse_args(["programs", "registry", "list"]).func is programs.handle_registry_list
         assert parser.parse_args(["programs", "registry", "show", "reg-1"]).func is programs.handle_registry_show
-
-
-class TestProgramsSelectIsRetired:
-    def test_it_names_the_tag_command_and_sends_nothing(self, mock_client):
-        with pytest.raises(CliError, match="cmpnd programs tag"):
-            handle_select(mock_client, argparse.Namespace(id="789", run_id="op_abc"))
-        mock_client.post.assert_not_called()
-        mock_client.get.assert_not_called()
-
-    def test_the_old_arguments_still_parse(self):
-        parser = _build_parser()
-        assert parser.parse_args(["programs", "select", "789", "--run", "op_abc"]).func is programs.handle_select
 
 
 def _unknown_name_on_a_current_server(path: str, params: object = None) -> object:

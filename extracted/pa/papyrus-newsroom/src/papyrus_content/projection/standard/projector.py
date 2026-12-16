@@ -40,6 +40,7 @@ from ...markus_renderer.video import csp_text as video_csp_text
 from ...renditions import PrefixedRenditionStore, RenditionCatalog
 
 from ...item_language import translation_kind
+from ...quality_ranking import BUCKETS, rank, rank_in_buckets
 from ...story_from_reference import url_key
 from ...story_public_id import ID_SEGMENT_KEY_SHAPE, check_unique, public_id_of
 from ...story_public_path import id_path
@@ -61,7 +62,7 @@ import inspect
 
 from . import spimes
 from ..history_paths import DIRECTORY as HISTORY_DIRECTORY, history_directory, is_history_payload
-from . import alexa_pages, blocks, card_images, components, forum_pages, home_page_blocks, home_page_components, home_page_lists, includes, knowledge_blocks, newsletter_pages, notifications_pages, page_twin
+from . import alexa_pages, blocks, card_images, components, draft_index, forum_pages, home_page_blocks, home_page_components, home_page_lists, includes, knowledge_blocks, newsletter_pages, notifications_pages, page_twin
 from .config import STANDARD_KEYS, CollectionConfig, CustomPage, SectionConfig, StandardSettings, standard_settings_from_mapping
 from .entries import SUMMARY_FIELDS, StandardEntry, apply_floor, build_entries, entry_for_summary, entry_title, first_text, is_id_addressed, newest_first, order_of, sorted_by
 from .environment import SiteEnvironment, resolve_environment
@@ -147,6 +148,16 @@ def own_page_actions_stylesheet(standard: StandardSettings) -> bool:
 
 #: The pages core generates that carry the page actions when ``pageActions.everywhere`` is on (items and authored pages always could).
 EVERYWHERE_KINDS = ("home", "listing", "tags", "tag", "archive", "showcase", "thread", "reference_list")
+
+
+
+def _cited_address_keys(front_matter: Mapping[str, Any]) -> set[str]:
+    """The address keys (``url_key``) of the sources in a Story's own ``citations:`` list, so the rail never repeats what the list already shows."""
+    entries = front_matter.get("citations") if isinstance(front_matter, Mapping) else None
+    if not isinstance(entries, Mapping):
+        return set()
+    keys = {url_key(str(entry.get(name) or "")) for entry in entries.values() if isinstance(entry, Mapping) for name in ("URL", "url")}
+    return {key for key in keys if key}
 
 
 class StandardMarkusProjector(MarkusSiteProjector):
@@ -539,8 +550,25 @@ class StandardMarkusProjector(MarkusSiteProjector):
 
     @property
     def draft_previews_on(self) -> bool:
-        """Whether an unpublished Story is served at its own id address as a draft preview: an id site that has not set ``urls.draftPreviews`` to false."""
-        return self.id_addresses and self.standard.draft_previews
+        """Whether an unpublished Story is served at its own id address as a draft preview: every id-address site, always (Ryan, 2026-12-14: no setting)."""
+        return self.id_addresses
+
+    @property
+    def draft_index_on(self) -> bool:
+        """Whether the index pages offer ``?drafts`` and the drafts file is written: previews are on and ``urls.draftIndex`` is true."""
+        return self.draft_previews_on and self.standard.draft_index
+
+    @property
+    def draft_manifest_key(self) -> str:
+        return self.policy.asset_key(draft_index.MANIFEST_KEY)
+
+    def draft_card(self, item: ProjectedItem) -> dict | None:
+        """The line the drafts file holds for a draft: its title, dek and id address. None for a Story with no page here."""
+        paths = self.item_page_paths(item.summary)
+        return draft_index.card(item, self.policy.url_for_key(paths[0])) if paths else None
+
+    def draft_manifest(self, cards: list[dict]) -> bytes:
+        return draft_index.manifest(cards)
 
     def draft_item_pages(self, item: ProjectedItem, site: SiteIndex) -> dict[str, bytes]:
         """The draft preview of an unpublished Story: its page drawn as it would publish (``item_pages``, against the site with this version in it), only the
@@ -785,9 +813,18 @@ class StandardMarkusProjector(MarkusSiteProjector):
         )
 
     def _related_references(self, site: SiteIndex, summary: ItemSummary) -> tuple[dict, ...]:
-        """The accepted References this Story points a reader to with a ``see_also`` relation, read with the relations (``site_relations.py``), newest linked
-        first. Empty where the Story has none or the client reads no relations. The evidence trail (``uses_evidence``) is not part of it."""
-        return tuple(dict(entry) for entry in site.relations.references.get(summary.item_id, ()))
+        """The References linked to this Story in any role (``site_relations.py``), minus every one its own citations list already has, in the shared order of
+        ``quality_ranking`` (stars inside the site's listing bucket, newest accepted first). Empty where the Story has none or the client reads no relations."""
+        entries = site.relations.references.get(summary.item_id, ())
+        if not entries:
+            return ()
+        cited = _cited_address_keys(summary.front_matter)
+        left = [dict(entry) for entry in entries if url_key(str(entry.get("url") or "")) not in cited]
+        stars, bucket = site.relations.reference_stars, self.standard.listings.bucket
+        if bucket in BUCKETS:
+            return tuple(rank_in_buckets(left, stars=lambda entry: stars.get(str(entry["referenceId"])), moment=lambda entry: entry.get("acceptedAt"), bucket=bucket, as_of=self._day(),
+                                         newest=lambda entry: str(entry.get("acceptedAt") or ""), key=lambda entry: str(entry["referenceId"])))
+        return tuple(rank(left, stars=lambda entry: stars.get(str(entry["referenceId"])), newest=lambda entry: str(entry.get("acceptedAt") or ""), key=lambda entry: str(entry["referenceId"])))
 
     def _citation_pages(self, site: SiteIndex, summary: ItemSummary):
         """``entry -> path`` of our own page for a cited source: the newest published Story (never this page) based on the accepted Reference at
@@ -1556,6 +1593,7 @@ class StandardMarkusProjector(MarkusSiteProjector):
             spime = spimes.SpimePresentation(
                 lambda: site.load_spime(summary), self._convert_text, self._interface_strings.get(language, {}), language,
                 self.standard.identity.date_format, self.standard.identity.date_locale, self.item_history_directory(summary),
+                self.standard.identity.time_zone,
             )
         def story_include(attributes):
             if spimes.check_include(attributes, summary.output_path):
@@ -2500,7 +2538,7 @@ class StandardMarkusProjector(MarkusSiteProjector):
         ]
 
     def _public_entry(self, entry: StandardEntry, settings):
-        found = entry_for(entry.summary, entry.key, settings, date=entry.date, image=self.head.og_image(entry.image), publication=self.standard.feeds.title)
+        found = entry_for(entry.summary, entry.key, settings, date=entry.date, image=self.head.og_image(entry.image, default_fallback=False), publication=self.standard.feeds.title)
         return dataclasses.replace(found, url=entry.url) if self.id_addresses and entry.url else found   # a Story at its id address is named with its slug
 
     def _public_data_inputs(self, site):
@@ -2849,6 +2887,8 @@ class StandardMarkusProjector(MarkusSiteProjector):
         if '<details class="spime"' in html_text:
             script = components.esc(self.policy.asset_path(spimes.SCRIPT))
             html_text = html_text.replace("</head>", f'<script defer src="{script}?v={self._spime_script[1]}"></script>\n</head>', 1)
+        if self.draft_index_on and page.kind in draft_index.INDEX_KINDS:   # ?drafts lists the drafts above the page (draft_index.py); the page is otherwise the same
+            html_text = html_text.replace("</body>", draft_index.snippet(components.esc(self.policy.asset_path(draft_index.MANIFEST_KEY))) + "</body>", 1)
         html_text = card_images.use_renditions(html_text, lambda: self._rendition_sources(page), self.policy.asset_root)
         if self.hooks.page_finish is not None:
             html_text = self.hooks.page_finish(html_text, page)

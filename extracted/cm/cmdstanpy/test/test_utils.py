@@ -11,19 +11,18 @@ import re
 import shutil
 import stat
 import tempfile
-from test import check_present, mark_windows_only, raises_nested
+from test import check_present, mark_windows_only
+from typing import Generator
 from unittest import mock
 
 import numpy as np
 import pytest
 
 from cmdstanpy import _DOT_CMDSTAN, _TMPDIR
-from cmdstanpy.model import CmdStanModel
 from cmdstanpy.progress import _disable_progress, allow_show_progress
 from cmdstanpy.utils import (
     EXTENSION,
     SanitizedOrTmpFilePath,
-    check_sampler_csv,
     cmdstan_path,
     cmdstan_version,
     cmdstan_version_before,
@@ -63,7 +62,7 @@ def test_default_path() -> None:
     else:
         cmdstan_dir = os.path.expanduser(os.path.join('~', _DOT_CMDSTAN))
         install_version = os.path.join(
-            cmdstan_dir, get_latest_cmdstan(cmdstan_dir)
+            cmdstan_dir, get_latest_cmdstan(cmdstan_dir)  # type: ignore
         )
         assert os.path.samefile(cmdstan_path(), install_version)
         assert 'CMDSTAN' in os.environ
@@ -88,10 +87,8 @@ def test_non_special_chars_location(bad_dir: str, bad_name: str) -> None:
         stan_bad = os.path.join(bad_path, bad_name)
         shutil.copy(stan, stan_bad)
 
-        stan_copied = None
         try:
-            with SanitizedOrTmpFilePath(stan_bad) as (pth, is_changed):
-                stan_copied = pth
+            with SanitizedOrTmpFilePath(stan_bad) as (stan_copied, is_changed):
                 assert os.path.exists(stan_copied)
                 assert ' ' not in stan_copied
 
@@ -126,7 +123,7 @@ def test_set_path() -> None:
     else:
         cmdstan_dir = os.path.expanduser(os.path.join('~', _DOT_CMDSTAN))
         install_version = os.path.join(
-            cmdstan_dir, get_latest_cmdstan(cmdstan_dir)
+            cmdstan_dir, get_latest_cmdstan(cmdstan_dir)  # type: ignore
         )
         set_cmdstan_path(install_version)
         assert os.path.samefile(install_version, cmdstan_path())
@@ -134,7 +131,7 @@ def test_set_path() -> None:
 
 
 @contextlib.contextmanager
-def temporary_cmdstan_path(path: str) -> None:
+def temporary_cmdstan_path(path: str) -> Generator[None, None, None]:
     prev = cmdstan_path()
     try:
         set_cmdstan_path(path)
@@ -145,12 +142,12 @@ def temporary_cmdstan_path(path: str) -> None:
 
 def test_validate_path() -> None:
     if 'CMDSTAN' in os.environ:
-        install_version = os.environ.get('CMDSTAN')
+        install_version = os.environ.get('CMDSTAN', '')
     else:
         cmdstan_dir = os.path.expanduser(os.path.join('~', _DOT_CMDSTAN))
 
         install_version = os.path.join(
-            cmdstan_dir, get_latest_cmdstan(cmdstan_dir)
+            cmdstan_dir, get_latest_cmdstan(cmdstan_dir)  # type: ignore
         )
 
     set_cmdstan_path(install_version)
@@ -246,13 +243,14 @@ def test_cmdstan_version(caplog: pytest.LogCaptureFixture) -> None:
 def test_dict_to_file() -> None:
     file_good = os.path.join(DATAFILES_PATH, 'bernoulli_output_1.csv')
     dict_good = {'a': 0.5}
-    created_tmp = None
 
     with temp_single_json(file_good) as fg1:
+        assert fg1 is not None
         assert os.path.exists(fg1)
     assert os.path.exists(file_good)
 
     with temp_single_json(dict_good) as fg2:
+        assert fg2 is not None
         assert os.path.exists(fg2)
         with open(fg2) as fg2_d:
             assert json.load(fg2_d) == dict_good
@@ -261,13 +259,14 @@ def test_dict_to_file() -> None:
     assert not os.path.exists(created_tmp)
 
     with pytest.raises(AttributeError):
-        with temp_single_json(123) as _:
+        with temp_single_json(123) as _:  # type: ignore
             pass
 
 
-def test_temp_inits():
+def test_temp_inits() -> None:
     dict_good = {'a': 0.5}
     with temp_inits([dict_good, dict_good]) as base_file:
+        assert isinstance(base_file, str)
         fg1 = base_file[:-5] + '_1.json'
         fg2 = base_file[:-5] + '_2.json'
         assert os.path.exists(fg1)
@@ -288,125 +287,6 @@ def test_temp_inits():
     with pytest.raises(ValueError):
         with temp_inits([dict_good], allow_multiple=False) as _:
             pass
-
-
-def test_check_sampler_csv_1() -> None:
-    csv_good = os.path.join(DATAFILES_PATH, 'bernoulli_output_1.csv')
-    dict = check_sampler_csv(
-        path=csv_good,
-        iter_warmup=100,
-        iter_sampling=10,
-        thin=1,
-    )
-    assert 'bernoulli_model' == dict['model']
-    assert 10 == dict['num_samples']
-    assert 10 == dict['draws_sampling']
-    assert 8 == len(dict['column_names'])
-
-    with raises_nested(ValueError, 'config error, expected thin = 2'):
-        check_sampler_csv(
-            path=csv_good, iter_warmup=100, iter_sampling=20, thin=2
-        )
-    with raises_nested(ValueError, 'config error, expected save_warmup'):
-        check_sampler_csv(
-            path=csv_good,
-            iter_warmup=100,
-            iter_sampling=10,
-            save_warmup=True,
-        )
-    with raises_nested(ValueError, 'expected 1000 draws'):
-        check_sampler_csv(path=csv_good, iter_warmup=100)
-
-
-def test_check_sampler_csv_2() -> None:
-    csv_bad = os.path.join(DATAFILES_PATH, 'no_such_file.csv')
-    with pytest.raises(Exception):
-        check_sampler_csv(csv_bad)
-
-
-def test_check_sampler_csv_3() -> None:
-    csv_bad = os.path.join(DATAFILES_PATH, 'output_bad_cols.csv')
-    with raises_nested(Exception, '8 items'):
-        check_sampler_csv(csv_bad)
-
-
-def test_check_sampler_csv_4() -> None:
-    csv_bad = os.path.join(DATAFILES_PATH, 'output_bad_rows.csv')
-    with raises_nested(Exception, 'found 9'):
-        check_sampler_csv(csv_bad)
-
-
-def test_check_sampler_csv_metric_1() -> None:
-    csv_bad = os.path.join(DATAFILES_PATH, 'output_bad_metric_1.csv')
-    with raises_nested(Exception, 'expecting metric'):
-        check_sampler_csv(csv_bad)
-
-
-def test_check_sampler_csv_metric_2() -> None:
-    csv_bad = os.path.join(DATAFILES_PATH, 'output_bad_metric_2.csv')
-    with raises_nested(Exception, 'invalid step size'):
-        check_sampler_csv(csv_bad)
-
-
-def test_check_sampler_csv_metric_3() -> None:
-    csv_bad = os.path.join(DATAFILES_PATH, 'output_bad_metric_3.csv')
-    with raises_nested(
-        Exception, 'invalid or missing mass matrix specification'
-    ):
-        check_sampler_csv(csv_bad)
-
-
-def test_check_sampler_csv_metric_4() -> None:
-    csv_bad = os.path.join(DATAFILES_PATH, 'output_bad_metric_4.csv')
-    with raises_nested(
-        Exception, 'invalid or missing mass matrix specification'
-    ):
-        check_sampler_csv(csv_bad)
-
-
-def test_check_sampler_csv_thin() -> None:
-    stan = os.path.join(DATAFILES_PATH, 'bernoulli.stan')
-    bern_model = CmdStanModel(stan_file=stan)
-    bern_model.compile()
-    jdata = os.path.join(DATAFILES_PATH, 'bernoulli.data.json')
-    bern_fit = bern_model.sample(
-        data=jdata,
-        chains=1,
-        parallel_chains=1,
-        seed=12345,
-        iter_sampling=490,
-        iter_warmup=490,
-        thin=7,
-        max_treedepth=11,
-        adapt_delta=0.98,
-    )
-    csv_file = bern_fit.runset.csv_files[0]
-    dict = check_sampler_csv(
-        path=csv_file,
-        iter_sampling=490,
-        iter_warmup=490,
-        thin=7,
-    )
-    assert dict['num_samples'] == 490
-    assert dict['thin'] == 7
-    assert dict['draws_sampling'] == 70
-    assert dict['seed'] == 12345
-    assert dict['max_depth'] == 11
-    assert dict['delta'] == 0.98
-
-    with raises_nested(ValueError, 'config error'):
-        check_sampler_csv(
-            path=csv_file,
-            iter_sampling=490,
-            iter_warmup=490,
-            thin=9,
-        )
-    with raises_nested(ValueError, 'expected 490 draws, found 70'):
-        check_sampler_csv(
-            path=csv_file,
-            iter_sampling=490,
-            iter_warmup=490,
-        )
 
 
 def test_metric_json_vec() -> None:
@@ -520,26 +400,34 @@ def test_windows_short_path_file_with_space() -> None:
 def test_rload_metric() -> None:
     dfile = os.path.join(DATAFILES_PATH, 'metric_diag.data.R')
     data_dict = rload(dfile)
+    assert data_dict is not None
+    assert isinstance(data_dict['inv_metric'], np.ndarray)
     assert data_dict['inv_metric'].shape == (3,)
 
     dfile = os.path.join(DATAFILES_PATH, 'metric_dense.data.R')
     data_dict = rload(dfile)
+    assert data_dict is not None
+    assert isinstance(data_dict['inv_metric'], np.ndarray)
     assert data_dict['inv_metric'].shape == (3, 3)
 
 
 def test_rload_data() -> None:
     dfile = os.path.join(DATAFILES_PATH, 'rdump_test.data.R')
     data_dict = rload(dfile)
+    assert data_dict is not None
     assert data_dict['N'] == 128
     assert data_dict['M'] == 2
+    assert isinstance(data_dict['x'], np.ndarray)
     assert data_dict['x'].shape == (128, 2)
 
 
 def test_rload_jags_data() -> None:
     dfile = os.path.join(DATAFILES_PATH, 'rdump_jags.data.R')
     data_dict = rload(dfile)
+    assert data_dict is not None
     assert data_dict['N'] == 128
     assert data_dict['M'] == 2
+    assert isinstance(data_dict['y'], np.ndarray)
     assert data_dict['y'].shape == (128,)
 
 
@@ -570,6 +458,7 @@ def test_rload_bad_data_3() -> None:
 def test_parse_rdump_value() -> None:
     struct1 = 'structure(c(1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16),.Dim=c(2,8))'
     v_struct1 = parse_rdump_value(struct1)
+    assert isinstance(v_struct1, np.ndarray)
     assert v_struct1.shape == (2, 8)
     assert v_struct1[1, 0] == 2
     assert v_struct1[0, 7] == 15
@@ -578,10 +467,12 @@ def test_parse_rdump_value() -> None:
         'structure(c(1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16),.Dim=c(1,16))'
     )
     v_struct2 = parse_rdump_value(struct2)
+    assert isinstance(v_struct2, np.ndarray)
     assert v_struct2.shape == (1, 16)
 
     struct3 = 'structure(c(1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16),.Dim=c(8,2))'
     v_struct3 = parse_rdump_value(struct3)
+    assert isinstance(v_struct3, np.ndarray)
     assert v_struct3.shape == (8, 2)
     assert v_struct3[1, 0] == 2
     assert v_struct3[7, 0] == 8

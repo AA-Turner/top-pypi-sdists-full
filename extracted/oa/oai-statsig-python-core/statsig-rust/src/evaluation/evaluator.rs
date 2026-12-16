@@ -2,7 +2,6 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use lazy_static::lazy_static;
-use serde_json::Value;
 
 use crate::evaluation::cmab_evaluator::evaluate_cmab;
 use crate::evaluation::comparisons::{
@@ -12,9 +11,7 @@ use crate::evaluation::comparisons::{
 use crate::evaluation::dynamic_returnable::DynamicReturnable;
 use crate::evaluation::dynamic_string::DynamicString;
 use crate::evaluation::dynamic_value::DynamicValue;
-use crate::evaluation::evaluation_data::{
-    InternedStrRef, ReturnableRef, RuleRef, SpecAccess, SpecView,
-};
+use crate::evaluation::evaluation_data::{InternedStrRef, ReturnableRef, RuleRef, SpecView};
 use crate::evaluation::evaluation_types::SecondaryExposure;
 use crate::evaluation::evaluator_context::{
     EvaluatorContext, MissingIdList, NestedExperimentExposure, NestedGateMemoEntry,
@@ -22,8 +19,8 @@ use crate::evaluation::evaluator_context::{
 };
 use crate::evaluation::evaluator_value::{EvaluatorValue, EvaluatorValueRef};
 use crate::evaluation::get_unit_id::get_unit_id;
+use crate::evaluation::layer_values::LayerValues;
 use crate::evaluation::user_agent_parsing::UserAgentParser;
-use crate::hashing::hash_one;
 use crate::interned_string::InternedString;
 use crate::spec_store::{ConditionMap, resolve_condition};
 use crate::specs_response::explicit_params::ExplicitParameters;
@@ -33,6 +30,7 @@ use crate::specs_response::spec_types::{
 use crate::user::user_value::UserValueRef;
 use crate::{StatsigErr, dyn_value, log_w, unwrap_or_return};
 
+use super::compiled::{Node, ResolvedCondition};
 use super::country_lookup::CountryLookup;
 use super::segment_recovery::{PossibleSegmentMatches, SegmentDecision};
 
@@ -263,7 +261,15 @@ impl Evaluator {
             _ => None,
         };
         if let Some(spec) = spec {
-            let spec = spec.view();
+            let (spec, pending_lazy, _) = spec.evaluation_view();
+            if pending_lazy {
+                // Recovery needs the queried config's real default, not the
+                // deferred template's empty placeholder. Keep that target pending
+                // so the getter can resolve it and retry the same evaluation.
+                ctx.result.blob_unavailable = true;
+                ctx.result.pending_lazy_dynamic_config = Some(name.clone());
+                return Ok(recognized);
+            }
             ctx.result.name = Some(name.clone());
             ctx.result.id_type = Some(spec.id_type().to_interned());
             ctx.result.version = spec.version();
@@ -318,22 +324,59 @@ impl Evaluator {
         spec_type: &SpecType,
         path: &mut [Frame],
     ) -> Eval<Recognition> {
+        let outcome = Self::run_impl::<RESUME>(ctx, spec_name_intern, spec_type, path);
+        // Collect the selected chain while unwinding a cold evaluation. Warm
+        // evaluations allocate no target list; speculative probes never opt in.
+        if ctx.result.pending_lazy_dynamic_config.is_some()
+            && matches!(spec_type, SpecType::DynamicConfig | SpecType::Experiment)
+            && ctx
+                .specs_data
+                .dynamic_configs
+                .get(spec_name_intern)
+                .is_some()
+        {
+            if let Some(targets) = ctx.lazy_dynamic_config_targets.as_mut() {
+                if !targets.contains(spec_name_intern) {
+                    targets.push(spec_name_intern.clone());
+                }
+            }
+        }
+        outcome
+    }
+
+    fn run_impl<const RESUME: bool>(
+        ctx: &mut EvaluatorContext,
+        spec_name_intern: &InternedString,
+        spec_type: &SpecType,
+        path: &mut [Frame],
+    ) -> Eval<Recognition> {
         let spec_name = spec_name_intern.as_str();
         if !RESUME {
             ctx.result.blob_unavailable = false;
+            ctx.result.pending_lazy_dynamic_config = None;
         }
 
-        let opt_spec = match spec_type {
-            SpecType::Gate => ctx.specs_data.feature_gates.get(spec_name_intern),
-            SpecType::DynamicConfig => ctx.specs_data.dynamic_configs.get(spec_name_intern),
-            SpecType::Experiment => ctx.specs_data.dynamic_configs.get(spec_name_intern),
-            SpecType::Layer => ctx.specs_data.layer_configs.get(spec_name_intern),
-            SpecType::ParameterStore => {
-                return Ok(evaluate_param_store_reason(ctx, spec_name.to_string())?);
+        let linked = ctx
+            .compiled
+            .and_then(|plan| plan.find(spec_name_intern, *spec_type));
+        let opt_spec = if let Some(node) = linked {
+            Some((node.spec.view(), false, None))
+        } else {
+            match spec_type {
+                SpecType::Gate => ctx.specs_data.feature_gates.get(spec_name_intern),
+                SpecType::DynamicConfig => ctx.specs_data.dynamic_configs.get(spec_name_intern),
+                SpecType::Experiment => ctx.specs_data.dynamic_configs.get(spec_name_intern),
+                SpecType::Layer => ctx.specs_data.layer_configs.get(spec_name_intern),
+                SpecType::ParameterStore => {
+                    return Ok(evaluate_param_store_reason(ctx, spec_name.to_string())?);
+                }
             }
-        }
-        .map(|spec| spec.view());
+            .map(|spec| spec.evaluation_view())
+        };
 
+        let pending_lazy = opt_spec.as_ref().is_some_and(|(_, pending, _)| *pending);
+        let lazy_conditions = opt_spec.as_ref().and_then(|(_, _, conditions)| *conditions);
+        let opt_spec = opt_spec.map(|(spec, _, _)| spec);
         if !RESUME && try_apply_override(ctx, spec_name_intern, spec_type, opt_spec) {
             return Ok(Recognition::Recognized);
         }
@@ -355,6 +398,12 @@ impl Evaluator {
         }
 
         if !RESUME && evaluate_cmab(ctx, spec_name, spec_type) {
+            return Ok(Recognition::Recognized);
+        }
+
+        if pending_lazy {
+            ctx.result.blob_unavailable = true;
+            ctx.result.pending_lazy_dynamic_config = Some(spec_name_intern.clone());
             return Ok(Recognition::Recognized);
         }
 
@@ -395,9 +444,9 @@ impl Evaluator {
 
             if spec.uses_new_layer_eval() && matches!(spec_type, SpecType::Layer) {
                 return if ctx.manual_layer_exposure_only && ctx.nested_count == 0 {
-                    Ok(new_layer_eval::<false>(ctx, spec)?)
+                    Ok(new_layer_eval::<false>(ctx, spec, linked)?)
                 } else {
-                    Ok(new_layer_eval::<true>(ctx, spec)?)
+                    Ok(new_layer_eval::<true>(ctx, spec, linked)?)
                 };
             }
         }
@@ -420,20 +469,37 @@ impl Evaluator {
             let rule = spec.rule(index);
             unknowns.clear();
             let unknowns_out = nested.then_some(&mut unknowns);
+            let bindings = linked.map(|node| node.rule(index));
             let matched = if RESUME && index == start {
-                run_rule::<true>(ctx, rule, retained_conditions, unknowns_out, path)
+                run_rule::<true>(
+                    ctx,
+                    rule,
+                    bindings,
+                    retained_conditions,
+                    lazy_conditions,
+                    unknowns_out,
+                    path,
+                )
             } else {
-                run_rule::<false>(ctx, rule, retained_conditions, unknowns_out, &mut [])
+                run_rule::<false>(
+                    ctx,
+                    rule,
+                    bindings,
+                    retained_conditions,
+                    lazy_conditions,
+                    unknowns_out,
+                    &mut [],
+                )
             }
             .map_err(|stop| stop.at_rule(index))?;
 
-            if ctx.result.unsupported {
+            if ctx.result.unsupported || ctx.result.pending_lazy_dynamic_config.is_some() {
                 return Ok(Recognition::Recognized);
             }
 
             if matched == Membership::Missing {
                 if matches!(spec_type, SpecType::Layer)
-                    && rule.shared_control_experiments().is_some()
+                    && rule.has_shared_control_experiments()
                     && !evaluate_pass_percentage(ctx, rule, spec.salt())
                 {
                     continue;
@@ -468,25 +534,20 @@ impl Evaluator {
                 return Ok(needs_id_list(ctx));
             }
 
-            if matches!(spec_type, SpecType::Layer) {
-                if let Some(shared_control_experiments) = rule.shared_control_experiments() {
-                    if !evaluate_pass_percentage(ctx, rule, spec.salt()) {
-                        continue;
-                    }
-
-                    let return_value = rule.return_value();
-                    ctx.result.bool_value = return_value.bool_value() == Some(true);
-                    ctx.result.json_value = Some(return_value.to_owned());
-                    ctx.result.rule_id = Some(rule.id().to_interned());
-                    ctx.result.group_name = None;
-                    ctx.result.is_experiment_group = false;
-                    ctx.result.shared_control_experiments = Some(shared_control_experiments);
-                    ctx.finalize_evaluation_values(
-                        rule.sampling_rate(),
-                        spec.forward_all_exposures(),
-                    );
-                    return Ok(Recognition::Recognized);
+            if matches!(spec_type, SpecType::Layer) && rule.has_shared_control_experiments() {
+                if !evaluate_pass_percentage(ctx, rule, spec.salt()) {
+                    continue;
                 }
+
+                let return_value = rule.return_value();
+                ctx.result.bool_value = return_value.bool_value() == Some(true);
+                ctx.result.json_value = Some(return_value.to_owned());
+                ctx.result.rule_id = Some(rule.id().to_interned());
+                ctx.result.group_name = None;
+                ctx.result.is_experiment_group = false;
+                ctx.result.shared_control_experiments = rule.shared_control_experiments();
+                ctx.finalize_evaluation_values(rule.sampling_rate(), spec.forward_all_exposures());
+                return Ok(Recognition::Recognized);
             }
 
             if evaluate_config_delegate(ctx, rule)? {
@@ -555,13 +616,13 @@ fn apply_spec_default(ctx: &mut EvaluatorContext<'_>, spec: SpecView<'_>, blob_u
 fn new_layer_eval<'a, const BUILD_VALUES: bool>(
     ctx: &mut EvaluatorContext<'a>,
     spec: SpecView<'a>,
+    linked: Option<&'a Node>,
 ) -> Result<Recognition, StatsigErr> {
     let mut has_passed_rule = false;
     let mut passed = false;
     let mut rule_id = Some(InternedString::default_rule_id());
     let mut delegate_name: Option<InternedString> = None;
-    let mut rule_ids: HashMap<InternedString, InternedString> = HashMap::new();
-    let mut value: HashMap<String, Value> = HashMap::new();
+    let mut values = LayerValues::new(BUILD_VALUES && ctx.native_layer_values);
     let mut group_name: Option<InternedString> = None;
     let mut is_experiment_group = false;
     let mut is_experiment_active = false;
@@ -572,12 +633,12 @@ fn new_layer_eval<'a, const BUILD_VALUES: bool>(
     let list_mode = ctx.missing_id_list;
     for index in 0..spec.rules_len() {
         let rule = spec.rule(index);
-        let outcome = evaluate_standalone_rule(ctx, rule)?;
+        let outcome = evaluate_standalone_rule(ctx, rule, linked.map(|node| node.rule(index)))?;
         let rule_secondary_exposures = std::mem::take(&mut ctx.result.secondary_exposures);
         secondary_exposures.extend(rule_secondary_exposures.iter().cloned());
         undelegated_secondary_exposures.extend(rule_secondary_exposures);
 
-        if ctx.result.unsupported {
+        if ctx.result.unsupported || ctx.result.pending_lazy_dynamic_config.is_some() {
             return Ok(Recognition::Recognized);
         }
 
@@ -599,23 +660,18 @@ fn new_layer_eval<'a, const BUILD_VALUES: bool>(
             continue;
         }
 
-        if let Some(shared_control_experiments) = rule.shared_control_experiments() {
-            if !has_passed_rule {
-                passed = ctx.result.bool_value;
-                if BUILD_VALUES {
-                    update_parameter_values(
-                        &mut value,
-                        &mut rule_ids,
-                        rule.return_value().json_value(),
-                        rule.id(),
-                    );
-                }
-                rule_id = Some(rule.id().to_interned());
-                ctx.result.shared_control_experiments = Some(shared_control_experiments);
-                break;
+        if rule.has_shared_control_experiments() {
+            if has_passed_rule {
+                continue;
             }
 
-            continue;
+            passed = ctx.result.bool_value;
+            if BUILD_VALUES {
+                values.add(rule.return_value(), rule.id());
+            }
+            rule_id = Some(rule.id().to_interned());
+            ctx.result.shared_control_experiments = rule.shared_control_experiments();
+            break;
         }
 
         let parent_nested_count = ctx.nested_count;
@@ -626,31 +682,17 @@ fn new_layer_eval<'a, const BUILD_VALUES: bool>(
                     ctx.missing_id_list = list_mode;
                 }
                 ctx.result.blob_unavailable = false;
+                ctx.result.pending_lazy_dynamic_config = None;
                 continue;
             }
             if ctx.result.blob_unavailable || ctx.missing_id_list == MissingIdList::Required {
                 return Ok(Recognition::Recognized);
             }
-            let delegate_value = match &ctx.result.json_value {
-                // An accepted delegate precedes every contributing layer rule.
-                // A manual exposure needs to preserve whether a delegate returned a value.
-                Some(val) if BUILD_VALUES => val.get_json(),
-                Some(_) => None,
-                None => continue,
-            };
-            let mut has_reused_parameter = false;
-            if let Some(json_map) = &delegate_value {
-                for k in json_map.keys() {
-                    if value.contains_key(k) {
-                        has_reused_parameter = true;
-                        break;
-                    }
-                }
-            }
-
-            if has_reused_parameter {
+            // An accepted delegate precedes every contributing layer rule.
+            // A manual exposure also needs to know whether it returned a value.
+            let Some(delegate_value) = &ctx.result.json_value else {
                 continue;
-            }
+            };
 
             let delegate_rule_id = ctx
                 .result
@@ -658,10 +700,8 @@ fn new_layer_eval<'a, const BUILD_VALUES: bool>(
                 .clone()
                 .unwrap_or_else(InternedString::default_rule_id);
             if BUILD_VALUES {
-                update_parameter_values(
-                    &mut value,
-                    &mut rule_ids,
-                    delegate_value,
+                values.add(
+                    ReturnableRef::Owned(delegate_value),
                     (&delegate_rule_id).into(),
                 );
             }
@@ -678,33 +718,16 @@ fn new_layer_eval<'a, const BUILD_VALUES: bool>(
         } else {
             passed = ctx.result.bool_value;
             if BUILD_VALUES {
-                update_parameter_values(
-                    &mut value,
-                    &mut rule_ids,
-                    rule.return_value().json_value(),
-                    rule.id(),
-                );
+                values.add(rule.return_value(), rule.id());
             }
         }
         has_passed_rule = true;
     }
     if BUILD_VALUES {
         // Rule processing is complete. A matched rule can affect assignment even if it adds no keys.
-        let reused = if ctx.reuse_default_only_layer_values && value.is_empty() {
-            reuse_default_layer_value(spec.default_value(), &mut rule_ids)
-        } else {
-            None
-        };
-        let result_value = reused.unwrap_or_else(|| {
-            update_parameter_values(
-                &mut value,
-                &mut rule_ids,
-                spec.default_value().json_value(),
-                InternedString::default_rule_id_ref().into(),
-            );
-            DynamicReturnable::from_map(value)
-        });
-        ctx.result.json_value = Some(result_value);
+        let (value, rule_ids) =
+            values.finish(spec.default_value(), ctx.reuse_default_only_layer_values);
+        ctx.result.json_value = Some(value);
         ctx.result.parameter_rule_ids = Some(rule_ids);
     } else {
         // Manual layer events take their rule ID from the fresh evaluation itself.
@@ -726,52 +749,11 @@ fn new_layer_eval<'a, const BUILD_VALUES: bool>(
 }
 
 fn layer_rule_is_skipped_after_match(ctx: &EvaluatorContext, rule: RuleRef<'_>) -> bool {
-    rule.shared_control_experiments().is_some()
+    rule.has_shared_control_experiments()
         || rule.config_delegate().is_some_and(|name| {
             name.get_from(&ctx.specs_data.dynamic_configs.0).is_some()
                 || delegate_is_withheld(ctx, name)
         })
-}
-
-fn reuse_default_layer_value(
-    default: ReturnableRef<'_>,
-    rule_ids: &mut HashMap<InternedString, InternedString>,
-) -> Option<DynamicReturnable> {
-    let default = default.to_owned();
-    let default_rule_id = InternedString::default_rule_id();
-    if let Some(map) = default.get_json_archived_ref() {
-        rule_ids.extend(map.keys().map(|key| {
-            let key = key.as_str();
-            let name = InternedString::from_static(hash_one(key.as_bytes()), key);
-            (name, default_rule_id.clone())
-        }));
-    } else {
-        let map = default.get_json_pointer_ref()?;
-        rule_ids.extend(map.keys().map(|key| {
-            let name = InternedString::from_string_uninterned(key.clone());
-            (name, default_rule_id.clone())
-        }));
-    }
-    Some(default)
-}
-
-fn update_parameter_values(
-    value: &mut HashMap<String, Value>,
-    rule_ids: &mut HashMap<InternedString, InternedString>,
-    values_to_apply: Option<HashMap<String, Value>>,
-    rule_id: InternedStrRef<'_>,
-) {
-    let json_map = match values_to_apply {
-        Some(map) => map,
-        None => return,
-    };
-    for (k, v) in json_map {
-        if let std::collections::hash_map::Entry::Vacant(e) = value.entry(k) {
-            let parameter_name = InternedString::from_string_uninterned(e.key().clone());
-            e.insert(v);
-            rule_ids.insert(parameter_name, rule_id.to_interned());
-        }
-    }
 }
 
 fn active_mapping_rule<'a>(
@@ -812,6 +794,9 @@ fn try_apply_config_mapping(
     };
 
     let depth = ctx.nested_count;
+    // Mapping attempts reset the scratch result. Keep the version already selected
+    // by an enclosing spec, but let a top-level redirect select its own version.
+    let enclosing_version = if depth > 0 { ctx.result.version } else { None };
     'mappings: for mapping in mapping_list {
         let mut needs_id_list = false;
         for override_rule in &mapping.rules {
@@ -819,7 +804,8 @@ fn try_apply_config_mapping(
             else {
                 continue;
             };
-            let matched = match evaluate_standalone_rule(ctx, rule) {
+            let matched = match evaluate_standalone_rule(ctx, rule, None) {
+                Ok(_) if ctx.result.pending_lazy_dynamic_config.is_some() => return true,
                 Ok(_) if ctx.result.unsupported => false,
                 Ok(Membership::Missing) => {
                     // A later phase of this mapping may guarantee the same destination.
@@ -830,6 +816,7 @@ fn try_apply_config_mapping(
                 Err(_) => false,
             };
             ctx.reset_result_at_depth(depth);
+            ctx.result.version = enclosing_version;
             if !matched || !evaluate_pass_percentage(ctx, rule, spec_salt) {
                 continue;
             }
@@ -842,6 +829,7 @@ fn try_apply_config_mapping(
                 return true;
             }
             ctx.reset_result_at_depth(depth);
+            ctx.result.version = enclosing_version;
             continue 'mappings;
         }
         if needs_id_list && mapping_target_may_resolve(ctx, &mapping.new_config_name, spec_type) {
@@ -897,7 +885,9 @@ fn mapping_target_may_resolve(
                         return false;
                     }
                     matches!(
-                        ctx.run_probe(&mut probe, |probe| evaluate_standalone_rule(probe, rule)),
+                        ctx.run_probe(&mut probe, |probe| evaluate_standalone_rule(
+                            probe, rule, None
+                        )),
                         Ok(Membership::Known(true) | Membership::Missing)
                     ) && !probe.result.unsupported
                 });
@@ -1000,12 +990,7 @@ fn try_apply_override(
 
             SpecType::Experiment => {
                 let override_spec = opt_spec.map(SpecView::materialize);
-                adapter.get_experiment_override(
-                    user,
-                    spec_name,
-                    &mut ctx.result,
-                    override_spec.as_ref().map(SpecAccess::as_ref),
-                )
+                adapter.get_experiment_override(user, spec_name, &mut ctx.result, override_spec)
             }
 
             SpecType::Layer => adapter.get_layer_override(user, spec_name, &mut ctx.result),
@@ -1045,19 +1030,33 @@ fn matched_rule_value<'a>(
 fn evaluate_standalone_rule<'a>(
     ctx: &mut EvaluatorContext<'a>,
     rule: RuleRef<'a>,
+    bindings: Option<&'a [Arc<ResolvedCondition>]>,
 ) -> Result<Membership, StatsigErr> {
-    match run_rule::<false>(ctx, rule, None, None, &mut []) {
-        Err(Stop::FirstMiss(mut path)) => {
-            completed(run_rule::<true>(ctx, rule, None, None, &mut path))
-        }
+    match run_rule::<false>(ctx, rule, bindings, None, None, None, &mut []) {
+        Err(Stop::FirstMiss(mut path)) => completed(run_rule::<true>(
+            ctx, rule, bindings, None, None, None, &mut path,
+        )),
         outcome => completed(outcome),
     }
+}
+
+// Nested evaluations report dependencies. List membership can suspend evaluation.
+fn must_evaluate_after_failure(condition: &Condition) -> bool {
+    matches!(
+        condition.compiled_condition_type,
+        ConditionType::PassGate | ConditionType::FailGate | ConditionType::ExperimentGroup
+    ) || matches!(
+        condition.compiled_operator,
+        ConditionOperator::InSegmentList | ConditionOperator::NotInSegmentList
+    )
 }
 
 fn run_rule<'a, const RESUME: bool>(
     ctx: &mut EvaluatorContext<'a>,
     rule: RuleRef<'a>,
+    bindings: Option<&'a [Arc<ResolvedCondition>]>,
     retained_conditions: Option<&'a ConditionMap>,
+    lazy_conditions: Option<&'a ConditionMap>,
     mut unknowns: Option<&mut Vec<&'a Condition>>,
     path: &mut [Frame],
 ) -> Eval<Membership> {
@@ -1071,31 +1070,58 @@ fn run_rule<'a, const RESUME: bool>(
         (0, true)
     };
     for index in start..rule.conditions_len() {
-        let condition_hash = rule.condition_id(index);
-        // A retained config may still reference a condition removed by the latest delta.
-        // A nested gate resolves its own rules against the current snapshot.
-        let Some(condition) = resolve_condition(
-            condition_hash,
-            &ctx.specs_data.condition_map,
-            retained_conditions,
-        ) else {
+        // This opt-in path also skips nested exposures and unsupported tails.
+        if !known_conditions_pass && ctx.stop_after_rule_failure {
+            break;
+        }
+        let resolved = bindings.map(|conditions| &conditions[index]);
+        // Retained and lazy definitions still use the original lookup.
+        let Some(condition) = resolved
+            .and_then(|entry| entry.condition.as_ref())
+            .or_else(|| {
+                resolve_condition(
+                    rule.condition_id(index),
+                    lazy_conditions.unwrap_or(&ctx.specs_data.condition_map),
+                    retained_conditions,
+                )
+            })
+        else {
             log_w!(
                 TAG,
                 "Unsupported - Condition not found: {}",
-                condition_hash.as_str()
+                rule.condition_id(index).as_str()
             );
             ctx.result.bool_value = false;
             ctx.result.unsupported = true;
             return Ok(Membership::Known(false));
         };
 
-        // Still visit later conditions for their exposures, even after a known false.
+        // An unresolved list alone is not a known failure.
+        if ctx.skip_pure_failed_rule_conditions
+            && !known_conditions_pass
+            && !must_evaluate_after_failure(condition)
+        {
+            continue;
+        }
+
         if RESUME && index == start {
             resume_condition(ctx, condition, path)?
         } else {
-            evaluate_condition(ctx, condition)
-                .map_err(|stop| stop.at_condition(index, known_conditions_pass, ctx.nested_count))?
+            if let Some(name) = resolved.and_then(|entry| entry.gate.as_ref()) {
+                evaluate_gate_by_name::<false>(
+                    ctx,
+                    name,
+                    matches!(condition.compiled_condition_type, ConditionType::FailGate),
+                    &mut [],
+                )
+            } else {
+                evaluate_condition(ctx, condition)
+            }
+            .map_err(|stop| stop.at_condition(index, known_conditions_pass, ctx.nested_count))?
         };
+        if ctx.result.pending_lazy_dynamic_config.is_some() {
+            return Ok(Membership::Known(false));
+        }
         if ctx.missing_id_list == MissingIdList::Required {
             ctx.missing_id_list = list_mode;
             // A rule can't require opposite answers to the same lookup.
@@ -1103,7 +1129,7 @@ fn run_rule<'a, const RESUME: bool>(
                 && !(0..index).any(|earlier| {
                     resolve_condition(
                         rule.condition_id(earlier),
-                        &ctx.specs_data.condition_map,
+                        lazy_conditions.unwrap_or(&ctx.specs_data.condition_map),
                         retained_conditions,
                     )
                     .is_some_and(|other| condition.contradicts_membership(other))
@@ -1201,7 +1227,9 @@ fn evaluate_condition<'a>(ctx: &mut EvaluatorContext<'a>, condition: &'a Conditi
         },
         ConditionType::UserField => ctx.user.get_user_value(&condition.field),
         ConditionType::EnvironmentField => {
-            temp_value = ctx.user.get_value_from_environment(&condition.field);
+            temp_value = ctx
+                .user
+                .get_environment_field(&condition.field, Some(ctx.specs_data));
             temp_value.as_ref().map(UserValueRef::Dynamic)
         }
         ConditionType::CurrentTime => {
@@ -1431,6 +1459,7 @@ fn evaluate_experiment_group<'a>(
 
     let nested_result = std::mem::take(&mut ctx.result);
     let unsupported = nested_result.unsupported;
+    let pending_lazy = nested_result.pending_lazy_dynamic_config.clone();
     if ctx.capture_nested_experiment_exposures {
         ctx.nested_experiment_exposures
             .push(NestedExperimentExposure {
@@ -1441,6 +1470,10 @@ fn evaluate_experiment_group<'a>(
     }
 
     ctx.result = parent_result;
+    if let Some(name) = pending_lazy {
+        ctx.result.blob_unavailable = true;
+        ctx.result.pending_lazy_dynamic_config = Some(name);
+    }
     if unsupported {
         ctx.result.unsupported = true;
     }
@@ -1458,13 +1491,22 @@ fn evaluate_nested_gate<'a, const RESUME: bool>(
     let resolved_name;
     let gate_name = match target_value.interned_string_value() {
         Some(InternedStrRef::Owned(name)) => name,
-        Some(name @ InternedStrRef::Mmap(_)) => {
+        Some(name) => {
             resolved_name = name.to_interned();
             &resolved_name
         }
         None => InternedString::empty_ref(),
     };
 
+    evaluate_gate_by_name::<RESUME>(ctx, gate_name, is_fail_gate, path)
+}
+
+fn evaluate_gate_by_name<const RESUME: bool>(
+    ctx: &mut EvaluatorContext,
+    gate_name: &InternedString,
+    is_fail_gate: bool,
+    path: &mut [Frame],
+) -> Eval<()> {
     match if RESUME {
         None
     } else {
@@ -1555,7 +1597,7 @@ fn evaluate_nested_gate<'a, const RESUME: bool>(
                 ctx.result.rule_id = None;
             }
 
-            if ctx.result.unsupported {
+            if ctx.result.unsupported || ctx.result.pending_lazy_dynamic_config.is_some() {
                 ctx.result.secondary_exposures = parent_exposures;
                 return Ok(());
             }
@@ -1611,7 +1653,7 @@ fn evaluate_nested_gate<'a, const RESUME: bool>(
             rule_id: res.rule_id.clone().unwrap_or_default(),
         };
 
-        if res.sampling_rate.is_none() {
+        if res.sampling_rate.is_none() && res.has_seen_analytical_gates != Some(true) {
             let uses_special_case_sampling_rate =
                 matches!(expo.rule_id.as_str(), "default" | "disabled")
                     && ctx

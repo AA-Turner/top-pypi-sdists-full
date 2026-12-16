@@ -4,29 +4,28 @@ import typing
 
 import pydantic
 from ..core.pydantic_utilities import IS_PYDANTIC_V2, UniversalBaseModel
-from .triage_severity import TriageSeverity
+from .threat_level import ThreatLevel
 
 
 class InteractionEvaluationDetection(UniversalBaseModel):
     """
     A security detection from policy evaluation with risk assessment.
-    Detections are composite results produced by detection rules running against
-    the evaluation context (`evaluated_interaction`). Supporting evidence is not
-    duplicated on the detection itself — it is observable in `evaluated_interaction`
-    via the signals and findings that the rule matched.
+    Detections are composite results produced by detection rules. Supporting
+    evidence is not duplicated on the detection itself — it is observable in
+    `evaluated_interaction` via the signals and findings that the rule matched.
     """
 
     rule_id: typing.Optional[str] = pydantic.Field(default=None)
     """
-    The unique identifier for the detection rule that produced this detection.
+    The ID of the detection rule.
     """
 
     rule_name: str = pydantic.Field()
     """
-    The human-readable name of the detection rule (e.g., prompt_injection, sensitive_pii_exposed).
+    The human-readable name of the detection rule.
     """
 
-    risk_level: TriageSeverity = pydantic.Field()
+    risk_level: ThreatLevel = pydantic.Field()
     """
     Categorical risk level for this detection.
     """

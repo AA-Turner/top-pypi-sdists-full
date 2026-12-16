@@ -215,7 +215,7 @@ def is_foreign_run(own_run: str | None, target: object) -> bool:
 #: keeps only these; anything else in a path (a project slug, a pane or dataset name) is a name.
 ROUTE_WORDS = frozenset("""
     by-creation-key
-    v1 ingest runs projects experiments artifacts uploads multipart parts confirm complete batch
+    v1 ingest imports runs projects experiments artifacts uploads multipart parts confirm complete batch
     many points samples steps spans span metrics metric key-metrics chart-title chart-settings
     writers release heartbeat beat log-chunks traces delivery-stalled writer-gone interruptions hardware
     files file content groups grouped notes sub-notes team-note sessions workspaces workspace
@@ -224,12 +224,12 @@ ROUTE_WORDS = frozenset("""
     trajectory status title data series inputs outputs references citations citation-graph
     papers paper-edges paragraph checkpoints commits branches branch code code-sources sources
     compute clusters machines nodes integrations wandb wandb-sources google-docs github accounts
-    members teams team scopes scope-options tokens service-tokens enrollment-tokens credentials
+    members teams team scopes scope-options tokens service-tokens enrollment-tokens enrollment-token credentials
     capture-credential companion-credential credential-attachment-grants access-groups
     client-installations agents agent-actions-paused launches trials rules run-alerts decisions
     directions intent features capabilities onboarding settings options me server
-    shared share unshare undelete restore retire retry revert revoke reopen reproduce fork move
-    mark pins pin-impact claim cancel extend refresh reconnect sync poll apply copied created
+    shared share unshare undelete restore retire retry revert revoke renew reopen reproduce fork move
+    mark pins pin-impact claim cancel extend end refresh reconnect sync poll apply copied created
     counts current latest live default deletion download downloads export preview diff digest query read
     search sql browse gallery filing tree subtree upstream provenance usage uses views web wide
     work templates bundle by-hash coordinates contributors chart-opening base-state
@@ -238,10 +238,10 @@ ROUTE_WORDS = frozenset("""
     ack activity agent-settings answer applied availability bundles capture capture-repair chat
     check client client-version command-check companion completions curve device-state
     diagnostics directives documents enroll episode-rewards episode-task-coverage episode-task-history episode-tasks episodes evidence failure feedback find
-    gated-skills gpus head hints import-jobs ingest-state key-drops keys links logs owners people
+    gated-skills gpus head hints import-jobs imports ingest-state key-drops keys links logs owners people
     pings plan points-store profile projects-search publish queue-jobs records replies reports
     repositories settings-request stages stats stints tasks turns uninstall uninstalled
-    update-reports updates verdict watch weights queue idle-alerts idle-action insights
+    update-reports updates verdict watch weights queue queue-access idle-alerts idle-action insights
     agent-session agent-activity
 """.split())
 #: A segment after one of these names one thing (an id, a slug, a digest): never kept, even

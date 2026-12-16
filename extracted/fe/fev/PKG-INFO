@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: fev
-Version: 0.10.0
+Version: 0.11.0
 Summary: fev: Forecast evaluation library
 Project-URL: Homepage, https://github.com/autogluon/fev
 Project-URL: Issues, https://github.com/autogluon/fev/issues
@@ -186,10 +186,12 @@ Classifier: License :: OSI Approved :: Apache Software License
 Classifier: Operating System :: OS Independent
 Classifier: Programming Language :: Python :: 3
 Classifier: Topic :: Scientific/Engineering :: Artificial Intelligence
-Requires-Python: >=3.10
-Requires-Dist: datasets<5.0,>=2.15
+Requires-Python: >=3.11
+Requires-Dist: datasets<6.0,>=2.21; python_version < '3.14'
+Requires-Dist: datasets<6.0,>=4.4; python_version >= '3.14'
 Requires-Dist: numpy
 Requires-Dist: pydantic~=2.0
+Requires-Dist: requests
 Requires-Dist: scipy
 Provides-Extra: s3
 Requires-Dist: s3fs; extra == 's3'

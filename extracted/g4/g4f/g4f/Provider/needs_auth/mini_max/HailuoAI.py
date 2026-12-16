@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 import json
-from typing import AsyncIterator
+from typing import Any, Optional, AsyncIterator, Union
 from aiohttp import ClientSession, FormData
 
 from ....typing import AsyncResult, Messages
@@ -25,7 +25,7 @@ from .... import debug
 
 
 class Conversation(JsonConversation):
-    def __init__(self, token: str, chatID: str, characterID: str = 1):
+    def __init__(self, token: str, chatID: str, characterID: Union[str, int] = 1) -> None:
         self.token = token
         self.chatID = chatID
         self.characterID = characterID
@@ -41,7 +41,7 @@ class HailuoAI(AsyncAuthedProvider, ProviderModelMixin):
     default_model = "minimax"
 
     @classmethod
-    async def on_auth_async(cls, proxy: str = None, **kwargs) -> AsyncIterator:
+    async def on_auth_async(cls, proxy: Optional[str] = None, **kwargs: Any) -> AsyncIterator[Any]:
         login_url = os.environ.get("G4F_LOGIN_URL")
         if login_url:
             yield RequestLogin(cls.label, login_url)
@@ -62,8 +62,8 @@ class HailuoAI(AsyncAuthedProvider, ProviderModelMixin):
         messages: Messages,
         auth_result: AuthResult,
         return_conversation: bool = True,
-        conversation: Conversation = None,
-        **kwargs,
+        conversation: Optional[Conversation] = None,
+        **kwargs: Any,
     ) -> AsyncResult:
         args = auth_result.get_dict().copy()
         args.pop("impersonate")
@@ -93,7 +93,7 @@ class HailuoAI(AsyncAuthedProvider, ProviderModelMixin):
             headers = {
                 "token": token,
                 "yy": generate_yy_header(
-                    auth_result.path_and_query, get_body_to_yy(form_data), timestamp
+                    getattr(auth_result, "path_and_query"), get_body_to_yy(form_data), timestamp
                 ),
             }
             async with session.post(

@@ -17,7 +17,7 @@ commands back while a compaction runs.
 
 import asyncio
 from collections.abc import Awaitable, Callable
-from typing import Literal
+from typing import Literal, NoReturn
 
 from ...core import protocol as core_protocol
 from ..model import RuntimeModel
@@ -158,6 +158,19 @@ class ManualCompactionCoordinator:
         """Wait for the driver to stop; the Runtime's closed scheduler ends it at its next step."""
         if self._driver is not None:
             await asyncio.gather(self._driver, return_exceptions=True)
+        self.unbind()
+
+    def unbind(self) -> None:
+        """Drop Runtime callbacks so a closed Runtime leaves no reference cycle."""
+        self._driver = None
+        self._outcomes.clear()
+        self._failure = None
+        self._compacting = lambda: False
+        self._commit_start = _closed_runtime
+        self._advance = _closed_runtime
+        self._has_pending_actions = lambda: False
+        self._closing = lambda: True
+        self._notify_changed = lambda: None
 
     async def _start(
         self,
@@ -250,6 +263,10 @@ def started_compaction_id(transition: core_protocol.SessionTransition) -> str:
         if isinstance(action, core_protocol.ManualCompactionLLMCallAction):
             return action.compaction_id
     raise RuntimeError("Core accepted a manual compaction without starting or ending one")
+
+
+async def _closed_runtime(*_args: object) -> NoReturn:
+    raise RuntimeError("Session Runtime is closed")
 
 
 def _consume_driver_result(task: asyncio.Task[None]) -> None:

@@ -57,13 +57,30 @@ class _Binding:
     #: "visible here" does not mean "opened here": a task's ``init()`` used to
     #: take the parent's run for its own previous run and close it.
     owner: tuple = field(default_factory=_here)
+    #: Nested :func:`init` calls in this scope that reused this binding
+    #: (``reinit="return_previous"`` or an attached ``PROBE_RUN_ID`` run).
+    nested_inits: int = 0
+
+
+@dataclass(frozen=True)
+class _ClosedRunNote:
+    """Lightweight record of a released binding (no Run/Client refs) for clearer no-active-run errors."""
+
+    label: str
+    is_attached: bool
+    nested_inits: int
+    owner: tuple
 
 
 _current: contextvars.ContextVar["_Binding | None"] = contextvars.ContextVar(
     "probe_active_binding", default=None
 )
+_last_closed: contextvars.ContextVar["_ClosedRunNote | None"] = contextvars.ContextVar(
+    "probe_last_closed_binding", default=None
+)
 
 _process_default: "_Binding | None" = None
+_last_closed_default: "_ClosedRunNote | None" = None
 _default_lock = threading.Lock()
 #: Runs opened with ``reinit="create_new"``: never bound, so no forwarder
 #: reaches them, but still closed at exit like the bound one (W&B's exit closes
@@ -101,7 +118,7 @@ def _mark_dropped(run: "Run", n: int) -> None:
 def _bind_new(binding: _Binding, reinit_mode: str) -> None:
     """Bind a run :func:`init` just opened (online or offline) -- or, under
     ``reinit="create_new"``, keep it unbound and closed with its handle."""
-    global _process_default
+    global _process_default, _last_closed_default
     run = binding.run
     if reinit_mode == "create_new":
         # Not bound (W&B: create_new never becomes `wandb.run`), so the run
@@ -119,8 +136,10 @@ def _bind_new(binding: _Binding, reinit_mode: str) -> None:
             _retire(stale)
     else:
         _current.set(binding)
+        _last_closed.set(None)
         with _default_lock:
             _process_default = binding
+            _last_closed_default = None
             # Per-run, not per-process: a new run must not inherit the exit
             # status a previous one's exception set -- nor its exception, which
             # would be filed as THIS run's crash report, nor its exit code.
@@ -134,7 +153,7 @@ def _init_disabled(kw: dict, *, bind: bool = True) -> "Run":
     capture. Bound like a real run so ``probe.log()`` and ``probe.finish()``
     work unchanged from anywhere in the script -- unless ``bind`` is False
     (``reinit="create_new"``, whose runs are never bound)."""
-    global _process_default
+    global _process_default, _last_closed_default
     from ..run.disabled import DisabledRun
 
     run = DisabledRun(
@@ -153,25 +172,61 @@ def _init_disabled(kw: dict, *, bind: bool = True) -> "Run":
         return run  # type: ignore[return-value]
     binding = _Binding(run=run, close_client=None)  # type: ignore[arg-type]
     _current.set(binding)
+    _last_closed.set(None)
     with _default_lock:
         _process_default = binding
+        _last_closed_default = None
     return run  # type: ignore[return-value]
+
+
+def get_last_closed() -> "_ClosedRunNote | None":
+    """Most recently released binding visible to this scope, if from this process."""
+    here = (os.getpid(), threading.get_ident())
+    note = _last_closed.get()
+    if note is not None and note.owner[:2] == here:
+        return note
+    default_note = _last_closed_default
+    if default_note is not None and default_note.owner[0] == here[0]:
+        return default_note
+    return None
+
+
+def clear_last_closed() -> None:
+    """Clear the last-closed binding record for this context and process default."""
+    global _last_closed_default
+    _last_closed.set(None)
+    with _default_lock:
+        _last_closed_default = None
 
 
 def _release(binding: _Binding, *, timeout: float | None = None) -> None:
     """Unbind a closed run everywhere it is visible, and close the client init
     built for it. Once: a second call is a no-op. ``timeout`` bounds that
     client's close (`Client.close`)."""
-    global _process_default
+    global _process_default, _last_closed_default
     already = binding.closed
+    note = (
+        None
+        if already
+        else _ClosedRunNote(
+            label=str(getattr(binding.run, "slug", None) or getattr(binding.run, "id", "unknown")),
+            is_attached=binding.attached,
+            nested_inits=binding.nested_inits,
+            owner=binding.owner,
+        )
+    )
     # Mark the binding first: every context that can still see it (including
     # threads whose contextvar we cannot reach) reads this flag.
     binding.closed = True
     with _default_lock:
         if _process_default is binding:
             _process_default = None
+            if note is not None:
+                _last_closed_default = note
     if _current.get() is binding:
         _current.set(None)
+        if note is not None:
+            _last_closed.set(note)
     # Never another process's client: a forked child holds a COPY of the
     # parent's, and closing it seals the parent's outbox producer.
     try:

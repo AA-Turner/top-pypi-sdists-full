@@ -43,6 +43,7 @@ from .blobs import (
     UnloadedMessage,
     decode_message,
     decode_span,
+    encode_json,
     encode_message,
     encode_span,
     message_ref,
@@ -100,13 +101,9 @@ def identity_state(value):
 
 def fingerprint(value):
     return hashlib.sha256(
-        json.dumps(
-            identity_state(value),
-            sort_keys=True,
-            ensure_ascii=False,
-            separators=(",", ":"),
-            allow_nan=False,
-        ).encode()
+        encode_json(
+            identity_state(value), sort_keys=True, surrogate_errors="surrogatepass"
+        )
     ).hexdigest()
 
 
@@ -114,13 +111,9 @@ def row_order_fingerprint(rows):
     digest = hashlib.sha256()
     for row in rows:
         digest.update(
-            json.dumps(
-                identity_state(row),
-                sort_keys=True,
-                ensure_ascii=False,
-                separators=(",", ":"),
-                allow_nan=False,
-            ).encode()
+            encode_json(
+                identity_state(row), sort_keys=True, surrogate_errors="surrogatepass"
+            )
         )
         digest.update(b"\n")
     return digest.hexdigest()
@@ -136,13 +129,11 @@ def training_plan_fingerprint(rows, groups_per_step, steps, *, repeat_dataset=Tr
                 break
             row = rows[index % len(rows)]
             digest.update(
-                json.dumps(
+                encode_json(
                     identity_state(row),
                     sort_keys=True,
-                    ensure_ascii=False,
-                    separators=(",", ":"),
-                    allow_nan=False,
-                ).encode()
+                    surrogate_errors="surrogatepass",
+                )
             )
             digest.update(b"\n")
     return digest.hexdigest()
@@ -322,9 +313,7 @@ def _digest(data):
 
 
 def _json(value):
-    return json.dumps(
-        value, ensure_ascii=False, separators=(",", ":"), allow_nan=False
-    ).encode()
+    return encode_json(value)
 
 
 class _Loader:

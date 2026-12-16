@@ -43,11 +43,16 @@ _HELPER_OWNED = frozenset(
         c.CACHE_READ_INPUT_TOKENS,
         c.CACHE_CREATION_INPUT_TOKENS,
         "gen_ai.agent.version",
+        c.AGENT_VERSION_ALIAS,
+        c.USER_ROLE,
+        c.WORKFLOW,
+        c.REQUEST_TYPE,
     }
 )
 _HELPER_OWNED_PREFIXES = (
     "gen_ai.evaluation.",
     "montecarlo.feedback.",
+    c.COST_PREFIX,
     "exception.",
 )
 # Namespaces AO's readers interpret for messages, models, tokens, tool payloads, span kind

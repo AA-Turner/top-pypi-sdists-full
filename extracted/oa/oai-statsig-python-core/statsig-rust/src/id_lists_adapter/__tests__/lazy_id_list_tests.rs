@@ -968,6 +968,7 @@ async fn lazy_load_timings_separate_body_wait_from_publication() {
                 assert_eq!(tags["list_name"], "lazy");
                 assert_eq!(tags["outcome"], "success");
                 assert!(!tags.contains_key("storage_format"));
+                assert_eq!(tags["response_format"], "raw");
                 assert!(target.insert(tags["phase"].clone(), event.value).is_none());
             }
         }
@@ -1035,6 +1036,7 @@ async fn lazy_load_timings_follow_parallel_workers_without_duplicate_singlefligh
                 assert_eq!(tags["mode"], "lazy");
                 assert_eq!(tags["list_name"], "lazy");
                 assert_eq!(tags["outcome"], "success");
+                assert_eq!(tags["response_format"], "raw");
                 assert!(target.insert(tags["phase"].clone(), event.value).is_none());
             }
         }

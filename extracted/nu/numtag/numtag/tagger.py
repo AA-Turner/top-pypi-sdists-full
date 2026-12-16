@@ -1,4 +1,6 @@
 """Find the numbers of a text: the leftmost longest reading at each position."""
+import unicodedata
+from dataclasses import replace
 from functools import cache, lru_cache
 
 from linguatag import closest_lang, default_region, standardize_lang
@@ -6,12 +8,16 @@ from linguatag import closest_lang, default_region, standardize_lang
 from numtag import digits
 from numtag.digits import Rational
 from numtag.grammar import Grammar, Parse, Pieces
-from numtag.lexicon import (CARDINAL_ROLES, LEXICONS, Lexicon, Scale, UnsupportedLanguageError, load,
+from numtag.lexicon import (CARDINAL_ROLES, LEXICONS, Lexicon, Scale, UnsupportedLanguageError, is_reader, load,
                             writer_block)
 from numtag.lexicon import revision as lexicon_revision
 from numtag.mention import DigitRun, Form, Kind, MixedMeasure, NumberMention, Part, Reason, Role
 from numtag.roman import roman_numerals
 from numtag.tokenize import SIGNS, SUFFIX_MARK, PeriodCues, Token, fold, tokenize
+
+# The Arabic-Indic and the Extended Arabic-Indic digits, and the Arabic decimal separator.
+EASTERN_DIGITS = ("٠١٢٣٤٥٦٧٨٩", "۰۱۲۳۴۵۶۷۸۹")
+EASTERN_DECIMAL_MARK = "٫"
 
 # A weak number: an article alone before a noun, or a word with a common
 # meaning that is no number. Scores are deterministic, not probabilities.
@@ -36,9 +42,11 @@ def lexicon_name(lang: str) -> str:
     return name
 
 
+@cache
 def languages() -> tuple[str, ...]:
-    """The name of each lexicon: the languages that ``tag_numbers`` reads."""
-    return LEXICONS
+    """The name of each lexicon that reads numbers: the languages that ``tag_numbers`` reads. A writer-only
+    lexicon is in ``writer_languages`` only."""
+    return tuple(name for name in LEXICONS if is_reader(name))
 
 
 @cache
@@ -76,13 +84,40 @@ def _tokenize(text: str, lexicon: Lexicon) -> list[Token]:
                     half_units=lexicon.half_units if lexicon.half_unit_hyphen else frozenset())
 
 
-def tag_numbers(text: str, lang: str, *, scale: Scale | None = None) -> list[NumberMention]:
-    """Every non-overlapping number in ``text``, in reading order."""
+def _eastern_table(lexicon: Lexicon) -> dict[int, str]:
+    """The Eastern digits as ASCII digits, and the Arabic decimal separator as the decimal mark of the language."""
+    table = {ord(char): str(n) for run in EASTERN_DIGITS for n, char in enumerate(run)}
+    return {**table, ord(EASTERN_DECIMAL_MARK): lexicon.decimal_mark}
+
+
+def tag_numbers(text: str, lang: str, *, scale: Scale | None = None,
+                native_digits: bool = False) -> list[NumberMention]:
+    """Every non-overlapping number in ``text``, in reading order. With ``native_digits``, the Arabic-Indic and
+    Extended Arabic-Indic digits read as the digits they write in every language ("١٢" is 12), and
+    the Arabic decimal separator as the decimal mark of the language. An underscore between two letters
+    reads as a space ("twenty_one" is 21)."""
     lexicon = load(lexicon_name(lang), Scale(scale) if scale else None)
+    original = text
+    if native_digits:
+        text = text.translate(_eastern_table(lexicon))
+    text = underscores_as_spaces(text)
     tokens = _tokenize(text, lexicon)
-    mentions: list[NumberMention] = []
-    for run in _runs(tokens, lexicon):
-        mentions += _tag_run(text, lexicon, run)
+    short = [k for k, t in enumerate(tokens) if t.prefix and len(t.norm) < lexicon.script.clitic_min_rest]
+    alone = _short_words_alone(tokens, lexicon, short)
+    while True:
+        # such a word keeps its article and is a word of its own, which ends a number like any other word
+        words = [replace(t, key=None, clitic=False, prefix="", attached=False) if k in alone else t
+                 for k, t in enumerate(tokens)]
+        mentions: list[NumberMention] = []
+        for run in _runs(words, lexicon):
+            mentions += _tag_run(text, lexicon, run)
+        # a short word that ends its mention joined no word after it ("ناقص الست", "مئة والست"): it is a word
+        unjoined = {k for k in short if k not in alone and not any(
+            m.char_span[0] <= tokens[k].start and tokens[k].end < m.char_span[1] for m in mentions)}
+        if not unjoined:
+            break
+        alone |= unjoined
+    tokens = words
     # a number that stops before the suffix of its own word is no number: "seisavos" holds no six
     suffixes = {t.start for t in tokens if not t.is_digits and t.norm.startswith(SUFFIX_MARK)}
     mentions = [m for m in mentions if m.char_span[1] not in suffixes]
@@ -104,6 +139,9 @@ def tag_numbers(text: str, lang: str, *, scale: Scale | None = None) -> list[Num
     mentions.sort(key=lambda m: m.char_span)
     for mention in mentions:
         object.__setattr__(mention, "lang", lexicon.lang)  # a frozen mention takes its language here, once
+        if text != original:
+            for part in (mention, *mention.parts):  # the text of a mention is the text as written
+                object.__setattr__(part, "text", original[part.char_span[0]:part.char_span[1]])
     return mentions
 
 
@@ -214,6 +252,36 @@ def _slash_fractions(text: str, tokens: list[Token], mentions: list[NumberMentio
     return [m for m in mentions if m.char_span not in consumed] + fractions
 
 
+def _short_words_alone(tokens: list[Token], lexicon: Lexicon, short: list[int]) -> set[int]:
+    """The positions of the words whose article came off before a short rest and that no bare hundred, scale
+    or teen word follows, and no joined word with the article: ar "الست" is "the lady", but "الست مئة" is
+    600, "الست عشرة" is 16 and "الست والعشرون" is 26. Before a joined word without the article it is no
+    number: "الست وعشرون" is the lady and 20."""
+    alone = set()
+    for k in short:
+        after = tokens[k + 1:k + 3]
+        if after and not after[0].prefix and (after[0].gap.isspace() or after[0].gap == "-") and any(
+                entry.role in ("hundred", "scale_numeral", "teen") for entry in lexicon.readings.get(after[0].norm, ())):
+            continue
+        if len(after) == 2 and after[0].norm in lexicon.joiners and lexicon.definite(after[1]):
+            continue
+        alone.add(k)
+    return alone
+
+
+def underscores_as_spaces(text: str) -> str:
+    """``text`` with a space for each underscore between two letters, one character for one, so every offset
+    stays the same. A combining mark counts as a letter: hi "दो_सौ" is "दो सौ"."""
+    if "_" not in text:
+        return text
+    chars = list(text)
+    for k in range(1, len(chars) - 1):
+        if chars[k] == "_" and unicodedata.category(chars[k - 1])[0] in "LM" \
+                and unicodedata.category(chars[k + 1])[0] == "L":
+            chars[k] = " "
+    return "".join(chars)
+
+
 def _runs(tokens: list[Token], lexicon: Lexicon) -> list[list[Token]]:
     """Stretches of tokens with only spaces or hyphens between them: a
     number never crosses punctuation. A clock word joins the digits it touches
@@ -223,11 +291,17 @@ def _runs(tokens: list[Token], lexicon: Lexicon) -> list[list[Token]]:
     runs: list[list[Token]] = []
     for token in tokens:
         if runs and (token.links_to_previous() or _comma_between_classes(lexicon, runs[-1][-1], token)
+                     or _minus_before_clitic(lexicon, runs[-1][-1], token)
                      or _clock_word_joins(lexicon, runs[-1][-1], token)):
             runs[-1].append(token)
         else:
             runs.append([token])
     return runs
+
+
+def _minus_before_clitic(lexicon: Lexicon, previous: Token, token: Token) -> bool:
+    """A minus word before a number word with an article prefix: ar "ناقص الألف" is -1000."""
+    return previous.norm in lexicon.minus_words and token.gap.isspace() and lexicon.definite(token)
 
 
 def _clock_word_joins(lexicon: Lexicon, previous: Token, token: Token) -> bool:

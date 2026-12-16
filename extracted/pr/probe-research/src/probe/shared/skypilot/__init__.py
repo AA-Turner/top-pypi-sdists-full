@@ -10,7 +10,9 @@ from .settings import (
     SERVER_TAG_ENV,
     SSO_ENV,
     Settings,
+    read_server_tag,
 )
+from .outcome import LinkOutcome
 from .skypilot import LINKED_REQUESTS, TaskChanges, TaskView, link_request, record_jobs
 
 #: The entry names `probe compute connect` installs (T3).
@@ -22,6 +24,7 @@ __all__ = [
     "ENROLL_TOKEN_ENV",
     "KEY_ENV",
     "LINKED_REQUESTS",
+    "LinkOutcome",
     "NODE_ACTIVITY_ENV",
     "PLUGIN_CLASS",
     "POLICY_PATH",
@@ -31,5 +34,6 @@ __all__ = [
     "TaskChanges",
     "TaskView",
     "link_request",
+    "read_server_tag",
     "record_jobs",
 ]

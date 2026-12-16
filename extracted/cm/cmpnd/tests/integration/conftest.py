@@ -28,6 +28,7 @@ import httpx
 import pytest
 
 from cmpnd._http import upload_auth_headers
+from cmpnd_ingest.endpoints import Endpoints
 
 CMPND_API_KEY = os.environ.get("CMPND_API_KEY")
 CMPND_ENDPOINT = os.environ.get("CMPND_ENDPOINT", "http://localhost:3000")
@@ -88,7 +89,7 @@ def upload_deploy_zip(create_resp: dict, zip_bytes: bytes) -> None:
     upload_url = create_resp["upload_url"]
     headers = {
         "Content-Type": "application/zip",
-        **upload_auth_headers(upload_url, CMPND_ENDPOINT, CMPND_API_KEY or ""),
+        **upload_auth_headers(upload_url, Endpoints(CMPND_ENDPOINT), CMPND_API_KEY or ""),
     }
     with httpx.Client(timeout=30.0) as client:
         resp = client.put(upload_url, content=zip_bytes, headers=headers)

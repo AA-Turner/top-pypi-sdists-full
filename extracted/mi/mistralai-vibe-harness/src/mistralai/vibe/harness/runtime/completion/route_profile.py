@@ -8,7 +8,7 @@ from typing import cast
 
 from ...core import protocol as core_protocol
 from ..logging import get_logger
-from .config import CompletionConfig
+from .config import CompletionConfig, MistralCompletionConfig, is_public_mistral_api
 from .profile import (
     CatalogueEntry,
     CompiledProfile,
@@ -45,6 +45,9 @@ def compile_completion_profile(
             max_tokens=config.pinned_max_tokens(),
         ),
         catalogue,
+        mistral_public_api=(
+            isinstance(config, MistralCompletionConfig) and is_public_mistral_api(config.base_url)
+        ),
     )
 
 
@@ -57,6 +60,7 @@ def core_model_facts(facts: ModelFacts) -> core_protocol.ModelFacts:
         # Each InputModality value is the Core literal of the same name.
         input_modalities=cast("list[core_protocol.InputModality]", list(facts.input_modalities)),
         image_cost=core_protocol.FixedImageCostRule(tokens=facts.image_cost.tokens),
+        max_images=facts.max_images,
     )
 
 

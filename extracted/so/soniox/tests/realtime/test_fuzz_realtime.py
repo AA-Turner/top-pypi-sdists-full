@@ -55,9 +55,7 @@ def _script_session(rng: random.Random, ws: MockWebSocket) -> list[str]:
     else:
         ws.close_after_recv()
 
-    actions = [
-        rng.choice(["audio", "keepalive", "finalize"]) for _ in range(rng.randint(0, 5))
-    ]
+    actions = [rng.choice(["audio", "keepalive", "finalize"]) for _ in range(rng.randint(0, 5))]
     if rng.random() < 0.8:
         actions.append("finish")
     return actions
@@ -90,7 +88,7 @@ def test_realtime_session_survives_random_failures(client: SonioxClient, seed: i
     ws = MockWebSocket()
     actions = _script_session(rng, ws)
 
-    with patch("soniox.realtime.stt.sync_ws_connect", return_value=ws):
+    with patch("soniox.realtime.stt.sync_connect", return_value=ws):
         try:
             with client.realtime.stt.connect(config=CONFIG) as session:
                 _drive(session, actions)

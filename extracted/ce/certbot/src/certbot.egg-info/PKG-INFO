@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: certbot
-Version: 5.11.0
+Version: 5.12.0
 Summary: ACME client
 Author: Certbot Project
 License-Expression: Apache-2.0
@@ -11,7 +11,6 @@ Classifier: Intended Audience :: System Administrators
 Classifier: Operating System :: POSIX :: Linux
 Classifier: Programming Language :: Python
 Classifier: Programming Language :: Python :: 3
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
@@ -22,16 +21,15 @@ Classifier: Topic :: System :: Installation/Setup
 Classifier: Topic :: System :: Networking
 Classifier: Topic :: System :: Systems Administration
 Classifier: Topic :: Utilities
-Requires-Python: >=3.10
+Requires-Python: >=3.11
 Description-Content-Type: text/x-rst
 License-File: LICENSE.txt
-Requires-Dist: acme>=5.11.0
+Requires-Dist: acme>=5.12.0
 Requires-Dist: ConfigArgParse>=1.5.3
 Requires-Dist: configobj>=5.0.6
 Requires-Dist: cryptography>=47.0.0
 Requires-Dist: distro>=1.7.0
-Requires-Dist: importlib_metadata>=8.6.1; python_version < "3.10"
-Requires-Dist: josepy>=2.0.0
+Requires-Dist: josepy>=2.4.0
 Requires-Dist: parsedatetime>=2.6
 Requires-Dist: pyrfc3339
 Requires-Dist: pywin32>=300; sys_platform == "win32"
@@ -65,10 +63,10 @@ Requires-Dist: types-setuptools; extra == "test"
 Requires-Dist: uv; extra == "test"
 Requires-Dist: wheel; extra == "test"
 Provides-Extra: apache
-Requires-Dist: certbot-apache>=5.11.0; extra == "apache"
+Requires-Dist: certbot-apache>=5.12.0; extra == "apache"
 Requires-Dist: python-augeas; extra == "apache"
 Provides-Extra: nginx
-Requires-Dist: certbot-nginx>=5.11.0; extra == "nginx"
+Requires-Dist: certbot-nginx>=5.12.0; extra == "nginx"
 Requires-Dist: PyOpenSSL>=25.0.0; extra == "nginx"
 Requires-Dist: pyparsing>=3.0.0; extra == "nginx"
 Provides-Extra: all

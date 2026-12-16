@@ -54,7 +54,7 @@ def has_queued_record(client: Any, run_id: str, *, should_scan_any_size: bool = 
         from ...delivery.journal.run_ops import RunOps
         from ...delivery.status_fields import StatusField
 
-        status = Journal.read_status(journal.dir, include_receipts=False) or {}
+        status = Journal.read_status(journal.dir, include_receipts=False, should_follow_pause=False) or {}
         if not should_scan_any_size and int(status.get(StatusField.PENDING) or 0) > _MAX_SCANNED_OPS:
             return True
         ops = RunOps(journal, run_id, blocking_only=False, queues=journal.namespaces()).pending()

@@ -34,6 +34,26 @@ def _stop_path(journal):
     return journal.dir / ".worker-stop"
 
 
+#: A queue's ask to its sleeping worker to look again now, by its mtime (`outbox._wake_stamp`): a sign-in
+#: (`Journal.clear_auth_block`): runs held for a credential are tried at once, their backoff forgotten.
+WAKE_NAME = ".wake"
+#: The same ask for the runs waiting for their chat's project (daemon-files-runs D20): a chat's project was set
+#: (`probe session home set`, the rescue sweep). Its own file: it forgets no other run's 429 or 503 backoff.
+WAITING_WAKE_NAME = ".wake-waiting"
+
+
+def signal_worker(directory) -> bool:
+    """Ask the worker draining the queue at ``directory``, if one sleeps, to look again now at its runs waiting for
+    their chat's project (`WAITING_WAKE_NAME`). True when the ask was written; never raises."""
+    from ....foundation.durable.durable import now_iso
+
+    try:
+        durable.write_text_atomic(os.path.join(str(directory), WAITING_WAKE_NAME), now_iso() + "\n", mode=0o600)
+        return True
+    except OSError:
+        return False
+
+
 def _write_caps(journal, *, features: frozenset = WORKER_FEATURES) -> None:
     """Advertise what this worker delivers, and its ``features``. Best-effort: without the file a
     producer assumes the oldest caps and asks for a restart (safe)."""
@@ -47,6 +67,8 @@ def _write_caps(journal, *, features: frozenset = WORKER_FEATURES) -> None:
         version = str(getattr(probe, "__version__", "") or "")
     except Exception:  # noqa: BLE001
         version = ""
+    from ....foundation.identity import ProcessIdentity  # first use: off the service's import path
+
     try:
         durable.write_text_atomic(
             _caps_path(journal),
@@ -56,7 +78,8 @@ def _write_caps(journal, *, features: frozenset = WORKER_FEATURES) -> None:
                     "version": version,
                     "kinds": sorted(OP_KINDS),
                     "features": sorted(features),
-                    "pid": os.getpid(),
+                    # Who holds the lease, also for a reader on another host (audit 12-13 F11, F14).
+                    **ProcessIdentity.get_current().to_record(),
                 }
             )
             + "\n",
@@ -70,24 +93,24 @@ def _drop_caps(journal) -> None:
     """Remove the caps file on the way out, if it is still this worker's."""
     import json
 
+    from ....foundation.identity import ProcessIdentity
+
     try:
         caps = json.loads(_caps_path(journal).read_text())
-        if caps.get("pid") == os.getpid():
+        holder = ProcessIdentity.from_record(caps)
+        if holder is not None and holder.pid == os.getpid() and holder.is_local():
             _caps_path(journal).unlink(missing_ok=True)
     except (OSError, ValueError, AttributeError):
         pass
 
 
-def _pid_alive(pid: object) -> bool:
-    if not isinstance(pid, int) or pid <= 0:
-        return False
-    try:
-        oscompat.probe_pid(pid)
-    except ProcessLookupError:
-        return False
-    except OSError:
-        return True  # exists, not ours to signal
-    return True
+def _is_holder_alive(caps: dict) -> bool:
+    """Is the process a caps file names alive? Another host's or PID namespace's counts as
+    alive: the lease is held, and its pid means nothing here."""
+    from ....foundation.identity import Liveness, ProcessIdentity
+
+    holder = ProcessIdentity.from_record(caps) if isinstance(caps.get("pid"), int) else None
+    return holder is not None and holder.get_liveness() is not Liveness.GONE
 
 
 #: What every worker predating caps files delivers; anything else it dead-letters.
@@ -112,7 +135,7 @@ def live_worker_kinds(directory: str | None = None) -> frozenset | None:
         caps = json.loads(_caps_path(journal).read_text())
     except (OSError, ValueError):
         return _LEGACY_KINDS  # a worker that predates caps
-    if not isinstance(caps, dict) or not _pid_alive(caps.get("pid")):
+    if not isinstance(caps, dict) or not _is_holder_alive(caps):
         return _LEGACY_KINDS  # a stale file; the lease holder is someone else
     kinds = caps.get("kinds")
     return frozenset(k for k in kinds if isinstance(k, str)) if isinstance(kinds, list) else (
@@ -199,6 +222,26 @@ def worker_holder(queue) -> "tuple[object, str] | None":
     return caps.get("pid"), str(caps.get("version") or "")
 
 
+def get_holder_name(queue) -> str | None:
+    """Who holds ``queue``'s lease, in words, as its caps file names it (`pid 12, 0.870.0`; `pid 12 on node-b, ...`
+    for another host's, F11), or None when the lease is free."""
+    import json
+
+    from ....foundation.identity import ProcessIdentity, get_host_name
+
+    if _lease_is_free(queue):
+        return None
+    try:
+        caps = json.loads(_caps_path(queue).read_text())
+    except (OSError, ValueError):
+        caps = {}
+    holder = ProcessIdentity.from_record(caps) if isinstance(caps, dict) else None
+    if holder is None:
+        return "a worker that does not say which"
+    where = f" on {holder.host}" if holder.host and holder.host != get_host_name() else ""
+    return f"pid {holder.pid}{where}, {str(caps.get('version') or '') or 'unknown release'}"
+
+
 def live_worker_has(feature: str, directory: str | None = None) -> bool | None:
     """Whether the worker holding ``directory``'s lease advertises ``feature``: None when no
     worker holds it, False for one that predates the feature (or its caps file)."""
@@ -213,7 +256,7 @@ def live_worker_has(feature: str, directory: str | None = None) -> bool | None:
         caps = json.loads(_caps_path(journal).read_text())
     except (OSError, ValueError):
         return False
-    if not isinstance(caps, dict) or not _pid_alive(caps.get("pid")):
+    if not isinstance(caps, dict) or not _is_holder_alive(caps):
         return False
     features = caps.get("features")
     return isinstance(features, list) and feature in features

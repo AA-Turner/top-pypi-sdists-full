@@ -11,7 +11,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
-from shipmill import cli_command
+from shipmill import cli_command, model
 from shipmill import refused as catalogue
 from shipmill.app import is_plain_repo
 from shipmill.autonomy import AutonomyPolicy
@@ -31,6 +31,7 @@ MAX_SESSIONS = 8  # [agents] max_sessions' ceiling: the most gate sessions at on
 _IDLE_DAYS = 3  # an idle subject that names nothing to wait on is handed once more after this (spec 092)
 _PARKED_DAYS = 7  # a TRIAGED issue with nothing new on it goes back to triage after this (spec 092)
 _MAX_DAYS = 90
+CACHE_DAYS = 7  # S-158-19: the item cache's age bound by default, a reader's max_age with none stated
 # deprecated and ignored in 0.60.0 (S-031-21), refused since: dropped on load, it turns nothing
 # off (spec 052, D-64)
 PLUGIN_UPDATE_REMOVED = catalogue.PLUGIN_UPDATE.removed
@@ -187,8 +188,8 @@ def verify_of(table: Table) -> tuple[str, ...]:
 ROLES = "[agents.roles]"
 MAINTAINER = "maintainer"  # the role every step an agent can't do falls back to (spec 036)
 _ROLE_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,44}")  # its label, role:<name>, stays within GitHub's 50
-_LOGIN = r"[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}"
-_TEAM = re.compile(rf"@(?P<org>{_LOGIN})/(?P<slug>[A-Za-z0-9][A-Za-z0-9_-]{{0,99}})")  # as triage_state.py
+_ORG = r"[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}"  # an organization's login, as GitHub allows one
+_TEAM = re.compile(rf"@(?P<org>{_ORG})/(?P<slug>[A-Za-z0-9][A-Za-z0-9_-]{{0,99}})")  # as triage_state.py
 
 
 class RolesError(ReleaseError):
@@ -222,7 +223,7 @@ class Login:
     def __post_init__(self) -> None:
         if self.value.lower().endswith("[bot]"):
             raise ReleaseError(f"{self.value!r} is an App's bot; a role is filled by people")
-        if not re.fullmatch(_LOGIN, self.value):
+        if model.LOGIN.fullmatch(self.value) is None:
             raise ReleaseError(f"{self.value!r} is neither a GitHub login nor a team as @org/team")
 
     @property
@@ -335,6 +336,7 @@ class AgentsConfig:
     sweep_hours: int = _SWEEP_HOURS  # the gate reads the timed sections this often (spec 046)
     idle_days: int = _IDLE_DAYS  # an idle subject naming nothing to wait on is handed again after this; 0: never
     parked_days: int = _PARKED_DAYS  # a TRIAGED issue with nothing new goes back to triage after this; 0: never
+    cache_days: int = CACHE_DAYS  # S-158-19: an item cache row older than this is read again (spec 158)
     catch_up: bool = True  # each tick fast-forwards the local default branch when it can't lose work (#886, D-66)
     # deprecated by D-161 and read by nothing, as the gate sends no desktop notification; None
     # without the key, so doctor warns only when it is set
@@ -373,6 +375,9 @@ class AgentsConfig:
     # [agents] max_sessions: the most gate sessions that run at once in the repo, 1 to 8 (spec 116);
     # 1, the default, records and checks one launch as before it (D-63)
     max_sessions: int = 1
+    # [agents] fanout_usage: a session dispatches one agent at a time once a usage window is this
+    # percent used, 1 to 100 (spec 157); no default (D-63), None: no threshold
+    fanout_usage: int | None = None
     # [autonomy] with spec 040's legacy reading of the prompt, as `shipmill autonomy` reads it;
     # load and Policy.parse set it, parse alone can't, as it sees [agents] only
     autonomy: AutonomyPolicy = AutonomyPolicy()
@@ -396,6 +401,7 @@ class AgentsConfig:
             "sweep_hours",
             "idle_days",
             "parked_days",
+            "cache_days",
             "catch_up",
             "notify",
             "remind_hours",
@@ -417,6 +423,7 @@ class AgentsConfig:
             "claim_minutes",
             "state_labels",
             "max_sessions",
+            "fanout_usage",
             "sandbox",
         )
         sandbox, malformed = (
@@ -447,11 +454,13 @@ class AgentsConfig:
         stall = table.integer("stall_minutes", default=_STALL_MINUTES, low=0, high=_MAX_STALL_MINUTES)
         idle_days = table.integer("idle_days", default=_IDLE_DAYS, low=0, high=_MAX_DAYS)
         parked_days = table.integer("parked_days", default=_PARKED_DAYS, low=0, high=_MAX_DAYS)
+        cache_days = table.integer("cache_days", default=CACHE_DAYS, low=1, high=_MAX_DAYS)  # S-158-19
         claim_minutes = table.integer("claim_minutes", default=CLAIM_MINUTES, low=MINUTES_MIN, high=MINUTES_MAX)
         assert retry is not None and prune_hours is not None and sweep_hours is not None  # defaults were given
         assert max_wait is not None and stall is not None
         max_sessions = table.integer("max_sessions", default=1, low=1, high=MAX_SESSIONS)  # S-116-1
         assert idle_days is not None and parked_days is not None and claim_minutes is not None
+        assert cache_days is not None
         assert max_sessions is not None
         return cls(
             prompt=prompt,
@@ -461,6 +470,7 @@ class AgentsConfig:
             sweep_hours=sweep_hours,
             idle_days=idle_days,
             parked_days=parked_days,
+            cache_days=cache_days,
             catch_up=table.boolean("catch_up", default=True),
             notify=table.boolean("notify", default=True) if "notify" in table.raw else None,
             remind_hours=remind,
@@ -483,6 +493,8 @@ class AgentsConfig:
             # S-131-10: deprecated, still checked: a value that isn't a boolean is refused
             state_labels=table.boolean("state_labels", default=False) if "state_labels" in table.raw else None,
             max_sessions=max_sessions,
+            # S-157-10: a whole percent, a bool or a float refused by the read, naming the key
+            fanout_usage=table.integer("fanout_usage", default=None, low=1, high=100),
             sandbox=sandbox,
             refused=(*refusals, *malformed, *off_host),
         )
@@ -544,6 +556,7 @@ class GhIdentity:
     merge: MergeMethod | None = None  # None: no key, which reads as squash
     claim_minutes: int = CLAIM_MINUTES  # [agents] claim_minutes, `shipmill claim`'s lease (S-102-15)
     questions: int | None = None  # [agents] questions: queue's limit line from the labels too (S-120-10, S-123-9)
+    fanout_usage: int | None = None  # [agents] fanout_usage, `shipmill usage`'s threshold (spec 157)
 
     @property
     def trailer(self) -> str | None:
@@ -576,6 +589,7 @@ def gh_identity_of(root: Path) -> GhIdentity:
         agents.merge,
         agents.claim_minutes,
         agents.questions,
+        agents.fanout_usage,
     )
 
 

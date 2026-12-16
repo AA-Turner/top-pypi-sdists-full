@@ -285,6 +285,66 @@ def gen_futures_night_weekend_data() -> None:
     save_parquet_with_hash(df, "futures_night_weekend.parquet")
 
 
+def gen_stock_daily_close_stamp_data() -> None:
+    """Generate A-share daily bars stamped at the 15:00 close.
+
+    600000.SH，2024-01-02 起 5 个交易日，时间戳打在 15:00（常见的日线打戳方式），
+    价格序列与 ``stock_t1`` 相同。场景不传 ``freq``：引擎须识别为日线并补出
+    ``时间戳 − 24h`` 的区间，否则这些 K 线落在收盘集合竞价里。
+    """
+    dates = pd.bdate_range("2024-01-02", periods=5)
+    rows = [
+        (10.0, 10.5, 9.5, 10.2, 1000),
+        (11.22, 11.22, 11.22, 11.22, 500),
+        (10.1, 10.1, 10.1, 10.1, 500),
+        (10.5, 10.8, 10.2, 10.6, 1000),
+        (10.6, 11.0, 10.5, 10.8, 1000),
+    ]
+    data = [
+        {
+            "timestamp": day + pd.Timedelta(hours=15),
+            "open": o,
+            "high": h,
+            "low": low,
+            "close": c,
+            "volume": v,
+            "symbol": "600000.SH",
+        }
+        for day, (o, h, low, c, v) in zip(dates, rows)
+    ]
+    save_parquet_with_hash(pd.DataFrame(data), "stock_daily_close_stamp.parquet")
+
+
+def gen_stock_stamp_tax_schedule_data() -> None:
+    """Generate A-share daily bars across the 2023-08-28 stamp tax cut.
+
+    600000.SH，2023-08-23、24、25、28、29 五个交易日(只有日期)，价格序列与
+    ``stock_t1`` 相同。场景用 ``broker_profile="cn_stock_standard"``：两笔卖出
+    分别在 08-25(税率 0.1%)与 08-29(税率 0.05%)成交。
+    """
+    days = ["2023-08-23", "2023-08-24", "2023-08-25", "2023-08-28", "2023-08-29"]
+    rows = [
+        (10.0, 10.5, 9.5, 10.2, 1000),
+        (11.22, 11.22, 11.22, 11.22, 500),
+        (10.1, 10.1, 10.1, 10.1, 500),
+        (10.5, 10.8, 10.2, 10.6, 1000),
+        (10.6, 11.0, 10.5, 10.8, 1000),
+    ]
+    data = [
+        {
+            "timestamp": pd.Timestamp(day),
+            "open": o,
+            "high": h,
+            "low": low,
+            "close": c,
+            "volume": v,
+            "symbol": "600000.SH",
+        }
+        for day, (o, h, low, c, v) in zip(days, rows)
+    ]
+    save_parquet_with_hash(pd.DataFrame(data), "stock_stamp_tax_schedule.parquet")
+
+
 if __name__ == "__main__":
     gen_stock_data()
     gen_future_data()
@@ -292,3 +352,5 @@ if __name__ == "__main__":
     gen_cancel_data()
     gen_stock_minute_auction_data()
     gen_futures_night_weekend_data()
+    gen_stock_daily_close_stamp_data()
+    gen_stock_stamp_tax_schedule_data()

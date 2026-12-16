@@ -1,3 +1,8 @@
+import inspect
+
+_WRAPPED = "_error_boundary_wrapped"
+
+
 class ErrorBoundary:
     @staticmethod
     def wrap(instance):
@@ -8,6 +13,11 @@ class ErrorBoundary:
                     "evaluate_layer_for_deferred_experiment_exposure",
                     "log_deferred_experiment_exposure_DO_NOT_USE",
                     "register_typed_config_callback",
+                    "subscribe",
+                    "subscribe_signal",
+                    "export_specs_snapshot",
+                    "_INTERNAL_subscribe",
+                    "_INTERNAL_subscribe_internal",
                     "_INTERNAL_get_typed_config",
                     "_INTERNAL_typed_config_context",
                     "_INTERNAL_typed_config_updates",
@@ -15,10 +25,20 @@ class ErrorBoundary:
                     continue
                 original = getattr(instance, name)
 
-                if hasattr(original, '_error_boundary_wrapped'):
+                if hasattr(original, _WRAPPED):
                     continue
 
                 def create_wrapped(method_name, orig_method):
+                    if inspect.iscoroutinefunction(orig_method):
+                        async def async_wrapped(*args, **kwargs):
+                            try:
+                                return await orig_method(*args, **kwargs)
+                            except Exception as error:
+                                ErrorBoundary._on_error(method_name, error)
+                                return None
+                        setattr(async_wrapped, _WRAPPED, True)
+                        return async_wrapped
+
                     def wrapped(*args, **kwargs):
                         try:
                             return orig_method(*args, **kwargs)
@@ -26,7 +46,7 @@ class ErrorBoundary:
                             ErrorBoundary._on_error(method_name, error)
                             return None
 
-                    setattr(wrapped, "_error_boundary_wrapped", True)
+                    setattr(wrapped, _WRAPPED, True)
                     return wrapped
 
                 setattr(instance, name, create_wrapped(name, original))

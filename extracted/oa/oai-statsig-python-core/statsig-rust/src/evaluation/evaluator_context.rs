@@ -83,6 +83,7 @@ pub(crate) enum MissingIdList {
 pub struct EvaluatorContext<'a> {
     pub user: &'a StatsigUserInternal<'a, 'a>,
     pub specs_data: &'a SpecsResponseFull,
+    pub(crate) compiled: Option<&'a super::compiled::ResolvedSpecCache>,
     pub(crate) unavailable_values: Option<&'a UnavailableValues>,
     pub(crate) retained_conditions: Option<&'a RetainedConditions>,
     pub id_list_resolver: IdListResolution<'a>,
@@ -95,6 +96,9 @@ pub struct EvaluatorContext<'a> {
     pub nested_gate_memo: NestedGateMemo,
     pub(crate) sampling_metadata_revision: u64,
     pub(crate) reuse_default_only_layer_values: bool,
+    pub(crate) native_layer_values: bool,
+    pub(crate) skip_pure_failed_rule_conditions: bool,
+    pub(crate) stop_after_rule_failure: bool,
     pub should_user_third_party_parser: bool,
     pub(crate) capture_nested_experiment_exposures: bool,
     pub(crate) manual_layer_exposure_only: bool,
@@ -102,7 +106,11 @@ pub struct EvaluatorContext<'a> {
     /// Distinguishes a body that failed lazy materialization from an empty list.
     pub(crate) unresolved_missing_id_lists: bool,
     pub(crate) remote_id_lists: Option<RemoteIdListSession<'a>>,
+    /// Async config probes retain their selected dependencies across hydration.
+    /// None on ordinary evaluations and hypothetical missing-list recovery paths.
+    pub(crate) lazy_dynamic_config_targets: Option<Vec<InternedString>>,
     pub(crate) missing_id_list: MissingIdList,
+    pub(crate) saw_unlisted_id_list: bool,
     // A mapping or nested experiment can reset its result before recovery runs.
     pub(super) parser_failure: Option<&'static str>,
     pub(super) is_probe: bool,
@@ -128,6 +136,7 @@ impl<'a> EvaluatorContext<'a> {
         Self {
             user,
             specs_data,
+            compiled: None,
             unavailable_values: None,
             retained_conditions: None,
             id_list_resolver,
@@ -141,13 +150,18 @@ impl<'a> EvaluatorContext<'a> {
             nested_gate_memo: AHashMap::new(),
             sampling_metadata_revision: 0,
             reuse_default_only_layer_values: false,
+            native_layer_values: false,
+            skip_pure_failed_rule_conditions: false,
+            stop_after_rule_failure: false,
             should_user_third_party_parser,
             capture_nested_experiment_exposures,
             manual_layer_exposure_only: false,
             nested_experiment_exposures: Vec::new(),
             unresolved_missing_id_lists: false,
             remote_id_lists: None,
+            lazy_dynamic_config_targets: None,
             missing_id_list: MissingIdList::Legacy,
+            saw_unlisted_id_list: false,
             parser_failure: None,
             is_probe: false,
             evaluation_time: None,
@@ -160,10 +174,13 @@ impl<'a> EvaluatorContext<'a> {
     pub(super) fn for_probe(&self, recorded: RecordedInputs<'a>) -> Self {
         Self {
             nested_count: self.nested_count,
+            compiled: self.compiled,
             unavailable_values: self.unavailable_values,
             retained_conditions: self.retained_conditions,
             unresolved_missing_id_lists: self.unresolved_missing_id_lists,
             reuse_default_only_layer_values: self.reuse_default_only_layer_values,
+            skip_pure_failed_rule_conditions: self.skip_pure_failed_rule_conditions,
+            stop_after_rule_failure: self.stop_after_rule_failure,
             manual_layer_exposure_only: self.manual_layer_exposure_only,
             missing_id_list: MissingIdList::UseSpecDefault,
             is_probe: true,

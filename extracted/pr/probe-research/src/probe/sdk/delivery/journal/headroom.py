@@ -130,7 +130,7 @@ class HeadroomMixin:
 
     def _refresh_pending_estimate(self) -> int:
         """Re-seed `_pending_estimate` from status.json. One small file read."""
-        status = self.read_status(self.dir, include_receipts=False) or {}
+        status = self.read_status(self.dir, include_receipts=False, should_follow_pause=False) or {}
         try:
             pending = int(status.get(StatusField.PENDING) or 0)
         except (TypeError, ValueError):
@@ -158,8 +158,11 @@ class HeadroomMixin:
         try:
             # Store it, or the next append's delta would rebuild the stale number from status.json
             # and refuse again. Bounded: this runs on the `log()` path; a busy lock skips the store.
-            with self._lock_append_bounded():
-                self._write_status_locked(recount=False, set_pending=count)
+            def store() -> None:
+                with self._lock_append_bounded():
+                    self._write_status_locked(recount=False, set_pending=count)
+
+            self._retry_if_folder_gone(store)  # the lock never makes a deleted queue (`_ensure_again` does)
         except AppendLockBusy:
             pass
         self._pending_estimate = count
@@ -274,7 +277,7 @@ class HeadroomMixin:
         ):
             self._appends_since_sibling = 0
             sibling = self.dir.parent if self.receipt_enabled else self.dir / DELIVERY_NAMESPACE
-            other = self.read_status(sibling, include_receipts=False) or {}
+            other = self.read_status(sibling, include_receipts=False, should_follow_pause=False) or {}
             try:
                 self._sibling_pending = int(other.get(StatusField.PENDING) or 0)
             except (TypeError, ValueError):
@@ -292,7 +295,8 @@ class HeadroomMixin:
             return None
         try:
             size = os.path.getsize(src_path)
-            free = shutil.disk_usage(self.blobs_dir).free
+            # A deleted queue is made again first, so the floor is measured on the right disk.
+            free = self._retry_if_folder_gone(lambda: shutil.disk_usage(self.blobs_dir).free)
         except OSError:
             return None
         if free - copies * size >= floor:

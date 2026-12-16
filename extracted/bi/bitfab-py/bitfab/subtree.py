@@ -27,6 +27,7 @@ from typing import Any, Callable
 
 from bitfab.constants import _replay_context
 from bitfab.error_chain import describe_error
+from bitfab.shared_span_content import SharedSpanContent
 from bitfab.trace_metadata import record_caller_trace_metadata
 from bitfab.warn_once import warn_once
 
@@ -700,6 +701,7 @@ def _emit_entry(
     result: Any,
     error: str | None,
     experiment_id: str | None = None,
+    shared_content: SharedSpanContent | None = None,
 ) -> None:
     function_id, function_file, function_line = function_identity(session, entry.code)
     nested = entry.nested_trace
@@ -714,6 +716,7 @@ def _emit_entry(
     )
     session.emit(
         **payload_bytes,
+        shared_content=shared_content,
         own_trace_function_key=own_key,
         experiment_id=experiment_id,
         span_id=entry.span_id,
@@ -973,6 +976,7 @@ def _close(code: Any, result: Any, error: str | None) -> Any:
         context: Any = None
         written: list[Any] = []
         recorded = False
+        shared_content = SharedSpanContent() if len(sessions) > 1 else None
         for session in sessions:
             entry = suspended_entries[session]
             stack = stacks.get(session, ())
@@ -998,7 +1002,7 @@ def _close(code: Any, result: Any, error: str | None) -> Any:
                 continue
             if not entry.emit or entry.span_id is None:
                 continue
-            _emit_entry(session, entry, result, error)
+            _emit_entry(session, entry, result, error, shared_content=shared_content)
         _open.set(updated)
         if recorded and reader is not None:
             mark_usage_recorded()
@@ -1198,7 +1202,14 @@ class BorrowedSpan:
             if not entry.mirror or entry.span_id is None:
                 continue
             with contextlib.suppress(Exception):
-                _emit_entry(session, entry, output, error, self._experiment_id)
+                _emit_entry(
+                    session,
+                    entry,
+                    output,
+                    error,
+                    self._experiment_id,
+                    (self._details or {}).get("sharedContent"),
+                )
 
     def _entry_for(self, session: Session, stack: tuple[_Open, ...]) -> _Open | None:
         if session.trace_id == self._trace_id:

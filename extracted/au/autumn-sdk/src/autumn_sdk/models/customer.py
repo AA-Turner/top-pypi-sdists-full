@@ -2488,6 +2488,130 @@ class Referral(BaseModel):
     created_at: float
 
 
+class CustomerPaymentMethodCardTypedDict(TypedDict):
+    brand: str
+    r"""The card brand, e.g. visa, mastercard, amex."""
+    last4: str
+    r"""The last four digits of the card number."""
+    exp_month: float
+    r"""The month the card expires, 1 to 12."""
+    exp_year: float
+    r"""The four-digit year the card expires."""
+    funding: NotRequired[str]
+    r"""How the card is funded: credit, debit, prepaid or unknown."""
+
+
+class CustomerPaymentMethodCard(BaseModel):
+    brand: str
+    r"""The card brand, e.g. visa, mastercard, amex."""
+
+    last4: str
+    r"""The last four digits of the card number."""
+
+    exp_month: float
+    r"""The month the card expires, 1 to 12."""
+
+    exp_year: float
+    r"""The four-digit year the card expires."""
+
+    funding: Optional[str] = None
+    r"""How the card is funded: credit, debit, prepaid or unknown."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        optional_fields = set(["funding"])
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                if val is not None or k not in optional_fields:
+                    m[k] = val
+
+        return m
+
+
+class CustomerPaymentMethodBankAccountTypedDict(TypedDict):
+    bank_name: Nullable[str]
+    r"""The name of the bank."""
+    last4: Nullable[str]
+    r"""The last four digits of the account number."""
+
+
+class CustomerPaymentMethodBankAccount(BaseModel):
+    bank_name: Nullable[str]
+    r"""The name of the bank."""
+
+    last4: Nullable[str]
+    r"""The last four digits of the account number."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                m[k] = val
+
+        return m
+
+
+class CustomerPaymentMethodTypedDict(TypedDict):
+    id: str
+    r"""The ID of the payment method. Pass it as payment_method_id to charge this payment method."""
+    type: str
+    r"""The type of payment method, e.g. card, us_bank_account, sepa_debit."""
+    is_default: bool
+    r"""Whether a charge uses this payment method when no payment_method_id is given. True for exactly one payment method when the customer has any."""
+    created_at: float
+    r"""When the payment method was created, in milliseconds since the Unix epoch."""
+    card: Nullable[CustomerPaymentMethodCardTypedDict]
+    r"""Card details. Null unless type is card."""
+    us_bank_account: Nullable[CustomerPaymentMethodBankAccountTypedDict]
+    r"""Bank account details. Null unless type is us_bank_account."""
+
+
+class CustomerPaymentMethod(BaseModel):
+    id: str
+    r"""The ID of the payment method. Pass it as payment_method_id to charge this payment method."""
+
+    type: str
+    r"""The type of payment method, e.g. card, us_bank_account, sepa_debit."""
+
+    is_default: bool
+    r"""Whether a charge uses this payment method when no payment_method_id is given. True for exactly one payment method when the customer has any."""
+
+    created_at: float
+    r"""When the payment method was created, in milliseconds since the Unix epoch."""
+
+    card: Nullable[CustomerPaymentMethodCard]
+    r"""Card details. Null unless type is card."""
+
+    us_bank_account: Nullable[CustomerPaymentMethodBankAccount]
+    r"""Bank account details. Null unless type is us_bank_account."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                m[k] = val
+
+        return m
+
+
 class BillingDetailsAddressTypedDict(TypedDict):
     line1: NotRequired[Nullable[str]]
     line2: NotRequired[Nullable[str]]
@@ -2623,6 +2747,35 @@ class BillingDetails(BaseModel):
         return m
 
 
+class AccountTypedDict(TypedDict):
+    id: Nullable[str]
+    r"""The account's ID, or null if none has been set."""
+    name: Nullable[str]
+    r"""The account's name, if set."""
+
+
+class Account(BaseModel):
+    id: Nullable[str]
+    r"""The account's ID, or null if none has been set."""
+
+    name: Nullable[str]
+    r"""The account's name, if set."""
+
+    @model_serializer(mode="wrap")
+    def serialize_model(self, handler):
+        serialized = handler(self)
+        m = {}
+
+        for n, f in type(self).model_fields.items():
+            k = f.alias or n
+            val = serialized.get(k, serialized.get(n))
+
+            if val != UNSET_SENTINEL:
+                m[k] = val
+
+        return m
+
+
 class CustomerTypedDict(TypedDict):
     id: Nullable[str]
     r"""Your unique identifier for the customer."""
@@ -2657,7 +2810,7 @@ class CustomerTypedDict(TypedDict):
     flags: Dict[str, FlagsTypedDict]
     r"""Boolean feature flags keyed by feature ID, showing enabled access for on/off features."""
     legal_entity_id: NotRequired[str]
-    r"""ID of the legal entity this customer is billed through, or an empty string if legal entities aren't configured."""
+    r"""ID of the legal entity this customer is billed through. Omitted when legal entities aren't configured."""
     config: NotRequired[CustomerConfigTypedDict]
     r"""Configuration for the customer."""
     processors: NotRequired[CustomerProcessorsTypedDict]
@@ -2676,8 +2829,12 @@ class CustomerTypedDict(TypedDict):
     r"""Referral records for this customer."""
     payment_method: NotRequired[Nullable[Any]]
     r"""The customer's default payment method."""
+    payment_methods: NotRequired[List[CustomerPaymentMethodTypedDict]]
+    r"""The customer's saved payment methods, newest first. Custom payment methods, which Autumn can't charge, are left out."""
     billing_details: NotRequired[Nullable[BillingDetailsTypedDict]]
     r"""Billing details from the linked Stripe customer. Returned only if billing_details is provided in the expand parameter."""
+    account: NotRequired[Nullable[AccountTypedDict]]
+    r"""The account this customer is linked to, or null if it isn't in one. Returned only with the `account` expand."""
 
 
 class Customer(BaseModel):
@@ -2730,7 +2887,7 @@ class Customer(BaseModel):
     r"""Boolean feature flags keyed by feature ID, showing enabled access for on/off features."""
 
     legal_entity_id: Optional[str] = None
-    r"""ID of the legal entity this customer is billed through, or an empty string if legal entities aren't configured."""
+    r"""ID of the legal entity this customer is billed through. Omitted when legal entities aren't configured."""
 
     config: Optional[CustomerConfig] = None
     r"""Configuration for the customer."""
@@ -2759,8 +2916,14 @@ class Customer(BaseModel):
     payment_method: OptionalNullable[Any] = UNSET
     r"""The customer's default payment method."""
 
+    payment_methods: Optional[List[CustomerPaymentMethod]] = None
+    r"""The customer's saved payment methods, newest first. Custom payment methods, which Autumn can't charge, are left out."""
+
     billing_details: OptionalNullable[BillingDetails] = UNSET
     r"""Billing details from the linked Stripe customer. Returned only if billing_details is provided in the expand parameter."""
+
+    account: OptionalNullable[Account] = UNSET
+    r"""The account this customer is linked to, or null if it isn't in one. Returned only with the `account` expand."""
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
@@ -2776,7 +2939,9 @@ class Customer(BaseModel):
                 "rewards",
                 "referrals",
                 "payment_method",
+                "payment_methods",
                 "billing_details",
+                "account",
             ]
         )
         nullable_fields = set(
@@ -2790,6 +2955,7 @@ class Customer(BaseModel):
                 "rewards",
                 "payment_method",
                 "billing_details",
+                "account",
             ]
         )
         serialized = handler(self)

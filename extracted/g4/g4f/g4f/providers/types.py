@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from typing import Union, Dict, Type
-from ..typing import Messages, CreateResult
+from typing import Dict, List, Optional, Type, Union
+from ..typing import Messages as Messages, CreateResult
 
 
 class BaseProvider(ABC):
@@ -19,9 +19,9 @@ class BaseProvider(ABC):
         params (str): List parameters for the provider.
     """
 
-    url: str = None
+    url: Optional[str] = None
     working: bool = False
-    active_by_default: bool = None
+    active_by_default: Optional[bool] = None
     needs_auth: bool = False
     supports_stream: bool = False
     supports_message_history: bool = False
@@ -30,7 +30,7 @@ class BaseProvider(ABC):
     live: int = 0
 
     @classmethod
-    def get_dict(cls) -> Dict[str, str]:
+    def get_dict(cls) -> Dict[str, Optional[str]]:
         """
         Get a dictionary representation of the provider.
 
@@ -62,10 +62,12 @@ class BaseRetryProvider(BaseProvider):
     __name__: str = "RetryProvider"
     supports_stream: bool = True
     use_stream_timeout: bool = True
-    last_provider: Type[BaseProvider] = None
+    last_provider: Optional[Type[BaseProvider]] = None
+    providers: List[ProviderType] = []
 
 
-ProviderType = Union[Type[BaseProvider], BaseRetryProvider]
+# A provider class, or a provider instance (retry lists, config routes).
+ProviderType = Union[Type[BaseProvider], BaseProvider]
 
 
 class Streaming:

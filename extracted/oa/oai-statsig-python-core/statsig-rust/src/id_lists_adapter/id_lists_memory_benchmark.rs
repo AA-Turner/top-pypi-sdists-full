@@ -250,7 +250,6 @@ async fn eager_id_list_init_benchmark() {
     });
     let compact = std::env::var("BENCH_ENCODING").unwrap() == "ef";
     let options = StatsigOptions {
-        enable_id_lists: Some(true),
         enable_id_list_elias_fano: Some(compact),
         id_lists_url: Some(std::env::var("BENCH_MANIFEST_URL").unwrap()),
         id_list_init_build_concurrency: std::env::var("BENCH_BUILD_LIMIT")

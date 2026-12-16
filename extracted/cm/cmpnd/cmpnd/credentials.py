@@ -122,6 +122,8 @@ class Provider:
 
 
 if TYPE_CHECKING:
+    from cmpnd_ingest.endpoints import Endpoints
+
     # Type checkers read the deprecated names as the classes; at run time __getattr__
     # returns them with a warning.
     Credential = Provider
@@ -289,7 +291,7 @@ def _not_found_message(name: str, names: builtins.list[str], nearest: str | None
     return message
 
 
-def _client(api_key: str | None, endpoint: str | None) -> Any:
+def _client(api_key: str | None, endpoint: str | Endpoints | None) -> Any:
     """Build a transport on the ``cmpnd.configure()`` account, as ``cmpnd._traces`` does.
 
     Only the deprecated :func:`get` and :func:`list` use it. The transport is imported
@@ -299,8 +301,8 @@ def _client(api_key: str | None, endpoint: str | None) -> Any:
     from . import _account, _http, configuration
 
     cfg = configuration.get_config()
-    resolved_endpoint = _account.endpoint(endpoint, cfg.endpoint if cfg else None)
-    resolved_key = _account.api_key(api_key, resolved_endpoint, cfg.api_key if cfg else None)
+    addresses = _account.endpoints(endpoint, cfg.endpoints if cfg else None)
+    resolved_key = _account.api_key(api_key, addresses.app, cfg.api_key if cfg else None)
     if not resolved_key:
-        raise _http.ApiError(_account.missing_key_message(resolved_endpoint))
-    return _http.ApiClient(resolved_key, resolved_endpoint)
+        raise _http.ApiError(_account.missing_key_message(addresses.app))
+    return _http.ApiClient(resolved_key, addresses)

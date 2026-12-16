@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
-from typing import Optional, Tuple
+from typing import Any, Optional, Tuple
 from urllib.parse import urlparse
 
 from ..providers.types import ProviderType
@@ -64,7 +64,7 @@ class AuthManager:
                 api_key = None
             if api_key:
                 debug.log(f"Loading API key for {provider_name} from stored credentials")
-                return api_key
+                return str(api_key)
         return None
 
     @classmethod
@@ -93,7 +93,7 @@ class AuthManager:
     def resolve_api_key(
         cls,
         provider: ProviderType,
-        api_key: Optional[str | dict] = None,
+        api_key: Optional[str | dict[str, Any]] = None,
     ) -> Tuple[Optional[str], Optional[str]]:
         """Resolve the best API key for *provider* and report where it came from.
 
@@ -104,7 +104,7 @@ class AuthManager:
         provided = None
         if isinstance(api_key, dict):
             provided = api_key.get(provider.get_parent()) or api_key.get(
-                provider.__name__
+                getattr(provider, "__name__", type(provider).__name__)
             )
         elif isinstance(api_key, str):
             provided = api_key
@@ -124,7 +124,7 @@ class AuthManager:
     def get_auth_status(
         cls,
         provider: ProviderType,
-        api_key: Optional[str | dict] = None,
+        api_key: Optional[str | dict[str, Any]] = None,
     ) -> ProviderAuthStatus:
         """Detect whether *provider* is usable without an interactive login."""
         key, source = cls.resolve_api_key(provider, api_key)
@@ -194,7 +194,7 @@ class AuthManager:
     def is_authed(
         cls,
         provider: ProviderType,
-        api_key: Optional[str | dict] = None,
+        api_key: Optional[str | dict[str, Any]] = None,
     ) -> bool:
         """True when credentials or a usable cached session are present."""
         return cls.get_auth_status(provider, api_key).configured

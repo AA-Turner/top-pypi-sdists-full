@@ -352,11 +352,36 @@ class EvaluationRunResponse(BaseModel):
         show_run_response(self)
 
 
-class EvaluationRunCreationResponse(EvaluationRunResponse):
-    # Only present on the creation response: used to build a console run URL that
-    # auto-redirects to the right org/workspace (see _EvaluationManager._build_run_url).
+class RunEvaluationSummary(BaseModel):
+    id: str
+    name: str
+    slug: str
+
+
+class RunProjectSummary(BaseModel):
+    id: str
+    name: str
+    slug: str
+
+
+class EvaluationRunWithRefsResponse(EvaluationRunResponse):
+    """A run with the evaluation and project it belongs to, and its AI Studio link.
+
+    Returned by ``evaluation.beta.get_run()``, ``evaluation.beta.create_run()`` and the cross-evaluation search.
+    """
+
+    evaluation: RunEvaluationSummary | None = None
+    project: RunProjectSummary | None = None
+    # The caller's org/workspace: the run URL's shareContext needs both to open the right console context.
     organization_id: str | None = None
     workspace_id: str | None = None
+    # The run's page in AI Studio, built by the SDK (not sent by the API). None without a known console
+    # host (local stacks), or when the backend predates the evaluation and project on this response.
+    run_url: str | None = None
+
+
+class EvaluationRunCreationResponse(EvaluationRunWithRefsResponse):
+    """The run ``evaluation.beta.create_run()`` created."""
 
 
 class PaginatedResult[T](BaseModel):
@@ -376,29 +401,6 @@ class ListEvaluationsResponse(BaseModel):
 
 class ListEvaluationRunsResponse(BaseModel):
     runs: PaginatedResult[EvaluationRunResponse]
-
-
-class RunEvaluationSummary(BaseModel):
-    id: str
-    name: str
-    slug: str
-
-
-class RunProjectSummary(BaseModel):
-    id: str
-    name: str
-    slug: str
-
-
-class EvaluationRunWithRefsResponse(EvaluationRunResponse):
-    """A run from the cross-evaluation search, with the evaluation and project it belongs to: what a run
-    URL needs when only the run ID is known (``rescore()``)."""
-
-    evaluation: RunEvaluationSummary | None = None
-    project: RunProjectSummary | None = None
-    # The caller's org/workspace, as on the run creation response: the run URL's shareContext needs both.
-    organization_id: str | None = None
-    workspace_id: str | None = None
 
 
 class SearchAllEvaluationRunsResponse(BaseModel):

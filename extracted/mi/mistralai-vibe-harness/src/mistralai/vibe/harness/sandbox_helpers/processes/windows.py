@@ -133,6 +133,65 @@ _PEEK_NAMED_PIPE.argtypes = [
     ctypes.POINTER(wintypes.DWORD),
 ]
 _PEEK_NAMED_PIPE.restype = wintypes.BOOL
+_INITIALIZE_ATTRIBUTE_LIST = _KERNEL32.InitializeProcThreadAttributeList
+_INITIALIZE_ATTRIBUTE_LIST.argtypes = [
+    ctypes.c_void_p,
+    wintypes.DWORD,
+    wintypes.DWORD,
+    ctypes.POINTER(ctypes.c_size_t),
+]
+_INITIALIZE_ATTRIBUTE_LIST.restype = wintypes.BOOL
+_UPDATE_ATTRIBUTE = _KERNEL32.UpdateProcThreadAttribute
+_UPDATE_ATTRIBUTE.argtypes = [
+    ctypes.c_void_p,
+    wintypes.DWORD,
+    ctypes.c_size_t,
+    ctypes.c_void_p,
+    ctypes.c_size_t,
+    ctypes.c_void_p,
+    ctypes.c_void_p,
+]
+_UPDATE_ATTRIBUTE.restype = wintypes.BOOL
+_DELETE_ATTRIBUTE_LIST = _KERNEL32.DeleteProcThreadAttributeList
+_DELETE_ATTRIBUTE_LIST.argtypes = [ctypes.c_void_p]
+_DELETE_ATTRIBUTE_LIST.restype = None
+_CREATE_PROCESS = _KERNEL32.CreateProcessW
+_CREATE_PROCESS.argtypes = [
+    wintypes.LPCWSTR,
+    wintypes.LPWSTR,
+    ctypes.c_void_p,
+    ctypes.c_void_p,
+    wintypes.BOOL,
+    wintypes.DWORD,
+    ctypes.c_void_p,
+    wintypes.LPCWSTR,
+    ctypes.c_void_p,
+    ctypes.c_void_p,
+]
+_CREATE_PROCESS.restype = wintypes.BOOL
+_DUPLICATE_HANDLE = _KERNEL32.DuplicateHandle
+_DUPLICATE_HANDLE.argtypes = [
+    wintypes.HANDLE,
+    wintypes.HANDLE,
+    wintypes.HANDLE,
+    ctypes.POINTER(wintypes.HANDLE),
+    wintypes.DWORD,
+    wintypes.BOOL,
+    wintypes.DWORD,
+]
+_DUPLICATE_HANDLE.restype = wintypes.BOOL
+_GET_CURRENT_PROCESS = _KERNEL32.GetCurrentProcess
+_GET_CURRENT_PROCESS.argtypes = []
+_GET_CURRENT_PROCESS.restype = wintypes.HANDLE
+_WAIT_FOR_SINGLE_OBJECT = _KERNEL32.WaitForSingleObject
+_WAIT_FOR_SINGLE_OBJECT.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+_WAIT_FOR_SINGLE_OBJECT.restype = wintypes.DWORD
+_GET_EXIT_CODE_PROCESS = _KERNEL32.GetExitCodeProcess
+_GET_EXIT_CODE_PROCESS.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+_GET_EXIT_CODE_PROCESS.restype = wintypes.BOOL
+_TERMINATE_PROCESS = _KERNEL32.TerminateProcess
+_TERMINATE_PROCESS.argtypes = [wintypes.HANDLE, wintypes.UINT]
+_TERMINATE_PROCESS.restype = wintypes.BOOL
 
 _ADVAPI32 = _WINDOWS_DLL("advapi32", use_last_error=True)
 _CONVERT_STRING_SECURITY_DESCRIPTOR = _ADVAPI32.ConvertStringSecurityDescriptorToSecurityDescriptorW
@@ -220,6 +279,19 @@ _CONTAINER_INHERIT_ACE = 0x02
 _FILE_ALL_ACCESS = 0x001F01FF
 _PROCESS_TERMINATE = 0x0001
 _PROCESS_SET_QUOTA = 0x0100
+_PROCESS_DUP_HANDLE = 0x0040
+_PROCESS_CREATE_PROCESS = 0x0080
+_PROC_THREAD_ATTRIBUTE_PARENT_PROCESS = 0x00020000
+_PROC_THREAD_ATTRIBUTE_HANDLE_LIST = 0x00020002
+_EXTENDED_STARTUPINFO_PRESENT = 0x00080000
+_CREATE_UNICODE_ENVIRONMENT = 0x00000400
+_DETACHED_PROCESS = 0x00000008
+_STARTF_USESTDHANDLES = 0x00000100
+_DUPLICATE_CLOSE_SOURCE = 0x00000001
+_DUPLICATE_SAME_ACCESS = 0x00000002
+_WAIT_OBJECT_0 = 0
+_WAIT_TIMEOUT = 0x00000102
+_INFINITE = 0xFFFFFFFF
 _THREAD_SUSPEND_RESUME = 0x0002
 _TH32CS_SNAPTHREAD = 0x00000004
 _INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
@@ -318,6 +390,42 @@ class _ThreadEntry(ctypes.Structure):
     ]
 
 
+class _StartupInfo(ctypes.Structure):
+    _fields_ = [
+        ("cb", wintypes.DWORD),
+        ("lpReserved", wintypes.LPWSTR),
+        ("lpDesktop", wintypes.LPWSTR),
+        ("lpTitle", wintypes.LPWSTR),
+        ("dwX", wintypes.DWORD),
+        ("dwY", wintypes.DWORD),
+        ("dwXSize", wintypes.DWORD),
+        ("dwYSize", wintypes.DWORD),
+        ("dwXCountChars", wintypes.DWORD),
+        ("dwYCountChars", wintypes.DWORD),
+        ("dwFillAttribute", wintypes.DWORD),
+        ("dwFlags", wintypes.DWORD),
+        ("wShowWindow", wintypes.WORD),
+        ("cbReserved2", wintypes.WORD),
+        ("lpReserved2", ctypes.c_void_p),
+        ("hStdInput", wintypes.HANDLE),
+        ("hStdOutput", wintypes.HANDLE),
+        ("hStdError", wintypes.HANDLE),
+    ]
+
+
+class _StartupInfoEx(ctypes.Structure):
+    _fields_ = [("StartupInfo", _StartupInfo), ("lpAttributeList", ctypes.c_void_p)]
+
+
+class _ProcessInformation(ctypes.Structure):
+    _fields_ = [
+        ("hProcess", wintypes.HANDLE),
+        ("hThread", wintypes.HANDLE),
+        ("dwProcessId", wintypes.DWORD),
+        ("dwThreadId", wintypes.DWORD),
+    ]
+
+
 class _JobObject:
     def __init__(self, handle: int) -> None:
         self._handle: int | None = handle
@@ -405,9 +513,11 @@ class ProcessTreeJob:
     processes outlive it, as on other systems.
 
     The job refuses breakaway: Git Bash starts its programs outside any job that allows it.
-    So a process server that a command starts stays in that command's job, and a stop of the
-    command, when it times out or is cancelled, also ends the server and the Session's
-    background processes. On POSIX the server leads its own session and survives.
+    So a process server that a command starts is created as a child of the host's worker,
+    outside the job (`start_under_parent`), when the host names its worker
+    (`process_tree.PROCESS_SERVER_PARENT_ENV`) and Windows accepts the start: a stop of the
+    command then leaves the server and the Session's background processes running, as the
+    server's own session does on POSIX. Otherwise the server stays in the job.
     """
 
     def __init__(self, job: _JobObject) -> None:
@@ -448,6 +558,157 @@ class ProcessTreeJob:
 
     def close(self) -> None:
         self._job.close()
+
+
+class ProcessUnderParent:
+    """A process that `start_under_parent` started: what the process client reads of a `Popen`."""
+
+    def __init__(self, handle: int, pid: int, args: list[str]) -> None:
+        self._handle: int | None = handle
+        self.pid = pid
+        self.args = args
+        self.returncode: int | None = None
+
+    def poll(self) -> int | None:
+        return self._wait_milliseconds(0)
+
+    def wait(self, timeout: float | None = None) -> int:
+        returncode = self._wait_milliseconds(
+            _INFINITE if timeout is None else max(0, int(timeout * 1000))
+        )
+        if returncode is None:
+            raise subprocess.TimeoutExpired(self.args, timeout or 0)
+        return returncode
+
+    def terminate(self) -> None:
+        handle = self._handle
+        if handle is None or self.poll() is not None:
+            return
+        if not _TERMINATE_PROCESS(handle, 1):
+            error = _last_winerror()
+            if self.poll() is None:
+                raise error
+
+    def kill(self) -> None:
+        self.terminate()
+
+    def _wait_milliseconds(self, milliseconds: int) -> int | None:
+        handle = self._handle
+        if handle is None:
+            return self.returncode
+        waited = _WAIT_FOR_SINGLE_OBJECT(handle, milliseconds)
+        if waited == _WAIT_TIMEOUT:
+            return None
+        if waited != _WAIT_OBJECT_0:
+            raise _last_winerror()
+        exit_code = wintypes.DWORD()
+        if not _GET_EXIT_CODE_PROCESS(handle, ctypes.byref(exit_code)):
+            raise _last_winerror()
+        self.returncode = exit_code.value
+        self._close()
+        return self.returncode
+
+    def _close(self) -> None:
+        handle = self._handle
+        self._handle = None
+        if handle is not None:
+            _CLOSE_HANDLE(handle)
+
+    def __del__(self) -> None:
+        self._close()
+
+
+def start_under_parent(
+    parent_process_id: int, args: list[str], *, env: dict[str, str], output_descriptor: int
+) -> ProcessUnderParent:
+    """Start `args` detached, as a child of the process `parent_process_id`, with stdout and
+    stderr on `output_descriptor`.
+
+    The child joins the parent's job, not the caller's: a stop that terminates the job of the
+    command that called this leaves the child running.
+    """
+    parent = _OPEN_PROCESS(_PROCESS_CREATE_PROCESS | _PROCESS_DUP_HANDLE, False, parent_process_id)
+    if not parent:
+        raise _last_winerror()
+    try:
+        # The child inherits handles from its parent: the output handle is copied there for the
+        # child, then closed there.
+        output = wintypes.HANDLE()
+        if not _DUPLICATE_HANDLE(
+            _GET_CURRENT_PROCESS(),
+            _GET_OS_HANDLE(output_descriptor),
+            parent,
+            ctypes.byref(output),
+            0,
+            True,
+            _DUPLICATE_SAME_ACCESS,
+        ):
+            raise _last_winerror()
+        try:
+            return _create_process_under(parent, output, args, env)
+        finally:
+            _DUPLICATE_HANDLE(parent, output, None, None, 0, False, _DUPLICATE_CLOSE_SOURCE)
+    finally:
+        _CLOSE_HANDLE(parent)
+
+
+def _create_process_under(
+    parent: int, output: wintypes.HANDLE, args: list[str], env: dict[str, str]
+) -> ProcessUnderParent:
+    size = ctypes.c_size_t()
+    _INITIALIZE_ATTRIBUTE_LIST(None, 2, 0, ctypes.byref(size))
+    attributes = ctypes.create_string_buffer(size.value)
+    if not _INITIALIZE_ATTRIBUTE_LIST(attributes, 2, 0, ctypes.byref(size)):
+        raise _last_winerror()
+    try:
+        # The attribute list points at these values until it is deleted.
+        parent_value = wintypes.HANDLE(parent)
+        inherited = (wintypes.HANDLE * 1)(output.value)
+        for attribute, value, value_size in (
+            (
+                _PROC_THREAD_ATTRIBUTE_PARENT_PROCESS,
+                ctypes.byref(parent_value),
+                ctypes.sizeof(parent_value),
+            ),
+            (_PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited, ctypes.sizeof(inherited)),
+        ):
+            if not _UPDATE_ATTRIBUTE(attributes, 0, attribute, value, value_size, None, None):
+                raise _last_winerror()
+        startup = _StartupInfoEx()
+        startup.StartupInfo.cb = ctypes.sizeof(startup)
+        startup.StartupInfo.dwFlags = _STARTF_USESTDHANDLES
+        startup.StartupInfo.hStdOutput = output.value
+        startup.StartupInfo.hStdError = output.value
+        startup.lpAttributeList = ctypes.addressof(attributes)
+        block = "".join(
+            f"{name}={value}\0"
+            for name, value in sorted(env.items(), key=lambda item: item[0].upper())
+        )
+        # UTF-16, ended by a second NUL: a character outside the BMP takes two code units.
+        environment = ctypes.create_string_buffer(
+            block.encode("utf-16-le", "surrogatepass") + b"\0\0"
+        )
+        information = _ProcessInformation()
+        if not _CREATE_PROCESS(
+            None,
+            ctypes.create_unicode_buffer(subprocess.list2cmdline(args)),
+            None,
+            None,
+            True,
+            _CREATE_NEW_PROCESS_GROUP
+            | _DETACHED_PROCESS
+            | _EXTENDED_STARTUPINFO_PRESENT
+            | _CREATE_UNICODE_ENVIRONMENT,
+            environment,
+            os.getcwd(),
+            ctypes.byref(startup),
+            ctypes.byref(information),
+        ):
+            raise _last_winerror()
+    finally:
+        _DELETE_ATTRIBUTE_LIST(attributes)
+    _CLOSE_HANDLE(information.hThread)
+    return ProcessUnderParent(cast(int, information.hProcess), information.dwProcessId, args)
 
 
 @dataclass(slots=True)

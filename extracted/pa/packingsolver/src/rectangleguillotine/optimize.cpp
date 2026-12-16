@@ -441,6 +441,9 @@ void optimize_milp_three_spaces(
     milp_parameters.timer = parameters.timer;
     milp_parameters.timer.add_end_boolean(&algorithm_formatter.end_boolean());
     milp_parameters.optimization_mode = parameters.optimization_mode;
+    milp_parameters.disable_heuristics = parameters.milp_three_spaces_disable_heuristics;
+    if (!parameters.milp_logs_prefix.empty())
+        milp_parameters.milp_logs_prefix = parameters.milp_logs_prefix + "_milp_three_spaces";
     milp_parameters.new_solution_callback = [&algorithm_formatter](
             const rectangleguillotine::Output& ps_output)
     {
@@ -461,6 +464,9 @@ void optimize_milp_two_staged(
     milp_parameters.timer = parameters.timer;
     milp_parameters.timer.add_end_boolean(&algorithm_formatter.end_boolean());
     milp_parameters.optimization_mode = parameters.optimization_mode;
+    milp_parameters.disable_heuristics = parameters.milp_two_staged_disable_heuristics;
+    if (!parameters.milp_logs_prefix.empty())
+        milp_parameters.milp_logs_prefix = parameters.milp_logs_prefix + "_milp_two_staged";
     milp_parameters.new_solution_callback = [&algorithm_formatter](
             const rectangleguillotine::Output& ps_output)
     {

@@ -1,6 +1,7 @@
 const MAX_REQUEST_PATH_LENGTH: usize = 64;
 
 const DOWNLOAD_CONFIG_SPECS_ENDPOINT: &str = "download_config_specs";
+const DOWNLOAD_CONFIG_SPECS_DELTAS_ENDPOINT: &str = "download_config_specs_deltas";
 const GET_ID_LISTS_ENDPOINT: &str = "get_id_lists";
 const DOWNLOAD_ID_LIST_FILE_ENDPOINT: &str = "download_id_list_file";
 const DYNAMIC_CONFIG_VALUE_ENDPOINT: &str = "dynamic_config_value";
@@ -251,6 +252,7 @@ fn get_version_and_endpoint_for_latency<'a>(
 
 fn is_latency_loggable_endpoint(endpoint: &str) -> bool {
     endpoint == DOWNLOAD_CONFIG_SPECS_ENDPOINT
+        || endpoint == DOWNLOAD_CONFIG_SPECS_DELTAS_ENDPOINT
         || endpoint == GET_ID_LISTS_ENDPOINT
         || endpoint == DOWNLOAD_ID_LIST_FILE_ENDPOINT
         || endpoint == DYNAMIC_CONFIG_VALUE_ENDPOINT

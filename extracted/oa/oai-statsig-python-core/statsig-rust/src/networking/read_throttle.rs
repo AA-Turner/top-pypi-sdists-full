@@ -16,6 +16,7 @@ use url::{Origin, Url};
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum ReadKind {
     Specs,
+    SpecsRecovery,
     Value,
     Manifest,
     File,
@@ -184,7 +185,11 @@ impl NetworkClient {
         let Some(origin) = origin(&args.url) else {
             return send.await;
         };
-        let key = (kind, origin);
+        // Both DCS endpoints share the same per-origin cooldown.
+        let key = match kind {
+            ReadKind::SpecsRecovery => (ReadKind::Specs, origin),
+            _ => (kind, origin),
+        };
         let deadline = if matches!(kind, ReadKind::Membership) {
             Instant::now() // A single latency-sensitive lookup can defer to the next caller.
         } else {

@@ -16,11 +16,13 @@ from albucore.utils import (
     _LINUX_X86_64,
     _MACOS_ARM64,
     _MAX_OPENCV_CHANNELS,
+    _clip_owned_float32_to_float16,
     clip,
     maybe_process_in_chunks,
 )
 
 _MACOS_FLOAT32_BOX_BLUR_MIN_ELEMENTS = 20_480
+_FLOAT16_INFINITY_BITS = 0x7C00
 _LINUX_FLOAT32_BOX_BLUR_MIN_ELEMENTS = 230_400
 _SEPARABLE_FLOAT32_CONVOLVE_MIN_ELEMENTS = {
     (3, 7): 921_600,
@@ -43,6 +45,8 @@ _LINUX_SEPARABLE_FLOAT32_CONVOLVE_MIN_ELEMENTS = (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from numpy.typing import NDArray
 
     from albucore._types import ImageArrayT
@@ -71,6 +75,24 @@ def _identity_morphology_copy(
     else:
         identity = np.count_nonzero(kernel) == 1 and kernel[kernel.shape[0] // 2, kernel.shape[1] // 2] != 0
     return cast("ImageArrayT", image.copy(order="C")) if identity else None
+
+
+# upstream: opencv/opencv#30359 (open; PR #30360 open, 4.x port #31221): remove when a release ships CV_16F erode and
+# dilate.
+def _morphology_float16_nonnegative(
+    img: ImageArrayT,
+    kernel: NDArray[Any],
+    operation: Callable[..., np.ndarray],
+) -> ImageArrayT | None:
+    """Filter non-negative finite or +inf float16 data as CV_16U when center-active kernel prevents border sentinels."""
+    if img.dtype != np.float16 or img.size == 0 or kernel[kernel.shape[0] // 2, kernel.shape[1] // 2] == 0:
+        return None
+    bits = img.view(np.uint16)
+    if bits.max() > _FLOAT16_INFINITY_BITS:
+        return None
+    destination = np.empty_like(bits, order="C") if img.shape[-1] == 1 else None
+    result = operation(bits, kernel, dst=destination, iterations=1)
+    return cast("ImageArrayT", result.view(np.float16))
 
 
 def _separable_float32_min_elements(channels: int, ksize: int) -> int | None:
@@ -164,11 +186,13 @@ def box_blur(img: ImageArrayT, ksize: int) -> ImageArrayT:
 
     Images use HWC with an explicit trailing channel, including C=1.
     """
+    if ksize <= 1:
+        return cast("ImageArrayT", img.copy(order="C"))
     if img.shape[-1] > _MAX_OPENCV_CHANNELS:
         return cast("ImageArrayT", maybe_process_in_chunks(box_blur, ksize=ksize)(img))
-    if img.dtype == np.uint8 and ksize > 1:
+    if img.dtype == np.uint8:
         return cast("ImageArrayT", cv2.blur(img, (ksize, ksize), dst=np.empty_like(img, order="C")))
-    if img.dtype == np.float32 and ksize > 1 and img.flags.c_contiguous:
+    if img.dtype == np.float32 and img.flags.c_contiguous:
         channels = img.shape[-1]
         macos_route = _MACOS_ARM64 and img.size >= _MACOS_FLOAT32_BOX_BLUR_MIN_ELEMENTS
         linux_route = _LINUX_X86_64 and channels > 1 and img.size >= _LINUX_FLOAT32_BOX_BLUR_MIN_ELEMENTS
@@ -201,6 +225,9 @@ def erode(img: ImageArrayT, kernel: NDArray[Any]) -> ImageArrayT:
     if identity_result is not None:
         return identity_result
     if img.dtype.type is np.float16:
+        fast_result = _morphology_float16_nonnegative(img, kernel, cv2.erode)
+        if fast_result is not None:
+            return fast_result
         working = _opencv_working_image(img, copy=False)
         cv2.erode(working, kernel, dst=working, iterations=1)
         return cast("ImageArrayT", convert_dtype(working, cast("np.dtype[np.float16]", img.dtype)))
@@ -228,6 +255,9 @@ def dilate(img: ImageArrayT, kernel: NDArray[Any]) -> ImageArrayT:
     if identity_result is not None:
         return identity_result
     if img.dtype.type is np.float16:
+        fast_result = _morphology_float16_nonnegative(img, kernel, cv2.dilate)
+        if fast_result is not None:
+            return fast_result
         working = _opencv_working_image(img, copy=False)
         cv2.dilate(working, kernel, dst=working, iterations=1)
         return cast("ImageArrayT", convert_dtype(working, cast("np.dtype[np.float16]", img.dtype)))
@@ -252,9 +282,8 @@ def convolve(img: ImageArrayT, kernel: NDArray[Any], border_mode: int = cv2.BORD
     """
     if kernel.ndim == 2 and img.shape[-1] > _MAX_OPENCV_CHANNELS:
         return cast("ImageArrayT", maybe_process_in_chunks(convolve, kernel=kernel, border_mode=border_mode)(img))
-    input_dtype = img.dtype
     is_half = img.dtype.type is np.float16
-    reuse_working = is_half or kernel.ndim == 3 or not img.flags.c_contiguous
+    reuse_working = is_half or not img.flags.c_contiguous or (kernel.ndim == 3 and img.dtype.type is not np.float32)
     working = _opencv_working_image(img, copy=reuse_working)
     result = working if reuse_working else np.empty_like(working)
     if kernel.ndim == 2:
@@ -271,7 +300,7 @@ def convolve(img: ImageArrayT, kernel: NDArray[Any], border_mode: int = cv2.BORD
                 borderType=border_mode,
             )
     if is_half:
-        return cast("ImageArrayT", clip(result, dtype=cast("np.dtype[np.float16]", input_dtype)))
+        return cast("ImageArrayT", _clip_owned_float32_to_float16(cast("NDArray[np.float32]", result)))
     return cast("ImageArrayT", clip(result, out=result))
 
 
@@ -287,8 +316,7 @@ def linear_transformation_rgb(img: ImageArrayT, transformation_matrix: NDArray[A
 
     RGB images use HWC or NHWC with one shared matrix.
     """
-    input_dtype = img.dtype
-    is_half = input_dtype.type is np.float16
+    is_half = img.dtype.type is np.float16
     working = _opencv_working_image(img, copy=False)
     if working.ndim == 3:
         result = cast(
@@ -307,7 +335,7 @@ def linear_transformation_rgb(img: ImageArrayT, transformation_matrix: NDArray[A
             transformed.reshape(original_shape),
         )
     if is_half:
-        return cast("ImageArrayT", clip(result, dtype=cast("np.dtype[np.float16]", input_dtype)))
+        return cast("ImageArrayT", _clip_owned_float32_to_float16(cast("NDArray[np.float32]", result)))
     return cast("ImageArrayT", clip(result, out=result))
 
 
@@ -340,12 +368,10 @@ def unsharp_mask(image: ImageArrayT, ksize: int, sigma: float, alpha: float, thr
         np.clip(sharpened, 0, 1, out=sharpened)
     if threshold > 0:
         cv2.absdiff(working, blurred, dst=blurred)
-        threshold_value = (
-            np.array(threshold / 255.0, dtype=np.float32)
-            if working.dtype == np.float32
-            else np.array(min(threshold, 255), dtype=np.uint8)
-        )
-        mask = cv2.compare(blurred, threshold_value, cv2.CMP_GT)
-        np.bitwise_not(mask, out=mask)
+        if working.dtype == np.uint8:
+            mask = cv2.compare(blurred, np.array(min(threshold, 255), dtype=np.uint8), cv2.CMP_LE)
+        else:
+            mask = cv2.compare(blurred, np.array(threshold / 255.0, dtype=np.float32), cv2.CMP_GT)
+            np.bitwise_not(mask, out=mask)
         cv2.copyTo(working, mask, sharpened)
     return cast("ImageArrayT", convert_dtype(sharpened, input_dtype) if input_dtype.type is np.float16 else sharpened)

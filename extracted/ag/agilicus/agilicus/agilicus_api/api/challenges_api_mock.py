@@ -16,6 +16,9 @@ class ChallengesApiMock:
         self.mock_get_webauthn_enrollment = MagicMock()
         self.mock_list_totp_enrollment = MagicMock()
         self.mock_list_webauthn_enrollments = MagicMock()
+        self.mock_patch_challenge = MagicMock()
+        self.mock_patch_challenge_merge = MagicMock()
+        self.mock_patch_challenge_json = MagicMock()
         self.mock_replace_challenge = MagicMock()
         self.mock_update_totp_enrollment = MagicMock()
         self.mock_update_webauthn_enrollment = MagicMock()
@@ -97,6 +100,24 @@ class ChallengesApiMock:
         This method mocks the original api ChallengesApi.list_webauthn_enrollments with MagicMock.
         """
         return self.mock_list_webauthn_enrollments(self, *args, **kwargs)
+
+    def patch_challenge(self, *args, **kwargs):
+        """
+        This method mocks the original api ChallengesApi.patch_challenge with MagicMock.
+        """
+        return self.mock_patch_challenge(self, *args, **kwargs)
+
+    def patch_challenge_merge(self, *args, **kwargs):
+        """
+        This method mocks the original api ChallengesApi.patch_challenge_merge with MagicMock.
+        """
+        return self.mock_patch_challenge_merge(self, *args, **kwargs)
+
+    def patch_challenge_json(self, *args, **kwargs):
+        """
+        This method mocks the original api ChallengesApi.patch_challenge_json with MagicMock.
+        """
+        return self.mock_patch_challenge_json(self, *args, **kwargs)
 
     def replace_challenge(self, *args, **kwargs):
         """

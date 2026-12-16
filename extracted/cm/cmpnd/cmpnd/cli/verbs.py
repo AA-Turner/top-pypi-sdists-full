@@ -172,7 +172,6 @@ DOMAIN_VERBS: dict[str, str] = {
     "grep": "finds where a term occurs inside one record and answers the places, not the record; "
     "show would read the whole record and list would read many",
     "continue": "starts a run from one candidate of a completed run; create would hide that it inherits its data",
-    "select": "retired: pinned a run as the program's chosen version, and now points to tag",
     "tag": "points one of a program's tags at a version, comparing against the version it held; "
     "update would hide that it can create the tag and that it changes what a name runs",
     "archive": "takes a deployment out of its program's list and stops it taking work, keeping every record; "

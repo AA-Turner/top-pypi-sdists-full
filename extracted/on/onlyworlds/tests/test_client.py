@@ -336,6 +336,44 @@ def test_rate_limited_429_is_never_retried(make_client: MakeClient, sleeps: list
     assert e.value.code == "rate_limited" and len(t.calls) == 1 and sleeps == []
 
 
+def test_a_retry_after_past_the_cap_comes_back_at_once(make_client: MakeClient, sleeps: list[float]) -> None:
+    """A daily limit's quota_exceeded can name hours: a try after the 120 s cap would be refused again."""
+    t = FakeTransport(script=[jresp(429, {"error": {"code": "quota_exceeded"}}, {"Retry-After": "3600"})])
+    with pytest.raises(ApiError) as e:
+        make_client(t).call("POST", "/media/ticket")
+    assert e.value.code == "quota_exceeded" and e.value.retry_after == 3600
+    assert len(t.calls) == 1 and sleeps == []
+    t = FakeTransport(script=[jresp(503, {"error": {"code": "server_busy"}}, {"Retry-After": "121"})])
+    with pytest.raises(ApiError):
+        make_client(t).get("character", "c-1")
+    assert len(t.calls) == 1 and sleeps == []
+
+
+def test_a_retry_after_inside_the_cap_is_waited_and_retried(make_client: MakeClient, sleeps: list[float]) -> None:
+    """A limit counted over the last 24 hours can free a slot soon: a Retry-After the cap holds is waited."""
+    ticket = {"ticket": "t", "upload_url": "https://upload.example/", "exp": 0}
+    t = FakeTransport(
+        script=[jresp(429, {"error": {"code": "quota_exceeded"}}, {"Retry-After": "120"}), jresp(201, ticket)]
+    )
+    assert make_client(t).call("POST", "/media/ticket") == ticket
+    assert len(t.calls) == 2 and sleeps == [120.0]
+
+
+def test_the_ticket_routes_carry_the_client_name(make_client: MakeClient) -> None:
+    """keel declares X-OW-Client on the image and file tickets (2026-12-16) and names the tool in the
+    record of a ticket refused at a world's daily count: the raw call sends it there and nowhere new."""
+    t = FakeTransport(handler=lambda *_: jresp(201, {"ticket": "t"}))
+    c = make_client(t)
+    c.call("POST", "/media/ticket")
+    c.call("POST", "/character/0199b6a0-6f0e-7c2a-9d1e-3b5c7a8e4f21/files", {"name": "a.pdf", "size": 3})
+    c.call("POST", "media/ticket/?x=1")
+    c.call("GET", "/character/0199b6a0-6f0e-7c2a-9d1e-3b5c7a8e4f21/files")
+    c.call("POST", "/media/remove-ticket", {"key": "k"})
+    c.call("POST", "/character/0199b6a0-6f0e-7c2a-9d1e-3b5c7a8e4f21/files/f-1/other")
+    sent = [call.headers.get("X-OW-Client") for call in t.calls]
+    assert sent == ["python", "python", "python", None, None, None]
+
+
 def test_a_body_the_client_cannot_send_raises_at_once(make_client: MakeClient, sleeps: list[float]) -> None:
     """Only the transport's own exceptions are no response; the client's refusal of a body is never retried."""
     t = FakeTransport()

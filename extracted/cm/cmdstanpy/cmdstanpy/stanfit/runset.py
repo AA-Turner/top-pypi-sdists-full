@@ -5,15 +5,12 @@ such as file locations
 
 import os
 import re
-import shutil
 import tempfile
 from datetime import datetime
-from time import time
-from typing import Optional
 
 from cmdstanpy import _TMPDIR
 from cmdstanpy.cmdstan_args import CmdStanArgs, Method
-from cmdstanpy.utils import get_logger
+from cmdstanpy.utils.filesystem import accompanying_json
 
 
 class RunSet:
@@ -31,7 +28,7 @@ class RunSet:
         args: CmdStanArgs,
         chains: int = 1,
         *,
-        chain_ids: Optional[list[int]] = None,
+        chain_ids: list[int] | None = None,
         time_fmt: str = "%Y%m%d%H%M%S",
         one_process_per_chain: bool = True,
     ) -> None:
@@ -39,10 +36,7 @@ class RunSet:
         self._args = args
         self._chains = chains
         self._one_process_per_chain = one_process_per_chain
-        if one_process_per_chain:
-            self._num_procs = chains
-        else:
-            self._num_procs = 1
+        self._num_procs = chains if one_process_per_chain else 1
         self._retcodes = [-1 for _ in range(self._num_procs)]
         self._timeout_flags = [False for _ in range(self._num_procs)]
         if chain_ids is None:
@@ -50,72 +44,89 @@ class RunSet:
         self._chain_ids = chain_ids
 
         if args.output_dir is not None:
-            self._output_dir = args.output_dir
-        else:
-            # make a per-run subdirectory of our master temp directory
-            self._output_dir = tempfile.mkdtemp(
-                prefix=args.model_name, dir=_TMPDIR
-            )
+            self._outdir = args.output_dir
+        else:  # make a per-run subdirectory of our master temp directory
+            self._outdir = tempfile.mkdtemp(prefix=args.model_name, dir=_TMPDIR)
 
         # output files prefix: ``<model_name>-<YYYYMMDDHHMM>_<chain_id>``
         self._base_outfile = (
             f'{args.model_name}-{datetime.now().strftime(time_fmt)}'
         )
-        # per-process outputs
-        self._stdout_files = [''] * self._num_procs
-        self._profile_files = [''] * self._num_procs  # optional
-        if one_process_per_chain:
-            for i in range(chains):
-                self._stdout_files[i] = self.file_path("-stdout.txt", id=i)
-                if args.save_profile:
-                    self._profile_files[i] = self.file_path(
-                        ".csv", extra="-profile", id=chain_ids[i]
-                    )
-        else:
-            self._stdout_files[0] = self.file_path("-stdout.txt")
+        self._stdout_files, self._profile_files = [], []
+        self._csv_files, self._diagnostic_files = [], []
+        self._config_files = []
+        self._metric_files = []
+
+        # per-process output files
+        if one_process_per_chain and chains > 1:
+            self._stdout_files = [
+                self.gen_file_name(".txt", extra="stdout", id=id)
+                for id in self._chain_ids
+            ]
             if args.save_profile:
-                self._profile_files[0] = self.file_path(
-                    ".csv", extra="-profile"
-                )
+                self._profile_files = [
+                    self.gen_file_name(".csv", extra="profile", id=id)
+                    for id in self._chain_ids
+                ]
+        else:
+            self._stdout_files = [self.gen_file_name(".txt", extra="stdout")]
+            if args.save_profile:
+                self._profile_files = [
+                    self.gen_file_name(".csv", extra="profile")
+                ]
 
         # per-chain output files
-        self._csv_files: list[str] = [''] * chains
-        self._diagnostic_files = [''] * chains  # optional
-
+        # Laplace writes its diagnostic file (the Hessian) as JSON
+        diagnostic_ext = ".json" if args.method == Method.LAPLACE else ".csv"
         if chains == 1:
-            self._csv_files[0] = self.file_path(".csv")
-            if args.save_latent_dynamics:
-                self._diagnostic_files[0] = self.file_path(
-                    ".csv", extra="-diagnostic"
-                )
+            self._csv_files = [self.gen_file_name(".csv")]
+            if args.save_diagnostics:
+                self._diagnostic_files = [
+                    self.gen_file_name(diagnostic_ext, extra="diagnostic")
+                ]
         else:
-            for i in range(chains):
-                self._csv_files[i] = self.file_path(".csv", id=chain_ids[i])
-                if args.save_latent_dynamics:
-                    self._diagnostic_files[i] = self.file_path(
-                        ".csv", extra="-diagnostic", id=chain_ids[i]
+            self._csv_files = [
+                self.gen_file_name(".csv", id=id) for id in self._chain_ids
+            ]
+            if args.save_diagnostics:
+                self._diagnostic_files = [
+                    self.gen_file_name(
+                        diagnostic_ext, extra="diagnostic", id=id
                     )
+                    for id in self._chain_ids
+                ]
+
+        if args.method == Method.SAMPLE:
+            self._metric_files = [
+                accompanying_json(csv_file, "metric")
+                for csv_file in self._csv_files
+            ]
+        if one_process_per_chain:
+            self._config_files = [
+                accompanying_json(csv_file, "config")
+                for csv_file in self._csv_files
+            ]
+        else:
+            self._config_files = [
+                accompanying_json(self._csv_files[0], "config")
+            ]
 
     def __repr__(self) -> str:
-        repr = 'RunSet: chains={}, chain_ids={}, num_processes={}'.format(
-            self._chains, self._chain_ids, self._num_procs
-        )
-        repr = '{}\n cmd (chain 1):\n\t{}'.format(repr, self.cmd(0))
-        repr = '{}\n retcodes={}'.format(repr, self._retcodes)
-        repr = f'{repr}\n per-chain output files (showing chain 1 only):'
-        repr = '{}\n csv_file:\n\t{}'.format(repr, self._csv_files[0])
-        if self._args.save_latent_dynamics:
-            repr = '{}\n diagnostics_file:\n\t{}'.format(
-                repr, self._diagnostic_files[0]
-            )
+        lines = [
+            f"RunSet: chains={self._chains}, chain_ids={self._chain_ids}, "
+            f"num_processes={self._num_procs}",
+            f" cmd (chain 1):\n\t{self.cmd(0)}",
+            f" retcodes={self._retcodes}",
+            " per-chain output files (showing chain 1 only):",
+            f" csv_file:\n\t{self._csv_files[0] if self._csv_files else ''}",
+        ]
+        if self._args.save_diagnostics:
+            lines.append(f" diagnostics_file:\n\t{self._diagnostic_files[0]}")
         if self._args.save_profile:
-            repr = '{}\n profile_file:\n\t{}'.format(
-                repr, self._profile_files[0]
-            )
-        repr = '{}\n console_msgs (if any):\n\t{}'.format(
-            repr, self._stdout_files[0]
-        )
-        return repr
+            lines.append(f" profile_file:\n\t{self._profile_files[0]}")
+        lines.append(f" console_msgs (if any):\n\t{self._stdout_files[0]}")
+        lines.append(f" config_files:\n\t{self._config_files[0]}")
+        return '\n'.join(lines)
 
     @property
     def model(self) -> str:
@@ -136,9 +147,9 @@ class RunSet:
     def one_process_per_chain(self) -> bool:
         """
         When True, for each chain, call CmdStan in its own subprocess.
-        When False, use CmdStan's `num_chains` arg to run parallel chains.
-        Always True if CmdStan < 2.28.
-        For CmdStan 2.28 and up, `sample` method determines value.
+        When False, use CmdStan's `num_chains` arg to run parallel chains,
+        which requires a model compiled with STAN_THREADS.
+        Determined by the `sample` method.
         """
         return self._one_process_per_chain
 
@@ -164,7 +175,7 @@ class RunSet:
                 csv_file=self.csv_files[idx],
                 diagnostic_file=(
                     self.diagnostic_files[idx]
-                    if self._args.save_latent_dynamics
+                    if self._args.save_diagnostics
                     else None
                 ),
                 profile_file=(
@@ -174,14 +185,14 @@ class RunSet:
         else:
             return self._args.compose_command(
                 idx,
-                csv_file=self.file_path('.csv'),
+                csv_file=','.join(self.csv_files),
                 diagnostic_file=(
-                    self.file_path(".csv", extra="-diagnostic")
-                    if self._args.save_latent_dynamics
+                    ','.join(self.diagnostic_files)
+                    if self._args.save_diagnostics
                     else None
                 ),
                 profile_file=(
-                    self.file_path(".csv", extra="-profile")
+                    self.gen_file_name(".csv", extra="profile")
                     if self._args.save_profile
                     else None
                 ),
@@ -200,12 +211,16 @@ class RunSet:
         """
         return self._stdout_files
 
+    @property
+    def config_files(self) -> list[str]:
+        """
+        List of paths to CmdStan config json files.
+        """
+        return self._config_files
+
     def _check_retcodes(self) -> bool:
         """Returns ``True`` when all chains have retcode 0."""
-        for code in self._retcodes:
-            if code != 0:
-                return False
-        return True
+        return all(retcode == 0 for retcode in self._retcodes)
 
     @property
     def diagnostic_files(self) -> list[str]:
@@ -217,16 +232,22 @@ class RunSet:
         """List of paths to CmdStan profiler files."""
         return self._profile_files
 
-    # pylint: disable=invalid-name
-    def file_path(
-        self, suffix: str, *, extra: str = "", id: Optional[int] = None
+    @property
+    def metric_files(self) -> list[str]:
+        """List of paths to CmdStan NUTS-HMC sampler metric files."""
+        return self._metric_files
+
+    def gen_file_name(
+        self, suffix: str, *, extra: str = "", id: int | None = None
     ) -> str:
+        """Generate a standard file name according to CmdStan output pattern"""
+        file = self._base_outfile
+        if extra:
+            file += f"_{extra}"
         if id is not None:
-            suffix = f"_{id}{suffix}"
-        file = os.path.join(
-            self._output_dir, f"{self._base_outfile}{extra}{suffix}"
-        )
-        return file
+            file += f"_{id}"
+        file += suffix
+        return os.path.join(self._outdir, file)
 
     def _retcode(self, idx: int) -> int:
         """Get retcode for process[idx]."""
@@ -261,49 +282,6 @@ class RunSet:
                         if len(errors) > 0:
                             msgs.append('\n\t'.join(errors))
         return '\n'.join(msgs)
-
-    def save_csvfiles(self, dir: Optional[str] = None) -> None:
-        """
-        Moves CSV files to specified directory.
-
-        :param dir: directory path
-
-        See Also
-        --------
-        cmdstanpy.from_csv
-        """
-        if dir is None:
-            dir = os.path.realpath('.')
-        test_path = os.path.join(dir, str(time()))
-        try:
-            os.makedirs(dir, exist_ok=True)
-            with open(test_path, 'w'):
-                pass
-            os.remove(test_path)  # cleanup
-        except (IOError, OSError, PermissionError) as exc:
-            raise RuntimeError('Cannot save to path: {}'.format(dir)) from exc
-
-        for i in range(self.chains):
-            if not os.path.exists(self._csv_files[i]):
-                raise ValueError(
-                    'Cannot access CSV file {}'.format(self._csv_files[i])
-                )
-
-            to_path = os.path.join(dir, os.path.basename(self._csv_files[i]))
-            if os.path.exists(to_path):
-                raise ValueError(
-                    'File exists, not overwriting: {}'.format(to_path)
-                )
-            try:
-                get_logger().debug(
-                    'saving tmpfile: "%s" as: "%s"', self._csv_files[i], to_path
-                )
-                shutil.move(self._csv_files[i], to_path)
-                self._csv_files[i] = to_path
-            except (IOError, OSError, PermissionError) as e:
-                raise ValueError(
-                    'Cannot save to file: {}'.format(to_path)
-                ) from e
 
     def raise_for_timeouts(self) -> None:
         if any(self._timeout_flags):

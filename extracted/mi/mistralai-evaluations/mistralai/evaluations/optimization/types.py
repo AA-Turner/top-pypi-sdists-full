@@ -63,7 +63,8 @@ class Candidate:
     overrides: dict[str, Scalar]  # evolved tunable values only
     gen: str  # generation label, e.g. "0", "3"
     parent_id: str | None
-    instance_scores: list[float] = field(default_factory=list)  # per-record objective (aligned)
+    # Per-record objective (aligned with the evaluated dataset; None when a record failed after retry).
+    instance_scores: list[float | None] = field(default_factory=list)
     aggregate: float = 0.0  # run-level objective
     per_evaluator: dict[str, float] = field(default_factory=dict)  # avg per evaluator
     statistics: dict[str, EvaluatorStatistics] = field(default_factory=dict)  # full per-evaluator stats

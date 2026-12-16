@@ -4,10 +4,12 @@ import asyncio
 import base64
 import hashlib
 import io
+import re
 import shlex
 import tarfile
 import tempfile
 import time
+from collections.abc import Sequence
 from contextlib import suppress
 from pathlib import Path, PurePosixPath
 from typing import Annotated, Any, Literal, Protocol, cast
@@ -19,13 +21,16 @@ from ...model import RuntimeModel
 from ..definitions import (
     DEFAULT_WORKSPACE,
     JsonObject,
+    LocalDockerContainerOptions,
     LocalDockerSandboxDefinition,
     SandboxDriver,
     SandboxProvisioningIdentity,
+    is_default_container,
 )
 from ..files import (
     SANDBOX_FILES_ROOT,
     FileSource,
+    ResolvedFile,
     SandboxWriteFilesRequest,
     SandboxWriteFilesResult,
     files_to_tar,
@@ -56,6 +61,8 @@ _CONTAINER_FILES_ROOT = PurePosixPath(SANDBOX_FILES_ROOT)
 # How long a command that ignores SIGTERM at its time limit keeps running before SIGKILL. It
 # stays well under SANDBOX_ADAPTER_SLACK_SECONDS, so the exec returns before the client gives up.
 _LOCAL_DOCKER_KILL_GRACE_SECONDS = 5
+# The output of `id -u && id -g`: the uid, then the gid.
+_ID_OUTPUT = re.compile(rb"\s*([0-9]+)\s+([0-9]+)\s*")
 # Runs `$3 -lc "$4"` with a limit of `$1` seconds. Docker's exec API has no deadline, and the
 # image's `timeout` differs: BusyBox's signals only the shell, so its children keep running. The
 # command gets its own process group, which the watchdog sends SIGTERM at the limit, then SIGKILL
@@ -193,6 +200,7 @@ class LocalDockerSandboxDriver(SandboxDriver):
                 network=self._definition.network,
                 setup_script=self._definition.setup_script,
                 setup_script_timeout_seconds=self._definition.setup_script_timeout_seconds or 300,
+                container=self._definition.container,
             )
         )
         self._state = {
@@ -293,6 +301,9 @@ class LocalDockerCreateRequest(RuntimeModel):
     network: Literal["none", "all"] = "all"
     setup_script: str | None = None
     setup_script_timeout_seconds: Annotated[int, Field(ge=1)] = 300
+    container: LocalDockerContainerOptions = Field(
+        default_factory=LocalDockerContainerOptions, exclude_if=is_default_container
+    )
 
 
 class LocalDockerExecuteRequest(RuntimeModel):
@@ -353,9 +364,21 @@ def _create_local_docker(request: LocalDockerCreateRequest) -> None:
                 detach=True,
                 working_dir=request.workspace,
                 volumes={str(workspace): {"bind": request.workspace, "mode": "rw"}},
+                # --mount, not -v: a missing host folder fails instead of appearing empty.
+                mounts=[
+                    docker_api.types.Mount(
+                        mount.target,
+                        mount.source,
+                        type=mount.type,
+                        read_only=mount.read_only,
+                    )
+                    for mount in request.container.mounts
+                ],
+                environment=request.container.env,
                 # Docker's default network reaches everything the host reaches; "none" leaves
                 # only loopback.
                 network_mode="none" if request.network == "none" else None,
+                **_container_options(request.container),
             )
         if container.status != "running":
             container.start()
@@ -372,6 +395,19 @@ def _create_local_docker(request: LocalDockerCreateRequest) -> None:
         except BaseException as cleanup_error:
             setup_error.add_note(f"Local Docker setup cleanup failed: {cleanup_error!r}")
         raise
+
+
+def _container_options(options: LocalDockerContainerOptions) -> dict[str, Any]:
+    """`containers.run` arguments for `options`, leaving out each one Docker should default."""
+    arguments: dict[str, Any] = {
+        "user": options.user,
+        "mem_limit": options.memory,
+        "nano_cpus": None if options.cpus is None else round(options.cpus * 1_000_000_000),
+        "pids_limit": options.pids_limit,
+    }
+    if options.drop_privileges:
+        arguments |= {"cap_drop": ["ALL"], "security_opt": ["no-new-privileges"]}
+    return {name: value for name, value in arguments.items() if value is not None}
 
 
 def _run_local_docker_setup_script(
@@ -534,14 +570,15 @@ async def write_local_docker_files(
     """Write files into a folder inside the container."""
 
     resolved = await resolve_file_source(request.source)
-    archive = files_to_tar(resolved.files)
     await asyncio.to_thread(
-        _put_container_files, request.container_name, request.root, archive, request.replace
+        _put_container_files, request.container_name, request.root, resolved.files, request.replace
     )
     return LocalDockerWriteFilesResult(source_result=resolved.result)
 
 
-def _put_container_files(container_name: str, root: str, archive: bytes, replace: bool) -> None:
+def _put_container_files(
+    container_name: str, root: str, files: Sequence[ResolvedFile], replace: bool
+) -> None:
     import docker  # type: ignore[reportMissingModuleSource]  # noqa: PLC0415
 
     container = cast(Any, docker).from_env(timeout=60).containers.get(container_name)
@@ -549,8 +586,23 @@ def _put_container_files(container_name: str, root: str, archive: bytes, replace
     result = container.exec_run(["sh", "-c", f"{prepare}mkdir -p -- {shlex.quote(root)}"])
     if result.exit_code != 0:
         raise RuntimeError(f"cannot prepare {root!r} in the container: {result.output!r}")
+    # `put_archive` keeps an archive's owners, root, and makes a folder the archive leaves out
+    # root's too, so a non-root user could neither change nor remove them.
+    archive = files_to_tar(files, owner=_container_user_ids(container))
     if not container.put_archive(root, archive):
         raise RuntimeError(f"cannot write files under {root!r} in the container")
+
+
+def _container_user_ids(container: Any) -> tuple[int, int] | None:
+    """The uid and gid the container runs as, when the sandbox's `user` or the image's `USER`
+    sets one, or None for Docker's default, root."""
+    if not container.attrs["Config"].get("User"):
+        return None
+    ids = container.exec_run(["sh", "-c", "id -u && id -g"])
+    match = _ID_OUTPUT.fullmatch(ids.output or b"") if ids.exit_code == 0 else None
+    if match is None:
+        raise RuntimeError(f"cannot read the container user's ids: {ids.output!r}")
+    return int(match[1]), int(match[2])
 
 
 async def delete_local_docker(request: LocalDockerDeleteRequest) -> None:

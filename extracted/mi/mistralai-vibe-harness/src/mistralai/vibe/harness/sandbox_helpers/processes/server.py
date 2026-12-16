@@ -7,6 +7,7 @@ import collections
 import contextlib
 import hmac
 import logging
+import math
 import os
 import secrets
 import socketserver
@@ -88,9 +89,14 @@ class ProcessServer:
         store: ProcessStore,
         backend: ProcessBackend,
         process_limit: int = 8,
+        idle_timeout_seconds: float | None = None,
     ) -> None:
         if process_limit < 1:
             raise ValueError("process_limit must be positive")
+        if idle_timeout_seconds is not None and (
+            not math.isfinite(idle_timeout_seconds) or idle_timeout_seconds <= 0
+        ):
+            raise ValueError("idle_timeout_seconds must be positive and finite")
         self.session_id = session_id
         self.token = token
         self.bundle_digest = bundle_digest
@@ -98,11 +104,13 @@ class ProcessServer:
         self.store = store
         self.backend = backend
         self.process_limit = process_limit
+        self.idle_timeout_seconds = idle_timeout_seconds
         self._condition = threading.Condition(threading.RLock())
         self._handles: dict[str, ProcessHandle] = {}
         self._finished_stderr_tails: collections.OrderedDict[str, bytes] = collections.OrderedDict()
         self._starting_processes = 0
         self._active_operations = 0
+        self._idle_since: float | None = time.monotonic()
         self._shutting_down = False
         self._shutdown_complete = threading.Event()
 
@@ -115,6 +123,13 @@ class ProcessServer:
         self._authenticate(frame)
         frame_type = require_str(frame, "type")
         if frame_type == "handshake":
+            with self._condition:
+                if self._shutting_down:
+                    raise ProcessProtocolError(
+                        "process_server_shutting_down",
+                        "process server is shutting down",
+                    )
+                self._update_idle_since_locked(reset=True)
             return {
                 "protocolVersion": PROTOCOL_VERSION,
                 "bundleDigest": self.bundle_digest,
@@ -162,11 +177,13 @@ class ProcessServer:
                     "process server is shutting down",
                 )
             self._active_operations += 1
+            self._idle_since = None
         try:
             return handler(payload)
         finally:
             with self._condition:
                 self._active_operations -= 1
+                self._update_idle_since_locked()
                 self._condition.notify_all()
 
     def begin_shutdown(self, frame: JsonObject) -> None:
@@ -186,6 +203,27 @@ class ProcessServer:
                 )
             self._shutting_down = True
             self._condition.notify_all()
+
+    def begin_idle_timeout_shutdown(self) -> bool:
+        if self.idle_timeout_seconds is None:
+            return False
+        with self._condition:
+            if self._shutting_down or not self._update_idle_since_locked():
+                return False
+            assert self._idle_since is not None
+            if time.monotonic() - self._idle_since < self.idle_timeout_seconds:
+                return False
+            self._shutting_down = True
+            self._condition.notify_all()
+            return True
+
+    def _update_idle_since_locked(self, *, reset: bool = False) -> bool:
+        if self._handles or self._starting_processes or self._active_operations:
+            self._idle_since = None
+            return False
+        if reset or self._idle_since is None:
+            self._idle_since = time.monotonic()
+        return True
 
     def complete_shutdown(self) -> JsonObject:
         with self._condition:
@@ -696,6 +734,7 @@ class ProcessServer:
                 close_error = error
             if self._handles.get(process_id) is handle:
                 self._handles.pop(process_id)
+            self._update_idle_since_locked()
             with contextlib.suppress(OSError, ProcessProtocolError):
                 self.store.prune_terminal_output(self._handles.keys())
             self._condition.notify_all()
@@ -802,6 +841,21 @@ class _ThreadingServer(socketserver.ThreadingTCPServer):
     allow_reuse_address = True
     daemon_threads = False
     process_server: ProcessServer
+    endpoint_path: Path | None = None
+
+    def __init__(
+        self, address: tuple[str, int], handler: type[socketserver.BaseRequestHandler]
+    ) -> None:
+        self._stop_accepting_lock = threading.Lock()
+        super().__init__(address, handler)
+
+    def stop_accepting(self) -> None:
+        with self._stop_accepting_lock:
+            if self.endpoint_path is not None:
+                _remove_own_endpoint(self.endpoint_path, self.process_server.start_nonce)
+                self.endpoint_path = None
+            with contextlib.suppress(OSError):
+                self.socket.close()
 
     def service_actions(self) -> None:
         # An error here would end serve_forever, and serve() would then stop
@@ -815,6 +869,17 @@ class _ThreadingServer(socketserver.ThreadingTCPServer):
                 type(error).__name__,
                 "".join(traceback.format_tb(error.__traceback__)).rstrip(),
             )
+        if self.process_server.begin_idle_timeout_shutdown():
+            # shutdown() blocks until serve_forever() exits, so run it off this thread.
+            threading.Thread(target=self._finish_idle_shutdown, daemon=True).start()
+
+    def _finish_idle_shutdown(self) -> None:
+        try:
+            self.shutdown()
+            self.stop_accepting()
+            self.process_server.complete_shutdown()
+        finally:
+            self.process_server.finish_shutdown_response()
 
 
 class _RequestHandler(socketserver.StreamRequestHandler):
@@ -837,6 +902,7 @@ class _RequestHandler(socketserver.StreamRequestHandler):
                 server.process_server.begin_shutdown(frame)
                 shutdown_started = True
                 server.shutdown()
+                server.stop_accepting()
                 result = server.process_server.complete_shutdown()
             else:
                 result = server.process_server.dispatch(frame)
@@ -894,6 +960,7 @@ def serve(
     bundle_digest: str,
     token: str,
     process_limit: int,
+    idle_timeout_seconds: float | None = None,
 ) -> None:
     _PROCESS_BACKEND.configure_process_server()
     state_directory = resolve_state_directory(session_id, state_root)
@@ -918,6 +985,7 @@ def serve(
             store=store,
             backend=_PROCESS_BACKEND,
             process_limit=process_limit,
+            idle_timeout_seconds=idle_timeout_seconds,
         )
         with _ThreadingServer((PROCESS_SERVER_HOST, 0), _RequestHandler) as network_server:
             network_server.process_server = process_server
@@ -933,18 +1001,17 @@ def serve(
                 process_limit=process_limit,
             )
             endpoint_path = state_directory.path / "endpoint.json"
+            network_server.endpoint_path = endpoint_path
             store.clear_shutdown_confirmation()
             atomic_write_json(endpoint_path, endpoint.to_json())
             try:
                 network_server.serve_forever(poll_interval=0.05)
             finally:
-                try:
-                    if process_server.shutting_down:
-                        process_server.wait_for_shutdown()
-                    else:
-                        process_server.dispose()
-                finally:
-                    _remove_own_endpoint(endpoint_path, start_nonce)
+                network_server.stop_accepting()
+                if process_server.shutting_down:
+                    process_server.wait_for_shutdown()
+                else:
+                    process_server.dispose()
     finally:
         os.close(lock_descriptor)
 
@@ -956,6 +1023,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--state-root")
     parser.add_argument("--bundle-digest", required=True)
     parser.add_argument("--process-limit", required=True, type=int)
+    parser.add_argument("--idle-timeout-seconds", type=float)
     arguments = parser.parse_args(argv)
     logging.basicConfig(format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     token = os.environ.pop(PROCESS_SERVER_TOKEN_ENV, None)
@@ -967,6 +1035,7 @@ def main(argv: list[str] | None = None) -> int:
         bundle_digest=arguments.bundle_digest,
         token=token,
         process_limit=arguments.process_limit,
+        idle_timeout_seconds=arguments.idle_timeout_seconds,
     )
     return 0
 
@@ -1132,7 +1201,7 @@ def _remove_own_endpoint(path: Path, start_nonce: str) -> None:
         endpoint = read_json(path)
         if endpoint.get("startNonce") == start_nonce:
             path.unlink(missing_ok=True)
-    except ProcessProtocolError:
+    except (OSError, ProcessProtocolError):
         pass
 
 

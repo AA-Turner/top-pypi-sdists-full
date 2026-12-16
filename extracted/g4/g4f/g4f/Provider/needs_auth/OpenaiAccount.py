@@ -10,7 +10,7 @@ import urllib.parse
 import uuid
 from copy import copy
 
-from typing import AsyncIterator
+from typing import Any, Optional, AsyncIterator, Iterator, cast
 
 from ...typing import AsyncResult, Messages
 from ...requests import StreamSession, has_cdp
@@ -44,11 +44,11 @@ class Conversation(JsonConversation):
     is the last assistant message, used as the parent of the next turn.
     """
 
-    def __init__(self, model: str):
+    def __init__(self, model: str) -> None:
         self.model = model
-        self.conversation_id: str = None
-        self.message_id: str = None
-        self.finish_reason: str = None
+        self.conversation_id: Optional[str] = None
+        self.message_id: Optional[str] = None
+        self.finish_reason: Optional[str] = None
         self.recipient: str = "all"
         self.thoughts_summary: str = ""
 
@@ -138,7 +138,7 @@ class OpenaiAccount(AccessTokenAuthMixin, AsyncAuthedProvider, ProviderModelMixi
     _AUTH_STATE_TTL = 600.0
 
     @classmethod
-    async def on_auth_async(cls, proxy: str = None, **kwargs) -> AsyncIterator:
+    async def on_auth_async(cls, proxy: Optional[str] = None, **kwargs: Any) -> AsyncIterator[Any]:
         """Yield the auth state from the HAR capture or a live browser session.
 
         Without a valid HAR capture (see ``_read_har``), a browser is opened
@@ -169,7 +169,7 @@ class OpenaiAccount(AccessTokenAuthMixin, AsyncAuthedProvider, ProviderModelMixi
         yield cls._auth_state
 
     @classmethod
-    async def login(cls, proxy: str = None) -> dict:
+    async def login(cls, proxy: Optional[str] = None) -> dict[str, Any]:
         """Log in to the ChatGPT account in the CDP browser.
 
         Wired to the chat UI's Login button (backend OAuth endpoint):
@@ -185,14 +185,14 @@ class OpenaiAccount(AccessTokenAuthMixin, AsyncAuthedProvider, ProviderModelMixi
         return {"success": True, "message": "Login successful"}
 
     @classmethod
-    def reset_auth(cls):
+    def reset_auth(cls) -> None:
         # Drop the cached HAR state along with the persisted cache file, so
         # the next login re-reads the capture (it may have been re-exported).
         cls._auth_state = None
         cls.delete_cache_file()
 
     @classmethod
-    async def get_quota(cls, **kwargs):
+    async def get_quota(cls, **kwargs: Any) -> dict[str, Any]:
         auth = cls._explicit_auth(kwargs) or cls.get_auth_result()
         async with StreamSession(
             cookies=auth.cookies, headers=cls._create_headers(auth), impersonate="chrome"
@@ -203,7 +203,9 @@ class OpenaiAccount(AccessTokenAuthMixin, AsyncAuthedProvider, ProviderModelMixi
                 return {"id": user.get("id"), "name": user.get("name")}
 
     @classmethod
-    async def get_models(cls, **kwargs) -> list[dict]:
+    async def get_models(  # type: ignore[override]  # async: callers await it
+        cls, **kwargs: Any
+    ) -> dict[str, Any]:
         """List the models the account can use (backend-api/models)."""
         auth = cls._explicit_auth(kwargs) or cls.get_auth_result()
         async with StreamSession(
@@ -224,14 +226,14 @@ class OpenaiAccount(AccessTokenAuthMixin, AsyncAuthedProvider, ProviderModelMixi
         model: str,
         messages: Messages,
         auth_result: AuthResult,
-        proxy: str = None,
+        proxy: Optional[str] = None,
         timeout: int = 360,
-        conversation: Conversation = None,
+        conversation: Optional[Conversation] = None,
         return_conversation: bool = True,
         temporary: bool = False,
         wait_media: bool = True,
         image_timeout: float = 180,
-        **kwargs,
+        **kwargs: Any,
     ) -> AsyncResult:
         model = cls.get_model(model)
         image_model = model in cls.image_models
@@ -262,7 +264,7 @@ class OpenaiAccount(AccessTokenAuthMixin, AsyncAuthedProvider, ProviderModelMixi
             # Conversation prepare: registers the turn, returns the conduit token.
             system_hints = ['picture_v2'] if image_model else []
             conduit_token = await cls._prepare_conversation(session, headers, model, conversation, system_hints, temporary)
-            data = {
+            data: dict[str, Any] = {
                 "action": "next",
                 "messages": cls._create_messages(messages, conversation.conversation_id),
                 "parent_message_id": conversation.message_id or "client-created-root",
@@ -338,7 +340,7 @@ class OpenaiAccount(AccessTokenAuthMixin, AsyncAuthedProvider, ProviderModelMixi
         yield FinishReason(conversation.finish_reason)
 
     @classmethod
-    async def _get_requirements(cls, session: StreamSession, headers: dict, auth_result: AuthResult) -> tuple[str, str]:
+    async def _get_requirements(cls, session: StreamSession, headers: dict[str, Any], auth_result: AuthResult) -> tuple[str, Optional[str]]:
         """Mint a fresh chat-requirements token (sentinel prepare/finalize)."""
         if getattr(auth_result, 'requirements_mode', None) == 'classic':
             async with session.post(f'{cls.url}/backend-api/sentinel/chat-requirements',
@@ -353,7 +355,7 @@ class OpenaiAccount(AccessTokenAuthMixin, AsyncAuthedProvider, ProviderModelMixi
                 user_agent=headers.get('user-agent'), proof_token=getattr(auth_result, 'proof_token', None),
             )
             return token, proof
-        user_agent = headers.get("user-agent")
+        user_agent = headers.get("user-agent") or ""
         async with session.post(
             cls.requirements_prepare_url,
             json={"p": get_requirements_token(get_config(user_agent))},
@@ -406,8 +408,8 @@ class OpenaiAccount(AccessTokenAuthMixin, AsyncAuthedProvider, ProviderModelMixi
 
     @classmethod
     async def _prepare_conversation(
-        cls, session: StreamSession, headers: dict, model: str, conversation: Conversation,
-        system_hints=None, temporary=False,
+        cls, session: StreamSession, headers: dict[str, Any], model: str, conversation: Conversation,
+        system_hints: Optional[list[str]] = None, temporary: bool = False,
     ) -> str:
         """Register the turn with the conversation prepare endpoint."""
         data = {
@@ -450,17 +452,17 @@ class OpenaiAccount(AccessTokenAuthMixin, AsyncAuthedProvider, ProviderModelMixi
             conduit_token = (await response.json()).get("conduit_token")
         if not conduit_token:
             raise RuntimeError("OpenaiAccount: conversation prepare returned no conduit token")
-        return conduit_token
+        return cast(str, conduit_token)
 
     @classmethod
-    def _create_messages(cls, messages: Messages, conversation_id: str = None) -> list:
+    def _create_messages(cls, messages: Messages, conversation_id: Optional[str] = None) -> list[Any]:
         """Build the f/conversation message objects.
 
         When continuing a chat, only messages the server does not know yet
         (those after the last assistant reply) are sent.
         """
         if conversation_id is not None:
-            pending = []
+            pending: Messages = []
             for message in messages:
                 if message.get("role") == "assistant":
                     pending = []
@@ -489,7 +491,7 @@ class OpenaiAccount(AccessTokenAuthMixin, AsyncAuthedProvider, ProviderModelMixi
         ]
 
     @classmethod
-    def _iter_line(cls, line: bytes, conversation: Conversation):
+    def _iter_line(cls, line: bytes, conversation: Conversation) -> Iterator[Any]:
         """Parse one SSE line of the conversation stream (patch protocol)."""
         if not line.startswith(b"data: ") or line.startswith(b"data: [DONE]"):
             return
@@ -558,7 +560,7 @@ class OpenaiAccount(AccessTokenAuthMixin, AsyncAuthedProvider, ProviderModelMixi
                         conversation.finish_reason = finish
 
     @classmethod
-    def _create_headers(cls, auth_result: AuthResult) -> dict:
+    def _create_headers(cls, auth_result: AuthResult) -> dict[str, Any]:
         """Base headers: HAR fingerprint headers plus fresh session state."""
         headers = {
             "accept": "application/json",
@@ -575,7 +577,7 @@ class OpenaiAccount(AccessTokenAuthMixin, AsyncAuthedProvider, ProviderModelMixi
         return headers
 
     @staticmethod
-    def _target_headers(url: str) -> dict:
+    def _target_headers(url: str) -> dict[str, Any]:
         """Routing headers the web frontend adds for its backend paths."""
         path = urllib.parse.urlparse(url).path
         return {
@@ -585,7 +587,7 @@ class OpenaiAccount(AccessTokenAuthMixin, AsyncAuthedProvider, ProviderModelMixi
         }
 
     @staticmethod
-    def get_default_headers():
+    def get_default_headers() -> dict[str, str]:
         return {
             'accept': 'application/json', 'content-type': 'application/json',
             'origin': 'https://chatgpt.com', 'referer': 'https://chatgpt.com/',
@@ -636,7 +638,7 @@ class OpenaiAccount(AccessTokenAuthMixin, AsyncAuthedProvider, ProviderModelMixi
         return cls._create_auth_result(headers, cookies)
 
     @classmethod
-    async def _read_cdp(cls, proxy: str = None) -> AuthResult:
+    async def _read_cdp(cls, proxy: Optional[str] = None) -> AuthResult:
         """Capture the session credentials from a live browser via CDP.
 
         Opens chatgpt.com in a visible browser window (a login the user has
@@ -739,7 +741,7 @@ class OpenaiAccount(AccessTokenAuthMixin, AsyncAuthedProvider, ProviderModelMixi
         return cls._create_auth_result(headers, cookies)
 
     @classmethod
-    def _create_auth_result(cls, headers: dict, cookies: dict) -> AuthResult:
+    def _create_auth_result(cls, headers: dict[str, Any], cookies: dict[str, Any]) -> AuthResult:
         """Build the auth state from captured request headers and cookies."""
         access_token = headers["authorization"].split(" ")[-1]
         expires = cls._get_expires(access_token)
@@ -765,11 +767,12 @@ class OpenaiAccount(AccessTokenAuthMixin, AsyncAuthedProvider, ProviderModelMixi
         )
 
     @staticmethod
-    def _get_expires(access_token: str) -> float:
+    def _get_expires(access_token: str) -> Optional[float]:
         """Read the expiry claim from the access token JWT payload."""
         try:
             claim = access_token.split(".")[1]
-            claim = (claim + "=" * (4 - len(claim) % 4)).encode()
-            return json.loads(base64.b64decode(claim)).get("exp")
+            payload = (claim + "=" * (4 - len(claim) % 4)).encode()
+            exp = json.loads(base64.b64decode(payload)).get("exp")
+            return float(exp) if isinstance(exp, (int, float)) else None
         except (ValueError, IndexError, TypeError):
             return None

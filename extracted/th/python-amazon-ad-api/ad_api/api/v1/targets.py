@@ -40,7 +40,7 @@ class Targets(Client):
             | **negativeFilter** (dict) [optional]
                 | **include** (list<boolean>) : Keep only negative or non-negative targets
             | **targetTypeFilter** (dict) [optional]
-                | **include** (list<TargetType>) : Enum [ AD_INITIATION, AD_PLAYER_SIZE, APP, AUDIENCE, BRAND_SAFETY_CATEGORY, BRAND_SAFETY_TIER, CONTENT_CATEGORY, CONTENT_GENRE, CONTENT_INSTREAM_POSITION, CONTENT_OUTSTREAM_POSITION, CONTENT_RATING, DAYPART, DEVICE, DOMAIN, FOLD_POSITION, INVENTORY_SOURCE, KEYWORD, LOCATION, NATIVE_CONTENT_POSITION, PLACEMENT_TYPE, PRODUCT, PRODUCT_AUDIENCE, PRODUCT_CATEGORY, SKIPPABILITY, THEME, THIRD_PARTY, VIDEO_AD_FORMAT, VIDEO_CONTENT_DURATION ]
+                | **include** (list<TargetType>) : Enum [ AD_EXPOSURE_REMARKETING, AD_INITIATION, AD_PLAYER_SIZE, APP, AUDIENCE, BRAND_SAFETY_CATEGORY, BRAND_SAFETY_TIER, CONTENT_CATEGORY, CONTENT_GENRE, CONTENT_INSTREAM_POSITION, CONTENT_OUTSTREAM_POSITION, CONTENT_RATING, DAYPART, DEVICE, DOMAIN, FOLD_POSITION, INVENTORY_SOURCE, KEYWORD, LOCATION, NATIVE_CONTENT_POSITION, PLACEMENT_TYPE, PRODUCT, PRODUCT_AUDIENCE, PRODUCT_CATEGORY, SKIPPABILITY, THEME, THIRD_PARTY, VIDEO_AD_FORMAT, VIDEO_CONTENT_DURATION ]
             | **nativeLanguageLocaleFilter** (dict) [optional]
                 | **include** (list<string>) : Locales of the unlocalized keyword text
             | **retailerIdFilter** (dict) [optional]
@@ -90,7 +90,7 @@ class Targets(Client):
             | **negative** (boolean) : [required] True for a negative target
             | **state** (string) : [required] Enum [ DRAFT, ENABLED, PAUSED ]
             | **targetDetails** (dict) : [required] Exactly one of the variants below
-            | **targetType** (string) : [required] Enum [ AD_INITIATION, AD_PLAYER_SIZE, APP, AUDIENCE, BRAND_SAFETY_CATEGORY, BRAND_SAFETY_TIER, CONTENT_CATEGORY, CONTENT_GENRE, CONTENT_INSTREAM_POSITION, CONTENT_OUTSTREAM_POSITION, CONTENT_RATING, DAYPART, DEVICE, DOMAIN, FOLD_POSITION, INVENTORY_SOURCE, KEYWORD, LOCATION, NATIVE_CONTENT_POSITION, PLACEMENT_TYPE, PRODUCT, PRODUCT_AUDIENCE, PRODUCT_CATEGORY, SKIPPABILITY, THEME, THIRD_PARTY, VIDEO_AD_FORMAT, VIDEO_CONTENT_DURATION ]
+            | **targetType** (string) : [required] Enum [ AD_EXPOSURE_REMARKETING, AD_INITIATION, AD_PLAYER_SIZE, APP, AUDIENCE, BRAND_SAFETY_CATEGORY, BRAND_SAFETY_TIER, CONTENT_CATEGORY, CONTENT_GENRE, CONTENT_INSTREAM_POSITION, CONTENT_OUTSTREAM_POSITION, CONTENT_RATING, DAYPART, DEVICE, DOMAIN, FOLD_POSITION, INVENTORY_SOURCE, KEYWORD, LOCATION, NATIVE_CONTENT_POSITION, PLACEMENT_TYPE, PRODUCT, PRODUCT_AUDIENCE, PRODUCT_CATEGORY, SKIPPABILITY, THEME, THIRD_PARTY, VIDEO_AD_FORMAT, VIDEO_CONTENT_DURATION ]
             | **adGroupId** (string) [optional] Identifier of the parent ad group
             | **campaignId** (string) [optional] Identifier of the parent campaign
             | **bid** (dict) [optional]
@@ -133,24 +133,34 @@ class Targets(Client):
             | **placementTypeTarget** : requires ``placementType``
             | **skippabilityTarget** : requires ``skippabilityType``
 
-            Third-party target details (for ``targetType: THIRD_PARTY``):
-            ``thirdPartyTargetType`` selects one of 18 providers:
-            | **DoubleVerify** (7): DOUBLE_VERIFY_AUTHENTIC_ATTENTION, DOUBLE_VERIFY_AUTHENTIC_BRAND_SAFETY,
-              DOUBLE_VERIFY_BRAND_SAFETY, DOUBLE_VERIFY_CUSTOM_CONTEXTUAL_SEGMENT_ID,
-              DOUBLE_VERIFY_FRAUD_INVALID_TRAFFIC, DOUBLE_VERIFY_STANDARD_DISPLAY_BRAND_SAFETY,
-              DOUBLE_VERIFY_VIEWABILITY
-            | **Integral Ad Science** (7): INTEGRAL_AD_SCIENCE_BRAND_SAFETY, INTEGRAL_AD_SCIENCE_CONTEXTUAL_AVOIDANCE,
-              INTEGRAL_AD_SCIENCE_CONTEXTUAL_TARGETING, INTEGRAL_AD_SCIENCE_FRAUD_INVALID_TRAFFIC,
-              INTEGRAL_AD_SCIENCE_QUALITY_SYNC, INTEGRAL_AD_SCIENCE_VIEWABILITY
-            | **NewsGuard** (2): NEWS_GUARD_BRAND_GUARD_MISINFORMATION_SAFETY, NEWS_GUARD_BRAND_GUARD_TRUSTED_NEWS_TARGETING
-            | **Pixalate** (1): PIXALATE_FRAUD_INVALID_TRAFFIC
+        Third-party target details (for ``targetType: THIRD_PARTY``):
 
-            Each type requires its corresponding detail object in ``thirdPartyTargetDetails``
-            (e.g., ``doubleVerifyBrandSafety``, ``integralAdScienceViewability``, etc.).
+        ``thirdPartyTargetType`` selects one of 33 providers/segments:
 
-            Example of the envelope::
+        | **Comscore** (2): COMSCORE_CONTEXTUAL, COMSCORE_CONTEXTUAL_MODELED
+        | **DoubleVerify** (7): DOUBLE_VERIFY_AUTHENTIC_ATTENTION, DOUBLE_VERIFY_AUTHENTIC_BRAND_SAFETY,
+          DOUBLE_VERIFY_BRAND_SAFETY, DOUBLE_VERIFY_CUSTOM_CONTEXTUAL_SEGMENT_ID,
+          DOUBLE_VERIFY_FRAUD_INVALID_TRAFFIC, DOUBLE_VERIFY_STANDARD_DISPLAY_BRAND_SAFETY,
+          DOUBLE_VERIFY_VIEWABILITY
+        | **Integral Ad Science** (7): INTEGRAL_AD_SCIENCE_BRAND_SAFETY, INTEGRAL_AD_SCIENCE_CONTEXTUAL_AVOIDANCE,
+          INTEGRAL_AD_SCIENCE_CONTEXTUAL_TARGETING, INTEGRAL_AD_SCIENCE_FRAUD_INVALID_TRAFFIC,
+          INTEGRAL_AD_SCIENCE_QUALITY_SYNC, INTEGRAL_AD_SCIENCE_VIEWABILITY
+        | **NewsGuard** (2): NEWS_GUARD_BRAND_GUARD_MISINFORMATION_SAFETY, NEWS_GUARD_BRAND_GUARD_TRUSTED_NEWS_TARGETING
+        | **Pixalate** (1): PIXALATE_FRAUD_INVALID_TRAFFIC
+        | **Peer39** (9): PEER39_BRAND_SAFETY, PEER39_CUSTOM_CONTEXTUAL, PEER39_INTEREST_TARGETING,
+          PEER39_LANGUAGE_CATEGORIES, PEER39_MOBILE_APP_CATEGORIES, PEER39_PAGE_SIGNAL,
+          PEER39_SENTIMENT_CATEGORIES, PEER39_SOCIAL_PREDICTS, PEER39_STANDARD_CONTEXTUAL
+        | **Adelaide** (2): ADELAIDE_AU_MEDIA_QUALITY, ADELAIDE_AU_QUALITY_FLOOR
+        | **Barometer** (2): BAROMETER_GENRES, BAROMETER_RISK_CATEGORIES
 
-                {"targetDetails": {"keywordTarget": {"keyword": "running shoes", "matchType": "EXACT"}}}
+        Each type requires its corresponding detail object in ``thirdPartyTargetDetails``
+        (e.g., ``doubleVerifyBrandSafety``, ``integralAdScienceViewability``,
+        ``comscoreContextual``, ``peer39BrandSafety``, ``adelaideAuMediaQuality``,
+        ``barometerGenres``, etc.).
+
+        Example of the envelope::
+
+            {"targetDetails": {"keywordTarget": {"keyword": "running shoes", "matchType": "EXACT"}}}
 
         Headers
             | **Amazon-Ads-AccountId** (string) [optional] Advertiser account identifier
@@ -225,16 +235,39 @@ class Targets(Client):
         Amazon Ads API v1 - Delete Targets (operationId: DeleteTarget)
 
         Request Body [Required]
-            | **targetIds** (list<string>) : [required] Target identifiers to delete
+            Schema: ``DeleteTargetRequest``.
+            | **targetIds** (list<string>) : [required] Target identifiers to delete.
+            |   Min 1, max 1000 items per request.
+
+        Permissions
+            Requires one of: ``advertiser_campaign_edit``, ``campaign_edit``, ``dsp_campaign_edit``.
 
         Headers
             | **Amazon-Ads-AccountId** (string) [optional] Advertiser account identifier
+            | **Amazon-Advertising-API-ClientId** (string) [required] Client ID
+            | **Amazon-Advertising-API-Scope** (string) [optional] Profile scope
 
         Returns
             ApiResponse
-                | **207** MultiStatus response with partial errors. Inspect the payload
-                  to know which target ids succeeded and which failed.
+                | **207** MultiStatus. Response schema: ``TargetMultiStatusResponseWithPartialErrors``.
+                |   **success** (list): Array of successfully deleted targets.
+                |     Each: ``targetId`` (str), ``index`` (int).
+                |   **partialSuccess** (list): Partially successful deletions (if any).
+                |   **error** (list): Failed deletions with error details.
+                |     Each: ``index`` (int), ``errorCode`` (str), ``errorMessage`` (str), ``targetId`` (str).
 
+        Errors
+            400: Invalid request (e.g., targetIds empty or > 1000).
+            401: Unauthorized.
+            403: Forbidden (missing permissions).
+            404: Not found.
+            413: Payload too large (batch size limit exceeded for ad product).
+            429: Rate limited.
+            5xx: Server errors.
+
+        Note
+            Batch size limits are specific to each ad product (SP, SB, SD, DSP, STV).
+            Refer to ad-product-specific documentation for applicable limits.
         """
         schema_version = 'application/json'
         headers = {"Accept": schema_version, "Content-Type": schema_version}

@@ -1597,6 +1597,7 @@ rusty_fork_test! {
         let default_live_spec = default_specs.feature_gates.get(&live).unwrap();
         assert!(default_live_spec.is_mmap());
         assert_eq!(default_live_spec.session_update_mode(), None);
+        assert_eq!(default_live_spec.view().materialize().session_update_mode, None);
 
         let specs = SpecsResponseFull::deserialize_json_with_options(
             &payload,
@@ -1606,6 +1607,7 @@ rusty_fork_test! {
         let live_spec = specs.feature_gates.get(&live).unwrap();
         assert!(live_spec.is_mmap());
         assert_eq!(live_spec.session_update_mode(), Some("live"));
+        assert_eq!(live_spec.view().materialize().session_update_mode.as_deref(), Some("live"));
         assert_ne!(live_spec, default_live_spec);
         assert_eq!(live_spec, &live_spec.clone());
         assert!(live_spec.clone().into_pointer().is_none());

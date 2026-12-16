@@ -159,7 +159,7 @@ async fn test_initialize_with_details() {
     assert!(details.is_config_spec_ready);
     assert!(details.source == SpecsSource::Network);
     assert!(details.failure_details.is_none());
-    assert!(details.is_id_list_ready.is_none());
+    assert!(details.is_id_list_ready.is_some());
 }
 
 #[tokio::test]
@@ -170,33 +170,12 @@ async fn test_initialize_with_details_failure() {
     assert!(!details.is_config_spec_ready);
     assert!(details.source == SpecsSource::NoValues);
     assert!(details.failure_details.is_some());
-    assert!(details.is_id_list_ready.is_none());
-}
-
-#[tokio::test]
-async fn test_initialize_with_details_with_id_lists() {
-    let id_list_opt = StatsigOptions {
-        enable_id_lists: Some(true),
-        ..StatsigOptions::new()
-    };
-    let statsig = Statsig::new(&get_sdk_key(), Some(Arc::new(id_list_opt)));
-    let details = statsig.initialize_with_details().await.unwrap();
-    assert!(details.init_success);
-    assert!(details.is_config_spec_ready);
-    assert!(details.source == SpecsSource::Network);
-    assert!(details.failure_details.is_none());
     assert!(details.is_id_list_ready.is_some());
 }
 
 #[tokio::test]
 async fn test_get_running_task_ids() {
-    let statsig = Statsig::new(
-        &get_sdk_key(),
-        Some(Arc::new(StatsigOptions {
-            enable_id_lists: Some(true),
-            ..StatsigOptions::new()
-        })),
-    );
+    let statsig = Statsig::new(&get_sdk_key(), None);
 
     fn get_task_ids_str(task_ids: &mut [(String, String)]) -> String {
         task_ids.sort();

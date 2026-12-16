@@ -98,14 +98,15 @@ def sync_detailed(
 ) -> Response[Error | RunSiteWordPressAbilityResponse200]:
     """Run one of our plugins' abilities on the site.
 
-     Runs a Page Builder Sandwich, Tranzly, Zinn® Chat, Zinn® Cache, Zinn® Reseller Toolkit or Zinn® SEO
-    ability (see `listSiteWordPressAbilities`) as the site's administrator, with the plugin's own
-    permission check, input validation and edition gate (free or Pro). Audited with the ability's name,
-    never its input or result. No charge: AI abilities use the site owner's own AI key.
+     Runs a Page Builder Sandwich, Tranzly, Zinn® Chat, Zinn® Cache, Zinn® Reseller Toolkit, Zinn® SEO or
+    Zinn® Backups (read-only) ability (see `listSiteWordPressAbilities`) as the site's administrator,
+    with the plugin's own permission check, input validation and edition gate (free or Pro). Audited
+    with the ability's name, never its input or result. No charge: AI abilities use the site owner's own
+    AI key.
 
     ⛔ Only our plugins' abilities (`pbs/…`, `tranzly/…`, `zinn-chat/…`, `zinn-cache/…`, `zinn-
-    reseller/…`, `zinn-seo/…`); anything else answers `422`. The ability name travels in the body.
-    **Fleet only.** Requires `sites.view` and `sites.panel_access`.
+    reseller/…`, `zinn-seo/…`, `zinn-backups/…`); anything else answers `422`. The ability name travels
+    in the body. **Fleet only.** Requires `sites.view` and `sites.panel_access`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -140,14 +141,15 @@ def sync(
 ) -> Error | RunSiteWordPressAbilityResponse200 | None:
     """Run one of our plugins' abilities on the site.
 
-     Runs a Page Builder Sandwich, Tranzly, Zinn® Chat, Zinn® Cache, Zinn® Reseller Toolkit or Zinn® SEO
-    ability (see `listSiteWordPressAbilities`) as the site's administrator, with the plugin's own
-    permission check, input validation and edition gate (free or Pro). Audited with the ability's name,
-    never its input or result. No charge: AI abilities use the site owner's own AI key.
+     Runs a Page Builder Sandwich, Tranzly, Zinn® Chat, Zinn® Cache, Zinn® Reseller Toolkit, Zinn® SEO or
+    Zinn® Backups (read-only) ability (see `listSiteWordPressAbilities`) as the site's administrator,
+    with the plugin's own permission check, input validation and edition gate (free or Pro). Audited
+    with the ability's name, never its input or result. No charge: AI abilities use the site owner's own
+    AI key.
 
     ⛔ Only our plugins' abilities (`pbs/…`, `tranzly/…`, `zinn-chat/…`, `zinn-cache/…`, `zinn-
-    reseller/…`, `zinn-seo/…`); anything else answers `422`. The ability name travels in the body.
-    **Fleet only.** Requires `sites.view` and `sites.panel_access`.
+    reseller/…`, `zinn-seo/…`, `zinn-backups/…`); anything else answers `422`. The ability name travels
+    in the body. **Fleet only.** Requires `sites.view` and `sites.panel_access`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -177,14 +179,15 @@ async def asyncio_detailed(
 ) -> Response[Error | RunSiteWordPressAbilityResponse200]:
     """Run one of our plugins' abilities on the site.
 
-     Runs a Page Builder Sandwich, Tranzly, Zinn® Chat, Zinn® Cache, Zinn® Reseller Toolkit or Zinn® SEO
-    ability (see `listSiteWordPressAbilities`) as the site's administrator, with the plugin's own
-    permission check, input validation and edition gate (free or Pro). Audited with the ability's name,
-    never its input or result. No charge: AI abilities use the site owner's own AI key.
+     Runs a Page Builder Sandwich, Tranzly, Zinn® Chat, Zinn® Cache, Zinn® Reseller Toolkit, Zinn® SEO or
+    Zinn® Backups (read-only) ability (see `listSiteWordPressAbilities`) as the site's administrator,
+    with the plugin's own permission check, input validation and edition gate (free or Pro). Audited
+    with the ability's name, never its input or result. No charge: AI abilities use the site owner's own
+    AI key.
 
     ⛔ Only our plugins' abilities (`pbs/…`, `tranzly/…`, `zinn-chat/…`, `zinn-cache/…`, `zinn-
-    reseller/…`, `zinn-seo/…`); anything else answers `422`. The ability name travels in the body.
-    **Fleet only.** Requires `sites.view` and `sites.panel_access`.
+    reseller/…`, `zinn-seo/…`, `zinn-backups/…`); anything else answers `422`. The ability name travels
+    in the body. **Fleet only.** Requires `sites.view` and `sites.panel_access`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -217,14 +220,15 @@ async def asyncio(
 ) -> Error | RunSiteWordPressAbilityResponse200 | None:
     """Run one of our plugins' abilities on the site.
 
-     Runs a Page Builder Sandwich, Tranzly, Zinn® Chat, Zinn® Cache, Zinn® Reseller Toolkit or Zinn® SEO
-    ability (see `listSiteWordPressAbilities`) as the site's administrator, with the plugin's own
-    permission check, input validation and edition gate (free or Pro). Audited with the ability's name,
-    never its input or result. No charge: AI abilities use the site owner's own AI key.
+     Runs a Page Builder Sandwich, Tranzly, Zinn® Chat, Zinn® Cache, Zinn® Reseller Toolkit, Zinn® SEO or
+    Zinn® Backups (read-only) ability (see `listSiteWordPressAbilities`) as the site's administrator,
+    with the plugin's own permission check, input validation and edition gate (free or Pro). Audited
+    with the ability's name, never its input or result. No charge: AI abilities use the site owner's own
+    AI key.
 
     ⛔ Only our plugins' abilities (`pbs/…`, `tranzly/…`, `zinn-chat/…`, `zinn-cache/…`, `zinn-
-    reseller/…`, `zinn-seo/…`); anything else answers `422`. The ability name travels in the body.
-    **Fleet only.** Requires `sites.view` and `sites.panel_access`.
+    reseller/…`, `zinn-seo/…`, `zinn-backups/…`); anything else answers `422`. The ability name travels
+    in the body. **Fleet only.** Requires `sites.view` and `sites.panel_access`.
 
     Args:
         site_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

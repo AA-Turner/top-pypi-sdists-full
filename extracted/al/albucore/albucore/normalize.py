@@ -12,7 +12,7 @@ from numpy.typing import NDArray
 from albucore._float_cast import _cast_float_numpy
 from albucore._types import NormalizationType, ValueType
 from albucore.lut import _apply_float_lut
-from albucore.stats import DEFAULT_EPS, _mean_std_global_float32_opencv, mean_std
+from albucore.stats import _NUMPY_STD_MEAN_SUPPORTED, DEFAULT_EPS, _mean_std_global_float32_opencv, mean_std
 from albucore.tensor_bridge import (
     TensorLayout,
     numpy_to_tensor_layout,
@@ -45,12 +45,22 @@ def _single_channel_stats(img: NDArray[np.float32]) -> tuple[float, float]:
     if img.ndim > 3:
         center, std = cv2.meanStdDev(img)
         return float(center[0, 0]), float(std[0, 0]) + DEFAULT_EPS
+    if _NUMPY_STD_MEAN_SUPPORTED:
+        mean_keepdims = img.mean(keepdims=True)
+        return float(mean_keepdims.reshape(())[()]), float(img.std(mean=mean_keepdims)) + DEFAULT_EPS
     return float(img.mean()), float(img.std()) + DEFAULT_EPS
 
 
 def _channel_stats(img: NDArray[np.uint8] | NDArray[np.float16] | NDArray[np.float32]) -> tuple[np.ndarray, np.ndarray]:
     center, std = mean_std(img, "per_channel", eps=DEFAULT_EPS)
     return np.asarray(center, dtype=np.float64), np.asarray(std, dtype=np.float64)
+
+
+def _clip_centered_result(result: NDArray[np.float32]) -> NDArray[np.float32]:
+    if result.flags.writeable and all(stride >= 0 for stride in result.strides):
+        torch.from_numpy(result).clamp_(-20.0, 20.0)
+        return result
+    return np.clip(result, -20, 20, out=result)
 
 
 def _center_scale_numpy(
@@ -61,9 +71,25 @@ def _center_scale_numpy(
     out: NDArray[np.float32] | None,
 ) -> NDArray[np.float32]:
     result = np.empty_like(img) if out is None else out
+    channels = img.shape[-1]
+    if (
+        img.flags.c_contiguous
+        and result.flags.c_contiguous
+        and channels > 1
+        and isinstance(center, np.ndarray)
+        and isinstance(divisor, np.ndarray)
+        and center.shape == (channels,)
+        and divisor.shape == (channels,)
+    ):
+        width = img.shape[-2]
+        rows = img.reshape(-1, width * channels)
+        destination = result.reshape(rows.shape)
+        np.subtract(rows, np.tile(center, width), out=destination)
+        np.divide(destination, np.tile(divisor, width), out=destination)
+        return _clip_centered_result(result)
     np.subtract(img, center, out=result)
     np.divide(result, divisor, out=result)
-    return np.clip(result, -20, 20, out=result)
+    return _clip_centered_result(result)
 
 
 def _center_scale_cv(
@@ -73,8 +99,9 @@ def _center_scale_cv(
     *,
     out: NDArray[np.float32] | None,
 ) -> NDArray[np.float32]:
+    can_flatten_batch = img.ndim > 3 and img.flags.c_contiguous and (out is None or out.flags.c_contiguous)
     # OpenCV reads a one-element array as a scalar and would leave the destination unchanged.
-    if img.ndim > 3 or img.shape[-1] > MAX_OPENCV_WORKING_CHANNELS or img.size == 1:
+    if (img.ndim > 3 and not can_flatten_batch) or img.shape[-1] > MAX_OPENCV_WORKING_CHANNELS or img.size == 1:
         return _center_scale_numpy(
             img,
             np.asarray(center, dtype=np.float32),
@@ -85,12 +112,14 @@ def _center_scale_cv(
         np.copyto(out, _center_scale_cv(img, center, divisor, out=None))
         return out
     result = np.empty(img.shape, dtype=np.float32) if out is None else out
-    target = result if out is None else result.reshape(-1).reshape(img.shape)
+    flat_shape = (-1, img.shape[-2], img.shape[-1])
+    source = img if img.ndim == 3 else img.reshape(flat_shape)
+    target = result if (out is None and img.ndim == 3) else result.reshape(-1).reshape(flat_shape)
     center_cv: Any = center if np.isscalar(center) else np.asarray(center, dtype=np.float32)
     divisor_cv: Any = divisor if np.isscalar(divisor) else np.asarray(divisor, dtype=np.float32)
-    cv2.subtract(img, center_cv, dst=target, dtype=cv2.CV_32F)
+    cv2.subtract(source, center_cv, dst=target, dtype=cv2.CV_32F)
     cv2.divide(target, divisor_cv, dst=target, dtype=cv2.CV_32F)
-    return np.clip(result, -20, 20, out=result)
+    return _clip_centered_result(result)
 
 
 def _min_max_per_channel(img: NDArray[np.float32]) -> tuple[np.ndarray, np.ndarray]:
@@ -131,8 +160,13 @@ def _adaptive_float32(
     if normalization == "image":
         cv_stats = _mean_std_global_float32_opencv(img, DEFAULT_EPS)
         if cv_stats is None:
-            center = img.mean()
-            divisor = img.std() + DEFAULT_EPS
+            if _NUMPY_STD_MEAN_SUPPORTED:
+                center_keepdims = img.mean(keepdims=True)
+                center = center_keepdims.reshape(())[()]
+                divisor = img.std(mean=center_keepdims) + DEFAULT_EPS
+            else:
+                center = img.mean()
+                divisor = img.std() + DEFAULT_EPS
         else:
             center = np.float32(cv_stats[0])
             divisor = np.float32(cv_stats[1])
@@ -183,6 +217,11 @@ def _adaptive_uint8(
     elif channels == 1:
         lower_value, upper_value = np.min(img), np.max(img)
         table = (values - lower_value) / (upper_value - lower_value + DEFAULT_EPS)
+    elif img.flags.c_contiguous and img.size:
+        pixels = img.reshape(-1, channels)
+        lower = cv2.reduce(pixels, 0, cv2.REDUCE_MIN).astype(np.float32).reshape(1, 1, channels)
+        upper = cv2.reduce(pixels, 0, cv2.REDUCE_MAX).astype(np.float32).reshape(1, 1, channels)
+        table = (values.reshape(-1, 1, 1) - lower) / (upper - lower + DEFAULT_EPS)
     else:
         axes = tuple(range(img.ndim - 1))
         lower = np.min(img, axis=axes).astype(np.float32).reshape(1, 1, channels)
@@ -204,7 +243,11 @@ def _adaptive_tensor_batch_float32(
     axes = tuple(range(2 if per_channel else 1, source.ndim))
     if normalization in ("image", "image_per_channel"):
         center = source.mean(axis=axes, keepdims=True)
-        std = source.std(axis=axes, keepdims=True)
+        std = (
+            source.std(axis=axes, keepdims=True, mean=center)
+            if _NUMPY_STD_MEAN_SUPPORTED
+            else source.std(axis=axes, keepdims=True)
+        )
         if (
             not np.isfinite(center).all()
             or not np.isfinite(std).all()
@@ -220,17 +263,15 @@ def _adaptive_tensor_batch_float32(
             divisor += DEFAULT_EPS
         if not np.isfinite(center).all() or not np.isfinite(divisor).all():
             return None
+        if not per_channel:
+            divisor[divisor == 0] = 1
         lower, upper = 0, 1
     result = np.empty_like(source) if out is None else out.numpy()
     np.subtract(source, center, out=result)
-    if normalization.startswith("min_max"):
-        np.divide(result, divisor, out=result, where=divisor != 0)
-    else:
-        np.divide(result, divisor, out=result)
+    np.divide(result, divisor, out=result)
     np.clip(result, lower, upper, out=result)
     if out is None:
         return torch.from_numpy(result)
-    torch.autograd.graph.increment_version(out)
     return out
 
 
@@ -399,7 +440,16 @@ def normalize_per_image(
         image = cast("NDArray[np.float32]", img)
         working = _cast_float_numpy(image, np.float32)
         if normalization == "image":
-            result = _center_scale_numpy(working, working.mean(), working.std() + DEFAULT_EPS, out=None)
+            if _NUMPY_STD_MEAN_SUPPORTED:
+                center_keepdims = working.mean(keepdims=True)
+                result = _center_scale_numpy(
+                    working,
+                    center_keepdims.reshape(())[()],
+                    working.std(mean=center_keepdims) + DEFAULT_EPS,
+                    out=None,
+                )
+            else:
+                result = _center_scale_numpy(working, working.mean(), working.std() + DEFAULT_EPS, out=None)
         else:
             result = _adaptive_float32(working, normalization, out=None)
         del working
@@ -741,6 +791,24 @@ def _normalize_batch(
     return result
 
 
+def _is_shared_channel_control(control: float | np.ndarray, channels: int) -> bool:
+    return np.ndim(control) == 0 or (isinstance(control, np.ndarray) and control.shape in ((), (1,), (channels,)))
+
+
+def _use_normalize_batch(
+    img: torch.Tensor,
+    mean_value: float | np.ndarray,
+    denominator_value: float | np.ndarray,
+    layout: TensorLayout,
+) -> bool:
+    if img.dtype == torch.float16 or layout not in ("NCHW", "NCDHW") or img.numel() == 0:
+        return False
+    channels = img.shape[1]
+    return not (
+        _is_shared_channel_control(mean_value, channels) and _is_shared_channel_control(denominator_value, channels)
+    )
+
+
 def _normalize_uint8_tensor_storage(
     img: torch.Tensor,
     mean: float | np.ndarray,
@@ -763,8 +831,64 @@ def _normalize_uint8_tensor_storage(
     if out is None:
         return torch.from_numpy(cv2.LUT(rows, table).reshape(img.shape))
     cv2.LUT(rows, table, dst=out.numpy().reshape(rows.shape))
-    torch.autograd.graph.increment_version(out)
     return out
+
+
+def _normalize_uint8_tensor_planar(
+    img: torch.Tensor,
+    mean: float | np.ndarray,
+    denominator: float | np.ndarray,
+    layout: TensorLayout,
+    *,
+    out: torch.Tensor | None,
+) -> torch.Tensor | None:
+    """Apply one (C, 256) float32 table across contiguous channel-first uint8 planes."""
+    if not (img.dtype == torch.uint8 and img.numel() and img.is_contiguous() and (out is None or out.is_contiguous())):
+        return None
+    channels = get_num_channels(img, layout=layout)
+    if np.ndim(mean) > 1 or (isinstance(mean, np.ndarray) and mean.shape not in ((), (1,), (channels,))):
+        return None
+    if np.ndim(denominator) > 1 or (
+        isinstance(denominator, np.ndarray) and denominator.shape not in ((), (1,), (channels,))
+    ):
+        return None
+    mean_arr = np.broadcast_to(np.asarray(convert_value(mean, channels), dtype=np.float32), (channels,))
+    denom_arr = np.broadcast_to(np.asarray(convert_value(denominator, channels), dtype=np.float32), (channels,))
+    domain = np.arange(256, dtype=np.float32)
+    tables = np.ascontiguousarray((domain[None, :] - mean_arr[:, None]) * denom_arr[:, None])
+    source = img.numpy()
+    destination = np.empty(img.shape, dtype=np.float32) if out is None else out.numpy()
+    width = source.shape[-1]
+    if layout in ("CHW", "CDHW"):
+        for channel in range(channels):
+            cv2.LUT(source[channel].reshape(-1, width), tables[channel], dst=destination[channel].reshape(-1, width))
+    else:
+        for batch_index in range(source.shape[0]):
+            src_item = source[batch_index]
+            dst_item = destination[batch_index]
+            for channel in range(channels):
+                cv2.LUT(
+                    src_item[channel].reshape(-1, width),
+                    tables[channel],
+                    dst=dst_item[channel].reshape(-1, width),
+                )
+    return torch.from_numpy(destination) if out is None else out
+
+
+def _normalize_uint8_tensor(
+    img: torch.Tensor,
+    mean: float | np.ndarray,
+    denominator: float | np.ndarray,
+    layout: TensorLayout,
+    *,
+    out: torch.Tensor | None,
+) -> torch.Tensor | None:
+    if img.dtype != torch.uint8:
+        return None
+    storage_result = _normalize_uint8_tensor_storage(img, mean, denominator, out=out)
+    if storage_result is not None:
+        return storage_result
+    return _normalize_uint8_tensor_planar(img, mean, denominator, layout, out=out)
 
 
 def _normalize_tensor(
@@ -785,15 +909,15 @@ def _normalize_tensor(
         direct_result = _normalize_float16_tensor_opencv(img, mean_value, denominator_value, layout, out=out)
         if direct_result is not None:
             return direct_result
-    storage_result = _normalize_uint8_tensor_storage(img, mean_value, denominator_value, out=out)
-    if storage_result is not None:
-        return storage_result
+    direct_uint8 = _normalize_uint8_tensor(img, mean_value, denominator_value, layout, out=out)
+    if direct_uint8 is not None:
+        return direct_uint8
     image = tensor_to_numpy_channel_last(img, layout)
     destination = None if out is None else image if out is img else tensor_to_numpy_channel_last(out, layout)
     kernel_out = destination
     if img.dtype == torch.uint8 and destination is not None and not destination.flags.c_contiguous:
         kernel_out = None
-    if img.dtype != torch.float16 and layout in ("NCHW", "NCDHW") and img.numel() != 0:
+    if _use_normalize_batch(img, mean_value, denominator_value, layout):
         result = _normalize_batch(image, mean_value, denominator_value, out=kernel_out)
     else:
         result = normalize(image, mean_value, denominator_value, out=kernel_out)

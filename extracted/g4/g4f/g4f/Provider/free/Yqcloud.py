@@ -7,13 +7,14 @@ from ...requests.raise_for_status import raise_for_status
 from ..base_provider import AsyncGeneratorProvider, ProviderModelMixin
 from ..helper import format_prompt
 from ...providers.response import FinishReason, JsonConversation
+from typing import Any, Optional
 
 
 class Conversation(JsonConversation):
-    userId: str = None
+    userId: Optional[str] = None
     message_history: Messages = []
 
-    def __init__(self, model: str):
+    def __init__(self, model: str) -> None:
         self.model = model
         self.userId = f"#/chat/{int(time.time() * 1000)}"
 
@@ -36,10 +37,10 @@ class Yqcloud(AsyncGeneratorProvider, ProviderModelMixin):
         model: str,
         messages: Messages,
         stream: bool = True,
-        proxy: str = None,
-        conversation: Conversation = None,
+        proxy: Optional[str] = None,
+        conversation: Optional[Conversation] = None,
         return_conversation: bool = True,
-        **kwargs,
+        **kwargs: Any,
     ) -> AsyncResult:
         model = cls.get_model(model)
         headers = {
@@ -61,7 +62,7 @@ class Yqcloud(AsyncGeneratorProvider, ProviderModelMixin):
         system_message = ""
         current_messages = conversation.message_history
         if current_messages and current_messages[0]["role"] == "system":
-            system_message = current_messages[0]["content"]
+            system_message = str(current_messages[0]["content"] or "")
             current_messages = current_messages[1:]
 
         async with ClientSession(headers=headers) as session:

@@ -306,10 +306,18 @@ int wxPyApp::MainLoop()
 bool wxPyApp::IsDisplayAvailable()
 {
 #ifdef __WXGTK__
-    GdkDisplay* display;
-    display = gdk_display_open(NULL);
+    if (gdk_display_get_default())
+        return true;
+    GdkDisplay* display = gdk_display_open(NULL);
     if (display == NULL)
         return false;
+    // GTK 3 never closes a Broadway display's connection, and every
+    // connection gets every input event, so all input would arrive twice.
+    // Keep it open instead; it's the default display, so GTK will use it.
+    // Check the type by name, as GDK_IS_BROADWAY_DISPLAY() would make
+    // wxPython fail to load with a GTK built without Broadway (e.g. RHEL 10).
+    if (g_strcmp0(G_OBJECT_TYPE_NAME(display), "GdkBroadwayDisplay") == 0)
+        return true;
     gdk_display_close(display);
     return true;
 #endif

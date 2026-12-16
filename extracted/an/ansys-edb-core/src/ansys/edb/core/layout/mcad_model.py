@@ -1,7 +1,33 @@
+# Copyright (C) 2022 - 2026 Synopsys, Inc. and ANSYS, Inc. All rights reserved.
+# SPDX-License-Identifier: MIT
+#
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
 """MCAD model."""
 
-from ansys.edb.core.inner import ObjBase, messages, parser
-from ansys.edb.core.session import McadModelServiceStub, StubAccessor, StubType
+from ansys.edb.core.inner import ObjBase
+from ansys.edb.core.inner import messages
+from ansys.edb.core.inner import parser
+from ansys.edb.core.session import McadModelServiceStub
+from ansys.edb.core.session import StubAccessor
+from ansys.edb.core.session import StubType
 
 
 class McadModel(ObjBase):
@@ -16,11 +42,7 @@ class McadModel(ObjBase):
         This method makes a call directly on a :term:`Connectable` or
         :func:`Layout <ansys.edb.core.layout.layout.Layout.create_stride>`.
         """
-        return cls(
-            cls.__stub.CreateStride(
-                messages.mcad_model_creation_message(connectable, layout, filename)
-            )
-        )
+        return cls(cls.__stub.CreateStride(messages.mcad_model_creation_message(connectable, layout, filename)))
 
     @classmethod
     def create_hfss(cls, connectable=None, layout=None, filename=None, design=None):
@@ -30,9 +52,7 @@ class McadModel(ObjBase):
         :func:`Layout <ansys.edb.core.layout.layout.Layout.create_hfss>`.
         """
         return cls(
-            cls.__stub.CreateHfss(
-                messages.mcad_model_hfss_creation_message(connectable, layout, filename, design)
-            )
+            cls.__stub.CreateHfss(messages.mcad_model_hfss_creation_message(connectable, layout, filename, design))
         )
 
     @classmethod
@@ -42,11 +62,7 @@ class McadModel(ObjBase):
         This method makes a call directly on a :term:`Connectable` or
         :func:`Layout <ansys.edb.core.layout.Layout.create_3d_comp>`.
         """
-        return cls(
-            cls.__stub.Create3dComp(
-                messages.mcad_model_creation_message(connectable, layout, filename)
-            )
-        )
+        return cls(cls.__stub.Create3dComp(messages.mcad_model_creation_message(connectable, layout, filename)))
 
     @classmethod
     def is_mcad(cls, connectable):
@@ -111,7 +127,8 @@ class McadModel(ObjBase):
     @parser.to_point3d_data
     def origin(self):
         """:class:`.Point3DData`: \
-        Origin 3D point of the MCAD model."""
+        Origin 3D point of the MCAD model.
+        """
         return self.__stub.GetOrigin(messages.edb_obj_message(self))
 
     @origin.setter
@@ -142,9 +159,7 @@ class McadModel(ObjBase):
         angle : float
             Angle in radians.
         """
-        self.__stub.SetRotation(
-            messages.mcad_model_set_rotation_message(self, axis_from, axis_to, angle)
-        )
+        self.__stub.SetRotation(messages.mcad_model_set_rotation_message(self, axis_from, axis_to, angle))
 
     @property
     def scale(self):

@@ -294,6 +294,9 @@ impl IdListIds {
                 }
                 Err(body) => changeset_data = body,
             }
+            if self.try_initial_image(name, edits(&changeset_data)) {
+                return;
+            }
         }
 
         self.apply_edits(&changeset_data, CompactionPolicy::Batch);
@@ -301,22 +304,50 @@ impl IdListIds {
     }
 
     fn apply_edits(self: &mut Arc<Self>, changeset: &str, policy: CompactionPolicy) {
-        let mut edits = changeset.lines().filter_map(parse_edit);
+        let mut edits = edits(changeset);
         // Delay copy-on-write until an edit changes membership.
         let Some(first_change) = edits.find(|(id, present)| self.contains(id) != *present) else {
             return;
         };
         let ids = Arc::make_mut(self);
-        for (id, present) in std::iter::once(first_change).chain(edits) {
-            ids.set(id, present, policy);
-        }
+        ids.replay(std::iter::once(first_change).chain(edits), policy);
     }
+}
+
+// Eight-byte IDs dominate raw replay. Check a whole LF-terminated record
+// at once, falling back to ordinary line splitting for all other lengths.
+fn edits(mut body: &str) -> impl Iterator<Item = (&str, bool)> {
+    std::iter::from_fn(move || {
+        loop {
+            if body.is_empty() {
+                return None;
+            }
+            if let Some([sign @ (b'+' | b'-'), key @ .., b'\n']) =
+                body.as_bytes().first_chunk::<10>()
+            {
+                if key[0].is_ascii_graphic() && key[7] != b'\r' && !key.contains(&b'\n') {
+                    let edit = (&body[1..9], *sign == b'+');
+                    body = &body[10..];
+                    return Some(edit);
+                }
+            }
+            let Some((line, rest)) = body.split_once('\n') else {
+                // A final CR without LF belongs to the key, as in str::lines.
+                return parse_edit(std::mem::take(&mut body));
+            };
+            body = rest;
+            if let Some(edit) = parse_edit(line.strip_suffix('\r').unwrap_or(line)) {
+                return Some(edit);
+            }
+        }
+    })
 }
 
 pub(super) fn is_complete_record_prefix(changeset: &str) -> bool {
     changeset.ends_with('\n') && changeset.lines().all(|line| parse_edit(line).is_some())
 }
 
+#[inline]
 fn parse_edit(change: &str) -> Option<(&str, bool)> {
     let (sign, id) = change.split_at_checked(1)?;
     let present = match sign {
@@ -324,7 +355,7 @@ fn parse_edit(change: &str) -> Option<(&str, bool)> {
         "-" => false,
         _ => return None,
     };
-    (!id.trim().is_empty()).then_some((id, present))
+    (!id.trim_start().is_empty()).then_some((id, present))
 }
 
 #[cfg(test)]

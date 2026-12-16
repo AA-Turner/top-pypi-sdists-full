@@ -58,6 +58,11 @@ def _parse_response(*, client: AuthenticatedClient | Client, response: httpx.Res
 
         return response_401
 
+    if response.status_code == 402:
+        response_402 = Error.from_dict(response.json())
+
+        return response_402
+
     if response.status_code == 403:
         response_403 = Error.from_dict(response.json())
 
@@ -100,8 +105,9 @@ def sync_detailed(
 
      Gated on `hosting.deploy.manage`. Refused with `403 NOT_OPEN` while container hosting is off for the
     account, `409 TOO_MANY` at the per-organisation ceiling, `400 INVALID` for an unsafe setting (a port
-    below 1024, a reserved variable name, a bad domain) and `400 UNKNOWN_PLAN`. The app gets a unique
-    `slug` and the address `host`.
+    below 1024, a reserved variable name, a bad domain) and `400 UNKNOWN_PLAN`, and `402 NEEDS_PLAN`
+    without a free paid `container_hosting` plan of that size (one app per subscription; staff pilot
+    organisations excepted). The app gets a unique `slug` and the address `host`.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
@@ -138,8 +144,9 @@ def sync(
 
      Gated on `hosting.deploy.manage`. Refused with `403 NOT_OPEN` while container hosting is off for the
     account, `409 TOO_MANY` at the per-organisation ceiling, `400 INVALID` for an unsafe setting (a port
-    below 1024, a reserved variable name, a bad domain) and `400 UNKNOWN_PLAN`. The app gets a unique
-    `slug` and the address `host`.
+    below 1024, a reserved variable name, a bad domain) and `400 UNKNOWN_PLAN`, and `402 NEEDS_PLAN`
+    without a free paid `container_hosting` plan of that size (one app per subscription; staff pilot
+    organisations excepted). The app gets a unique `slug` and the address `host`.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
@@ -171,8 +178,9 @@ async def asyncio_detailed(
 
      Gated on `hosting.deploy.manage`. Refused with `403 NOT_OPEN` while container hosting is off for the
     account, `409 TOO_MANY` at the per-organisation ceiling, `400 INVALID` for an unsafe setting (a port
-    below 1024, a reserved variable name, a bad domain) and `400 UNKNOWN_PLAN`. The app gets a unique
-    `slug` and the address `host`.
+    below 1024, a reserved variable name, a bad domain) and `400 UNKNOWN_PLAN`, and `402 NEEDS_PLAN`
+    without a free paid `container_hosting` plan of that size (one app per subscription; staff pilot
+    organisations excepted). The app gets a unique `slug` and the address `host`.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
@@ -207,8 +215,9 @@ async def asyncio(
 
      Gated on `hosting.deploy.manage`. Refused with `403 NOT_OPEN` while container hosting is off for the
     account, `409 TOO_MANY` at the per-organisation ceiling, `400 INVALID` for an unsafe setting (a port
-    below 1024, a reserved variable name, a bad domain) and `400 UNKNOWN_PLAN`. The app gets a unique
-    `slug` and the address `host`.
+    below 1024, a reserved variable name, a bad domain) and `400 UNKNOWN_PLAN`, and `402 NEEDS_PLAN`
+    without a free paid `container_hosting` plan of that size (one app per subscription; staff pilot
+    organisations excepted). The app gets a unique `slug` and the address `host`.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:

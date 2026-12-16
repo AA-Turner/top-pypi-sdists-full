@@ -11,6 +11,11 @@ import logging
 import uuid
 from typing import TYPE_CHECKING, Any, Callable, TypedDict
 
+from bitfab.cache_write_tokens import (
+    anthropic_cache_write_tokens,
+    langchain_cache_write_tokens,
+    openai_cache_write_tokens,
+)
 from bitfab.constants import DEFAULT_SERVICE_URL
 from bitfab.http import HttpClient
 from bitfab.processor_payload import finalize_span_payload, finalize_trace_payload
@@ -160,7 +165,14 @@ def _extract_model_name(
     return None
 
 
-_USAGE_KEYS = ("inputTokens", "outputTokens", "totalTokens", "cachedInputTokens")
+_USAGE_KEYS = (
+    "inputTokens",
+    "outputTokens",
+    "totalTokens",
+    "cachedInputTokens",
+    "cacheWriteInputTokens",
+    "cacheWriteExtendedInputTokens",
+)
 
 
 def _as_token_count(value: Any) -> int | float | None:
@@ -169,6 +181,11 @@ def _as_token_count(value: Any) -> int | float | None:
     if isinstance(value, (int, float)):
         return value
     return None
+
+
+def _sum_of_counts(*values: Any) -> int | float | None:
+    counts = [count for count in map(_as_token_count, values) if count is not None]
+    return sum(counts) if counts else None
 
 
 def _normalize_token_usage(raw: Any) -> dict[str, int | float | None] | None:
@@ -209,6 +226,7 @@ def _normalize_token_usage(raw: Any) -> dict[str, int | float | None] | None:
             "outputTokens": output_tokens,
             "totalTokens": input_tokens + (output_tokens or 0),
             "cachedInputTokens": cache_read,
+            **anthropic_cache_write_tokens(raw),
         }
 
     # OpenAI native.
@@ -225,6 +243,7 @@ def _normalize_token_usage(raw: Any) -> dict[str, int | float | None] | None:
                 "outputTokens": _as_token_count(raw.get("completion_tokens")),
                 "totalTokens": _as_token_count(raw.get("total_tokens")),
                 "cachedInputTokens": cached,
+                **openai_cache_write_tokens(raw),
             }
         )
 
@@ -232,8 +251,14 @@ def _normalize_token_usage(raw: Any) -> dict[str, int | float | None] | None:
     if "prompt_token_count" in raw or "candidates_token_count" in raw:
         return _with_any_token_count(
             {
-                "inputTokens": _as_token_count(raw.get("prompt_token_count")),
-                "outputTokens": _as_token_count(raw.get("candidates_token_count")),
+                "inputTokens": _sum_of_counts(
+                    raw.get("prompt_token_count"),
+                    raw.get("tool_use_prompt_token_count"),
+                ),
+                "outputTokens": _sum_of_counts(
+                    raw.get("candidates_token_count"),
+                    raw.get("thoughts_token_count"),
+                ),
                 "totalTokens": _as_token_count(raw.get("total_token_count")),
                 "cachedInputTokens": _as_token_count(
                     raw.get("cached_content_token_count")
@@ -265,6 +290,7 @@ def _normalize_token_usage(raw: Any) -> dict[str, int | float | None] | None:
                 "outputTokens": output_tokens,
                 "totalTokens": total_tokens,
                 "cachedInputTokens": cached,
+                **langchain_cache_write_tokens(input_details),
             }
         )
 
@@ -279,7 +305,7 @@ def _with_any_token_count(
     Returning None lets extraction fall through to the next source
     (response_metadata, then legacy llm_output) instead of blocking it.
     """
-    if any(usage[key] is not None for key in _USAGE_KEYS):
+    if any(usage.get(key) is not None for key in _USAGE_KEYS):
         return usage
     return None
 

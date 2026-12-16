@@ -708,6 +708,122 @@ async fn test_get_feature_gate_exposure_with_secondary_exposures() {
 }
 
 #[tokio::test]
+async fn test_failed_rule_skips_only_pure_conditions() {
+    const FLAG: &str = "skip_pure_failed_rule_conditions";
+    let mut fixture: Value = serde_json::from_str(include_str!("data/eval_proj_dcs.json")).unwrap();
+    let rules = &mut fixture["feature_gates"]["test_nested_gate_condition"]["rules"];
+    let next_rule_id = rules[1]["id"].as_str().unwrap().to_owned();
+    let first_rule = &mut rules[0];
+    let nested = first_rule["conditions"][0].clone();
+    first_rule["conditions"] = json!([
+        "fixture-false",
+        "fixture-version",
+        "fixture-regex",
+        "fixture-bucket",
+        "fixture-ua",
+        "fixture-ip",
+        "fixture-time",
+        "fixture-schedule",
+        "fixture-true",
+        nested,
+        "fixture-true"
+    ]);
+    fixture["condition_map"]["fixture-false"] = json!({
+        "type": "unit_id", "operator": "eq", "targetValue": "another-user", "idType": "userID"
+    });
+    fixture["condition_map"]["fixture-version"] = json!({
+        "type": "user_field", "field": "appVersion", "operator": "version_gte", "targetValue": "1.5.0", "idType": "userID"
+    });
+    fixture["condition_map"]["fixture-regex"] = json!({
+        "type": "user_field", "field": "appVersion", "operator": "str_matches", "targetValue": "^2\\.", "idType": "userID"
+    });
+    fixture["condition_map"]["fixture-bucket"] = json!({
+        "type": "user_bucket", "operator": "any", "targetValue": ["0", "42"], "idType": "userID", "additionalValues": {"salt": "test"}
+    });
+    fixture["condition_map"]["fixture-ua"] = json!({
+        "type": "ua_based", "field": "browserName", "operator": "eq", "targetValue": "Firefox", "idType": "userID"
+    });
+    fixture["condition_map"]["fixture-ip"] = json!({
+        "type": "ip_based", "field": "country", "operator": "eq", "targetValue": "US", "idType": "userID"
+    });
+    fixture["condition_map"]["fixture-time"] = json!({
+        "type": "current_time", "operator": "after", "targetValue": 1, "idType": "userID"
+    });
+    fixture["condition_map"]["fixture-schedule"] = json!({
+        "type": "current_time", "operator": "in_cron_window", "targetValue": "0 22 * * *|43200", "idType": "userID"
+    });
+    fixture["condition_map"]["fixture-true"] = json!({
+        "type": "unit_id", "operator": "eq", "targetValue": "fixture-user", "idType": "userID"
+    });
+
+    let mut user = StatsigUser::with_user_id("fixture-user");
+    user.set_app_version(Some("2.0.0".to_owned()));
+    user.set_user_agent(Some("Mozilla/5.0 Firefox/120.0".to_owned()));
+    let controls = [
+        ("unset", None),
+        ("disabled", Some(HashSet::new())),
+        ("invalid", Some(HashSet::from([format!("{FLAG}=true")]))),
+        ("enabled", Some(HashSet::from([FLAG.to_owned()]))),
+        (
+            "stop",
+            Some(HashSet::from(["stop_after_rule_failure".to_owned()])),
+        ),
+        (
+            "both",
+            Some(HashSet::from([
+                FLAG.to_owned(),
+                "stop_after_rule_failure".to_owned(),
+            ])),
+        ),
+    ];
+    let mut reference = None;
+    for (control, experimental_flags) in controls {
+        let sink = Arc::new(MockEventLoggingAdapter::new_with_background_flush(false));
+        let sdk = Statsig::new(
+            &format!("secret-fixture-{control}"),
+            Some(Arc::new(StatsigOptions {
+                specs_adapter: Some(Arc::new(MockSpecsAdapter::with_json_data(
+                    fixture.to_string(),
+                ))),
+                event_logging_adapter: Some(sink.clone()),
+                experimental_flags,
+                disable_network: Some(true),
+                ..StatsigOptions::new()
+            })),
+        );
+        sdk.initialize().await.unwrap();
+        let gate = sdk.get_feature_gate(&user, "test_nested_gate_condition");
+        assert!(gate.value, "{control}");
+        assert_eq!(gate.rule_id, next_rule_id, "{control}");
+        sdk.flush_events().await;
+        let event = sink.force_get_first_event();
+        assert_eq!(event["eventName"], "statsig::gate_exposure", "{control}");
+        let dependencies = enforce_array(&event["secondaryExposures"]);
+        if matches!(control, "stop" | "both") {
+            assert_eq!(dependencies.len(), 1, "{control}");
+            assert_eq!(dependencies[0]["gate"], "test_environment_tier");
+            sdk.shutdown().await.unwrap();
+            continue;
+        }
+        assert_eq!(dependencies.len(), 2, "{control}");
+        assert_eq!(dependencies[0]["gate"], "test_email", "{control}");
+        assert_eq!(
+            dependencies[1]["gate"], "test_environment_tier",
+            "{control}"
+        );
+        let mut metadata = enforce_object(&event["metadata"]).clone();
+        metadata.remove("receivedAt");
+        let parity = (gate.details.reason, dependencies.clone(), metadata);
+        if let Some(expected) = &reference {
+            assert_eq!(&parity, expected, "{control}");
+        } else {
+            reference = Some(parity);
+        }
+        sdk.shutdown().await.unwrap();
+    }
+}
+
+#[tokio::test]
 async fn test_secondary_exposures_logged_as_primary_when_flag_enabled() {
     let logging_adapter = Arc::new(MockEventLoggingAdapter::new());
     let specs_adapter = create_bootrapped_specs_adapter_with_sec_expo_number(1000);

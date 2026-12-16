@@ -1,26 +1,42 @@
-//! Commit the evaluator mmap by replacing its manifest after the selected archives.
+//! The manifest for an SDK key selects a V3 snapshot stored in a single
+//! archive or in a main archive and numbered config parts.
+//!
+//! The writer installs the files before replacing the manifest. On first
+//! mapping, the reader checks file lengths, digests and archive structure
+//! across the whole set. A process can accept one generation per key.
+
 use std::{
     fs::File,
     io::Read,
     path::{Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
+    sync::{Arc, OnceLock},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+use memmap2::Mmap;
+use ouroboros::self_referencing;
+use parking_lot::{Mutex, MutexGuard};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::{MAX_MMAP_MANIFEST_BYTES, MmapArtifactIdentity, new_manifest_temp_file};
+use super::{MAX_MMAP_MANIFEST_BYTES, MmapArtifactIdentity};
 use crate::{
     StatsigErr,
     evaluation::evaluator_value::EvaluatorArrayKeyMode,
     hashing,
     interned_values::{
         interned_store::{
-            MmapProjectId, MmapSyncCursor, evaluator_value_hash, mmap_manifest_path_for_sdk_key,
+            MmapPreloadFormat, MmapPreloadOptions, MmapPreloadReport, MmapProjectId,
+            MmapSyncCursor, add_committed_mmap_project, evaluator_value_hash,
+            mmap_manifest_path_for_sdk_key, v2_preload_builder,
         },
-        mmap_data_v3::MmapDataV3,
+        mmap_data_v3::{ArchivedConfigPart, ArchivedMmapDataV3, MmapDataV3},
     },
-    specs_response::{proto_specs::VerifiedRemoteConfigValues, spec_types::SpecsResponseFull},
+    specs_adapter::remote_config_value_hydrator::PublishedValueIndex,
+    specs_response::{
+        proto_specs::{SpecsFieldChecksums, VerifiedRemoteConfigValues},
+        spec_types::SpecsResponseFull,
+    },
 };
 
 const MAX_ARCHIVE_BYTES: u64 = 1 << 30;
@@ -242,6 +258,40 @@ pub(in crate::interned_values::interned_store) struct StagedArchive {
     checksum: Option<String>,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct MmapPublication {
+    pub(crate) project: MmapProjectId,
+    pub(crate) published_at_ms: u64,
+    preserves_session_update_mode: bool,
+    max_age: Option<Duration>,
+}
+
+impl MmapPublication {
+    pub(crate) fn supports_session_mode(&self, required: bool) -> bool {
+        !required || self.preserves_session_update_mode
+    }
+
+    pub(crate) fn expired(&self, worker_limit: Option<Duration>) -> bool {
+        let limit = match (self.max_age, worker_limit) {
+            (None, None) => return false,
+            (Some(limit), None) | (None, Some(limit)) => limit,
+            (Some(parent), Some(worker)) => parent.min(worker),
+        };
+        UNIX_EPOCH
+            .checked_add(Duration::from_millis(self.published_at_ms))
+            .and_then(|published| published.elapsed().ok())
+            .is_none_or(|age| age > limit)
+    }
+}
+
+pub(crate) struct DirectMmapSnapshot {
+    mapping: &'static PinnedArchive,
+    pub(crate) specs: SpecsResponseFull,
+    pub(crate) field_checksums: SpecsFieldChecksums,
+    pub(crate) publication: MmapPublication,
+    pub(crate) verified_remote_values: VerifiedRemoteConfigValues,
+}
+
 fn file_error(error: std::io::Error) -> StatsigErr {
     StatsigErr::FileError(error.to_string())
 }
@@ -251,7 +301,7 @@ fn url_hash(url: Option<&str>) -> Option<[u8; 32]> {
 }
 
 // V3 stores hashes for interned bytes, dynamic strings, evaluator targets and
-// JSON returnables. AHash can select different implementations at build time.
+// JSON returnables. The SDK hash still depends on the build target.
 fn hash_fingerprint() -> [u8; 32] {
     const SAMPLE: &str = "statsig-evaluator-mmap-hash-compatibility-probe-for-published-values";
     let mut digest = Sha256::new();
@@ -337,7 +387,7 @@ impl StagedArchive {
             .and_then(|d| d.as_millis().try_into().ok())
             .ok_or_else(|| StatsigErr::InvalidOperation("Invalid mmap publication clock".into()))?;
         // Under the per-key writer lock, replace only the slot the committed
-        // manifest does not reference. The tempfile retains its private mode.
+        // manifest does not reference.
         self.metadata.alternate = alternate;
         let split = self.files.len() > 1;
         let mut files = Vec::with_capacity(self.files.len());
@@ -378,6 +428,111 @@ impl StagedArchive {
     }
 }
 
+#[self_referencing]
+struct Mapping {
+    bytes: Mmap,
+    #[borrows(bytes)]
+    archive: &'this ArchivedMmapDataV3,
+}
+
+#[self_referencing]
+struct ConfigMapping {
+    bytes: Mmap,
+    #[borrows(bytes)]
+    archive: &'this ArchivedConfigPart<'static>,
+}
+
+struct PinnedArchive {
+    key: [u8; 32],
+    digest: [u8; 32],
+    mapping: Mapping,
+    configs: Vec<ConfigMapping>,
+    // Shared by all candidates for this key. Only a successful read wins.
+    accepted_digest: Arc<OnceLock<[u8; 32]>>,
+}
+
+// Evaluated values can outlive the SDK that returned them. The existing evaluator's
+// archived handles require stable addresses for the process lifetime. Retain at most
+// one accepted generation per key and 64 mappings total, including rejected candidates.
+static MAPPINGS: [OnceLock<PinnedArchive>; 64] = [const { OnceLock::new() }; 64];
+fn free_mappings() -> usize {
+    MAPPINGS.len()
+        - MAPPINGS
+            .iter()
+            .filter_map(OnceLock::get)
+            .map(|m| 1 + m.configs.len())
+            .sum::<usize>()
+}
+
+static INSTALL: Mutex<()> = Mutex::new(());
+
+enum ArchiveMapping {
+    Pinned(&'static PinnedArchive),
+    New(PinnedArchive),
+}
+
+struct Candidate {
+    publication: MmapPublication,
+    mapping: ArchiveMapping,
+}
+
+impl Candidate {
+    fn pin(self) -> Result<(&'static PinnedArchive, MmapPublication), StatsigErr> {
+        let pinned = match self.mapping {
+            ArchiveMapping::Pinned(existing) => existing,
+            ArchiveMapping::New(archive) => {
+                let slot = MAPPINGS
+                    .iter()
+                    .find(|slot| slot.get().is_none())
+                    .ok_or_else(unavailable)?;
+                slot.get_or_init(|| archive)
+            }
+        };
+        Ok((pinned, self.publication))
+    }
+
+    fn materialize(self) -> Result<DirectMmapSnapshot, StatsigErr> {
+        let (pinned, publication) = self.pin()?;
+        pinned.materialize(publication)
+    }
+}
+
+impl PinnedArchive {
+    fn materialize(
+        &'static self,
+        publication: MmapPublication,
+    ) -> Result<DirectMmapSnapshot, StatsigErr> {
+        let (mut specs, field_checksums, mut verified_remote_values) =
+            self.mapping.borrow_archive().materialize()?;
+        specs
+            .dynamic_configs
+            .0
+            .reserve(self.configs.iter().map(|m| m.borrow_archive().len()).sum());
+        for config in &self.configs {
+            config
+                .borrow_archive()
+                .attach(&mut specs.dynamic_configs, &mut verified_remote_values)?;
+        }
+        Ok(DirectMmapSnapshot {
+            specs,
+            field_checksums,
+            verified_remote_values,
+            publication,
+            mapping: self,
+        })
+    }
+
+    fn accept(&self) -> bool {
+        *self.accepted_digest.get_or_init(|| self.digest) == self.digest
+    }
+}
+
+fn unavailable() -> StatsigErr {
+    StatsigErr::InvalidOperation(
+        "No compatible evaluator mmap publication or free mapping slot".into(),
+    )
+}
+
 fn open(path: &Path) -> Result<Option<File>, StatsigErr> {
     match File::open(path) {
         Ok(f) => Ok(Some(f)),
@@ -397,7 +552,6 @@ fn read_manifest_bytes(path: &Path) -> Result<Option<Vec<u8>>, StatsigErr> {
     Ok(Some(raw))
 }
 
-#[cfg(test)]
 fn read_manifest(path: &Path) -> Result<Option<Manifest>, StatsigErr> {
     let Some(raw) = read_manifest_bytes(path)? else {
         return Ok(None);
@@ -577,6 +731,319 @@ pub(in crate::interned_values::interned_store) fn conditional_fetch(
         plan.cursor = previous.cloned();
     }
     Ok(plan)
+}
+
+// Check the same manifest bytes used to select V2. A rejected V3 reference,
+// including a malformed or null entry, must never look like a V2-only publication.
+fn require_v2_only(raw: &[u8]) -> Result<(), StatsigErr> {
+    let fields: std::collections::BTreeMap<String, &serde_json::value::RawValue> =
+        serde_json::from_slice(raw).map_err(|_| unavailable())?;
+    if fields.contains_key("v3") || fields.contains_key("v3_split") {
+        return Err(StatsigErr::InvalidOperation(
+            "Manifest lists V3 but evaluator preload failed".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Hold the install lock from file selection through batch registration.
+///
+/// Pin V3 files before indexing because results can borrow their contents
+/// even after the SDK is dropped. A failed batch registers no keys, but
+/// files already pinned still count toward the process-wide 64-file limit.
+pub(crate) struct MmapPreloadBatch {
+    _install: MutexGuard<'static, ()>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum PreloadMode<'a> {
+    Bootstrap(Option<Duration>),
+    Interned(&'a MmapPreloadOptions, Option<&'a Path>),
+}
+
+impl MmapPreloadBatch {
+    pub(crate) fn lock() -> Self {
+        Self {
+            _install: INSTALL.lock(),
+        }
+    }
+
+    pub(crate) fn preload(
+        &self,
+        required: &[&str],
+        optional: &[&str],
+        mode: PreloadMode<'_>,
+    ) -> Result<(Vec<DirectMmapSnapshot>, MmapPreloadReport), StatsigErr> {
+        let (max_age, options, directory) = match mode {
+            PreloadMode::Bootstrap(age) => (age, &MmapPreloadOptions::default(), None),
+            PreloadMode::Interned(options, directory) => (None, options, directory),
+        };
+        let mut projects: Vec<MmapProjectId> = Vec::new();
+        let mut free_slots = free_mappings();
+        let mut interned = None;
+        let mut stage = |key: &str, allow_v2: bool| {
+            let project = MmapProjectId::for_sdk_key(key);
+            if projects.iter().any(|id| id.aliases_artifact(project)) {
+                return Err(StatsigErr::InvalidOperation(
+                    "Duplicate or colliding evaluator mmap SDK key identifier".into(),
+                ));
+            }
+            let candidate = prepare(key, false, max_age, free_slots, directory)?;
+            if let Some(candidate) = &candidate {
+                if let ArchiveMapping::New(new) = &candidate.mapping {
+                    free_slots -= 1 + new.configs.len();
+                }
+            } else if allow_v2 {
+                let builder = match &mut interned {
+                    Some(builder) => builder,
+                    None => interned.insert(v2_preload_builder()?),
+                };
+                add_committed_mmap_project(builder, key, directory, require_v2_only)?;
+            } else {
+                return Err(unavailable());
+            }
+            projects.push(project);
+            Ok(candidate)
+        };
+
+        let mut staged = Vec::new();
+        let mut required_formats = Vec::with_capacity(required.len());
+        for key in required {
+            if let Some(candidate) = stage(key, true)? {
+                staged.push(candidate);
+                required_formats.push(MmapPreloadFormat::V3);
+            } else {
+                required_formats.push(MmapPreloadFormat::V2);
+            }
+        }
+        let mut archives = self.materialize_required(staged)?;
+        // An optional miss only needs space for its error.
+        let optional = optional
+            .iter()
+            .map(|key| {
+                stage(key, matches!(mode, PreloadMode::Interned(..)))?
+                    .map(|candidate| candidate.materialize().map(Box::new))
+                    .transpose()
+            })
+            .collect::<Vec<_>>();
+
+        // Recheck age after indexing all snapshots and before accepting any generation.
+        if archives
+            .iter()
+            .any(|archive| archive.publication.expired(None))
+        {
+            return Err(unavailable());
+        }
+        let optional_formats = optional.into_iter().map(|result| {
+            let Some(archive) = result? else {
+                return Ok(MmapPreloadFormat::V2);
+            };
+            if archive.publication.expired(None) {
+                return Err(unavailable());
+            }
+            archives.push(*archive);
+            Ok(MmapPreloadFormat::V3)
+        });
+        let mut report = MmapPreloadReport::from_formats(
+            required_formats,
+            optional_formats,
+            MmapDataV3::FORMAT_VERSION,
+        )?;
+        if let Some(builder) = interned.filter(|builder| !builder.is_empty()) {
+            report.format_version = builder.format_version();
+            builder.install(options)?;
+        }
+        for archive in &archives {
+            archive.mapping.accept();
+        }
+        Ok((archives, report))
+    }
+
+    fn materialize_required(
+        &self,
+        staged: Vec<Candidate>,
+    ) -> Result<Vec<DirectMmapSnapshot>, StatsigErr> {
+        // An early candidate can expire while staging the rest. Check all before the first pin.
+        if staged
+            .iter()
+            .any(|candidate| candidate.publication.expired(None))
+        {
+            return Err(unavailable());
+        }
+        staged.into_iter().map(Candidate::materialize).collect()
+    }
+}
+
+pub(in crate::interned_values::interned_store) fn read(
+    key: &str,
+    max_age: Option<Duration>,
+    require_session_update_mode: bool,
+) -> Result<Option<DirectMmapSnapshot>, StatsigErr> {
+    let (pinned, publication) = {
+        let _install = INSTALL.lock();
+        let free = free_mappings();
+        let Some(candidate) = prepare(key, require_session_update_mode, max_age, free, None)?
+        else {
+            return Ok(None);
+        };
+        candidate.pin()?
+    };
+    let snapshot = pinned.materialize(publication)?;
+    let _install = INSTALL.lock();
+    Ok((!publication.expired(None) && pinned.accept()).then_some(snapshot))
+}
+
+/// Validate a previous publication without pinning any of its files for process lifetime.
+pub(in crate::interned_values::interned_store) struct WriterArchive(ArchiveMapping);
+
+impl WriterArchive {
+    pub(in crate::interned_values::interned_store) fn open(
+        key: &str,
+    ) -> Result<Option<Self>, StatsigErr> {
+        Ok(prepare(key, false, None, parts::MAX_FILES, None)?.map(|c| Self(c.mapping)))
+    }
+
+    pub(in crate::interned_values::interned_store) fn index(
+        &self,
+    ) -> Result<PublishedValueIndex<'_>, StatsigErr> {
+        let archive = match &self.0 {
+            ArchiveMapping::New(archive) => archive,
+            ArchiveMapping::Pinned(archive) => archive,
+        };
+        archive
+            .mapping
+            .borrow_archive()
+            .index_verified_values(archive.configs.iter().map(|part| *part.borrow_archive()))
+    }
+}
+
+#[cfg(any(unix, windows))]
+fn prepare(
+    key: &str,
+    require_session_update_mode: bool,
+    max_age: Option<Duration>,
+    free_slots: usize,
+    directory: Option<&Path>,
+) -> Result<Option<Candidate>, StatsigErr> {
+    let path = crate::interned_values::interned_store::manifest_path(key, directory);
+    let Some(Manifest { v3, .. }) = read_manifest(&path)? else {
+        return Ok(None);
+    };
+    let meta = &v3.metadata;
+    let publication = MmapPublication {
+        project: MmapProjectId::for_sdk_key(key),
+        published_at_ms: meta.published_at_ms,
+        preserves_session_update_mode: v3.preserves_session_update_mode(),
+        max_age,
+    };
+    if !publication.supports_session_mode(require_session_update_mode)
+        || meta.sdk_key_hash != publication.project.sdk_key_hash
+        || !v3.is_compatible()
+        || publication.expired(None)
+    {
+        return Ok(None);
+    }
+
+    let members = v3.members(&path)?;
+    let mut accepted_digest = None;
+    for existing in MAPPINGS
+        .iter()
+        .filter_map(OnceLock::get)
+        .filter(|p| p.key == meta.sdk_key_hash)
+    {
+        if existing
+            .accepted_digest
+            .get()
+            .is_some_and(|digest| *digest != meta.sha256)
+        {
+            return Ok(None);
+        }
+        if existing.digest == meta.sha256 {
+            // The pinned files were validated together and are immutable.
+            if !v3.inspect_files(&path)?.1 || members.len() != 1 + existing.configs.len() {
+                return Ok(None);
+            }
+            return Ok(Some(Candidate {
+                publication,
+                mapping: ArchiveMapping::Pinned(existing),
+            }));
+        }
+        accepted_digest = Some(&existing.accepted_digest);
+    }
+    if members.len() > free_slots {
+        return Ok(None);
+    }
+    let mut mapped = Vec::with_capacity(members.len());
+    for (path, len, sha256) in members {
+        let Some(file) = open(&path)? else {
+            return Ok(None);
+        };
+        let metadata = file.metadata().map_err(file_error)?;
+        if !metadata.is_file() || metadata.len() != len {
+            return Ok(None);
+        }
+        // SAFETY: All publishers must replace files by rename. Writing to or
+        // truncating this inode would invalidate the mapped data, even after
+        // the reader has checked the digest and archive structure.
+        let bytes = unsafe { Mmap::map(&file) }.map_err(file_error)?;
+        if bytes.len() as u64 != len || Sha256::digest(&bytes[..])[..] != sha256 {
+            return Ok(None);
+        }
+        mapped.push(bytes);
+    }
+    let mut files = mapped.into_iter();
+    let bytes = files.next().ok_or_else(unavailable)?;
+    let mapping = MappingTryBuilder {
+        bytes,
+        archive_builder: |b| rkyv::access::<ArchivedMmapDataV3, rkyv::rancor::Error>(b),
+    }
+    .try_build()
+    .map_err(|e| StatsigErr::SerializationError(e.to_string()))?;
+    if !mapping.borrow_archive().valid_main(v3.split()) {
+        return Ok(None);
+    }
+    let mut configs = Vec::with_capacity(files.len());
+    for bytes in files {
+        let part = ConfigMappingTryBuilder {
+            bytes,
+            archive_builder: |b| {
+                rkyv::access::<ArchivedConfigPart<'static>, rkyv::rancor::Error>(b)
+            },
+        }
+        .try_build()
+        .map_err(|e| StatsigErr::SerializationError(e.to_string()))?;
+        configs.push(part);
+    }
+    let mut previous = None;
+    for part in &configs {
+        if !part.borrow_archive().validate(&mut previous) {
+            return Ok(None);
+        }
+    }
+    if publication.expired(None) {
+        return Ok(None);
+    }
+    Ok(Some(Candidate {
+        publication,
+        mapping: ArchiveMapping::New(PinnedArchive {
+            key: meta.sdk_key_hash,
+            digest: meta.sha256,
+            mapping,
+            configs,
+            accepted_digest: accepted_digest.cloned().unwrap_or_default(),
+        }),
+    }))
+}
+
+#[cfg(not(any(unix, windows)))]
+fn prepare(
+    _: &str,
+    _: bool,
+    _: Option<Duration>,
+    _: usize,
+    _: Option<&Path>,
+) -> Result<Option<Candidate>, StatsigErr> {
+    Ok(None)
 }
 
 #[cfg(test)]

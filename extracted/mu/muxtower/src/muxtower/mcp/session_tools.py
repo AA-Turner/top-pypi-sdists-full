@@ -17,6 +17,7 @@ from muxtower.infra.audit import AuditLog
 from muxtower.mcp.caller import CALLER
 from muxtower.mcp.sender import caller_label, head
 from muxtower.mcp.tool import Tool
+from muxtower.nodes.labels import MachineLabels
 from muxtower.runtimes.models import DEFAULT_RUNTIME
 from muxtower.sessions.archiving import Archiver
 from muxtower.sessions.directory import SessionDirectory
@@ -25,7 +26,7 @@ from muxtower.sessions.launch import agent_may_ask
 from muxtower.sessions.launcher import Launcher
 from muxtower.sessions.models import CreateSession, Session, UpdateSession
 from muxtower.sessions.name_rules import SessionName
-from muxtower.sessions.shell_prefix import refuse, runtime_prefixes
+from muxtower.sessions.shell_prefix import refuse, refuse_slash, runtime_prefixes, runtime_slash_commands
 from muxtower.teams.service import NOTE_CHARS, ROLE_CHARS, TeamService, fit_role, joined_role
 from muxtower.teams.tasks import TaskService
 
@@ -96,6 +97,7 @@ class SessionTools:
         self.launcher = launcher
         self.hub = hub
         self.machines = machines  # the names of the nodes joined to this hub
+        self.labels: MachineLabels | None = None  # the owner's labels: a machine is given by its name or its label
         self.teams = teams
         self.archiver = archiver
         self.may_escalate: Callable[[], bool] = lambda: False  # `launch.agents_may_escalate`, set by the app
@@ -131,16 +133,24 @@ class SessionTools:
         return found
 
     def _node(self, machine: str | None) -> str | None:
-        """The node a machine name means (None: the hub itself), however the caller capitalised it."""
-        wanted = (machine or "").strip().removeprefix("@").lower()
-        if not wanted or wanted == self.hub.lower():
+        """The node a machine's name or label means (None: the hub itself), however the caller capitalised it. A
+        label is unique and never another machine's name (`nodes/labels.py`): either means one machine."""
+        wanted = (machine or "").strip().removeprefix("@")
+        if not wanted:
             return None
         nodes = self.machines()
-        found = next((n for n in nodes if n.lower() == wanted), None)
+        every = [self.hub, *nodes]
+        if self.labels is not None:
+            found = self.labels.resolve(wanted, every)
+        else:
+            found = next((n for n in every if n.lower() == wanted.lower()), None)
         if found is None:
-            known = ", ".join([self.hub, *nodes])
-            raise Invalid(f"no device named {machine}; start it on one of: {known}")
-        return found
+            raise Invalid(f"no device named {machine}; start it on one of: {', '.join(map(self._shown, every))}")
+        return None if found == self.hub else found
+
+    def _shown(self, machine: str) -> str:
+        label = self.labels.label(machine) if self.labels is not None else None
+        return f"{label} ({machine})" if label else machine
 
     def key_of(self, args: StartArgs) -> str:
         """What makes two starts the same: the key given, else the caller and every argument."""
@@ -213,15 +223,17 @@ class SessionTools:
                 self.audit.record(actor, "start_session", session_id, detail)
 
     def _refuse_shell(self, args: StartArgs) -> None:
-        """A first prompt from anyone but the owner, none of whose lines would run as a shell command
-        (`sessions/shell_prefix.py`); by the runtime as this machine has it."""
+        """A first prompt from anyone but the owner, none of whose lines would run as a shell command or a slash
+        command agents may not send (`sessions/shell_prefix.py`); by the runtime as this machine has it."""
         if not args.prompt:
             return
         try:
             runtime = self.directory.local.resolve_runtime(args.runtime)
         except Invalid:
             return  # not one known here (a node's own): its start says so, or its node runs it
-        refuse(args.prompt, runtime_prefixes(runtime), f"a new {runtime.config.display_label} session")
+        where = f"a new {runtime.config.display_label} session"
+        refuse(args.prompt, runtime_prefixes(runtime), where)
+        refuse_slash(args.prompt, runtime_slash_commands(runtime), where)
 
     def _archived(self, session_id: str) -> bool:
         try:

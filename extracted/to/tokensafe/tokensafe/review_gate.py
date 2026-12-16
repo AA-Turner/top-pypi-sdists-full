@@ -16,15 +16,18 @@ Semantic critic is OPT-IN (``semantic_critic.enabled: true`` or ``--critic``):
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
 import subprocess
+import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
+from tokensafe.atomic_io import write_text_atomic
 from tokensafe.cloud_url import cloud_base_url
 from tokensafe.guard import TokenSafeGuard
 from tokensafe.license_manager import LicenseManager
@@ -48,6 +51,11 @@ from tokensafe.tokenizer import count_tokens
 # base ref (review_github_app._load_base_policy); local callers have no
 # prompt of their own, so the repo value is ignored unless the user opts in.
 _UNTRUSTED_REPO_CONFIG_SOURCES = frozenset({"mcp", "acp", "panel", "hook", "hook_pre_push"})
+
+
+def _is_untrusted_repo_config_source(source: Any) -> bool:
+    s = str(source or "").strip().lower()
+    return s in _UNTRUSTED_REPO_CONFIG_SOURCES or s.startswith("hook")
 _REPO_TEST_CMD_OPT_IN_ENV = "TOKENSAFE_REVIEW_ALLOW_REPO_TEST_CMD"
 
 
@@ -108,9 +116,12 @@ class VerificationEvidence:
     ci_checks: str = "skipped"  # skipped | passed | failed | pending
     contracts_unchanged: bool = True
     details: List[str] = field(default_factory=list)
+    unknowns: List[Dict[str, str]] = field(default_factory=list)
+    bundle_verdict: str = "skipped"
+    bundle_sha256: str = ""
 
     def to_dict(self) -> Dict[str, Any]:
-        return {
+        payload: Dict[str, Any] = {
             "security_guard": self.security_guard,
             "secret_scan": self.secret_scan,
             "syntax_check": self.syntax_check,
@@ -119,7 +130,12 @@ class VerificationEvidence:
             "ci_checks": self.ci_checks,
             "contracts_unchanged": self.contracts_unchanged,
             "details": self.details,
+            "unknowns": self.unknowns,
         }
+        if self.bundle_verdict != "skipped" or self.bundle_sha256:
+            payload["bundle_verdict"] = self.bundle_verdict
+            payload["bundle_sha256"] = self.bundle_sha256
+        return payload
 
 
 @dataclass
@@ -180,6 +196,50 @@ class ReviewReport:
         return payload
 
 
+def _git_cat_file_batch(workspace: str, specs: List[Tuple[str, str]]) -> Dict[str, str]:
+    """Fetch multiple git blob specs (rel_path, git_object_spec) in one process."""
+    if not specs:
+        return {}
+    stdin_bytes = ("\n".join(spec for _, spec in specs) + "\n").encode("utf-8", errors="surrogateescape")
+    try:
+        proc = subprocess.run(
+            ["git", "cat-file", "--batch"],
+            cwd=workspace,
+            input=stdin_bytes,
+            capture_output=True,
+            timeout=15.0,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    if proc.returncode != 0 or not proc.stdout:
+        return {}
+    out: Dict[str, str] = {}
+    buf = proc.stdout
+    pos = 0
+    for rel_path, _ in specs:
+        nl = buf.find(b"\n", pos)
+        if nl == -1:
+            break
+        header = buf[pos:nl].decode("utf-8", errors="replace").strip()
+        pos = nl + 1
+        if header.endswith(" missing") or " missing" in header:
+            continue
+        parts = header.split()
+        if len(parts) < 3:
+            break
+        try:
+            size = int(parts[-1])
+        except ValueError:
+            break
+        blob = buf[pos : pos + size]
+        pos += size
+        if pos < len(buf) and buf[pos : pos + 1] == b"\n":
+            pos += 1
+        out[rel_path] = blob.decode("utf-8", errors="replace")
+    return out
+
+
 def run_deterministic_gate(
     workspace: str,
     assessment: RiskAssessment,
@@ -191,6 +251,15 @@ def run_deterministic_gate(
     ws = os.path.abspath(workspace or ".")
     evidence = VerificationEvidence(contracts_unchanged=(len(assessment.contract_changes) == 0))
     findings: List[ReviewFinding] = []
+
+    head_ref = str(getattr(assessment, "head_ref", "") or "")
+    batch_blobs: Dict[str, str] = {}
+    if head_ref == "STAGED":
+        specs = [(cf.path, f":{cf.path}") for cf in assessment.files if not cf.ignored_asset and not cf.is_doc]
+        batch_blobs = _git_cat_file_batch(ws, specs)
+    elif head_ref and head_ref not in ("WORKING", "HEAD"):
+        specs = [(cf.path, f"{head_ref}:{cf.path}") for cf in assessment.files if not cf.ignored_asset and not cf.is_doc]
+        batch_blobs = _git_cat_file_batch(ws, specs)
 
     syntax_ran = False
     for cf in assessment.files:
@@ -238,26 +307,30 @@ def run_deterministic_gate(
                 )
 
         abs_path = os.path.join(ws, cf.path)
-        if os.path.isfile(abs_path) and not cf.is_doc:
+        if not cf.is_doc:
+            head_ref = str(getattr(assessment, "head_ref", "") or "")
+            full_content = batch_blobs.get(cf.path)
             try:
-                with open(abs_path, "r", encoding="utf-8", errors="replace") as fh:
-                    full_content = fh.read()
-                syn = check_syntax(abs_path, full_content)
-                if syn.get("status") == "passed":
-                    syntax_ran = True
-                elif syn.get("status") == "failed":
-                    evidence.syntax_check = "failed"
-                    findings.append(
-                        ReviewFinding(
-                            file=cf.path,
-                            symbol=first_sym,
-                            line=first_line,
-                            severity="blocker",
-                            category="syntax",
-                            message=f"Syntax check failed ({syn.get('tool')}): {syn.get('error')}",
-                            fix_hint=f"Fix syntax error in {cf.path}: {syn.get('error')}",
+                if full_content is None and os.path.isfile(abs_path):
+                    with open(abs_path, "r", encoding="utf-8", errors="replace") as fh:
+                        full_content = fh.read()
+                if full_content is not None:
+                    syn = check_syntax(abs_path, full_content)
+                    if syn.get("status") == "passed":
+                        syntax_ran = True
+                    elif syn.get("status") == "failed":
+                        evidence.syntax_check = "failed"
+                        findings.append(
+                            ReviewFinding(
+                                file=cf.path,
+                                symbol=first_sym,
+                                line=first_line,
+                                severity="blocker",
+                                category="syntax",
+                                message=f"Syntax check failed ({syn.get('tool')}): {syn.get('error')}",
+                                fix_hint=f"Fix syntax error in {cf.path}: {syn.get('error')}",
+                            )
                         )
-                    )
             except OSError:
                 pass
 
@@ -357,6 +430,19 @@ def build_critic_bundle(
         sections.append("HOTSPOT_BRIEFS:\n" + "\n".join(brief_blocks))
 
     diff_part = assessment.sliced_diff or ""
+    if diff_part and assessment.hotspots:
+        hotspot_files = {h.file for h in assessment.hotspots}
+        chunks = re.split(r"(?=^diff --git )", diff_part, flags=re.MULTILINE)
+        prioritized, rest = [], []
+        for chunk in chunks:
+            if not chunk.strip():
+                continue
+            if any(f" b/{hf}" in chunk.splitlines()[0] or f" a/{hf} " in chunk.splitlines()[0] for hf in hotspot_files):
+                prioritized.append(chunk)
+            else:
+                rest.append(chunk)
+        if prioritized:
+            diff_part = "".join(prioritized + rest)
     header_text = "\n\n".join(sections)
     combined = f"{header_text}\n\nSLICED_DIFF:\n{diff_part}".strip()
 
@@ -481,13 +567,113 @@ def _filter_critic_findings(
     return kept, len(findings) - len(kept)
 
 
+_CRITIC_PROMPT_VERSION = "v2"
+_CRITIC_CACHE_TTL_SEC = 7 * 86400.0
+_CRITIC_CACHE_MAX_ENTRIES = 256
+_CRITIC_RESPONSE_SCHEMA: Dict[str, Any] = {
+    "type": "ARRAY",
+    "items": {
+        "type": "OBJECT",
+        "properties": {
+            "file": {"type": "STRING"},
+            "symbol": {"type": "STRING"},
+            "line": {"type": "INTEGER"},
+            "severity": {"type": "STRING", "enum": ["blocker", "warning"]},
+            "category": {"type": "STRING"},
+            "quote": {"type": "STRING"},
+            "fix_hint": {"type": "STRING"},
+        },
+        "required": ["file", "severity", "quote", "fix_hint"],
+    },
+}
+
+
+def _critic_cache_file() -> str:
+    home = os.environ.get("TOKENSAFE_HOME") or os.path.expanduser("~/.tokensafe")
+    return os.path.join(home, "cache", "review_critic", "cache.json")
+
+
+def _load_critic_cache(key: str) -> Optional[Tuple[str, List[ReviewFinding]]]:
+    if not key:
+        return None
+    path = _critic_cache_file()
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        if not isinstance(data, dict):
+            return None
+        entry = data.get(key)
+        if not isinstance(entry, dict):
+            return None
+        if (time.time() - float(entry.get("ts") or 0)) > _CRITIC_CACHE_TTL_SEC:
+            return None
+        status = str(entry.get("status") or "cloud_gemini_ok")
+        findings = [
+            ReviewFinding(
+                file=str(f.get("file") or ""),
+                symbol=str(f.get("symbol") or ""),
+                line=int(f.get("line") or 1),
+                severity=str(f.get("severity") or "warning"),
+                category=str(f.get("category") or "semantic"),
+                message=str(f.get("message") or f.get("fix_hint") or "Semantic critic finding"),
+                fix_hint=str(f.get("fix_hint") or ""),
+                quote=str(f.get("quote") or ""),
+            )
+            for f in entry.get("findings") or []
+            if isinstance(f, dict)
+        ]
+        return status, findings
+    except Exception:
+        return None
+
+
+def _store_critic_cache(key: str, status: str, findings: List[ReviewFinding]) -> None:
+    if not key or not status.endswith("_ok"):
+        return
+    path = _critic_cache_file()
+    try:
+        data: Dict[str, Any] = {}
+        if os.path.isfile(path):
+            try:
+                with open(path, "r", encoding="utf-8") as fh:
+                    loaded = json.load(fh)
+                if isinstance(loaded, dict):
+                    data = loaded
+            except Exception:
+                data = {}
+        now = time.time()
+        data = {
+            k: v
+            for k, v in data.items()
+            if isinstance(v, dict) and (now - float(v.get("ts") or 0)) <= _CRITIC_CACHE_TTL_SEC
+        }
+        data[key] = {
+            "ts": now,
+            "status": status,
+            "findings": [f.to_dict() for f in findings],
+        }
+        if len(data) > _CRITIC_CACHE_MAX_ENTRIES:
+            ordered = sorted(data.items(), key=lambda kv: float((kv[1] or {}).get("ts") or 0), reverse=True)
+            data = dict(ordered[:_CRITIC_CACHE_MAX_ENTRIES])
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        write_text_atomic(path, json.dumps(data, ensure_ascii=False, separators=(",", ":")))
+    except Exception:
+        pass
+
+
 def run_semantic_critic(
     bundle_text: str,
     *,
     provider: str = "cloud",
     timeout: float = 25.0,
+    cache_key: Optional[str] = None,
 ) -> Tuple[str, List[ReviewFinding]]:
     """Invoke optional backend Gemini critic (/api/distill mode='review') or BYOK Gemini."""
+    if cache_key:
+        cached = _load_critic_cache(cache_key)
+        if cached is not None:
+            return cached
+
     scrubbed, _, _ = SecretRedactor.redact_text(bundle_text or "")
     prompt_body = f"{_CRITIC_SYSTEM_PROMPT}\n\n{scrubbed}"
 
@@ -522,7 +708,10 @@ def run_semantic_critic(
                             return "cloud_gemini_unparsed", []
                         raw = str(data.get("distilled") or data.get("result") or "")
                         findings, parsed_ok = _parse_critic_findings(raw)
-                        return ("cloud_gemini_ok" if parsed_ok else "cloud_gemini_unparsed"), findings
+                        status = "cloud_gemini_ok" if parsed_ok else "cloud_gemini_unparsed"
+                        if parsed_ok and cache_key:
+                            _store_critic_cache(cache_key, status, findings)
+                        return status, findings
             except Exception:
                 pass
 
@@ -534,7 +723,12 @@ def run_semantic_critic(
         body = {
             "systemInstruction": {"parts": [{"text": _CRITIC_SYSTEM_PROMPT}]},
             "contents": [{"parts": [{"text": scrubbed}]}],
-            "generationConfig": {"temperature": 0.0, "maxOutputTokens": 600},
+            "generationConfig": {
+                "temperature": 0.0,
+                "maxOutputTokens": 600,
+                "responseMimeType": "application/json",
+                "responseSchema": _CRITIC_RESPONSE_SCHEMA,
+            },
         }
         req = urllib.request.Request(
             url,
@@ -552,7 +746,10 @@ def run_semantic_critic(
                     parts = (cands[0].get("content") or {}).get("parts") if cands else []
                     raw = str(parts[0].get("text") or "") if parts else ""
                     findings, parsed_ok = _parse_critic_findings(raw)
-                    return ("byok_gemini_ok" if parsed_ok else "byok_gemini_unparsed"), findings
+                    status = "byok_gemini_ok" if parsed_ok else "byok_gemini_unparsed"
+                    if parsed_ok and cache_key:
+                        _store_critic_cache(cache_key, status, findings)
+                    return status, findings
         except Exception:
             pass
 
@@ -691,6 +888,35 @@ def _persist_decision(
         pass
 
 
+def _populate_evidence_unknowns(
+    evidence: VerificationEvidence,
+    *,
+    critic_status: str,
+    dropped_repo_test_cmd: bool = False,
+) -> None:
+    """Record explicit verification gaps so skipped checks never read as proven behavior."""
+    seen = {(u.get("area"), u.get("reason")) for u in evidence.unknowns}
+
+    def _add(area: str, reason: str, requires: str) -> None:
+        if (area, reason) not in seen:
+            seen.add((area, reason))
+            evidence.unknowns.append({"area": area, "reason": reason, "requires": requires})
+
+    if evidence.tests_check == "skipped":
+        reason = (
+            "Working-tree test_command was untrusted and not executed."
+            if dropped_repo_test_cmd
+            else "No test command ran; runtime behavior is unverified."
+        )
+        _add("tests", reason, "test_execution")
+    if evidence.ci_checks in ("skipped", "pending"):
+        _add("ci", f"CI checks are {evidence.ci_checks}; merge checks not confirmed.", "ci_checks")
+    if evidence.syntax_check == "skipped":
+        _add("syntax", "No supported source file checked by syntax_guard.", "static_parse")
+    if critic_status in ("disabled", "skipped", "unavailable"):
+        _add("semantic_review", f"Semantic critic was {critic_status}; logic invariants rely on deterministic rules/human review.", "human_or_critic")
+
+
 def evaluate_review(
     workspace: str,
     *,
@@ -709,6 +935,8 @@ def evaluate_review(
     ci_evidence: Optional[Dict[str, Any]] = None,
     repo: Optional[str] = None,
     author: str = "",
+    bundle_path: Optional[str] = None,
+    expected_bundle_sha256: Optional[str] = None,
 ) -> ReviewReport:
     """Full Review Gatekeeper orchestration: access -> Risk Router -> Gate -> optional Critic."""
     ws = resolve_workspace(workspace)
@@ -755,6 +983,13 @@ def evaluate_review(
             source=source,
         )
 
+    if raw_diff is None:
+        from tokensafe.review_router import collect_git_diff
+
+        raw_diff, base, head = collect_git_diff(
+            ws, base=base, head=head, staged=staged, for_push=for_push
+        )
+
     assessment = assess_risk(
         ws,
         raw_diff=raw_diff,
@@ -770,7 +1005,7 @@ def evaluate_review(
         effective_test_cmd = test_cmd
     elif (
         configured_test_cmd
-        and (source in _UNTRUSTED_REPO_CONFIG_SOURCES or _is_panel_job())
+        and (_is_untrusted_repo_config_source(source) or _is_panel_job())
         and not _repo_test_command_opt_in()
     ):
         effective_test_cmd = None
@@ -791,6 +1026,61 @@ def evaluate_review(
         )
     findings.extend(_apply_ci_evidence(cfg, evidence, ci_evidence))
 
+    if bundle_path:
+        from tokensafe.review_bundle import BundleError, verify_bundle
+
+        try:
+            verdict = verify_bundle(
+                ws,
+                bundle_path,
+                expected_sha256=str(expected_bundle_sha256 or ""),
+                timeout=float(cfg.get("test_timeout_seconds") or 120),
+                allow_execution=True,
+            )
+            evidence.bundle_sha256 = str(verdict.get("bundle_sha256") or "")
+            if verdict.get("passed"):
+                evidence.bundle_verdict = "passed"
+                if evidence.tests_check == "skipped":
+                    evidence.tests_check = "passed"
+                    evidence.tests_source = "bundle"
+            else:
+                evidence.bundle_verdict = "failed"
+                evidence.tests_check = "failed"
+                evidence.tests_source = "bundle"
+                reasons_b: List[str] = []
+                if not verdict.get("exit_code_match"):
+                    reasons_b.append(f"exit={verdict['exit_code']}!=expected={verdict['expected_exit_code']}")
+                if not verdict.get("stdout_match") or not verdict.get("stderr_match"):
+                    reasons_b.append("output digest mismatch")
+                if verdict.get("missing_cases"):
+                    reasons_b.append(f"missing cases: {', '.join(verdict['missing_cases'][:3])}")
+                if verdict.get("regressed_cases"):
+                    reasons_b.append(f"regressed cases: {', '.join(verdict['regressed_cases'][:3])}")
+                findings.append(
+                    ReviewFinding(
+                        file="(verification_bundle)",
+                        symbol="verify_bundle",
+                        line=1,
+                        severity="blocker",
+                        category="tests",
+                        message="Verification bundle failed: " + ("; ".join(reasons_b) or "behavior mismatch"),
+                        fix_hint="Restore baseline behavior or update the pinned verification bundle.",
+                    )
+                )
+        except (BundleError, OSError) as exc:
+            evidence.bundle_verdict = "failed"
+            findings.append(
+                ReviewFinding(
+                    file="(verification_bundle)",
+                    symbol="verify_bundle",
+                    line=1,
+                    severity="blocker",
+                    category="tests",
+                    message=f"Verification bundle error: {exc}",
+                    fix_hint="Check --bundle path and --expected-sha256 pin.",
+                )
+            )
+
     critic_cfg = cfg.get("semantic_critic") or {}
     # Client default is True (blocks like before the flag existed); the hosted
     # app's semantic_critic_blocking defaults to False (advisory).
@@ -808,9 +1098,15 @@ def evaluate_review(
     critic_status = "disabled"
     critic_dropped = 0
     if should_run_critic and bundle and assessment.files:
+        critic_provider = str(critic_cfg.get("provider") or "cloud")
+        p_hash = str(cfg.get("policy_hash") or "")
+        c_key = hashlib.sha256(
+            f"{assessment.diff_hash}:{p_hash}:{_CRITIC_PROMPT_VERSION}:{critic_provider}".encode("utf-8")
+        ).hexdigest()
         critic_status, critic_findings = run_semantic_critic(
             bundle["text"],
-            provider=str(critic_cfg.get("provider") or "cloud"),
+            provider=critic_provider,
+            cache_key=c_key,
         )
         critic_findings, critic_dropped = _filter_critic_findings(critic_findings, assessment)
         findings.extend(critic_findings)
@@ -819,6 +1115,11 @@ def evaluate_review(
         f for f in findings
         if f.severity == "blocker" and (critic_blocking or f.category != "semantic")
     ]
+    _populate_evidence_unknowns(
+        evidence,
+        critic_status=critic_status,
+        dropped_repo_test_cmd=dropped_repo_test_cmd,
+    )
     gate_passed = len(blockers) == 0
 
     tier = assessment.tier

@@ -30,7 +30,7 @@ from collections.abc import Awaitable, Callable
 
 import httpx
 
-from . import process_local, sdk_release
+from . import caller_frame, process_local, sdk_release
 
 HEADER = "X-Cmpnd-Minimum-Client-Version"
 
@@ -99,7 +99,7 @@ def check_client_floor(response: httpx.Response) -> None:
         f"cmpnd {mine} is older than the oldest release this server supports ({floor.strip()}). "
         f"Upgrade with: pip install -U cmpnd (or set {SILENCE_ENV}=1 to stay on this release quietly)",
         UpgradeRequiredWarning,
-        stacklevel=2,
+        stacklevel=caller_frame.stacklevel(),
     )
 
 

@@ -27,7 +27,7 @@ from typing import Any
 
 import httpx
 
-from cmpnd_ingest import process_local
+from cmpnd_ingest import caller_frame, process_local
 
 from ._http import Remedy
 
@@ -96,7 +96,7 @@ Reporter = Callable[[CallerNotice], None]
 
 def warn(notice: CallerNotice) -> None:
     """Report a notice as a :class:`CallerNoticeWarning`, the library client's way."""
-    warnings.warn("\n".join(notice.lines()), CallerNoticeWarning, stacklevel=4)
+    warnings.warn("\n".join(notice.lines()), CallerNoticeWarning, stacklevel=caller_frame.stacklevel())
 
 
 def print_to_stderr(notice: CallerNotice) -> None:

@@ -26,7 +26,15 @@ validator on a model restores a copy. It runs only on a payload carried in the l
 
 import json
 from collections.abc import Mapping
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+from pydantic_core import to_json
+
+from ..model import saved_state_json
+from .models import McpSourceSnapshot, mcp_tool_binding_id
+
+if TYPE_CHECKING:
+    from ..session.state import RuntimeSessionState
 
 # A Core tool's field, with the names a listed MCP tool carries it under (MCP's with `by_alias`,
 # the snake_case one without) and its value when the listed tool leaves it out.
@@ -172,8 +180,6 @@ def _listed_tools(materialization: Mapping[str, Any]) -> dict[str, Mapping[str, 
     """Each tool a listed MCP source holds (`mcp_tool_binding_id`), and each tool the agent
     provides (its configuration's `provided_tools`), by its binding."""
 
-    from .models import mcp_tool_binding_id  # noqa: PLC0415 - models imports this module
-
     listed: dict[str, Mapping[str, Any]] = {
         mcp_tool_binding_id(snapshot["source"]["id"], tool["name"]): tool
         for snapshot in materialization.get("source_snapshots", [])
@@ -232,3 +238,38 @@ def _listed_value(listed_tool: Mapping[str, Any], field: str) -> Any:
         if value is not None:
             return value
     return default
+
+
+def share_tool_catalog(state: "RuntimeSessionState") -> "RuntimeSessionState":
+    """Re-link equal tool schemas and capability sets within a decoded ``state``."""
+    for mat in state.capability_materializations.values():
+        listed: dict[str, Any] = {p.binding.id: p for p in mat.configuration.provided_tools} | {
+            mcp_tool_binding_id(snap.source.id, tool.name): tool
+            for snap in mat.source_snapshots
+            if isinstance(snap, McpSourceSnapshot)
+            for tool in snap.tools
+        }
+        for group in mat.core_capabilities.tool_groups:
+            for tool in group.tools:
+                route = mat.provided_tool_route(group.name, tool.name)
+                src = None if route is None else listed.get(route.binding.id)
+                if src is None:
+                    continue
+                if tool.description == (desc := src.description or ""):
+                    object.__setattr__(tool, "description", desc)
+                for field in ("input_schema", "output_schema"):
+                    val, s_val = getattr(tool, field), getattr(src, field)
+                    if val is not s_val and to_json(val) == to_json(s_val):
+                        object.__setattr__(tool, field, s_val)
+    active = state.capability_materializations.get(state.active_capability_revision)
+    if active is None or state.config.capabilities is active.core_capabilities:
+        return state
+    cfg, act = state.config.capabilities, active.core_capabilities
+    if saved_state_json(cfg) == saved_state_json(act):
+        object.__setattr__(state.config, "capabilities", act)
+    elif len(cfg.tool_groups) == len(act.tool_groups) and all(
+        saved_state_json(a) == saved_state_json(b)
+        for a, b in zip(cfg.tool_groups, act.tool_groups, strict=True)
+    ):
+        object.__setattr__(cfg, "tool_groups", act.tool_groups)
+    return state

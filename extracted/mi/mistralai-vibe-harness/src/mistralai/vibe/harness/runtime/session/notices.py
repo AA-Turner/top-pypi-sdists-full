@@ -5,7 +5,8 @@ public history once, keyed by its identity in `shown_notices`. The notices are
 capability source failures, the host's completion profile warnings, the
 warning that a model without image input gets `[Image]` in place of images,
 the notice that a stop holds input that would start a Turn on its own, and the
-errors a Session restored on other code shows once (`append_error_notices_once`).
+errors and warnings a Session restored on other code shows once
+(`append_error_notices_once`, `append_warning_notices_once`).
 """
 
 from collections.abc import Mapping, Sequence
@@ -472,6 +473,21 @@ def append_error_notices_once(
     )
 
 
+def append_warning_notices_once(
+    state: RuntimeSessionState,
+    notices: Sequence[tuple[str, str, JsonValue]],
+    *,
+    emitted_at: int,
+) -> None:
+    """Show each warning notice, by key, the first time only: a later open shows it no more."""
+    _publish_session_notices(
+        state,
+        [notice for notice in notices if notice[0] not in state.shown_notices],
+        emitted_at=emitted_at,
+        level="warning",
+    )
+
+
 def warn_when_history_images_are_replaced(
     state: RuntimeSessionState, core: HarnessSession, *, emitted_at: int
 ) -> None:
@@ -578,6 +594,7 @@ __all__ = [
     "IDLE_START_HELD_NOTICE",
     "append_completion_warning_notices",
     "append_error_notices_once",
+    "append_warning_notices_once",
     "holds_images",
     "notice_held_idle_start",
     "replace_capability_notices",

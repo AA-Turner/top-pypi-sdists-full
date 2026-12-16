@@ -31,7 +31,6 @@ MACHINE_MARKERS = (
     "SM_TRAINING_ENV", "AWS_BATCH_JOB_ID", "SKYPILOT_TASK_ID", "RUNPOD_POD_ID",
     "GITHUB_ACTIONS", "GITLAB_CI", "BUILDKITE", "SLURM_JOB_ID",
 )
-_CONTAINER_FILES = ("/.dockerenv", "/run/.containerenv")
 _MODAL_VOLUMES = "/__modal/volumes"
 _realpath = os.path.realpath  # indirection so tests can map links without patching os
 
@@ -85,7 +84,9 @@ def machine_is_disposable() -> bool:
         return True
     if (os.environ.get("CI") or "").strip().lower() in {"1", "true", "yes"}:
         return True
-    return any(os.path.exists(marker) for marker in _CONTAINER_FILES)
+    from probe.foundation.identity import get_environment
+
+    return get_environment().is_container
 
 
 def storage_is_durable(path: str) -> bool:

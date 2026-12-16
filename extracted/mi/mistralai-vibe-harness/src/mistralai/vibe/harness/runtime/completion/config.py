@@ -539,6 +539,18 @@ def mistral_api_key_unset_message(config: MistralCompletionConfig) -> str:
     )
 
 
+def is_public_mistral_api(base_url: str | None) -> bool:
+    """Whether `base_url` is a public server of Mistral's API; none or blank is the default one.
+
+    A URL with no readable origin is not one.
+    """
+
+    try:
+        return url_origin(base_url or DEFAULT_MISTRAL_SERVER_URL) in _MISTRAL_API_ORIGINS
+    except ValueError:
+        return False
+
+
 def _is_mistral_api(base_url: str | None) -> bool:
     """Whether `base_url` is Mistral's API.
 
@@ -609,6 +621,7 @@ __all__ = [
     "completion_config_type",
     "completion_response_format",
     "first_set_env_value",
+    "is_public_mistral_api",
     "mistral_api_key_env_vars",
     "mistral_api_key_unset_message",
     "parse_completion_config",

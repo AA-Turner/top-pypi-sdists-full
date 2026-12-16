@@ -4,23 +4,31 @@ import wx
 import random
 
 import os
+import pytest
+import wx.dataview as dv
 import wx.lib.agw.persist as PM
 
 #---------------------------------------------------------------------------
 
 class lib_agw_persist_persistencemanager_Tests(wtc.WidgetTestCase):
 
+    @pytest.fixture(autouse=True)
+    def configFile(self, tmp_path):
+        self._configFile1 = os.path.join(tmp_path, "PersistTest1")
+
     def setUp(self):
         super(lib_agw_persist_persistencemanager_Tests, self).setUp()
-        dirName = os.path.dirname(os.path.abspath(__file__))
-        self._configFile1 = os.path.join(dirName, "PersistTest1")
+        PM.PersistenceManager.Free()
+
+    def tearDown(self):
+        PM.PersistenceManager.Free()
+        super(lib_agw_persist_persistencemanager_Tests, self).tearDown()
 
 
-    def test_persistencemanagerCtor(self):
-
-        self._persistMgr = PM.PersistenceManager.Get()
-        self._persistMgr.SetManagerStyle(PM.PM_SAVE_RESTORE_AUI_PERSPECTIVES)
-        self._persistMgr.SetPersistenceFile(self._configFile1)
+    def saveState(self):
+        persistMgr = PM.PersistenceManager.Get()
+        persistMgr.SetManagerStyle(PM.PM_SAVE_RESTORE_AUI_PERSPECTIVES)
+        persistMgr.SetPersistenceFile(self._configFile1)
 
         # give the frame a Name for below
         self.frame.SetName('PersistTestFrame')
@@ -28,46 +36,103 @@ class lib_agw_persist_persistencemanager_Tests(wtc.WidgetTestCase):
         cb.persistValue = True
         cb.SetValue(False)
 
-        self._persistMgr.RegisterAndRestoreAll(self.frame)
+        persistMgr.RegisterAndRestoreAll(self.frame)
 
-        self._persistMgr.SaveAndUnregister()
+        persistMgr.SaveAndUnregister()
+
+        # Start again with a new manager, like a new run of an application
+        PM.PersistenceManager.Free()
+        return cb
+
+
+    def test_persistencemanagerCtor(self):
+        self.saveState()
+        self.assertTrue(os.path.exists(self._configFile1))
 
 
     def test_persistencemanagerRestore(self):
+        self.saveState()
 
         self._persistMgr = PM.PersistenceManager.Get()
         self._persistMgr.SetPersistenceFile(self._configFile1)
 
-        # give the frame a Name for below
-        self.frame.SetName('PersistTestFrame')
-
         self._persistMgr.RegisterAndRestoreAll(self.frame)
 
-        self.assertEqual(self._persistMgr.HasRestored(), True, "Persistence should be there, as it was created in CTOR test.")
+        self.assertEqual(self._persistMgr.HasRestored(), True, "Persistence should be there, as it was saved above.")
 
 
     def test_persistencemanagerPersistValue(self):
+        cb = self.saveState()
+        cb.SetValue(True)
 
         self._persistMgr = PM.PersistenceManager.Get()
         self._persistMgr.SetManagerStyle(PM.PM_SAVE_RESTORE_AUI_PERSPECTIVES)
         self._persistMgr.SetPersistenceFile(self._configFile1)
 
-        # give the frame a Name for below
+        self._persistMgr.RegisterAndRestoreAll(self.frame)
+
+        self.assertEqual(self._persistMgr.HasRestored(), True, "Persistence should be there, as it was saved above.")
+        self.assertEqual(cb.GetValue(), False, "Should be False as saved above")
+
+
+    def test_persistencemanagerNothingSaved(self):
+        self._persistMgr = PM.PersistenceManager.Get()
+        self._persistMgr.SetPersistenceFile(self._configFile1)
         self.frame.SetName('PersistTestFrame')
-        cb = wx.CheckBox(self.frame, name='PersistCheck')
-        cb.persistValue = True
 
         self._persistMgr.RegisterAndRestoreAll(self.frame)
 
-        self.assertEqual(self._persistMgr.HasRestored(), True, "Persistence should be there, as it was created in CTOR test.")
-        self.assertEqual(cb.GetValue(), False, "Should be False as set in CTOR test")
+        self.assertEqual(self._persistMgr.HasRestored(), False)
 
 
-    def test_persistencemanagerZZZZCleanup(self):
-        # Just clean up the test file used by the other tests...
-        # TODO: Fix these tests to be self-contained and to clean up after themselves
-        if os.path.exists(self._configFile1):
-            os.unlink(self._configFile1)
+    def makeTreeList(self):
+        tree = dv.TreeListCtrl(self.frame, style=dv.TL_MULTIPLE, name='PersistTreeList')
+        tree.AppendColumn('Name')
+        for i in range(3):
+            parent = tree.AppendItem(tree.GetRootItem(), 'Item %d' % i)
+            for j in range(2):
+                tree.AppendItem(parent, 'Item %d-%d' % (i, j))
+        return tree
+
+
+    def test_persistencemanagerTreeListCtrl(self):
+        self.frame.SetName('PersistTestFrame')
+        for restore in (False, True):
+            tree = self.makeTreeList()
+            second = tree.GetNextSibling(tree.GetFirstChild(tree.GetRootItem()))
+            if not restore:
+                tree.Expand(second)
+                tree.Select(tree.GetFirstChild(second))
+
+            persistMgr = PM.PersistenceManager.Get()
+            persistMgr.SetManagerStyle(PM.PM_SAVE_RESTORE_TREE_LIST_SELECTIONS | PM.PM_PERSIST_CONTROL_VALUE)
+            persistMgr.SetPersistenceFile(self._configFile1)
+            persistMgr.RegisterAndRestoreAll(self.frame)
+            if restore:
+                self.assertTrue(tree.IsExpanded(second))
+                self.assertTrue(tree.IsSelected(tree.GetFirstChild(second)))
+            persistMgr.SaveAndUnregister()
+            tree.Destroy()
+            PM.PersistenceManager.Free()
+
+
+    def test_persistencemanagerSpinCtrlDouble(self):
+        self.frame.SetName('PersistTestFrame')
+        for restore in (False, True):
+            spin = wx.SpinCtrlDouble(self.frame, min=0, max=10, inc=0.5,
+                                     name='PersistSpinCtrlDouble')
+            if not restore:
+                spin.SetValue(7.5)
+
+            persistMgr = PM.PersistenceManager.Get()
+            persistMgr.SetManagerStyle(PM.PM_PERSIST_CONTROL_VALUE)
+            persistMgr.SetPersistenceFile(self._configFile1)
+            persistMgr.RegisterAndRestoreAll(self.frame)
+            if restore:
+                self.assertEqual(spin.GetValue(), 7.5)
+            persistMgr.SaveAndUnregister()
+            spin.Destroy()
+            PM.PersistenceManager.Free()
 
 
     def test_persistencemanagerConstantsExist(self):

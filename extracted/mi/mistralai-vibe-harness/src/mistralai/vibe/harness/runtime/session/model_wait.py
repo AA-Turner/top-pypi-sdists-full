@@ -52,7 +52,7 @@ class ModelWaitActionExecutor:
         action = pending.action
         if (
             not isinstance(action, core_protocol.RuntimeBuiltinToolCallAction)
-            or action.call.name != "self.wait"
+            or action.call.name != core_protocol.SELF_WAIT_TOOL_NAME
         ):
             return await self._delegate.execute(pending, live_output)
         request = WaitRequest.model_validate(action.call.arguments)
@@ -76,7 +76,7 @@ class ModelWaitActionExecutor:
 def is_model_wait(pending: PendingAction) -> bool:
     return (
         isinstance(pending.action, core_protocol.RuntimeBuiltinToolCallAction)
-        and pending.action.call.name == "self.wait"
+        and pending.action.call.name == core_protocol.SELF_WAIT_TOOL_NAME
     )
 
 

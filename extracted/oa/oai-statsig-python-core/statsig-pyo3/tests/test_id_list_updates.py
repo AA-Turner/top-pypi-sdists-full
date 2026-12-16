@@ -114,6 +114,9 @@ def test_membership_append_remove_and_new_file_reset(
         range_header = request.headers["Range"]
         assert range_header.startswith("bytes=") and range_header.endswith("-")
         start = int(range_header[len("bytes=") : -1])
+        media_type = "application/vnd.statsig.id-list-ef;version=1"
+        offers_snapshot = request.headers.get("Accept") == media_type
+        assert offers_snapshot == (elias_fano is None and start == 0)
         size = int(request.headers["statsig-id-list-file-size"])
         with lock:
             data = files[file_id][start:size]
@@ -138,8 +141,8 @@ def test_membership_append_remove_and_new_file_reset(
             log_event_url=httpserver.url_for("/v1/log_event"),
             specs_sync_interval_ms=60_000,
             id_lists_sync_interval_ms=1000,
-            enable_id_lists=True,
             lazy_load_id_lists=lazy,
+            download_id_list_file_api=httpserver.url_for("/"),
             enable_id_list_elias_fano=elias_fano,
             fallback_to_statsig_api=False,
             output_log_level="none",
@@ -261,7 +264,6 @@ def test_lazy_loading_downloads_only_evaluated_lists(httpserver, lazy, shared, t
             log_event_url=httpserver.url_for("/v1/log_event"),
             specs_sync_interval_ms=60_000,
             id_lists_sync_interval_ms=60_000,
-            enable_id_lists=True,
             shared_id_lists_dir=str(tmp_path / "id-lists") if shared else None,
             fallback_to_statsig_api=False,
             output_log_level="none",

@@ -11,6 +11,18 @@ def _global_rank() -> int | None:
     return _nonzero_global_rank()
 
 
+#: Run locks a frozen home kept from being released: held until the process ends, so dropping the last reference
+#: never closes their file on the closing thread (S6).
+_unreleased_locks: list = []
+
+
+def _remove_watch_entry(run_id: str) -> bool:
+    """`registry.deregister`, imported where it runs: on the home's helper, never the closing thread (S6)."""
+    from probe.sdk.run.watcher import registry
+
+    return registry.deregister(run_id)
+
+
 class HostClaimsMixin:
     """Part of Run: its methods run with `self` the Run; compose() folds them into Run."""
 
@@ -41,16 +53,29 @@ class HostClaimsMixin:
             pass
 
     def _release_run_lock(self) -> None:
-        """Drop the claim. Idempotent, never raises."""
+        """Drop the claim. Idempotent, never raises. Off this thread within its bound (`sink.run_on_home`): a lock
+        left behind by a home that stopped answering ends with this process (its flock), or goes stale (a lease)."""
         try:
-            if self._run_lock is not None:
-                self._run_lock.release()
-                self._run_lock = None
-            if self._run_lock_leased:
-                from probe.foundation.durable import run_lock
+            lock, self._run_lock = self._run_lock, None
+            is_leased, self._run_lock_leased = self._run_lock_leased, False
+            if lock is None and not is_leased:
+                return
+            from probe.foundation.durable import run_lock
+            from probe.sdk.delivery.sink import run_on_home
 
-                run_lock.clear_lease(self.id)
-                self._run_lock_leased = False
+            released: list[bool] = []
+
+            def release() -> None:
+                if lock is not None:
+                    lock.release()
+                if is_leased:
+                    run_lock.clear_lease(self.id)
+                released.append(True)
+
+            run_on_home(release, None, run_lock.runs_dir().parent)
+            if lock is not None and not released:
+                # Never closed here: closing an flock'd file on a frozen NFS home waits on its server.
+                _unreleased_locks.append(lock)
         except Exception:  # noqa: BLE001
             pass
 
@@ -83,10 +108,11 @@ class HostClaimsMixin:
             pass
 
     def _deregister_with_node_agent(self) -> None:
-        """The run closed itself, so its absence needs no explaining."""
+        """The run closed itself, so its absence needs no explaining. Off this thread within its bound: an entry a
+        home that stopped answering skipped stays, and the watcher may note this process gone once it exits."""
         try:
-            from probe.sdk.run.watcher import registry
+            from probe.sdk.delivery.sink import get_state_folder, run_on_home
 
-            registry.deregister(self.id)
+            run_on_home(lambda: _remove_watch_entry(self.id), False, get_state_folder())
         except Exception:  # noqa: BLE001
             pass

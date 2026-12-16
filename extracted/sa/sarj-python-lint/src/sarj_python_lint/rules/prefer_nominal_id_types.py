@@ -135,20 +135,19 @@ class _ValidatedDomain:
 
 @dataclass(frozen=True, slots=True)
 class _TypeFacts:
-    raw_aliases: dict[str, str]
-    nominal_aliases: dict[str, str]
-    value_roles: dict[str, str] | None = None
+    raw_aliases: Mapping[str, str]
+    nominal_aliases: Mapping[str, str]
+    value_roles: Mapping[str, str] | None = None
     shadowed_names: frozenset[str] = frozenset()
-    validated_roles: dict[str, _ValidatedDomain] | None = None
-    string_roles: dict[str, list[StringDomain]] | None = None
+    validated_roles: Mapping[str, _ValidatedDomain] | None = None
+    string_roles: Mapping[str, list[StringDomain]] | None = None
 
 
 @dataclass(frozen=True)
 class _ScopeFacts:
-    sources: dict[str, NominalSource]
-    resolved: dict[tuple[str, str | None], _TypeFacts]
-    roles: dict[str, str]
-    validated_roles: dict[str, _ValidatedDomain]
+    sources: Mapping[str, NominalSource]
+    roles: Mapping[str, str]
+    validated_roles: Mapping[str, _ValidatedDomain]
     string_declarations: Iterable[NominalSource]
 
     @cached_property
@@ -156,12 +155,18 @@ class _ScopeFacts:
         return _canonical_string_roles(self.string_declarations)
 
 
+@dataclass(slots=True)
+class _ScopeCache:
+    facts: _ScopeFacts
+    resolved: dict[tuple[str, str | None], _TypeFacts]
+
+
 @dataclass(frozen=True, slots=True)
 class _BoundaryOwnership:
-    classes: dict[ast.ClassDef, set[tuple[str, str]]]
-    original_classes: dict[ast.ClassDef, list[_IdRole]]
-    constructors: dict[ast.FunctionDef | ast.AsyncFunctionDef, ast.ClassDef]
-    original_constructor_roles: dict[ast.ClassDef, set[tuple[str, str]]]
+    classes: Mapping[ast.ClassDef, set[tuple[str, str]]]
+    original_classes: Mapping[ast.ClassDef, list[_IdRole]]
+    constructors: Mapping[ast.FunctionDef | ast.AsyncFunctionDef, ast.ClassDef]
+    original_constructor_roles: Mapping[ast.ClassDef, set[tuple[str, str]]]
 
     def redundant(
         self,
@@ -447,7 +452,7 @@ class PreferNominalIdTypes(ProjectRule):
     description: str = documentation.summary
 
     def __init__(self) -> None:
-        self._scope_cache: list[_ScopeFacts] = []
+        self._scope_cache: list[_ScopeCache] = []
 
     @override
     def check_context(self, context: PythonFileContext) -> list[Diagnostic]:
@@ -842,12 +847,14 @@ class PreferNominalIdTypes(ProjectRule):
             declarations = {**declarations, current.path: updated}
         if not sources:
             sources = {"__local__": NominalSource(context.path, context.source, tree)}
-        cached = next((entry for entry in self._scope_cache if entry.sources is sources), None)
-        if cached is None:
-            cached = _scope_facts(sources, (declarations or sources).values())
-            self._scope_cache = [*self._scope_cache[-_SCOPE_CACHE_HISTORY:], cached]
+        entry = next((item for item in self._scope_cache if item.facts.sources is sources), None)
+        if entry is None:
+            resolved: dict[tuple[str, str | None], _TypeFacts] = {}
+            entry = _ScopeCache(_scope_facts(sources, (declarations or sources).values(), resolved), resolved)
+            self._scope_cache = [*self._scope_cache[-_SCOPE_CACHE_HISTORY:], entry]
+        cached = entry.facts
         seed = _imported_facts(
-            imports, sources, cached.resolved, (), tree, include_annotations=True, node_index=context.node_index
+            imports, sources, entry.resolved, (), tree, include_annotations=True, node_index=context.node_index
         )
         facts = _type_facts(tree, imports, seed, node_index=context.node_index)
         string_roles = None if is_test_path(context.path) or is_test_support_path(context.path) else cached.string_roles
@@ -1339,7 +1346,7 @@ def _role(
     return _IdRole(name=name, annotation=annotation, carrier=carrier)
 
 
-def _qualifying_roles(roles: Sequence[_IdRole], *, established: dict[str, str] | None = None) -> list[_IdRole]:
+def _qualifying_roles(roles: Sequence[_IdRole], *, established: Mapping[str, str] | None = None) -> list[_IdRole]:
     by_shape: dict[str, list[_IdRole]] = {}
     for role in roles:
         by_shape.setdefault(role.carrier.shape, []).append(role)
@@ -2055,13 +2062,16 @@ def _boundary_message(roles: Sequence[_IdRole], *, established: bool) -> str:
     )
 
 
-def _scope_facts(sources: dict[str, NominalSource], declarations: Iterable[NominalSource]) -> _ScopeFacts:
-    resolved: dict[tuple[str, str | None], _TypeFacts] = {}
+def _scope_facts(
+    sources: dict[str, NominalSource],
+    declarations: Iterable[NominalSource],
+    resolved: dict[tuple[str, str | None], _TypeFacts],
+) -> _ScopeFacts:
     for module, source in sources.items():
         if _canonical_source(source):
             _module_facts(module, sources, resolved, (), None)
     roles = _canonical_roles(sources, resolved)
-    return _ScopeFacts(sources, resolved, roles, _canonical_validated_roles(sources, roles), declarations)
+    return _ScopeFacts(sources, roles, _canonical_validated_roles(sources, roles), declarations)
 
 
 def _canonical_source(source: NominalSource, *, symbol: str = "NewType") -> bool:

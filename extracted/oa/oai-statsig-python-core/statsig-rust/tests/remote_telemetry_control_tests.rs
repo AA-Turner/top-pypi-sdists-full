@@ -143,7 +143,6 @@ impl Fixture {
                 disable_remote_telemetry: disabled,
                 specs_url: Some(server.url_for_endpoint(Endpoint::DownloadConfigSpecs)),
                 specs_sync_interval_ms: Some(1000),
-                enable_id_lists: Some(config_status == 200),
                 id_lists_url: Some(server.url_for_endpoint(Endpoint::GetIdLists)),
                 id_lists_sync_interval_ms: Some(1000),
                 event_logging_adapter: Some(events.clone()),

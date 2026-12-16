@@ -37,6 +37,7 @@ from ..agents.models import (
     AgentResultDeliveryOutcome,
     FailedChild,
     IdleChild,
+    ProvisioningChild,
     RunningChild,
 )
 from ..capabilities.models import HookNotice, SessionMaterialization
@@ -66,6 +67,7 @@ from .actions.materialization import (
     build_pending_action,
     build_pending_actions,
     publish_completion_failure,
+    tool_call_revisions,
 )
 from .actions.models import ActionAbandonmentResult, ActionExecutionResult
 from .agent_results import enqueue_terminal_result, prune_terminal_outcomes, settle_terminal_result
@@ -83,6 +85,7 @@ from .events.production import (
     build_model_change_checkpoint_event,
     build_plugins_change_checkpoint_event,
     build_relocation_checkpoint_event,
+    build_resume_checkpoint_event,
     build_rewind_events,
     build_session_notice_event,
     committed_token_usage,
@@ -93,10 +96,12 @@ from .events.production import (
 from .events.state import CompletionEventState, PublicAgentMessage, PublicInputMessage
 from .intake import PendingSessionCommand, SessionCommandQueueFullError, SessionIntakeLimits
 from .journal import SessionJournal
+from .model_wait import is_model_wait
 from .notices import (
     IDLE_START_HELD_NOTICE,
     append_completion_warning_notices,
     append_error_notices_once,
+    append_warning_notices_once,
     capability_context_to_deliver,
     holds_images,
     notice_held_idle_start,
@@ -132,6 +137,21 @@ logger = get_logger(__name__)
 
 type IdleStartKind = Literal["automatic", "controller"]
 """Who starts a Turn: the Runtime on its own, or a controller (the client, or the parent)."""
+
+RESUMED_TURN_NOTE = (
+    "The process restarted while this Turn was running, and the Turn was resumed: "
+    "a request or tool call cut off by the restart may have been sent or run again, "
+    "or left incomplete. Inspect the current state before repeating actions."
+)
+
+
+def _waiting_for_running_child(state: RuntimeSessionState) -> bool:
+    return (
+        bool(state.pending_actions)
+        and state.pending_command is None
+        and all(is_model_wait(p) for p in state.pending_actions)
+        and any(isinstance(c, ProvisioningChild | RunningChild) for c in state.children.values())
+    )
 
 
 class CommandReceiptRetention(StrEnum):
@@ -474,6 +494,11 @@ class SessionTransaction:
         # it as running. A manual compaction runs between Turns and reports `compacting`.
         return core_protocol.SessionInspection.model_validate_json(self._core.inspect())
 
+    def offers_tool_discovery(self) -> bool:
+        """Whether the model's tool list offers `search_tool_functions` under the current tools."""
+        self._ensure_open()
+        return self._core.offers_tool_discovery()
+
     @property
     def ended_turn_times(self) -> Mapping[str, tuple[int, int]]:
         """Each Turn the latest commit ended, with its start and end Unix milliseconds."""
@@ -721,7 +746,7 @@ class SessionTransaction:
                     determinism.time_unix_ms,
                     action_annotations=action_annotations,
                     public_user_message=public_user_message,
-                    settled_call_revisions=_tool_call_revisions(previous_actions),
+                    settled_call_revisions=tool_call_revisions(previous_actions),
                     live_completions=live_completions,
                     held_notification_ids=held_notification_ids,
                     inspection=self.inspection,
@@ -885,17 +910,20 @@ class SessionTransaction:
             _protect_source_receipt(draft, command_receipt.key, self._intake_limits)
         await self._save(draft)
 
-    async def append_error_notices_once(
+    async def append_notices_once(
         self,
-        notices: Sequence[tuple[str, str, JsonValue]],
         *,
+        errors: Sequence[tuple[str, str, JsonValue]] = (),
+        warnings: Sequence[tuple[str, str, JsonValue]] = (),
         emitted_at: int,
     ) -> None:
-        """Commit each error notice, by key, the first time only (`append_error_notices_once`)."""
+        """Commit each error and warning notice, by key, the first time only, in one commit
+        (`append_error_notices_once`, `append_warning_notices_once`)."""
 
         self._ensure_open()
         draft = self._state.copy_for_commit()
-        append_error_notices_once(draft, notices, emitted_at=emitted_at)
+        append_error_notices_once(draft, errors, emitted_at=emitted_at)
+        append_warning_notices_once(draft, warnings, emitted_at=emitted_at)
         if draft != self._state:
             await self._save(draft)
 
@@ -970,9 +998,7 @@ class SessionTransaction:
         # As the open's: the refreshed plugins reach Core with the refreshed capabilities.
         effective_config = keep_unknown_fields(written, self._state.config, nested=True).model_copy(
             update={
-                "capabilities": without_unknown_fields(
-                    materialization.core_capabilities.model_copy(deep=True)
-                ),
+                "capabilities": materialization.core_capabilities,
                 "plugins": materialization.core_plugins,
                 "skill_catalog_fingerprint": materialization.skill_catalog_fingerprint,
             }
@@ -1168,10 +1194,10 @@ class SessionTransaction:
         tool: str,
         call_id: str,
         arguments: Mapping[str, JsonValue],
-        is_error: bool,
+        result: core_protocol.ToolResult,
         emitted_at: int,
     ) -> None:
-        """Record in the history that an app called one of the Session's tools."""
+        """Record in the history that an app called one of the Session's tools, with its result."""
         # Display-only, as a model change: the model never sees an app's call.
 
         self._ensure_open()
@@ -1184,7 +1210,7 @@ class SessionTransaction:
                     tool=tool,
                     call_id=call_id,
                     arguments=arguments,
-                    is_error=is_error,
+                    result=result,
                     emitted_at=emitted_at,
                 )
             ],
@@ -1192,14 +1218,60 @@ class SessionTransaction:
         )
         await self._save(draft)
 
-    async def prune_capability_materializations(self) -> list[int]:
-        """Forget inactive revisions after no pending work can refer to them."""
+    async def record_resumed_turn(
+        self, *, turn_id: str, determinism: core_protocol.DeterminismContext
+    ) -> None:
+        self._ensure_open()
+        active = self._state.event_producer.active_turn
+        if active is None or active.turn_id != turn_id:
+            return
+        deliver_note = not _waiting_for_running_child(self._state)
+        prev, draft, applied = self._state, self._state.copy_for_commit(), 0
+        try:
+            if deliver_note:
+                raw = core_protocol.HarnessInput(
+                    input_id=self._next_core_input_id,
+                    determinism=determinism,
+                    command=core_protocol.ContextMessageEvent(
+                        content=[core_protocol.TextContentBlock(text=RESUMED_TURN_NOTE)]
+                    ),
+                ).model_dump_json(exclude_none=False, by_alias=True)
+                res = core_protocol.parse_apply_result(self._core.apply(raw))
+                if isinstance(res, core_protocol.RejectedApplyResult):
+                    raise HarnessCommandRejectedError(res)
+                applied = 1
+                draft.core_checkpoint = self._core.checkpoint()
+            ts = determinism.time_unix_ms
+            ev = build_resume_checkpoint_event(draft, turn_id=turn_id, emitted_at=ts)
+            append_event_batch(draft, [ev], emitted_at=ts)
+            has_pending = self.inspection.has_pending_model_input
+            await self._save(draft)
+        except BaseException:
+            if applied:
+                self._restore_core(prev)
+            raise
+        self._has_pending_model_input = has_pending
+        self._next_core_input_id += applied
 
-        referenced = {self._state.active_capability_revision}
+    async def prune_capability_materializations(self, pinned: frozenset[int]) -> list[int]:
+        """Forget inactive revisions after no pending work can refer to them.
+
+        ``pinned`` holds the revisions that work outside the pending Actions still reads: an app's
+        tool call pins one for as long as it runs, and resolves its post-tool-call Hooks against it
+        once the tool has returned. It has no default, because a caller that leaves it out says
+        that no such work is running, and a caller that forgot it says the same thing wrongly.
+        """
+
+        referenced = {self._state.active_capability_revision, *pinned}
         referenced.update(
             pending.capability_revision
             for pending in self._state.pending_actions
             if isinstance(pending, PendingHostAction)
+        )
+        referenced.update(
+            pending.tool_call_revision
+            for pending in self._state.pending_actions
+            if isinstance(pending, PendingHostAction) and pending.tool_call_revision is not None
         )
         referenced.update(
             entry.pending.capability_revision
@@ -2252,25 +2324,6 @@ def _core_token_usage_json(usage: SessionTokenUsage | None) -> str | None:
     """Return the usage a new Core counts on from, as Core's committed token usage JSON."""
     committed = committed_token_usage(usage)
     return committed.model_dump_json() if committed is not None else None
-
-
-def _tool_call_revisions(pending_actions: list[PendingAction]) -> dict[str, int]:
-    """Return the capability revision each Action holding one tool call was created under.
-
-    Core can settle such a call without dispatching it, when it consumes the Action (an
-    approval is denied, a pre-tool Hook skips the call) or cancels it. The call keeps the
-    owner of the revision it was reviewed under, not the one active when it settles.
-    """
-    revisions: dict[str, int] = {}
-    for pending in pending_actions:
-        if not isinstance(pending, PendingHostAction):
-            continue
-        action = pending.action
-        if isinstance(action, core_protocol.ApprovalAction | core_protocol.ProvidedToolCallAction):
-            revisions[action.call_id] = pending.capability_revision
-        elif isinstance(action, core_protocol.PreToolCallHookAction):
-            revisions[action.input.tool_call.call_id] = pending.capability_revision
-    return revisions
 
 
 def _record_tool_approval(

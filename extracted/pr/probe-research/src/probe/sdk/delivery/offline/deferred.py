@@ -8,20 +8,23 @@ import os
 import re
 import sys
 import threading
+import time
 import weakref
 from pathlib import Path
 from typing import Any
 
 from ... import errors
+from ....foundation.safe_warn import safe_warn as _diagnostics
 from ....foundation.durable.durable import now_iso, write_text_atomic
-from ...client import FROM_ENV, RunHome, print_notice, resolve_run_home
+from ... import session_marker
+from ...client import RunHome, get_filer_session, print_notice, resolve_run_home
 from ...artifact.storage_handlers.multipart import FEATURE as MULTIPART_FEATURE
 from ...run.run import Run, guard_run
 from probe.generated.enums import OnSlugTaken
 from ..journal.journal import Journal
 from ..journal.paths import default_root
 from ..ops.awaited import say_home_notes
-from ..ops.ops import CHILD_CREATE_KIND
+from ..ops.ops import CHILD_CREATE_KIND, HOME_OF_SESSION_KEY, WAITING_CREATE_KIND
 from ..outbox.drainer import Drainer
 from .client import OfflineClient
 from .offline import (
@@ -78,6 +81,8 @@ class DeferredRun(OfflineRun):
     is_deferred = True
     #: The outbox root its manifest lives under (`get_deferred_root`); None is this machine's.
     _deferred_base: str | os.PathLike | None = None
+    #: The chat whose project its create waits for (`create_waiting_run`, daemon-files-runs B4), else None.
+    _waiting_session: str | None = None
 
     @property
     def offline_dir(self) -> Path:
@@ -99,12 +104,20 @@ class DeferredRun(OfflineRun):
     snapshot = Run.snapshot
 
     def _get_close_notice(self, status: str) -> str:
+        throwaway = self._get_throwaway_reason()
+        if throwaway is not None:
+            return (f"probe: run {self.id} closed {status}; it waits in the outbox at {self._client.journal.dir}, on "
+                    f"throwaway storage ({throwaway}): waiting for Probe to take it")
         return (
             f"probe: run {self.id} closed {status}; it is in the outbox and goes to Probe, with the run's "
             "data, once Probe answers"
         )
 
     def finish(self, *args: Any, **kw: Any):
+        from ...run.handle import _UNSET
+
+        is_first = getattr(self, "_finish_result", _UNSET) is _UNSET
+        started = time.monotonic()  # the caller's limit counts from here, the close's own work included
         result = super().finish(*args, **kw)
         self._stop_landing_watch()
         if not getattr(self, "attached", False) or getattr(self, "_sends_terminal_status", True):
@@ -112,7 +125,148 @@ class DeferredRun(OfflineRun):
                 self._client.deferred_drainer.start_for_close()
             except Exception:  # noqa: BLE001 -- the service's own sweep sends it later
                 pass
+            if is_first and kw.get("wait", True) and not getattr(self, "attached", False):
+                self._wait_on_throwaway(kw.get("flush_timeout"), started=started)
         return result
+
+    def _get_throwaway_reason(self) -> str | None:
+        """Why this run's outbox goes with this machine (`ephemeral`: a container's disk, a tmpfs, a disposable
+        machine's local disk), else None, unknown included. Asked once."""
+        if not hasattr(self, "_throwaway_reason"):
+            try:
+                from ...run.launch import ephemeral
+
+                where = ephemeral.describe(str(self._client.journal.dir))
+                self._throwaway_reason = None if where.get("durable", True) else str(where.get("reason") or "a disposable disk")
+            except Exception:  # noqa: BLE001 -- unknown: as a durable disk
+                self._throwaway_reason = None
+        return self._throwaway_reason
+
+    def _wait_on_throwaway(self, flush_timeout: float | None, *, started: float | None = None) -> None:
+        """A run never created whose outbox goes with this machine (T11 S7: a container ran a whole job through an
+        outage and lost every point) waits, as a created run's close does there, for Probe to create it and take its
+        writes: the caller's limit, else the throwaway cap (`drain.THROWAWAY_WAIT_SECONDS`), a SIGTERM's grace, and
+        the waiter's own outage and stall rules. No spill (no run, no URL): what is left is said plainly."""
+        reason = self._get_throwaway_reason()
+        if reason is None:
+            return
+        from ...run.closing.drain import THROWAWAY_WAIT_SECONDS
+        from ...run.launch import preempt
+        from ..outbox.waiter import DeliveryWaiter, describe
+
+        ending = preempt.ending()
+        limit = self._resolve_finish_timeout(flush_timeout, default=None)
+        start = time.monotonic() if started is None else started
+        deadline = start + (THROWAWAY_WAIT_SECONDS if limit is None else limit)
+        if ending is not None:  # a SIGTERM's grace, and never past a shorter limit the caller set
+            deadline = ending.deadline if limit is None else min(ending.deadline, deadline)
+        if self._waiting_session is not None and not self._wait_for_chat_project(deadline, reason):
+            return
+        asking = threading.Lock()
+
+        def ask_off_thread() -> None:
+            """Ask for a drain on a thread of its own (the ask blocks while a service starts): never past the
+            deadline on this one, and one ask at a time."""
+            if not asking.acquire(blocking=False):
+                return
+
+            def ask() -> None:
+                try:
+                    self._client.ask_for_drain()
+                except Exception:  # noqa: BLE001 -- the next kick asks again
+                    pass
+                finally:
+                    asking.release()
+
+            threading.Thread(target=ask, name=f"probe-deferred-ask-{self.id[6:14]}", daemon=True).start()
+
+        why = ""
+        try:
+            waited = DeliveryWaiter(self._client.journal, self.id, kick_own=ask_off_thread, deadline=deadline).wait()
+        except Exception as exc:  # noqa: BLE001 -- the close is queued; say what is at stake
+            waited, why = None, _diagnostics.describe(exc)
+        if waited is not None and waited.is_delivered:
+            self.say_where_filed()
+            _say(f"probe: run {self.id} reached Probe with everything it logged")
+            return
+        why = why if waited is None else describe(waited)  # the waiter's own sentence: why, and what to do
+        _diagnostics.warn(
+            f"probe: run {self.id} never reached Probe ({why}). Its writes wait in {self._client.journal.dir}, on "
+            f"throwaway storage ({reason}), and are lost when it goes unless Probe answers first."
+        )
+
+    def _wait_for_chat_project(self, deadline: float, reason: str) -> bool:
+        """A waiting run's create (or, for a child, its parent's) is held until its chat has a project (B4), and nothing
+        of the run goes before it: on a throwaway disk its close first waits for that project, never as a stalled
+        delivery. A running Probe daemon gets its usual pick (`HOME_WAIT_S`, never past ``deadline``); anything else
+        none, since only the agent or the researcher sets it then, and the agent may be waiting on this very job; nor
+        does a project set for another server or team, which never files it here. True once the project is set (the
+        close then waits for delivery as any run's); else the loud banner and False: a missing or late filer never
+        stops training (B4), and the run is never said to have "never reached Probe"."""
+        from ...client import HOME_POLL_S, HOME_WAIT_S
+
+        session_id = str(self._waiting_session)
+        is_held, elsewhere = self._read_chat_hold(session_id)
+        if not is_held:
+            return True
+        if (elsewhere is None and session_marker.session_state(session_id) == session_marker.STATE_DAEMON
+                and session_marker.get_daemon_outage(session_id) is None):
+            until = min(deadline, time.monotonic() + HOME_WAIT_S)
+            try:
+                while time.monotonic() < until:
+                    time.sleep(max(0.0, min(HOME_POLL_S, until - time.monotonic())))
+                    is_held, elsewhere = self._read_chat_hold(session_id)
+                    if not is_held:
+                        return True
+                    if elsewhere is not None:
+                        break
+            except KeyboardInterrupt:  # a Ctrl-C stops the wait, as the waiter's does: the banner still says it
+                pass
+        if elsewhere is not None:
+            from ..ops.waiting_creates import NAME_IT_ONLINE, describe_home_elsewhere_fix
+
+            fix = describe_home_elsewhere_fix(session_id, NAME_IT_ONLINE)
+            fix, once = fix[:1].upper() + fix[1:], ""
+        else:
+            fix, once = f"This chat's project: {describe_waiting_fix(session_id)}", WAITING_FILED_ONCE_SET
+        _say(session_marker.make_banner(WAITING_ON_THROWAWAY_TITLE, WAITING_ON_THROWAWAY_BODY.format(
+            name=getattr(self, "name", None) or self.id, queue=self._client.journal.dir, once=once, reason=reason,
+            fix=fix)))
+        return False
+
+    def say_where_filed(self) -> None:
+        """Once a run that waited for its chat's project (``_waiting_session``; a waiting run's child too) landed, the
+        filed line an in-process run says (`make_session_notice`: the project, and who set it), once per run: by the
+        landing watch while the job lives, else by the close on a throwaway disk once it is delivered. Without it an
+        agent read the run as having no project (12-15 smoke S1). A project that can't be read here says nothing.
+        Never raises."""
+        if self._waiting_session is None or getattr(self, "_has_said_where_filed", False):
+            return
+        self._has_said_where_filed = True
+        try:
+            from ...client import make_session_notice
+            from ..ops.waiting_creates import HOME_PROJECT_KEY, load_chat_home
+
+            record, _ = load_chat_home(str(self._waiting_session), self._client.settings)
+            bound = _get_bound_project(read_mapping(self._client.journal.dir), self.id, HOME_PROJECT_KEY)
+            if record is None or (bound is not None and bound != "id:" + str(record["project_id"])):
+                return  # none, or the chat moved to another project since this run was bound: never a wrong name
+            line = make_session_notice(record)
+        except Exception:  # noqa: BLE001 -- the run landed; this line is only said
+            return
+        if line is not None:
+            _say(line)
+
+    def _read_chat_hold(self, session_id: str) -> "tuple[bool, dict | None]":
+        """`(is_held, elsewhere)`: whether its create has not landed while chat ``session_id`` has no project this
+        run's login can file it in, and the chat's project record when one is set for another server or team."""
+        from ..ops.waiting_creates import load_chat_home
+
+        if self.landed_id is not None or (read_mapping(self._client.journal.dir).get(self.id[len("local:"):])
+                                          or {}).get("id"):
+            return False, None
+        record, elsewhere = load_chat_home(session_id, self._client.settings)
+        return record is None, elsewhere
 
     def _start_landing_watch(self) -> None:
         """Beat the run once the drain records its id (`local_runs.json` beside the queue)."""
@@ -176,6 +330,15 @@ def get_known_run_id(ref: str, queue: str | os.PathLike) -> str | None:
     return str(bare).lower() if _is_uuid(bare) and len(bare) == 36 else None
 
 
+def _find_op_file(journal: Journal, op_id: str) -> str | None:
+    """The name of a queued op's file in ``ops/`` (`{seq}-{ns}-{op_id}.json`), or None once it left the queue."""
+    suffix = f"-{op_id}.json"
+    try:
+        return next((name for name in os.listdir(journal.ops_dir) if name.endswith(suffix)), None)
+    except OSError:
+        return None
+
+
 def open_deferred_run(
     kw: dict, *, client: Any, sent: dict | None, base: str | os.PathLike | None = None, parent: str | None = None,
     waits_for: str | None = None,
@@ -201,9 +364,12 @@ def open_deferred_run(
     if parent is not None and sent is None:
         run_home = RunHome(None, None, None)  # the parent's home, read at delivery: never the session's
     else:
-        run_home = resolve_run_home(kw.get("project"), kw.get("experiment"), settings)
-    if kw.get("project") is FROM_ENV:
+        run_home = resolve_run_home(kw.get("project"), kw.get("experiment"), settings, question=kw.get("question"))
+    if run_home.is_from_env:  # no project named (or FROM_ENV): the defaults, read now (D1)
         kw["project"], kw["experiment"] = run_home.project, run_home.experiment
+    # None set yet, in a chat with a filer: the create waits for the chat's project (B4); else refused with the fix.
+    waiting_session = get_filer_session(settings) if (
+        run_home.source is None and parent is None and sent is None) else None
 
     def make_body(body: dict) -> dict:
         return _make_deferred_body(
@@ -213,20 +379,29 @@ def open_deferred_run(
     if sent is not None:
         key, body, create, home, _ = _create_from_sent(kw, sent, sent_body, on_conflict, make_body)
     else:
-        key, body, create, home, _ = _create_from_init(kw, on_conflict, make_body, run_home, home_of_run=parent)
+        key, body, create, home, _ = _create_from_init(kw, on_conflict, make_body, run_home, home_of_run=parent,
+                                                       home_of_session=waiting_session)
     ref = local_ref(key)
+    if not create.get(HOME_OF_SESSION_KEY):
+        waiting_session = None  # it names its own experiment's project after all
     journal = Journal(Path(client.journal.dir), context=dict(client.journal.context or {}))
     journal.attribution = client.journal.attribution
-    is_child = bool(create.get("home_of_run")) or str((create.get("body") or {}).get("parent_run_id") or "").startswith(
-        LOCAL_PREFIX
-    )
+    parent_ref = create.get("home_of_run") or (create.get("body") or {}).get("parent_run_id")
+    is_child = bool(create.get("home_of_run")) or str(parent_ref or "").startswith(LOCAL_PREFIX)
+    kind = CHILD_CREATE_KIND if is_child else WAITING_CREATE_KIND if waiting_session else CREATE_KIND
     with refuse_unwritable_queue(journal.dir):
         _write_deferred_manifest(get_deferred_root(base) / key, journal, key, ref, started_at, body, home)
-        op = journal._base_op(CHILD_CREATE_KIND if is_child else CREATE_KIND, ref)
+        op = journal._base_op(kind, ref)
         op["create"] = create
-        journal._append(op, admitted=True)
-    if is_child:
-        journal._ask_worker_for(CHILD_CREATE_KIND)  # a live older worker steps aside after its pass
+        op_id = journal._append(op, admitted=True)
+    if kind == WAITING_CREATE_KIND:
+        # The hooks name it while it waits (D25): listed with its queued op's file, it lives exactly as long as that
+        # op (`session_marker.read_waiting_runs`), so a drain that lands it first leaves nothing listed.
+        op_name = _find_op_file(journal, op_id)
+        if op_name is not None:
+            session_marker.add_waiting_run(str(waiting_session), ref, body.get("name"), str(journal.dir), op_name)
+    if kind != CREATE_KIND:
+        journal._ask_worker_for(kind)  # a live older worker steps aside after its pass
     drainer = Drainer(
         journal.dir,
         can_fork=bool(getattr(client, "_default_transport", False)),
@@ -237,6 +412,10 @@ def open_deferred_run(
         client=DeferredClient(settings, journal, drainer=drainer), run_class=DeferredRun, liveness_mode=None,
     )
     run._deferred_base = base
+    # A child's create waits behind its parent's (`home_of_run`): a parent waiting for its chat's project holds it too.
+    run._waiting_session = waiting_session or (
+        get_waited_chat_of(journal, str(parent_ref)) if is_child and str(parent_ref or "").startswith(LOCAL_PREFIX)
+        else None)
     if is_beating:
         run._start_landing_watch()
     from probe.sdk.diagnostics import mark_run_opened_during
@@ -245,10 +424,15 @@ def open_deferred_run(
     # `waits_for`: Probe answers, but the run's project or experiment create waits in this outbox (#6849 R3-2).
     from ..outbox.drainer import is_sending_own_queue
 
-    if is_sending_own_queue():
-        # N1 (a known limit): the machine service drains no sandboxed job's folder, and a deferred run has no
-        # sender of its own here; moving the process to a service of its own would stop its other clients.
-        when = "`probe outbox drain` runs outside this sandbox"
+    # N1 (a known limit): the machine service drains no sandboxed job's folder, and a deferred run has no sender of
+    # its own here; moving the process to a service of its own would stop its other clients.
+    is_sandboxed = is_sending_own_queue()
+    if waiting_session:
+        say_waiting(waiting_session, ref, body.get("name"), journal.dir,
+                    sent_when=SANDBOX_DRAIN_WHEN if is_sandboxed else None)
+        return run
+    if is_sandboxed:
+        when = SANDBOX_DRAIN_WHEN
     else:
         when = "that create lands" if waits_for else "Probe answers"
     _say(
@@ -257,6 +441,89 @@ def open_deferred_run(
     )
     print_notice(run_home, None)
     return run
+
+
+#: What an inline chat's waiting run waits for (D14, D22: inline is the other chat with a filer): the agent is the
+#: filer, so the line says who sets the project and how, where the agent reads it at once.
+INLINE_FILER_SETS = (
+    "this chat's project, which you set: this chat is inline, so you file its runs (`probe session home set "
+    "<project>`: the researcher's project, or one that fits from `probe project list`; create one only when none "
+    "fits)"
+)
+#: A waiting run's close on a throwaway disk while its chat still has no project (B4, T8): the banner's title and
+#: body (`session_marker.make_banner`, as the Probe daemon's outage banner). ``fix``: who sets the chat's project
+#: (`describe_waiting_fix`), or why one set for another server or team never files it and how to name one here
+#: (`describe_home_elsewhere_fix`); ``once``: WAITING_FILED_ONCE_SET while the chat has none, else nothing (the one
+#: it has never files it).
+WAITING_ON_THROWAWAY_TITLE = "PROBE RUN NOT FILED YET"
+WAITING_ON_THROWAWAY_BODY = (
+    "Run \"{name}\" waits in this machine's outbox at {queue} for this chat's project{once}.\n"
+    "This disk looks throwaway ({reason}), so the run is lost if it goes away first.\n"
+    "{fix}."
+)
+WAITING_FILED_ONCE_SET = ", and is filed there once it is set"
+#: When a sandboxed job's queued run is sent: the machine service drains no sandbox's folder (N1).
+SANDBOX_DRAIN_WHEN = "`probe outbox drain` runs outside this sandbox"
+
+
+def say_waiting(session_id: str, ref: str, name: str | None, queue: Path, *, sent_when: str | None = None) -> None:
+    """A waiting run's stderr, after its create is safely queued (D23): the boxed banner while the Probe daemon is
+    down (B5), else where it waits and who sets the chat's project. ``sent_when``: what else must happen before it is
+    sent, said with the banner too: a sandboxed job's `probe outbox drain` outside the sandbox (N1), an offline run's
+    `probe sync` (P25)."""
+    outage = session_marker.get_daemon_outage(session_id)
+    if outage:
+        _say(session_marker.make_daemon_down_banner(outage, name or ref))
+        if sent_when is None:
+            return
+    who = ("the Probe daemon to pick this chat's project" if session_marker.session_state(session_id)
+           == session_marker.STATE_DAEMON else INLINE_FILER_SETS)
+    then = f"once that is set and {sent_when}, it is filed there" if sent_when else "then it is filed there"
+    _say(f"probe: run {ref} records into the outbox at {queue} and waits for {who}; {then}, with everything it "
+         "logs. Training goes on.")
+
+
+def get_waited_chat_of(journal: Journal, ref: str) -> str | None:
+    """The chat whose project the run ``ref`` (`local:<key>`) still waits for, through its queued parents, as the drain
+    reads it (`waiting_creates.get_waited_chat`): a grandchild of a waiting run waits for that run's chat too. None
+    once a run on the way landed (its id recorded beside ``journal``: no queue read) or waits for nothing. Each run's
+    ops are read oldest first, stopping at its create."""
+    from ..ops.ops import RUN_CREATE_KINDS
+    from ..ops.waiting_creates import get_waited_chat
+
+    def find_create(run_ref: str) -> "dict | None":
+        if get_known_run_id(run_ref, journal.dir) != run_ref:
+            return None  # landed: its create left the queue
+        try:
+            names = sorted(name for name in os.listdir(journal.ops_dir) if name.endswith(".json"))
+        except OSError:
+            return None
+        for name in names:
+            try:
+                op = json.loads((journal.ops_dir / name).read_text())
+            except (OSError, ValueError):
+                continue
+            if isinstance(op, dict) and op.get("run_ref") == run_ref and op.get("kind") in RUN_CREATE_KINDS:
+                return op
+        return None
+
+    return get_waited_chat(ref, find_create)
+
+
+def describe_waiting_fix(session_id: str) -> str:
+    """What sets the project of chat ``session_id``, for a run that still waits for it (`probe sync`'s line): the
+    fix the run's own line and the Probe daemon's banner name (B4, B5, D22)."""
+    state = session_marker.session_state(session_id)
+    if state == session_marker.STATE_DAEMON:
+        outage = session_marker.get_daemon_outage(session_id, state)
+        if outage is None:
+            return "the Probe daemon sets it when it next reads that chat (`probe session home show` prints it)"
+        return (f"the Probe daemon is {session_marker.get_daemon_words(outage)}, so it can't set it. Fix: "
+                f"{session_marker.get_daemon_down_fix(outage)}. Or type `/probe inline` there and set it with "
+                "`probe session home set <project>`")
+    if session_marker.is_inline(session_id, state):
+        return "that chat is inline, so its agent sets it: `probe session home set <project>`"
+    return "type `/probe on` in that chat for the Probe daemon to set it"
 
 
 def _settle_as_retry(
@@ -285,19 +552,41 @@ def read_deferred_manifest(ref: str, base: str | os.PathLike | None = None) -> d
     """The manifest of the deferred run ``ref`` (``local:<key>``) opened on this machine, or None when it is not
     one: what its launcher typed (name, slug, project, experiment), which a joining `probe.init()` is checked
     against as online (D30)."""
+    return _find_deferred_manifest(ref, base)[0]
+
+
+def _find_deferred_manifest(ref: str, base: str | os.PathLike | None) -> tuple[dict | None, Any]:
+    """`read_deferred_manifest`, and the outbox root it was found under."""
     key = ref[len(LOCAL_PREFIX):] if ref.startswith(LOCAL_PREFIX) else ""
     if not key or Path(key).name != key or key == "..":
-        return None
-    manifest = read_manifest(get_deferred_root(base) / key)
-    if manifest is None or manifest.get("run_ref") != ref or not manifest.get("queue"):
-        return None
-    return manifest
+        return None, base
+    for root in [base] if base is not None else _get_launcher_roots():
+        manifest = read_manifest(get_deferred_root(root) / key)
+        if manifest is not None and manifest.get("run_ref") == ref and manifest.get("queue"):
+            return manifest, root
+    return None, base
+
+
+def _get_launcher_roots() -> list:
+    """Where a launcher on this machine may have opened a deferred run: this process's root, then each job's own
+    outbox beside its service (a launcher that moved to a service of its own queues there, and its child does not
+    inherit that pick)."""
+    from probe.foundation.service_api.handoff import get_job_outbox_roots
+
+    from ..journal.paths import _fallback_roots
+
+    roots = [default_root()]
+    try:
+        roots += [root for root in get_job_outbox_roots(_fallback_roots()) if root not in roots]
+    except OSError:
+        pass
+    return roots
 
 
 def attach_deferred_run(ref: str, *, settings: Any, base: str | os.PathLike | None = None) -> DeferredRun | None:
     """Join the deferred run ``ref`` (``local:<key>``) its launcher opened on this machine, or None when it is not
     one: same queue, no second create, no beats (the launcher beats)."""
-    manifest = read_deferred_manifest(ref, base)
+    manifest, base = _find_deferred_manifest(ref, base)
     if manifest is None:
         return None
     key = manifest["creation_key"]
@@ -391,6 +680,7 @@ def _watch_for_landing(run_ref: weakref.ref, stop: threading.Event, client: Defe
             if run is None:
                 return
             run._landed_id = landed
+            run.say_where_filed()  # a run that waited for its chat's project: where it was filed, and who set it
             del run
         interval = _heartbeat_interval()
         if interval <= 0:
@@ -398,6 +688,22 @@ def _watch_for_landing(run_ref: weakref.ref, stop: threading.Event, client: Defe
         beats = beats or _make_beat_transport(client)
         _send_beat_quietly(beats, landed)
         wait = interval
+
+
+def _get_bound_project(mapping: dict, ref: str, key: str) -> "str | None":
+    """The project (`id:<uuid>`) a landed waiting run's create was bound to (``key`` on its mapping entry), followed
+    up a child's landed parents (`parent.ref`): a child is filed where its parent was. None when none says."""
+    from ..ops.waiting_creates import MAX_PARENT_HOPS
+
+    for _ in range(MAX_PARENT_HOPS):
+        entry = mapping.get(str(ref)[len(LOCAL_PREFIX):]) if str(ref).startswith(LOCAL_PREFIX) else None
+        if not isinstance(entry, dict):
+            return None
+        if entry.get(key):
+            return str(entry[key])
+        parent = entry.get("parent")
+        ref = parent.get("ref") if isinstance(parent, dict) else None
+    return None
 
 
 def _make_beat_transport(client: DeferredClient) -> Any:

@@ -1,5 +1,6 @@
 //! Each part is an independent rkyv archive. Offsets are relative to that file.
-use super::{archive_path, file_error, new_manifest_temp_file};
+use super::super::{finish_mmap_temp_file, new_mmap_temp_file};
+use super::{archive_path, file_error};
 use crate::{
     StatsigErr,
     interned_values::mmap_data_v3::{ConfigEntry, ConfigPart, MmapDataV3},
@@ -110,7 +111,7 @@ fn stage_file(
     data: &impl for<'a, 'b> rkyv::Serialize<Serializer<'a, 'b>>,
     limit: u64,
 ) -> Result<Option<StagedFile>, StatsigErr> {
-    let mut writer = ArchiveWriter::new(Some(new_manifest_temp_file(path)?), limit);
+    let mut writer = ArchiveWriter::new(Some(new_mmap_temp_file(path)?), limit);
     if !writer.encode(data)? {
         return Ok(None);
     }
@@ -119,7 +120,7 @@ fn stage_file(
         .unwrap()
         .into_inner()
         .map_err(|e| file_error(e.into_error()))?;
-    file.as_file().sync_all().map_err(file_error)?;
+    finish_mmap_temp_file(&file)?;
     Ok(Some(StagedFile {
         file,
         len: limit - writer.remaining,

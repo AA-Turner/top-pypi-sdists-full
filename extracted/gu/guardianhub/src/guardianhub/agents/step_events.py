@@ -137,15 +137,10 @@ def tenant_of(payload: Dict[str, Any]) -> Optional[str]:
     req = req if isinstance(req, dict) else getattr(req, "__dict__", {}) or {}
     meta = req.get("metadata") if isinstance(req.get("metadata"), dict) else {}
     args = payload["step"].get("tool_args") or {}
-    tid = (req.get("tenant_id") or meta.get("tenant_id") or (args.get("tenant_id") if isinstance(args, dict) else None)
-           or (payload.get("metadata") or {}).get("tenant_id") or payload.get("tenant_id"))
-    if not tid:
-        try:
-            from guardianhub.agents.workflows.temporal_interceptors import X_TENANT_ID
-            tid = X_TENANT_ID.get(None)
-        except Exception:
-            tid = None
-    return str(tid) if tid else None
+    from guardianhub.tenancy import current_tenant
+    return current_tenant(req.get("tenant_id"), meta.get("tenant_id"),
+                          args.get("tenant_id") if isinstance(args, dict) else None,
+                          (payload.get("metadata") or {}).get("tenant_id"), payload.get("tenant_id"))
 
 
 def typed_result(meta: Dict[str, Any], result: Any) -> Optional[Dict[str, Any]]:

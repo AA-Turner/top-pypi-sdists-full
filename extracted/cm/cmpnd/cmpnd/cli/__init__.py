@@ -333,8 +333,8 @@ def main() -> None:
         if skip(args) if callable(skip) else skip:
             result = args.func(None, args)
         else:
-            api_key, endpoint = api_client.resolve_config(args)
-            client = api_client.ApiClient(api_key, endpoint)
+            api_key, _ = api_client.resolve_config(args)
+            client = api_client.ApiClient(api_key, api_client.resolve_endpoints(args))
             result = args.func(client, args)
         # Top-level commands take responsibility for their own output and
         # return None. Sub-namespace commands return a dict; we pretty-print.

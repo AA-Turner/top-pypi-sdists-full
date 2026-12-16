@@ -52,6 +52,7 @@ def hflip(
     """
     if isinstance(img, torch.Tensor):
         if img.dtype == torch.float16 and img.is_contiguous():
+            # upstream: pytorch/pytorch#209551 (open): remove when native float16 flip ties int16.
             return torch.flip(img.view(torch.int16), dims=(-1,)).view(torch.float16)
         return torch.flip(img, dims=(-1,))
     return img[..., ::-1, :]
@@ -96,11 +97,16 @@ def _median_blur_uint8(
             dst = np.empty_like(img, order="C")
         return cast("NDArray[np.uint8]", cv2.medianBlur(img, ksize, dst=dst))
     result = np.empty_like(img, order="C") if dst is None else dst
-    for channel, plane in enumerate(cv2.split(img)):
-        result[..., channel] = cv2.medianBlur(plane, ksize)
+    plane = np.empty(img.shape[:2], dtype=np.uint8)
+    blurred_plane = np.empty(img.shape[:2], dtype=np.uint8)
+    for channel in range(img.shape[-1]):
+        cv2.extractChannel(img, channel, dst=plane)
+        cv2.medianBlur(plane, ksize, dst=blurred_plane)
+        cv2.insertChannel(blurred_plane, result, channel)
     return result
 
 
+# upstream: opencv/opencv#30217 (open; PR #30295 open): remove when a release ships CV_16F medianBlur.
 def _median_blur_float16_single_channel_5(img: NDArray[np.float16]) -> NDArray[np.float16]:
     """Use ordered CV_16U keys while preserving float32 NaN and signed-zero behavior."""
     bits = img.view(np.uint16)
@@ -128,6 +134,7 @@ def _median_blur_float16_single_channel_5(img: NDArray[np.float16]) -> NDArray[n
     return cast("NDArray[np.float16]", result.view(np.float16))
 
 
+# upstream: opencv/opencv#30217 (open; PR #30295 open): remove when a release ships CV_16F medianBlur.
 def _median_blur_float16_nonnegative(img: NDArray[Any], ksize: int) -> NDArray[np.float16] | None:
     """Filter non-negative finite or infinite float16 data as CV_16U; None selects another route."""
     if img.dtype != np.float16 or ksize not in (3, 5):
@@ -154,8 +161,19 @@ def _use_median_blur_tensor_planes(img: torch.Tensor, ksize: int) -> bool:
 
 
 def _median_blur_tensor_planes(img: torch.Tensor, ksize: int) -> torch.Tensor:
-    """Filter each channel plane of a contiguous Tensor without repacking; float16 filters as float32."""
-    source = img.to(torch.float32) if img.dtype == torch.float16 else img
+    """Filter each channel plane of a contiguous Tensor without repacking."""
+    if img.dtype == torch.float16:
+        # upstream: opencv/opencv#30217 (open; PR #30295 open): remove this float16 block when the minimum OpenCV ships
+        # CV_16F medianBlur.
+        bits = img.numpy().view(np.uint16).reshape(-1, img.shape[-2], img.shape[-1])
+        if bits.size and bits.max() <= _FLOAT16_INFINITY_BITS:
+            filtered_bits = np.empty_like(bits)
+            for index, plane in enumerate(bits):
+                cv2.medianBlur(plane, ksize, dst=filtered_bits[index])
+            return torch.from_numpy(filtered_bits.view(np.float16).reshape(img.shape))
+        source = img.to(torch.float32)
+    else:
+        source = img
     planes = source.numpy().reshape(-1, img.shape[-2], img.shape[-1])
     filtered = np.empty_like(planes)
     for index, plane in enumerate(planes):
@@ -283,9 +301,11 @@ def matmul(a: np.ndarray | torch.Tensor, b: np.ndarray | torch.Tensor) -> np.nda
 
     if a.dtype == np.uint8 and b.dtype == np.uint8:
         # BLAS sums stay exact: float32 holds every partial sum below 2**24, float64 below 2**53.
-        working = np.float32 if a.shape[-1] * 255 * 255 < 2**24 else np.float64
+        max_product = a.shape[-1] * 255 * 255
+        working = np.float32 if max_product < 2**24 else np.float64
+        integer = np.int32 if max_product <= 2**31 - 1 else np.int64
         product = a.astype(working) @ b.astype(working)
-        return cast("NDArray[np.uint8]", product.astype(np.int64).astype(np.uint8))
+        return cast("NDArray[np.uint8]", product.astype(integer).astype(np.uint8))
 
     if (
         _IS_MACOS_ARM64

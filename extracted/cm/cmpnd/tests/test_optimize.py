@@ -18,6 +18,7 @@ from unittest import mock
 import httpx
 import pytest
 
+from cmpnd_ingest.endpoints import Endpoints
 from tests._fake_clock import FakeClock
 
 dspy = pytest.importorskip("dspy")
@@ -692,7 +693,7 @@ class TestNetworkErrorsWrapped:
         client = mock.MagicMock()
         client.post.side_effect = httpx.ConnectError("connection refused")
         with pytest.raises(cmpnd.OptimizeError, match="network error"):
-            optimization._initiate_step(client, "http://x", {"X-API-Key": "k"}, "dep-1", "gepa", {})
+            optimization._initiate_step(client, Endpoints("http://x"), {"X-API-Key": "k"}, "dep-1", "gepa", {})
 
     def test_upload_bundle_wraps_network_error(self):
         client = mock.MagicMock()
@@ -702,14 +703,14 @@ class TestNetworkErrorsWrapped:
         # transport blip is retried; the wrapped error surfaces once the budget
         # is spent.
         with _fake_clock(), pytest.raises(cmpnd.OptimizeError, match="network error"):
-            optimization._upload_bundle(client, initiated, b"zip-bytes", endpoint="http://x", api_key="k")
+            optimization._upload_bundle(client, initiated, b"zip-bytes", endpoints=Endpoints("http://x"), api_key="k")
 
     def test_poll_wraps_network_error(self):
         client = mock.MagicMock()
         client.get.side_effect = httpx.ReadTimeout("lambda cold start")
         with _no_sleep(), pytest.raises(cmpnd.OptimizeError, match="network error"):
             optimization._poll_until_terminal(
-                client, "http://x", {"X-API-Key": "k"}, "dep-1", "gepa", "op-1", 1.0, 60.0
+                client, Endpoints("http://x"), {"X-API-Key": "k"}, "dep-1", "gepa", "op-1", 1.0, 60.0
             )
 
 
@@ -718,7 +719,14 @@ class TestNetworkErrorsWrapped:
 
 def _poll(client, *, timeout=600.0, poll_interval=3.0):
     return optimization._poll_until_terminal(
-        client, "http://x", {"X-API-Key": "k"}, "dep-1", "gepa", "op-1", poll_interval, timeout
+        client,
+        Endpoints("http://x"),
+        {"X-API-Key": "k"},
+        "dep-1",
+        "gepa",
+        "op-1",
+        poll_interval,
+        timeout,
     )
 
 
@@ -1054,7 +1062,9 @@ class TestInitiateAndUploadTolerance:
         client.post.side_effect = [_transient(), _resp({"optimization_id": "opt-0"}, status_code=201)]
 
         with _fake_clock():
-            initiated = optimization._initiate_step(client, "http://x", {"X-API-Key": "k"}, "dep-1", "gepa", {})
+            initiated = optimization._initiate_step(
+                client, Endpoints("http://x"), {"X-API-Key": "k"}, "dep-1", "gepa", {}
+            )
 
         assert initiated["optimization_id"] == "opt-0"
         assert client.post.call_count == 2
@@ -1071,7 +1081,7 @@ class TestInitiateAndUploadTolerance:
         ]
 
         with _fake_clock() as clock, pytest.raises(cmpnd.OptimizeError, match="HTTP 504"):
-            optimization._initiate_step(client, "http://x", {"X-API-Key": "k"}, "dep-1", "gepa", {})
+            optimization._initiate_step(client, Endpoints("http://x"), {"X-API-Key": "k"}, "dep-1", "gepa", {})
 
         assert client.post.call_count == 1
         assert clock.sleeps == []
@@ -1083,7 +1093,7 @@ class TestInitiateAndUploadTolerance:
         client.post.side_effect = httpx.ConnectError("reset by peer")
 
         with _fake_clock() as clock, pytest.raises(cmpnd.OptimizeError, match="network error"):
-            optimization._initiate_step(client, "http://x", {"X-API-Key": "k"}, "dep-1", "gepa", {})
+            optimization._initiate_step(client, Endpoints("http://x"), {"X-API-Key": "k"}, "dep-1", "gepa", {})
 
         assert client.post.call_count == 1
         assert clock.sleeps == []
@@ -1104,7 +1114,9 @@ class TestInitiateAndUploadTolerance:
         client.post.side_effect = [busy, httpx.Response(201, json={"optimization_id": "opt-0"})]
 
         with _fake_clock() as clock:
-            initiated = optimization._initiate_step(client, "http://x", {"X-API-Key": "k"}, "dep-1", "gepa", {})
+            initiated = optimization._initiate_step(
+                client, Endpoints("http://x"), {"X-API-Key": "k"}, "dep-1", "gepa", {}
+            )
 
         assert initiated["optimization_id"] == "opt-0"
         assert client.post.call_count == 2
@@ -1118,7 +1130,7 @@ class TestInitiateAndUploadTolerance:
         )
 
         with _fake_clock(), pytest.raises(cmpnd.OptimizeError, match="no dataset was uploaded") as exc:
-            optimization._initiate_step(client, "http://x", {"X-API-Key": "k"}, "dep-1", "gepa", {})
+            optimization._initiate_step(client, Endpoints("http://x"), {"X-API-Key": "k"}, "dep-1", "gepa", {})
 
         assert exc.value.error_code == "optimize_data_missing"
         assert client.post.call_count == 1
@@ -1128,7 +1140,7 @@ class TestInitiateAndUploadTolerance:
         client.post.return_value = _resp({"error": "the deployment has no program"}, is_success=False, status_code=409)
 
         with _fake_clock(), pytest.raises(cmpnd.OptimizeError, match="the deployment has no program"):
-            optimization._initiate_step(client, "http://x", {"X-API-Key": "k"}, "dep-1", "gepa", {})
+            optimization._initiate_step(client, Endpoints("http://x"), {"X-API-Key": "k"}, "dep-1", "gepa", {})
 
         assert client.post.call_count == 1
 
@@ -1138,7 +1150,7 @@ class TestInitiateAndUploadTolerance:
         initiated = {"upload_url": "http://worker:8082/uploads/opt-0"}
 
         with _fake_clock():
-            optimization._upload_bundle(client, initiated, b"zip-bytes", endpoint="http://x", api_key="k")
+            optimization._upload_bundle(client, initiated, b"zip-bytes", endpoints=Endpoints("http://x"), api_key="k")
 
         assert client.put.call_count == 2
 
@@ -1152,7 +1164,7 @@ class TestUploadErrorsNameTheRun:
     @staticmethod
     def _upload(initiated: dict[str, Any], answer) -> None:
         with httpx.Client(transport=httpx.MockTransport(answer)) as client:
-            optimization._upload_bundle(client, initiated, b"zip-bytes", endpoint="http://x", api_key="k")
+            optimization._upload_bundle(client, initiated, b"zip-bytes", endpoints=Endpoints("http://x"), api_key="k")
 
     def test_a_refused_upload_names_the_run(self):
         with pytest.raises(cmpnd.OptimizeError, match="HTTP 413") as caught:
@@ -1201,7 +1213,11 @@ class TestUploadAuthentication:
 
         with httpx.Client(transport=httpx.MockTransport(answer)) as client:
             optimization._upload_bundle(
-                client, initiated, b"zip-bytes", endpoint="http://localhost:3000", api_key="ct_test_key"
+                client,
+                initiated,
+                b"zip-bytes",
+                endpoints=Endpoints("http://localhost:3000"),
+                api_key="ct_test_key",
             )
         return sent
 

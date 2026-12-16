@@ -12,18 +12,46 @@ from __future__ import annotations
 
 import builtins
 import time
+import warnings
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, cast
 
 from cmpnd_ingest import retry
+from cmpnd_ingest.endpoints import Endpoints
 
 from . import _account, _http, _timespec, configuration, identity
 from . import labels as trace_labels
 
-# The traces route paginates by page number; these verbs offer the friendlier
-# limit/offset pair and map it, matching how the CLI presents pagination.
+# A trace list pages by cursor: each answer's next_cursor continues after its
+# last row. The deprecated offset maps onto the route's page number.
 _DEFAULT_LIMIT = 50
+
+
+class TraceList(builtins.list[dict[str, Any]]):
+    """One page of traces, a list with the cursor of the page after it.
+
+    ``next_cursor`` is ``None`` on the last page. Pass it as ``cursor=`` to read
+    the next page. ``start_time_from`` and ``start_time_to`` are the bounds of the
+    window the server read, as RFC3339 times, or ``None`` for an open bound.
+    """
+
+    next_cursor: str | None = None
+    start_time_from: str | None = None
+    start_time_to: str | None = None
+
+    @classmethod
+    def of(cls, answer: Mapping[str, Any]) -> TraceList:
+        """The page a search answered."""
+        page = cls(answer.get("traces") or [])
+        page.next_cursor = _text_or_none(answer.get("next_cursor"))
+        page.start_time_from = _text_or_none(answer.get("start_time_from"))
+        page.start_time_to = _text_or_none(answer.get("start_time_to"))
+        return page
+
+
+def _text_or_none(value: Any) -> str | None:
+    return value if isinstance(value, str) and value else None
 
 
 def list(
@@ -41,12 +69,18 @@ def list(
     all_history: bool = False,
     limit: int = _DEFAULT_LIMIT,
     offset: int = 0,
+    cursor: str | None = None,
     api_key: str | None = None,
-    endpoint: str | None = None,
+    endpoint: str | Endpoints | None = None,
 ) -> dict[str, Any]:
     """List and search traces, newest first.
 
-    Returns the raw response: ``{"traces": [...], "total": N, ...}``. It also
+    Returns the raw response: ``{"traces": [...], "total": N, "next_cursor": ...}``.
+    ``limit`` is the page's size, and ``cursor`` is the ``next_cursor`` of the page
+    before, which continues after that page's last trace; ``next_cursor`` is null on
+    the last page. ``offset`` is deprecated: it reads by row number, warns, and must
+    be a multiple of ``limit``. A ``cursor`` beside an ``offset`` raises
+    ``ValueError``. The response also
     carries ``default_window_applied`` and ``start_time_from`` when no time filter
     was given, so the caller can tell an org-wide total from a windowed one. Each
     trace carries its attributes in ``labels``.
@@ -75,7 +109,7 @@ def list(
     ``api_key`` / ``endpoint`` override the configured credentials for this call.
     """
     require_program_for_query(query, program)
-    body: dict[str, Any] = _pagination(limit, offset)
+    body: dict[str, Any] = _pagination(limit, offset, cursor)
     if all_history:
         body["max_window"] = True
     for wire_key, val in (
@@ -244,7 +278,7 @@ def _check_filter_value(key: str, value: str) -> None:
 
 
 def show(
-    trace_id: str, *, expand: bool = False, api_key: str | None = None, endpoint: str | None = None
+    trace_id: str, *, expand: bool = False, api_key: str | None = None, endpoint: str | Endpoints | None = None
 ) -> dict[str, Any]:
     """Fetch one trace and every span: the document :func:`read_document` returns.
 
@@ -340,7 +374,7 @@ def read_document_from(pages: Iterable[TracePage]) -> dict[str, Any]:
     return merged
 
 
-def _client(api_key: str | None, endpoint: str | None) -> _http.ApiClient:
+def _client(api_key: str | None, endpoint: str | Endpoints | None) -> _http.ApiClient:
     """Build a transport from the resolved credentials.
 
     Resolution order: an explicit ``api_key`` / ``endpoint`` argument, then whatever
@@ -350,27 +384,40 @@ def _client(api_key: str | None, endpoint: str | None) -> _http.ApiClient:
     nothing names one; a missing API key raises, since no read is possible without one.
     """
     cfg = configuration.get_config()
-    resolved_endpoint = _account.endpoint(endpoint, cfg.endpoint if cfg else None)
-    resolved_key = _account.api_key(api_key, resolved_endpoint, cfg.api_key if cfg else None)
+    addresses = _account.endpoints(endpoint, cfg.endpoints if cfg else None)
+    resolved_key = _account.api_key(api_key, addresses.app, cfg.api_key if cfg else None)
     if not resolved_key:
-        raise _http.ApiError(_account.missing_key_message(resolved_endpoint))
-    return _http.ApiClient(resolved_key, resolved_endpoint)
+        raise _http.ApiError(_account.missing_key_message(addresses.app))
+    return _http.ApiClient(resolved_key, addresses)
 
 
-def _pagination(limit: int, offset: int) -> dict[str, Any]:
-    """Map the caller's limit/offset onto the route's page/page_size.
+def _pagination(limit: int, offset: int, cursor: str | None) -> dict[str, Any]:
+    """The search body's page: ``page_size``, and the ``cursor`` that continues.
 
-    The route addresses rows by page, so the offset must be a whole multiple of the
-    limit — the same rule the CLI's pagination helper enforces.
+    A nonzero ``offset`` is deprecated. It warns and maps onto the route's page
+    number, so it must be a whole multiple of the limit, the same rule the CLI's
+    deprecated ``--offset`` keeps.
     """
     if limit <= 0:
         raise _http.ApiError("limit must be positive")
     if offset < 0:
         raise _http.ApiError("offset must not be negative")
+    if cursor and offset:
+        raise ValueError("pass cursor or offset, not both: cursor continues after the page before")
+    if cursor:
+        return {"page_size": limit, "cursor": cursor}
+    if not offset:
+        return {"page_size": limit}
+    warnings.warn(
+        "offset is deprecated: read the next page with cursor=<the page's next_cursor>, "
+        "or walk every page with Client.iter_traces()",
+        DeprecationWarning,
+        stacklevel=configuration._stacklevel_outside_cmpnd(),
+    )
     if offset % limit != 0:
         lower = (offset // limit) * limit
         raise _http.ApiError(
-            f"offset must be a multiple of limit (the traces route paginates by page); "
-            f"try offset {lower} or {lower + limit}"
+            f"offset must be a multiple of limit (offset reads by page number); "
+            f"try offset {lower} or {lower + limit}, or read by cursor"
         )
     return {"page": offset // limit + 1, "page_size": limit}

@@ -310,8 +310,10 @@ class EventBus:
                 )
                 if virtual_bridge:
                     message = {
-                        **forwarded,
+                        "type": "event_bridge",
                         "identifier": peer_instance_id,
+                        "event_id": envelope.get("event_id"),
+                        "envelope": forwarded,
                     }
                 connection = (
                     C2CTransport(
@@ -325,11 +327,20 @@ class EventBus:
                     connection.settimeout(2)
                     send_json(connection, message)
                     response = read_json_response(connection, limit=4096)
-                # if response.get("type") != "event_ack":
-                #     raise ValueError("事件确认无效")
+                if virtual_bridge and (
+                    response.get("type") != "event_ack"
+                    or response.get("event_id") != envelope.get("event_id")
+                    or response.get("status") not in {
+                        "accepted", "duplicate", "expired", "ignored",
+                    }
+                ):
+                    raise ValueError(
+                        "Bridge 目标父层未确认事件: "
+                        f"response={response}"
+                    )
                 if peer.get("virtual_relation") == "bridge":
                     logging.info(
-                        "[事件] Bridge 转发完成: event_type=%s event_id=%s "
+                        "[事件] Bridge 目标父层已接收: event_type=%s event_id=%s "
                         "target_instance_id=%s status=%s",
                         event.get("type"), envelope.get("event_id"),
                         peer_instance_id, response.get("status"),

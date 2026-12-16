@@ -16,6 +16,7 @@ import requests
 
 from cmpnd import exporter_http, optimization
 from cmpnd.configuration import Config
+from cmpnd_ingest.endpoints import Endpoints
 from tests._fake_clock import FakeClock
 from tests.real_models._reliability import (
     MODEL_FORMAT_OR_PROVIDER_FAILURE,
@@ -109,7 +110,9 @@ def test_optimize_poll_that_times_out_on_transient_answers_is_not_external():
     )
 
     with mock.patch.object(optimization, "time", FakeClock()), pytest.raises(optimization.OptimizeError) as exc:
-        optimization._poll_until_terminal(client, "https://x", {"X-API-Key": "k"}, "dep-1", "gepa", "op-1", 3.0, 600.0)
+        optimization._poll_until_terminal(
+            client, Endpoints("https://x"), {"X-API-Key": "k"}, "dep-1", "gepa", "op-1", 3.0, 600.0
+        )
 
     assert "did not finish within 600.0s" in str(exc.value)
     assert exc.value.optimization_id == "op-1"

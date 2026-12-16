@@ -25,7 +25,7 @@ class AggregateEventsGlobals(BaseModel):
         Optional[str],
         pydantic.Field(alias="x-api-version"),
         FieldMetadata(header=HeaderMetadata(style="simple", explode=False)),
-    ] = "2.6.0"
+    ] = "2.7.0"
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
@@ -108,10 +108,12 @@ class EventsAggregateParamsTypedDict(TypedDict):
     r"""Feature ID(s) to aggregate events for"""
     customer_id: NotRequired[str]
     r"""Customer ID to aggregate events for"""
+    account_id: NotRequired[str]
+    r"""Account ID to aggregate events for: every customer in the account. Pass this or customer_id, not both. Group by \"$account_member_id\" to split the result per customer."""
     entity_id: NotRequired[str]
     r"""Entity ID to filter aggregated events for (e.g., per-seat or per-resource limits)"""
     group_by: NotRequired[str]
-    r"""Property to group events by (e.g. \"properties.region\"), or \"$customer_id\" / \"$entity_id\" / \"$plan_id\" to group by those columns. When aggregate_on is \"deducted\", \"$feature_id\" groups deductions by the tracked feature that consumed each balance."""
+    r"""Property to group events by (e.g. \"properties.region\"), or \"$customer_id\" / \"$entity_id\" / \"$plan_id\" to group by those columns. When aggregate_on is \"deducted\", \"$feature_id\" groups deductions by the tracked feature that consumed each balance. With account_id, \"$account_member_id\" splits usage, counts and deductions per customer in the account."""
     range: NotRequired[AggregateEventsRange]
     r"""Time range to aggregate events for. Either range or custom_range must be provided"""
     bin_size: NotRequired[AggregateEventsBinSize]
@@ -137,11 +139,14 @@ class EventsAggregateParams(BaseModel):
     customer_id: Optional[str] = None
     r"""Customer ID to aggregate events for"""
 
+    account_id: Optional[str] = None
+    r"""Account ID to aggregate events for: every customer in the account. Pass this or customer_id, not both. Group by \"$account_member_id\" to split the result per customer."""
+
     entity_id: Optional[str] = None
     r"""Entity ID to filter aggregated events for (e.g., per-seat or per-resource limits)"""
 
     group_by: Optional[str] = None
-    r"""Property to group events by (e.g. \"properties.region\"), or \"$customer_id\" / \"$entity_id\" / \"$plan_id\" to group by those columns. When aggregate_on is \"deducted\", \"$feature_id\" groups deductions by the tracked feature that consumed each balance."""
+    r"""Property to group events by (e.g. \"properties.region\"), or \"$customer_id\" / \"$entity_id\" / \"$plan_id\" to group by those columns. When aggregate_on is \"deducted\", \"$feature_id\" groups deductions by the tracked feature that consumed each balance. With account_id, \"$account_member_id\" splits usage, counts and deductions per customer in the account."""
 
     range: Optional[AggregateEventsRange] = None
     r"""Time range to aggregate events for. Either range or custom_range must be provided"""
@@ -172,6 +177,7 @@ class EventsAggregateParams(BaseModel):
         optional_fields = set(
             [
                 "customer_id",
+                "account_id",
                 "entity_id",
                 "group_by",
                 "range",

@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 from datetime import date, datetime
-from typing import Annotated, Any, Literal, TypeAlias, cast
+from typing import Annotated, Any, Literal, Self, TypeAlias, cast
 
 from pydantic import BaseModel, Field, field_validator, model_validator
-from typing_extensions import Self, deprecated
+from typing_extensions import deprecated
 
 from .common import Token
 
@@ -85,8 +85,8 @@ ApiKeyPermission = Literal[
 ]
 """API key permission as `resource:level`; write includes read."""
 
-ConcurrentStreamKind = Literal["stt", "tts"]
-"""Stream kind: `stt` for Speech-to-Text sessions, `tts` for Text-to-Speech streams."""
+ConcurrentStreamKind = Literal["stt", "tts", "interaction"]
+"""Stream kind: `stt` for STT sessions, `tts` for TTS streams, `interaction` for interactions."""
 
 ConcurrentStreamsPeriodSec = Literal[60, 3600, 86400]
 """Aggregation period in seconds: per-minute, hourly, or daily."""
@@ -1055,6 +1055,9 @@ class ConcurrencyCurrentValues(BaseModel):
     tts_concurrent: int
     """Number of concurrent realtime TTS sessions currently active."""
 
+    interaction_concurrent: int
+    """Number of interactions currently active, over either transport."""
+
 
 class ConcurrencyLimitValues(BaseModel):
     """Configured concurrency limits. None means no limit."""
@@ -1064,6 +1067,9 @@ class ConcurrencyLimitValues(BaseModel):
 
     tts_concurrent: int | None
     """Maximum concurrent realtime TTS sessions, or None if unlimited."""
+
+    interaction_concurrent: int | None
+    """Maximum concurrent interactions, or None if unlimited."""
 
 
 class ConcurrencyScopeValues(BaseModel):

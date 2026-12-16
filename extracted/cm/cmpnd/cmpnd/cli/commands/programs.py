@@ -34,18 +34,7 @@ def register(subparsers: _SubParsersAction[ArgumentParser]) -> None:
             "cmpnd.Program(PROGRAM_NAME, module=..., lm=...)."
         ),
     )
-    create.add_argument(
-        "name", nargs="?", default=None, metavar="PROGRAM_NAME", help="Program name, unique in your organization"
-    )
-    # Deprecated program id input: --name, the display name of an unnamed program, is refused, and goes when the
-    # deprecated inputs are stripped out. It stays declared so that a command that passes it gets an error naming
-    # the program name form.
-    create.add_argument(
-        "--name",
-        dest="display_name",
-        default=None,
-        help=argparse.SUPPRESS,
-    )
+    create.add_argument("name", metavar="PROGRAM_NAME", help="Program name, unique in your organization")
     create.add_argument("--json", action="store_true", help="Emit the created program as JSON instead of its id")
     create.set_defaults(func=handle_create)
 
@@ -161,7 +150,7 @@ def register(subparsers: _SubParsersAction[ArgumentParser]) -> None:
         ),
     )
     tr.add_argument("program", metavar="PROGRAM", help="Program name or p_ id")
-    pagination.add_args(tr, with_page_aliases=False, default_limit=50)
+    pagination.add_cursor_args(tr, with_page_aliases=False, default_limit=50)
     tr.set_defaults(func=handle_traces)
 
     stats = sub.add_parser("stats", help="Show a program's execution statistics over all history")
@@ -333,11 +322,6 @@ def register(subparsers: _SubParsersAction[ArgumentParser]) -> None:
     log.add_argument("--limit", type=int, default=50, help="How many entries to show (default 50)")
     log.set_defaults(func=handle_tag_log)
 
-    select = sub.add_parser("select", help="Retired: tags name versions (`cmpnd programs tag`)")
-    select.add_argument("id", nargs="?", help=argparse.SUPPRESS)
-    select.add_argument("--run", dest="run_id", help=argparse.SUPPRESS)
-    select.set_defaults(func=handle_select)
-
 
 _COMPILED_HASH_HELP = "Compiled program hash, as `programs optimized list` prints it in the program_hash column"
 
@@ -364,19 +348,11 @@ def handle_create(client: api_client.ApiClient, args: Any) -> Any:
     """Create the program named ``args.name``, and refuse a name that already has one.
 
     Prints the bare id on stdout and says what it made on stderr; ``--json`` returns
-    serve's whole answer instead, printed like the group's reads. The program name is
-    the only form: a create without one, and ``--name``, are refused.
+    serve's whole answer instead, printed like the group's reads.
     """
     from ... import programs
     from . import top
 
-    # Deprecated program id input: both refusals go when the deprecated inputs are stripped out.
-    if args.display_name is not None:
-        top.refuse_deprecated_program_id_input("`cmpnd programs create --name`", top.hint_programs_create())
-    if args.name is None:
-        top.refuse_deprecated_program_id_input(
-            "`cmpnd programs create` without a program name", top.hint_programs_create()
-        )
     try:
         answer = programs.send_resolve(client, args.name)
     except ValueError as exc:
@@ -599,10 +575,11 @@ def handle_traces(client: api_client.ApiClient, args: Any) -> Any:
     """List the program's traces through trace search, which takes a program id, over its widest window."""
     if args.limit > _MAX_TRACE_PAGE:
         raise api_client.CliError(
-            f"--limit is at most {_MAX_TRACE_PAGE}, the largest page trace search returns. Page with --offset."
+            f"--limit is at most {_MAX_TRACE_PAGE}, the largest page trace search returns. "
+            "Read the next page with --cursor and the answer's next_cursor."
         )
     program_id = _resolve_for_read(client, args.program, "traces")
-    body: dict[str, Any] = {"program_id": program_id, **pagination.wire(args, "page_size"), "max_window": True}
+    body: dict[str, Any] = {"program_id": program_id, **pagination.cursor_wire(args), "max_window": True}
     answer = client.post("/api/v1/traces/search", json=body)
     # A server that ignores program_id answers every trace in the org, which must not pass for the program's.
     if "program_id" in (answer.get("ignored_fields") or []):
@@ -643,6 +620,9 @@ def handle_optimized_show(client: api_client.ApiClient, args: Any) -> Any:
 
 def handle_optimized_traces(client: api_client.ApiClient, args: Any) -> Any:
     params = pagination.wire(args, "limit_offset", as_str=True)
+    # The route marks offset deprecated, so the first page leaves it off.
+    if params["offset"] == "0":
+        del params["offset"]
     return client.get(f"/api/v1/programs/{args.hash}/traces", params=params)
 
 
@@ -834,21 +814,6 @@ def handle_tag_log(client: api_client.ApiClient, args: Any) -> Any:
             break
         params["cursor"] = cursor
     return {"program_id": program_id, "entries": entries[: args.limit]}
-
-
-#: What `cmpnd programs select` says now that tags name versions. Serve's retired
-#: route answers 410 with the same steps.
-SELECT_RETIRED = (
-    "`cmpnd programs select` is retired: a pin never changed what ran. Tags name versions now. "
-    "Point a tag at a version with `cmpnd programs tag PROGRAM TAG d_...`, "
-    "and run it as `PROGRAM:TAG`."
-)
-
-
-def handle_select(client: api_client.ApiClient, args: Any) -> Any:
-    """Refuse with the steps that replace pins; nothing reaches the server."""
-    del client, args
-    raise api_client.CliError(SELECT_RETIRED)
 
 
 def program_slot(value: str) -> str:

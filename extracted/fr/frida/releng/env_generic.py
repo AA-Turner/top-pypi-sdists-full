@@ -2,6 +2,7 @@ from collections import OrderedDict
 from configparser import ConfigParser
 import locale
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -29,7 +30,8 @@ def init_machine_config(machine: MachineSpec,
                         outpath: List[str],
                         outenv: Dict[str, str],
                         outdir: Path,
-                        apple_min_os: Optional[Dict[str, str]] = None):
+                        apple_min_os: Optional[Dict[str, str]] = None,
+                        portable: bool = False):
     allow_undefined_symbols = machine.os == "freebsd"
 
     options = config["built-in options"]
@@ -57,6 +59,7 @@ def init_machine_config(machine: MachineSpec,
             binaries.update(gcc_binaries)
         except CompilerNotFoundError:
             pass
+    env_flags_unread = cc is not None
 
     diagnostics = None
     if cc is None:
@@ -127,6 +130,7 @@ def init_machine_config(machine: MachineSpec,
         if detected_wrong_toolchain:
             cc = None
             linker_flavor = None
+            env_flags_unread = False
 
     if cc is None:
         if machine.os == "windows":
@@ -287,7 +291,7 @@ def init_machine_config(machine: MachineSpec,
                 linker_flags += ["-Wl,-z,noexecstack"]
             if machine.os not in {"windows", "none"}:
                 linker_flags += ["-Wl,-z,relro"]
-            if sdk_prefix is not None:
+            if portable or sdk_prefix is not None:
                 cxx_link_flags += ["-static-libstdc++"]
 
         if linker_flavor == "apple" and not bare:
@@ -298,6 +302,13 @@ def init_machine_config(machine: MachineSpec,
             linker_flags += ["-Wl,--gc-sections"]
         if linker_flavor == "gnu-gold":
             linker_flags += ["-Wl,--icf=all"]
+
+    if env_flags_unread:
+        read_envflags = lambda name: shlex.split(environ.get(name, ""))
+        c_like_flags += read_envflags("CPPFLAGS")
+        linker_flags += read_envflags("LDFLAGS")
+        options["c_args"] += " + " + strv_to_meson(read_envflags("CFLAGS"))
+        options["cpp_args"] += " + " + strv_to_meson(read_envflags("CXXFLAGS"))
 
     constants = config["constants"]
     constants["common_flags"] = strv_to_meson(common_flags)

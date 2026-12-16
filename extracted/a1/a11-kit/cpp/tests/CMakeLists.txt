@@ -13,6 +13,7 @@
 # limitations under the License.
 
 add_executable(a11_core_test
+  activity_contract_test.cc
   byte_chunking_test.cc
   data_json_test.cc
   data_types_test.cc
@@ -26,16 +27,12 @@ add_executable(a11_core_test
   http1_connection_test.cc
   http2_test.cc
   http2_concurrency_test.cc
+  http_connect_cleanup_test.cc
   http_url_test.cc
   http_fetch_test.cc
   http_connection_pool_test.cc
   http_download_test.cc
   http_sse_wire_stream_test.cc
-  signalling_test.cc
-  webrtc_wire_stream_test.cc
-  multiplexed_binary_channel_test.cc
-  path_mtu_test.cc
-  websocket_signalling_test.cc
   chunk_store_reader_test.cc
   chunk_store_reader_wedge_test.cc
   fiber_reaping_test.cc
@@ -56,6 +53,14 @@ add_executable(a11_core_test
   obs_tracer_test.cc
   obs_action_span_test.cc
   obs_session_stream_test.cc)
+if(A11_BUILD_WEBRTC)
+  target_sources(a11_core_test PRIVATE
+    signalling_test.cc
+    webrtc_wire_stream_test.cc
+    multiplexed_binary_channel_test.cc
+    path_mtu_test.cc
+    websocket_signalling_test.cc)
+endif()
 # a11::allocator so the suite runs against the allocator the executables ship
 # with: swapping malloc under a fiber runtime is exactly the kind of change that
 # should be exercised by 200-odd tests rather than only by the benchmark.
@@ -63,8 +68,20 @@ target_link_libraries(
   a11_core_test PRIVATE a11::concurrency a11::data a11::net a11::nodes
                         a11::stores a11::actions a11::service a11::obs
                         GTest::gtest_main a11::warnings a11::allocator
-                        nlohmann_json::nlohmann_json)
+                        nlohmann_json::nlohmann_json a11::uv)
 add_test(NAME a11_core_test COMMAND a11_core_test)
+
+add_executable(a11_allocator_test allocator_initialization_test.cc)
+target_link_libraries(a11_allocator_test PRIVATE GTest::gtest_main
+  a11::warnings a11::allocator)
+add_test(NAME a11_allocator_test COMMAND a11_allocator_test)
+set_tests_properties(a11_allocator_test PROPERTIES TIMEOUT 10)
+
+# Isolate the process-wide executor so the test can inspect its handle list.
+add_executable(a11_uv_test uv_loop_test.cc)
+target_link_libraries(a11_uv_test PRIVATE a11::uv GTest::gtest_main a11::warnings a11::allocator)
+add_test(NAME a11_uv_test COMMAND a11_uv_test)
+set_tests_properties(a11_uv_test PROPERTIES TIMEOUT 10)
 
 # The Flow language has its own test binary to check its dependency boundary.
 add_executable(a11_flow_test
@@ -86,6 +103,12 @@ add_executable(a11_flow_test
 target_link_libraries(
   a11_flow_test PRIVATE a11::flow_lang GTest::gtest_main a11::warnings)
 add_test(NAME a11_flow_test COMMAND a11_flow_test)
+
+add_executable(a11_flow_module_codec_test flow_module_codec_test.cc
+  flow_module_lsp_test.cc ../a11/flow/tool/lsp.cc)
+target_link_libraries(a11_flow_module_codec_test PRIVATE a11::flow_module_codec
+  GTest::gtest_main a11::warnings a11::allocator)
+add_test(NAME a11_flow_module_codec_test COMMAND a11_flow_module_codec_test)
 
 # The executing half, which does link the node and action layers. Kept out of
 # a11_flow_test: the language tests run without the executing half.
@@ -190,3 +213,17 @@ endif()
 add_executable(a11_llm_context_test llm_context_transform_test.cc)
 target_link_libraries(a11_llm_context_test PRIVATE a11::llm_context GTest::gtest_main a11::warnings)
 add_test(NAME a11_llm_context_test COMMAND a11_llm_context_test)
+
+find_package(Python3 QUIET COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+  add_test(NAME a11_dependency_fetch
+    COMMAND "${Python3_EXECUTABLE}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/../../scripts/tests/test_dependency_fetch.py")
+  set_tests_properties(a11_dependency_fetch PROPERTIES TIMEOUT 30)
+endif()
+
+if(TARGET a11_process)
+  add_executable(a11_native_process_test native_process_test.cc)
+  target_link_libraries(a11_native_process_test PRIVATE a11::process GTest::gtest_main absl::time)
+  add_test(NAME a11_native_process_test COMMAND a11_native_process_test)
+endif()

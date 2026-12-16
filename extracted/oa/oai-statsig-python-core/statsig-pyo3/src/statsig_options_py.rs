@@ -143,16 +143,14 @@ pub struct StatsigOptionsPy {
     pub event_logging_max_queue_size: Option<u32>,
     #[pyo3(get, set)]
     pub event_logging_max_pending_batch_queue_size: Option<u32>,
-    #[pyo3(get, set)]
-    pub enable_id_lists: Option<bool>,
-    /// With enable_id_lists=True, fetch the manifest at startup and load all lists
+    /// When true, fetch the manifest at startup and load all lists
     /// reachable from a spec before evaluation. Synchronous getters wait up to
     /// 30 ms. On timeout, they return a partial result while loading continues.
     /// False or None selects eager loading. Recreate the SDK to switch modes.
     #[pyo3(get, set)]
     pub lazy_load_id_lists: Option<bool>,
-    /// Private ID lists and shared ID-list files use Elias–Fano by default with raw downloads.
-    /// Set to False to use hash storage or True to request snapshots from an eligible download_id_list_file_api endpoint.
+    /// Enabled ID lists use Elias–Fano by default and request snapshots from a compatible
+    /// download_id_list_file_api. Set to False for raw downloads and hash storage.
     #[pyo3(get, set)]
     pub enable_id_list_elias_fano: Option<bool>,
     /// Maximum simultaneous index builds during eager private ID-list initialization.
@@ -164,6 +162,10 @@ pub struct StatsigOptionsPy {
     pub enable_id_list_access_metrics: Option<bool>,
     #[pyo3(get, set)]
     pub enable_dcs_deltas: Option<bool>,
+    /// Load dynamic configs marked lazy on demand. True opts in; False or None keeps eager loading.
+    /// Read at SDK construction; recreate the SDK to change this setting.
+    #[pyo3(get, set)]
+    pub enable_lazy_load_dc_to_lazy_load: Option<bool>,
     #[pyo3(get, set)]
     pub wait_for_user_agent_init: Option<bool>,
     #[pyo3(get, set)]
@@ -247,7 +249,7 @@ impl StatsigOptionsPy {
         event_logging_flush_interval_ms=None,
         event_logging_max_queue_size=None,
         event_logging_max_pending_batch_queue_size=None,
-        enable_id_lists=None,
+        *,
         enable_dcs_deltas=None,
         wait_for_user_agent_init=None,
         wait_for_country_lookup_init=None,
@@ -284,6 +286,7 @@ impl StatsigOptionsPy {
         id_list_init_build_concurrency=None,
         enable_id_list_access_metrics=None,
         lazy_load_id_lists=None,
+        enable_lazy_load_dc_to_lazy_load=None,
     ))]
     #[allow(clippy::too_many_arguments)]
     pub fn new(
@@ -297,7 +300,6 @@ impl StatsigOptionsPy {
         event_logging_flush_interval_ms: Option<u32>,
         event_logging_max_queue_size: Option<u32>,
         event_logging_max_pending_batch_queue_size: Option<u32>,
-        enable_id_lists: Option<bool>,
         enable_dcs_deltas: Option<bool>,
         wait_for_user_agent_init: Option<bool>,
         wait_for_country_lookup_init: Option<bool>,
@@ -329,11 +331,10 @@ impl StatsigOptionsPy {
         disable_disk_access: Option<bool>,
         experimental_flags: Option<HashSet<String>>,
         event_logging_adapter: Option<Py<EventLoggingAdapterBasePy>>,
-        // Alias the package root: stub-gen removes self-imports, and the
-        // evaluation_cache property shadows an unqualified submodule name.
+        // The evaluation_cache property shadows the module name in the stub.
         #[gen_stub(override_type(
-            type_repr = "typing.Optional[_statsig_python_core.evaluation_cache.EvaluationCache]",
-            imports = ("typing", "statsig_python_core as _statsig_python_core", "statsig_python_core.evaluation_cache")
+            type_repr = "typing.Optional[_evaluation_cache.EvaluationCache]",
+            imports = ("typing", "statsig_python_core.evaluation_cache as _evaluation_cache")
         ))]
         evaluation_cache: Option<Py<PyAny>>,
         prefer_http2: Option<bool>,
@@ -344,6 +345,7 @@ impl StatsigOptionsPy {
         id_list_init_build_concurrency: Option<Py<PyInt>>,
         enable_id_list_access_metrics: Option<bool>,
         lazy_load_id_lists: Option<bool>,
+        enable_lazy_load_dc_to_lazy_load: Option<bool>,
     ) -> Self {
         Self {
             specs_url,
@@ -358,12 +360,12 @@ impl StatsigOptionsPy {
             event_logging_flush_interval_ms,
             event_logging_max_queue_size,
             event_logging_max_pending_batch_queue_size,
-            enable_id_lists,
             lazy_load_id_lists,
             enable_id_list_elias_fano,
             id_list_init_build_concurrency,
             enable_id_list_access_metrics,
             enable_dcs_deltas,
+            enable_lazy_load_dc_to_lazy_load,
             wait_for_user_agent_init,
             wait_for_country_lookup_init,
             disable_country_lookup,
@@ -421,8 +423,8 @@ impl StatsigOptionsPy {
 
     #[getter]
     #[gen_stub(override_return_type(
-        type_repr = "typing.Optional[_statsig_python_core.evaluation_cache.EvaluationCache]",
-        imports = ("typing", "statsig_python_core as _statsig_python_core", "statsig_python_core.evaluation_cache")
+        type_repr = "typing.Optional[_evaluation_cache.EvaluationCache]",
+        imports = ("typing", "statsig_python_core.evaluation_cache as _evaluation_cache")
     ))]
     fn evaluation_cache(&self, py: Python<'_>) -> Option<Py<PyAny>> {
         self.evaluation_cache
@@ -434,8 +436,8 @@ impl StatsigOptionsPy {
     fn set_evaluation_cache(
         &mut self,
         #[gen_stub(override_type(
-            type_repr = "typing.Optional[_statsig_python_core.evaluation_cache.EvaluationCache]",
-            imports = ("typing", "statsig_python_core as _statsig_python_core", "statsig_python_core.evaluation_cache")
+            type_repr = "typing.Optional[_evaluation_cache.EvaluationCache]",
+            imports = ("typing", "statsig_python_core.evaluation_cache as _evaluation_cache")
         ))]
         evaluation_cache: Option<Py<PyAny>>,
     ) {
@@ -492,6 +494,7 @@ fn create_inner_statsig_options(
     StatsigOptions {
         specs_url: opts.specs_url.clone(),
         remote_config_value_source_url: None,
+        dynamic_values: None,
         preserve_dcs_session_update_mode: None,
         specs_adapter: None,
         specs_sync_interval_ms: opts.specs_sync_interval_ms,
@@ -528,7 +531,6 @@ fn create_inner_statsig_options(
         event_logging_flush_interval_ms: None,
         event_logging_max_queue_size: opts.event_logging_max_queue_size,
         event_logging_max_pending_batch_queue_size: opts.event_logging_max_pending_batch_queue_size,
-        enable_id_lists: opts.enable_id_lists,
         lazy_load_id_lists: opts.lazy_load_id_lists,
         enable_id_list_elias_fano: opts.enable_id_list_elias_fano,
         id_list_init_build_concurrency: opts
@@ -536,6 +538,7 @@ fn create_inner_statsig_options(
             .and_then(|value| value.extract::<i32>(py).ok()),
         enable_id_list_access_metrics: opts.enable_id_list_access_metrics,
         enable_dcs_deltas: opts.enable_dcs_deltas,
+        enable_lazy_load_dc_to_lazy_load: opts.enable_lazy_load_dc_to_lazy_load,
         id_lists_url: opts.id_lists_url.clone(),
         shared_id_lists_dir: opts.shared_id_lists_dir.clone(),
         download_id_list_file_api: opts.download_id_list_file_api.clone(),

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: simple-parsing
-Version: 0.1.9
+Version: 0.1.10
 Summary: A small utility to simplify and clean up argument parsing scripts.
 Author-email: Fabrice Normandin <fabrice.normandin@gmail.com>
 License: MIT License
@@ -25,8 +25,17 @@ License: MIT License
         OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
         SOFTWARE.
 License-File: LICENSE
+Classifier: Programming Language :: Python :: 3
+Classifier: Programming Language :: Python :: 3.9
+Classifier: Programming Language :: Python :: 3.10
+Classifier: Programming Language :: Python :: 3.11
+Classifier: Programming Language :: Python :: 3.12
+Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Requires-Python: >=3.9
 Requires-Dist: docstring-parser~=0.15
+Requires-Dist: typing-extensions>=4.14.0; python_version >= '3.15'
 Requires-Dist: typing-extensions>=4.5.0
 Provides-Extra: toml
 Requires-Dist: tomli-w>=1.0.0; extra == 'toml'

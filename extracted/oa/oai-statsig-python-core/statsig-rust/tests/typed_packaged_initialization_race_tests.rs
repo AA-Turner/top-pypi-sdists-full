@@ -97,7 +97,6 @@ async fn packaged_eligibility_uses_pinned_specs_across_initialization() {
             disable_all_logging: Some(true),
             disable_network: Some(true),
             disable_country_lookup: Some(true),
-            enable_id_lists: Some(false),
             ..StatsigOptions::new()
         })),
     ));

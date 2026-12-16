@@ -186,6 +186,39 @@ def keep_unknown_fields[ModelT: BaseModel](
     return value
 
 
+def saved_unknown_fields(value: BaseModel | None) -> dict[str, object] | None:
+    """Unknown fields ``validate_saved_state`` kept directly on ``value``, or ``None``."""
+    unknown = None if value is None else vars(value).get(_UNKNOWN_FIELDS)
+    return dict(unknown) if unknown else None
+
+
+def restore_unknown_fields[ModelT: BaseModel](
+    value: ModelT, fields: Mapping[str, object] | None
+) -> ModelT:
+    """Attach previously extracted unknown fields onto ``value`` (ADR 0050)."""
+    if fields:
+        vars(value)[_UNKNOWN_FIELDS] = dict(fields)
+    return value
+
+
+def has_unknown_fields(value: BaseModel) -> bool:
+    """Whether ``value`` or a nested model holds unknown fields ``validate_saved_state`` kept."""
+    if not _unknown_fields_lent:
+        return False
+    pending: list[BaseModel] = [value]
+    while pending:
+        item = pending.pop()
+        if vars(item).get(_UNKNOWN_FIELDS):
+            return True
+        for field in item.__dict__.values():
+            if isinstance(field, BaseModel):
+                pending.append(field)
+            elif isinstance(field, list | tuple | Mapping):
+                vals = field.values() if isinstance(field, Mapping) else field
+                pending.extend(v for v in vals if isinstance(v, BaseModel))
+    return False
+
+
 def without_unknown_fields[ModelT: BaseModel](value: ModelT) -> ModelT:
     """``value`` holding none of the unknown fields ``validate_saved_state`` kept, at any depth:
     a copy of a saved model carries them, and a model built from that copy to replace another
@@ -367,9 +400,12 @@ def _default_omitting_fields(model: type[BaseModel]) -> tuple[tuple[str, str], .
 __all__ = [
     "JSON_STRING_PATTERN",
     "RuntimeModel",
+    "has_unknown_fields",
     "keep_unknown_fields",
     "read_without_string_field",
+    "restore_unknown_fields",
     "saved_state_json",
+    "saved_unknown_fields",
     "validate_carried_state",
     "validate_saved_state",
     "without_unknown_fields",

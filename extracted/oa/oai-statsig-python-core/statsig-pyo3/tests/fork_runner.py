@@ -20,7 +20,6 @@ def create_statsig(specs_url, log_event_url, id_lists_url):
 
     options.id_lists_url = id_lists_url
     options.id_lists_sync_interval_ms = 1
-    options.enable_id_lists = True
 
     return Statsig("secret-forking-test", options)
 

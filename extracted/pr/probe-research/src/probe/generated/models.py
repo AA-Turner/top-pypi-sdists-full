@@ -272,6 +272,7 @@ from .enums import (  # noqa: F401 - re-exported
     Source5,
     ProvenanceFormat,
     Content3,
+    QueueAuthMode,
     QueueStatus,
     Readiness,
     ReadmeState,
@@ -296,6 +297,7 @@ from .enums import (  # noqa: F401 - re-exported
     TriggerOption,
     TriggerOptions1Enum,
     PointReadMode,
+    RunClaimOutcome,
     RunCodeState,
     RunCompareState,
     LivenessProtocolEnum,
@@ -357,6 +359,7 @@ from .enums import (  # noqa: F401 - re-exported
     TemplateModel,
     Tier,
     TimelineState,
+    TokenEndResult,
     TraceSourceName,
     TranscriptState,
     TriggerInput,
@@ -1338,6 +1341,28 @@ class ClaimViewIn(BaseModel):
     claim_attempt_token: str = Field(
         ..., max_length=200, min_length=1, title='Claim Attempt Token'
     )
+
+
+class ClaimedRunFields(BaseModel):
+    """
+    What a NEW run starts with; a run that exists keeps its own. Unconstrained on purpose: a constrained field
+    becomes a generated root model and renumbers the CLI's generated names (`Status` -> `Status1`); the create
+    validates them (`RunCreate`), and an empty name means none.
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    config: dict[str, Any] | None = Field(None, title='Config')
+    ended_at: AwareDatetime | None = Field(None, title='Ended At')
+    links: list[dict[str, Any]] | None = Field(None, title='Links')
+    name: str | None = Field(None, title='Name')
+    name_is_made_up: bool | None = Field(False, title='Name Is Made Up')
+    notes: str | None = Field(None, title='Notes')
+    started_at: AwareDatetime | None = Field(None, title='Started At')
+    status: str | None = Field(None, title='Status')
+    summary: dict[str, Any] | None = Field(None, title='Summary')
+    tags: list[str] | None = Field(None, title='Tags')
 
 
 class ClientCapabilitiesV1In(BaseModel):
@@ -2410,6 +2435,7 @@ class EnrollmentTokenOut(BaseModel):
     created_by: UUID | None = Field(..., title='Created By')
     expires_at: AwareDatetime = Field(..., title='Expires At')
     id: UUID = Field(..., title='Id')
+    is_for_jobs: bool | None = Field(False, title='Is For Jobs')
     kind: EnrollmentTokenKind
     labels: dict[str, str] = Field(..., title='Labels')
     last_used_at: AwareDatetime | None = Field(..., title='Last Used At')
@@ -2418,7 +2444,39 @@ class EnrollmentTokenOut(BaseModel):
     nodes_enrolled: int = Field(..., title='Nodes Enrolled')
     redeemed_at: AwareDatetime | None = Field(..., title='Redeemed At')
     redeemed_node_id: UUID | None = Field(..., title='Redeemed Node Id')
+    renewed_from_id: UUID | None = Field(None, title='Renewed From Id')
     revoked_at: AwareDatetime | None = Field(..., title='Revoked At')
+    token_prefix: str = Field(..., title='Token Prefix')
+
+
+class EnrollmentTokenRenewed(BaseModel):
+    """
+    `POST /v1/nodes/enrollment-token/renew`: the install's next token (the secret shown once). The old one is
+    revoked once a node enrolls with this one.
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    expires_at: AwareDatetime = Field(..., title='Expires At')
+    id: UUID = Field(..., title='Id')
+    kind: EnrollmentTokenKind
+    renewed_from_id: UUID = Field(..., title='Renewed From Id')
+    token: str = Field(..., title='Token')
+    token_prefix: str = Field(..., title='Token Prefix')
+
+
+class EnrollmentTokenStatus(BaseModel):
+    """
+    `GET /v1/nodes/enrollment-token`: the enrollment token in the Authorization header, never its secret.
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    expires_at: AwareDatetime = Field(..., title='Expires At')
+    id: UUID = Field(..., title='Id')
+    kind: EnrollmentTokenKind
     token_prefix: str = Field(..., title='Token Prefix')
 
 
@@ -3968,15 +4026,23 @@ class KeptCoordinate(BaseModel):
     labels: dict[str, Any] | None = Field(None, title='Labels')
 
 
+class InstallAttempt(RootModel[str]):
+    root: str = Field(..., pattern='^[A-Za-z0-9_-]{1,64}$', title='Install Attempt')
+
+
 class KeyDropCreate(BaseModel):
     """
-    The CLI's request: its one-time public key, and two display-only claims for the page.
+    The CLI's request: its one-time public key, and display-only claims for the page. Fields a newer CLI
+    adds are dropped, never refused (mixed versions).
     """
 
-    model_config = ConfigDict(
-        extra='forbid',
-    )
     hostname: str = Field(..., max_length=255, min_length=1, title='Hostname')
+    install_attempt: InstallAttempt | None = Field(None, title='Install Attempt')
+    label: str | None = Field(
+        'W&B',
+        pattern='^[A-Za-z0-9](?:[A-Za-z0-9 &+_-]{0,30}[A-Za-z0-9])?$',
+        title='Label',
+    )
     netrc_path: str = Field(..., max_length=1024, min_length=1, title='Netrc Path')
     public_key: str = Field(..., pattern='^[A-Za-z0-9_-]{87}$', title='Public Key')
 
@@ -3984,6 +4050,7 @@ class KeyDropCreate(BaseModel):
 class KeyDropCreated(BaseModel):
     code: str = Field(..., title='Code')
     expires_at: AwareDatetime = Field(..., title='Expires At')
+    label: str | None = Field('W&B', title='Label')
     request_id: UUID = Field(..., title='Request Id')
     url: str = Field(..., title='Url')
 
@@ -3993,22 +4060,20 @@ class KeyDropResult(BaseModel):
     The CLI's report after pickup: `saved` only after it wrote the key and read it back.
     """
 
-    model_config = ConfigDict(
-        extra='forbid',
-    )
     failure: KeyDropFailure | None = None
     outcome: KeyDropOutcome
 
 
 class KeyDropView(BaseModel):
     """
-    What the page shows. Another account's drop names only who asked (`requester_email`).
+    What the page shows. Another account's drop names only who asked (`requester_email`), not its tracker.
     """
 
     code: str = Field(..., title='Code')
     expires_at: AwareDatetime = Field(..., title='Expires At')
     failure: KeyDropFailure | None = None
     hostname: str | None = Field(None, title='Hostname')
+    label: str | None = Field(None, title='Label')
     netrc_path: str | None = Field(None, title='Netrc Path')
     public_key: str | None = Field(None, title='Public Key')
     requester_email: str | None = Field(None, title='Requester Email')
@@ -7281,6 +7346,10 @@ class Tables(RootModel[list[str]]):
     root: list[str] = Field(..., max_length=29, min_length=1, title='Tables')
 
 
+class Endpoint(RootModel[str]):
+    root: str = Field(..., max_length=512, title='Endpoint')
+
+
 class QueueReportAck(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -7620,6 +7689,12 @@ class RunChartTitleIn(BaseModel):
     title: str = Field(..., min_length=1, title='Title')
 
 
+class Alias(RootModel[str]):
+    root: str = Field(
+        ..., max_length=1088, pattern='^[a-z][a-z0-9_]{0,63}:\\S.{0,1023}$'
+    )
+
+
 class Note4(RootModel[str]):
     root: str = Field(..., max_length=256, title='Note')
 
@@ -7722,6 +7797,22 @@ class RunEditOut(BaseModel):
     session_id: UUID | None = Field(None, title='Session Id')
     state: EditState
     target: EditTarget
+
+
+class RunEndOut(BaseModel):
+    """
+    Why an ended run ended: who ended it (a person, an API key, or Probe itself, such as `system:run-reaper` or
+    `system:compute-queue`), the reason (`stale`, `scheduler_failed`; none when the run's own code closed it) and,
+    when its job scheduler ended it, the scheduler's own words for that job.
+    """
+
+    actor: str | None = Field(None, title='Actor')
+    at: AwareDatetime = Field(..., title='At')
+    detail: str | None = Field(None, title='Detail')
+    job_id: str | None = Field(None, title='Job Id')
+    reason: str | None = Field(None, title='Reason')
+    scheduler: str | None = Field(None, title='Scheduler')
+    scheduler_state: str | None = Field(None, title='Scheduler State')
 
 
 class RunExecutionRecordCreate(BaseModel):
@@ -8107,6 +8198,11 @@ class RunSparklinesOut(BaseModel):
     runs: list[RunSparklineOut] = Field(..., title='Runs')
 
 
+class RunTokenEndIn(BaseModel):
+    session_id: UUID = Field(..., title='Session Id')
+    write_epoch: int = Field(..., ge=1, title='Write Epoch')
+
+
 class RunTokenExtendIn(BaseModel):
     ttl_seconds: int = Field(..., ge=1, le=31536000, title='Ttl Seconds')
 
@@ -8184,6 +8280,18 @@ class RunsKeyMetricsOut(BaseModel):
 
 class RunsKeyMetricsRequest(BaseModel):
     run_ids: list[UUID] = Field(..., max_length=50, min_length=1, title='Run Ids')
+
+
+class SameAs(BaseModel):
+    """
+    The same run under another tracker's key, from evidence in the data (D5).
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    external_id: str = Field(..., max_length=1024, min_length=3, title='External Id')
+    source: str = Field(..., pattern='^[a-z][a-z0-9_-]{0,63}$', title='Source')
 
 
 class SampleBatchOut(BaseModel):
@@ -8720,6 +8828,7 @@ class SeriesCatalogReceipt(BaseModel):
 
 class SeriesDigestOut(BaseModel):
     digest: str = Field(..., title='Digest')
+    dimensions: dict[str, Any] | None = Field(None, title='Dimensions')
     first_step: int | None = Field(None, title='First Step')
     key: str = Field(..., title='Key')
     last_step: int | None = Field(None, title='Last Step')
@@ -9429,6 +9538,7 @@ class StintNode(BaseModel):
     instance_type: str | None = Field(..., title='Instance Type')
     node_key: str = Field(..., title='Node Key')
     provider: str | None = Field(..., title='Provider')
+    state: NodeState
 
 
 class StoredAsOut(BaseModel):
@@ -9590,8 +9700,8 @@ class TaskId(RootModel[int]):
 
 class SubmittedJobIn(BaseModel):
     """
-    `POST /v1/runs/{run_id}/queue-jobs`, by a SkyPilot API server's `runs:submit` key (its plugin's
-    `managed_job_submitted` hook, T4): the queue job id a run's job was given, recorded waiting.
+    `POST /v1/runs/{run_ref}/queue-jobs`, by a SkyPilot API server's `runs:submit` key or the run's own token
+    (its plugin's `managed_job_submitted` hook, T4): the queue job id a run's job was given, recorded waiting.
     """
 
     model_config = ConfigDict(
@@ -12493,6 +12603,7 @@ class EnrollmentTokenCreate(BaseModel):
     expires_in_seconds: int | None = Field(
         2592000, ge=60, le=31536000, title='Expires In Seconds'
     )
+    is_for_jobs: bool | None = Field(False, title='Is For Jobs')
     kind: EnrollmentTokenKind
     labels: dict[str, str] | None = Field(None, max_length=32, title='Labels')
     max_nodes: MaxNodes | None = Field(None, title='Max Nodes')
@@ -12505,6 +12616,7 @@ class EnrollmentTokenCreated(BaseModel):
     created_by: UUID | None = Field(..., title='Created By')
     expires_at: AwareDatetime = Field(..., title='Expires At')
     id: UUID = Field(..., title='Id')
+    is_for_jobs: bool | None = Field(False, title='Is For Jobs')
     kind: EnrollmentTokenKind
     labels: dict[str, str] = Field(..., title='Labels')
     last_used_at: AwareDatetime | None = Field(..., title='Last Used At')
@@ -12513,6 +12625,7 @@ class EnrollmentTokenCreated(BaseModel):
     nodes_enrolled: int = Field(..., title='Nodes Enrolled')
     redeemed_at: AwareDatetime | None = Field(..., title='Redeemed At')
     redeemed_node_id: UUID | None = Field(..., title='Redeemed Node Id')
+    renewed_from_id: UUID | None = Field(None, title='Renewed From Id')
     revoked_at: AwareDatetime | None = Field(..., title='Revoked At')
     token: str = Field(..., title='Token')
     token_prefix: str = Field(..., title='Token Prefix')
@@ -13573,6 +13686,7 @@ class KeyDropPoll(BaseModel):
     """
 
     expires_at: AwareDatetime = Field(..., title='Expires At')
+    label: str | None = Field('W&B', title='Label')
     request_id: UUID = Field(..., title='Request Id')
     sealed_key: SealedKey | None = None
     status: KeyDropStatus
@@ -14836,6 +14950,22 @@ class QuerySQLRequest(BaseModel):
     tables: Tables | None = Field(None, title='Tables')
 
 
+class QueueAccessIn(BaseModel):
+    """
+    `PUT /v1/compute/clusters/queue-access`, by `probe compute connect` once it installed or updated a
+    scheduler's server: where people reach it and how they sign in. Never a credential: `endpoint` is an https URL
+    with no user or password (SkyPilot copies it into every job's env).
+    """
+
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    auth_mode: QueueAuthMode | None
+    cluster: ClusterEvidence
+    endpoint: Endpoint | None = Field(None, title='Endpoint')
+    scheduler: SchedulerKind | None
+
+
 class QueueReaderOut(BaseModel):
     """
     One node reading one scheduler's queue. Only a current, complete reader makes an empty list mean empty.
@@ -15070,6 +15200,28 @@ class RunChartOpening(BaseModel):
     run: ChartOpeningRun
     series: list[MetricSeriesOut] = Field(..., title='Series')
     view_pin_kinds: list[str] = Field(..., title='View Pin Kinds')
+
+
+class RunClaim(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    aliases: list[Alias] | None = Field(None, max_length=16, title='Aliases')
+    experiment_id: UUID | None = Field(None, title='Experiment Id')
+    external_id: str = Field(..., max_length=1024, min_length=3, title='External Id')
+    project_id: UUID = Field(..., title='Project Id')
+    run: ClaimedRunFields | None = None
+    run_key: str | None = Field(None, pattern='^[0-9a-f]{64}$', title='Run Key')
+    same_as: SameAs | None = None
+    source: str = Field(..., pattern='^[a-z][a-z0-9_-]{0,63}$', title='Source')
+
+
+class RunClaimOut(BaseModel):
+    outcome: RunClaimOutcome
+    project_id: UUID | None = Field(None, title='Project Id')
+    run_id: UUID | None = Field(None, title='Run Id')
+    skipped_aliases: list[str] | None = Field(None, title='Skipped Aliases')
+    trial_label: str | None = Field(None, title='Trial Label')
 
 
 class RunCodeOut(BaseModel):
@@ -15680,6 +15832,10 @@ class RunReproduce(BaseModel):
     restore_command: str = Field(..., title='Restore Command')
     run: RunDetailOut
     span_env_refs: list[SpanEnvRef] | None = Field(None, title='Span Env Refs')
+
+
+class RunTokenEndOut(BaseModel):
+    result: TokenEndResult
 
 
 class RunUpstreamOut(BaseModel):
@@ -16922,6 +17078,9 @@ class CompareColumn(BaseModel):
 class ComputeClusterOut(BaseModel):
     active_node_count: int = Field(..., title='Active Node Count')
     cluster_key: str = Field(..., title='Cluster Key')
+    enrollment_token_expires_at: AwareDatetime | None = Field(
+        None, title='Enrollment Token Expires At'
+    )
     expected_gpu_count: int | None = Field(0, title='Expected Gpu Count')
     expected_machine_count: int | None = Field(0, title='Expected Machine Count')
     first_seen_at: AwareDatetime = Field(..., title='First Seen At')
@@ -16932,6 +17091,9 @@ class ComputeClusterOut(BaseModel):
     name: str | None = Field(..., title='Name')
     node_count: int = Field(..., title='Node Count')
     provider: str | None = Field(..., title='Provider')
+    queue_auth_mode: QueueAuthMode | None = None
+    queue_endpoint: str | None = Field(None, title='Queue Endpoint')
+    queue_scheduler: SchedulerKind | None = None
     reporting_gpu_count: int | None = Field(0, title='Reporting Gpu Count')
     reporting_machine_count: int | None = Field(0, title='Reporting Machine Count')
     silent_machines: list[ExpectedMachineOut] | None = Field(
@@ -18028,8 +18190,8 @@ class PublicScopeGroup(BaseModel):
 
 class QueueJobOut(BaseModel):
     """
-    One job of a run still waiting to attach. A run the reader cannot read is `is_redacted`: no run, no
-    reason (it may hold the scheduler's free text), its owner kept.
+    One job of a run still waiting to attach (read with `run`: any job of that run). A run the reader cannot
+    read is `is_redacted`: no run, no reason (it may hold the scheduler's free text), its owner kept.
     """
 
     accelerators: dict[str, float] | None = Field(None, title='Accelerators')
@@ -18242,6 +18404,7 @@ class RunPageDetailOut(BaseModel):
     source: str = Field(..., title='Source')
     started_at: AwareDatetime | None = Field(None, title='Started At')
     status: RunStatus
+    status_change: RunEndOut | None = None
     summary: dict[str, Any] = Field(
         ...,
         description='Deprecated alias for `summary_metrics`; drops in the release after next.',

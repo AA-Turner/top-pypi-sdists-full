@@ -115,6 +115,34 @@ def test_async_single_flight():
     assert calls == 1
 
 
+@pytest.mark.parametrize("cancelled", ["leader", "waiter"])
+def test_a_cancelled_caller_leaves_the_shared_fetch_alone(cancelled: str):
+    started = asyncio.Event()
+    release = asyncio.Event()
+    calls = 0
+
+    async def fetch() -> S3Credentials:
+        nonlocal calls
+        calls += 1
+        started.set()
+        await release.wait()
+        return _creds()
+
+    async def body() -> None:
+        leader = asyncio.create_task(get_or_refresh(_key(), fetch))
+        await started.wait()
+        waiters = [asyncio.create_task(get_or_refresh(_key(), fetch)) for _ in range(3)]
+        await asyncio.sleep(0)
+        (leader if cancelled == "leader" else waiters[0]).cancel()
+        release.set()
+        survivors = waiters[1:] if cancelled == "waiter" else waiters
+        results = await asyncio.gather(*survivors, *([leader] if cancelled == "waiter" else []))
+        assert all(r is results[0] for r in results)
+
+    asyncio_run(body())
+    assert calls == 1
+
+
 def test_cross_thread_single_flight():
     release = threading.Event()
     fetch_thread_arrived = threading.Event()
@@ -276,8 +304,8 @@ def test_vcc_credentials_are_process_cached():
     mstore.get_bucket_credentials_from_repo = AsyncMock(return_value=_refreshable("AKEY", expiry, "https://test.example/refresh-a"))
 
     with patch.object(AsyncClient, "_metastore_for_org", return_value=mstore):
-        a = client._get_icechunk_s3_vcc_credentials_refresh_function("org-a", "repo-a", VCC_PREFIX_A, "s3")
-        client._get_icechunk_s3_vcc_credentials_refresh_function("org-a", "repo-a", VCC_PREFIX_A, "s3")
+        a = client._get_icechunk_s3_vcc_credentials_refresh_function("org-a", "repo-a", VCC_PREFIX_A, "s3", anonymous=False)
+        client._get_icechunk_s3_vcc_credentials_refresh_function("org-a", "repo-a", VCC_PREFIX_A, "s3", anonymous=False)
 
     assert a.access_key_id == "AKEY"
     mstore.get_bucket_credentials_from_repo.assert_awaited_once_with("repo-a", container=VCC_PREFIX_A)
@@ -292,8 +320,8 @@ def test_vcc_refresh_follows_the_servers_refresh_url():
     mstore.get_credentials_from_refresh_url = AsyncMock(return_value=_refreshable("AKEY2", expiry, "https://test.example/refresh-a"))
 
     with patch.object(AsyncClient, "_metastore_for_org", return_value=mstore):
-        client._get_icechunk_s3_vcc_credentials_refresh_function("org-a", "repo-a", VCC_PREFIX_A, "s3")
-        second = client._get_icechunk_s3_vcc_credentials_refresh_function("org-a", "repo-a", VCC_PREFIX_A, "s3")
+        client._get_icechunk_s3_vcc_credentials_refresh_function("org-a", "repo-a", VCC_PREFIX_A, "s3", anonymous=False)
+        second = client._get_icechunk_s3_vcc_credentials_refresh_function("org-a", "repo-a", VCC_PREFIX_A, "s3", anonymous=False)
 
     assert second.access_key_id == "AKEY2"
     mstore.get_bucket_credentials_from_repo.assert_awaited_once()
@@ -311,9 +339,9 @@ def test_single_open_refreshes_repo_and_all_vccs():
 
     with patch.object(AsyncClient, "_metastore_for_org", return_value=mstore):
         # First refresh of one VCC triggers the single /open.
-        a = client._get_icechunk_s3_vcc_credentials_refresh_function("org-a", "repo-a", VCC_PREFIX_A, "s3")
+        a = client._get_icechunk_s3_vcc_credentials_refresh_function("org-a", "repo-a", VCC_PREFIX_A, "s3", anonymous=False)
         # The other VCC and the repo bucket are now served from the cache it seeded.
-        b = client._get_icechunk_s3_vcc_credentials_refresh_function("org-a", "repo-a", VCC_PREFIX_B, "s3")
+        b = client._get_icechunk_s3_vcc_credentials_refresh_function("org-a", "repo-a", VCC_PREFIX_B, "s3", anonymous=False)
         repo = client._get_icechunk_s3_credentials_refresh_function_for_repo(client._metastore_config("org-a", anonymous=False), "repo-a")
 
     assert mstore.open_repo.await_count == 1

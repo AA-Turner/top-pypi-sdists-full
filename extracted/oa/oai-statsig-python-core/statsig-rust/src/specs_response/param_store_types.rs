@@ -25,7 +25,7 @@ pub struct ParameterStore {
 }
 
 impl GCIRHashable for ParameterStore {
-    fn create_hash(&self, name: &InternedString) -> u64 {
+    fn create_hash(&self, name: &InternedString, _: bool) -> u64 {
         let hash_array = vec![name.hash, self.version.unwrap_or(0) as u64];
         hashing::hash_one(hash_array)
     }

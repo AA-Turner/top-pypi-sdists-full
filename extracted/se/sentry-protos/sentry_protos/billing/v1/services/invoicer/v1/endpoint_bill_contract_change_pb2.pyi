@@ -8,6 +8,7 @@ import collections.abc
 import google.protobuf.descriptor
 import google.protobuf.internal.containers
 import google.protobuf.message
+import google.protobuf.timestamp_pb2
 import sentry_protos.billing.v1.common.v1.pending_change_pb2
 import sentry_protos.billing.v1.common.v1.stripe_verification_pb2
 import sentry_protos.billing.v1.services.contract.v1.invoice_pb2
@@ -32,6 +33,7 @@ class BillContractChangeRequest(google.protobuf.message.Message):
     LINE_ITEMS_FIELD_NUMBER: builtins.int
     CHANGE_FIELD_NUMBER: builtins.int
     START_NEW_TERM_FIELD_NUMBER: builtins.int
+    OVERRIDE_TERM_START_TS_FIELD_NUMBER: builtins.int
     contract_id: builtins.int
     start_new_term: builtins.bool
     """Whether the requested change should result in a new billing period."""
@@ -49,6 +51,14 @@ class BillContractChangeRequest(google.protobuf.message.Message):
         so the caller does not stage it in the pending-change store.
         """
 
+    @property
+    def override_term_start_ts(self) -> google.protobuf.timestamp_pb2.Timestamp:
+        """The start of the new term, at or before now, for a change that takes effect
+        from a past date, such as a backdated sales deal. The new contract's term and
+        billing day anchor to it, while usage before now stays on the current contract.
+        Unset starts the new term now.
+        """
+
     def __init__(
         self,
         *,
@@ -56,9 +66,10 @@ class BillContractChangeRequest(google.protobuf.message.Message):
         line_items: collections.abc.Iterable[sentry_protos.billing.v1.services.contract.v1.invoice_pb2.InvoiceLineItem] | None = ...,
         change: sentry_protos.billing.v1.common.v1.pending_change_pb2.PendingChange | None = ...,
         start_new_term: builtins.bool = ...,
+        override_term_start_ts: google.protobuf.timestamp_pb2.Timestamp | None = ...,
     ) -> None: ...
-    def HasField(self, field_name: typing.Literal["change", b"change"]) -> builtins.bool: ...
-    def ClearField(self, field_name: typing.Literal["change", b"change", "contract_id", b"contract_id", "line_items", b"line_items", "start_new_term", b"start_new_term"]) -> None: ...
+    def HasField(self, field_name: typing.Literal["change", b"change", "override_term_start_ts", b"override_term_start_ts"]) -> builtins.bool: ...
+    def ClearField(self, field_name: typing.Literal["change", b"change", "contract_id", b"contract_id", "line_items", b"line_items", "override_term_start_ts", b"override_term_start_ts", "start_new_term", b"start_new_term"]) -> None: ...
 
 global___BillContractChangeRequest = BillContractChangeRequest
 

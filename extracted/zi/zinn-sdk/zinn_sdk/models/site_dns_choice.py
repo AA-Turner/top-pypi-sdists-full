@@ -58,8 +58,7 @@ class SiteDnsChoice:
             the reason (DAY-0900, "every DNS option"), rather than hiding them. `cdn_runs_dns`: the CDN is the authoritative
             zone itself (Cloudflare); `incompatible`: a named vendor pair that cannot work; `no_apex`: the bare domain could
             not resolve through that DNS. Example: {'cloudflare': {'hetzner_dns': 'cdn_runs_dns', 'route53':
-            'cdn_runs_dns'}, 'gcore': {'hetzner_dns': 'no_apex'}, '*': ['azure_dns', 'cloudflare', 'cloudns', 'desec',
-            'hetzner_dns']}.
+            'cdn_runs_dns'}, '*': ['azure_dns', 'cloudflare', 'cloudns', 'desec', 'hetzner_dns']}.
         registrar_scoped (list[SiteDnsChoiceRegistrarScopedItem] | Unset): A registrar's own DNS (today Namecheap,
             `namecheap_dns`, and GoDaddy, `godaddy_dns`), offered only for the `domain` query parameter and only when a
             registrar account this organization connected holds that domain. Such a DNS can host only names registered in

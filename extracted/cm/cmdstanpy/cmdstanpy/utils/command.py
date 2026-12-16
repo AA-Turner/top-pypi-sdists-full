@@ -5,7 +5,7 @@ Run commands and handle returncodes
 import os
 import subprocess
 import sys
-from typing import Callable, Optional, TextIO
+from typing import Callable, TextIO
 
 from .filesystem import pushd
 from .logging import get_logger
@@ -13,17 +13,17 @@ from .logging import get_logger
 
 def do_command(
     cmd: list[str],
-    cwd: Optional[str] = None,
+    cwd: str | None = None,
     *,
-    fd_out: Optional[TextIO] = sys.stdout,
-    pbar: Optional[Callable[[str], None]] = None,
+    fd_out: TextIO | None = sys.stdout,
+    pbar: Callable[[str], None] | None = None,
 ) -> None:
     """
     Run command as subprocess, polls process output pipes and
     either streams outputs to supplied output stream or sends
     each line (stripped) to the supplied progress bar callback hook.
 
-    Raises ``RuntimeError`` on non-zero return code or execption ``OSError``.
+    Raises ``RuntimeError`` on non-zero return code or exception ``OSError``.
 
     :param cmd: command and args.
     :param cwd: directory in which to run command, if unspecified,
@@ -31,7 +31,7 @@ def do_command(
     :param fd_out: when supplied, streams to this output stream,
         else writes to sys.stdout.
     :param pbar: optional callback hook to tqdm, which takes
-       single ``str`` arguent, see:
+       single ``str`` argument, see:
        https://github.com/tqdm/tqdm#hooks-and-callbacks.
 
     """

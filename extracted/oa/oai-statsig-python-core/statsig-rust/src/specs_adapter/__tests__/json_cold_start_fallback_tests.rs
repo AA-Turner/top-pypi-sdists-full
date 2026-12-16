@@ -35,7 +35,7 @@ rusty_fork_test! {
                 let start = tokio::time::Instant::now();
                 let caller_deadline = start + Duration::from_millis(80);
                 let deadline = crate::networking::retry::INITIALIZATION_DEADLINE.sync_scope(
-                    caller_deadline, || cold_start_hydration_deadline(start.into_std()),
+                    caller_deadline, || cold_start_hydration_deadline(start.into_std(), hydrator.hydration_timeout),
                 );
                 assert!(start < deadline && deadline < caller_deadline);
                 let queued = references.last().unwrap().clone();

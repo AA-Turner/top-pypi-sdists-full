@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Optional
+from typing import Any, Optional
 
 from ..helper import format_media_prompt
 from ...typing import AsyncResult, Messages, MediaListType
@@ -17,31 +17,31 @@ class PollinationsImage(Pollinations):
     audio_models = {}
 
     @classmethod
-    def get_models(cls, **kwargs):
+    def get_models(cls, **kwargs: Any) -> Any:
         Pollinations.get_models()
         cls.image_models = {"Auto-Select": "auto", **Pollinations.image_models}
         cls.models = cls.image_models
         return cls.models
 
     @classmethod
-    def get_grouped_models(cls) -> dict[str, list[str]]:
+    def get_grouped_models(cls, **kwargs: Any) -> list[dict[str, Any]]:
         cls.get_models()
         return [
             {"group": "Image Generation", "models": cls.image_models},
         ]
 
     @classmethod
-    async def create_async_generator(
+    async def create_async_generator(  # type: ignore[override]  # image-only parameters
         cls,
         model: str,
         messages: Messages,
-        media: MediaListType = None,
-        proxy: str = None,
-        api_key: str = None,
-        prompt: str = None,
-        aspect_ratio: str = None,
-        width: int = None,
-        height: int = None,
+        media: Optional[MediaListType] = None,
+        proxy: Optional[str] = None,
+        api_key: Optional[str] = None,
+        prompt: Optional[str] = None,
+        aspect_ratio: Optional[str] = None,
+        width: Optional[int] = None,
+        height: Optional[int] = None,
         seed: Optional[int] = None,
         cache: bool = False,
         nologo: bool = True,
@@ -50,13 +50,12 @@ class PollinationsImage(Pollinations):
         safe: bool = False,
         transparent: bool = False,
         n: int = 1,
-        **kwargs,
+        **kwargs: Any,
     ) -> AsyncResult:
         # Calling model updates before creating a generator
         cls.get_models()
         alias = cls.swap_model_aliases.get(model, model)
-        if model in cls.model_aliases:
-            model = cls.model_aliases[model]
+        model = cls.get_model(model) if model in (cls.model_aliases or {}) else model
         async for chunk in cls._generate_image(
             model=model,
             alias=alias,

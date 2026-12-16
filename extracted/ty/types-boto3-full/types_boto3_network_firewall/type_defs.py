@@ -107,6 +107,10 @@ __all__ = (
     "CapacityUsageSummaryTypeDef",
     "CheckCertificateRevocationStatusActionsTypeDef",
     "ContainerAssociationSummaryTypeDef",
+    "ContainerAttributeFilterGroupOutputTypeDef",
+    "ContainerAttributeFilterGroupTypeDef",
+    "ContainerAttributeFilterGroupUnionTypeDef",
+    "ContainerAttributePredicateTypeDef",
     "ContainerAttributeTypeDef",
     "ContainerMonitoringConfigurationOutputTypeDef",
     "ContainerMonitoringConfigurationTypeDef",
@@ -490,6 +494,12 @@ class CheckCertificateRevocationStatusActionsTypeDef(TypedDict):
 class ContainerAssociationSummaryTypeDef(TypedDict):
     Arn: NotRequired[str]
     Name: NotRequired[str]
+
+
+class ContainerAttributePredicateTypeDef(TypedDict):
+    Key: str
+    Value: str
+    Negated: NotRequired[bool]
 
 
 class ContainerAttributeTypeDef(TypedDict):
@@ -1372,14 +1382,12 @@ class ListContainerAssociationsResponseTypeDef(TypedDict):
     NextToken: NotRequired[str]
 
 
-class ContainerMonitoringConfigurationOutputTypeDef(TypedDict):
-    ClusterArn: str
-    AttributeFilters: NotRequired[list[ContainerAttributeTypeDef]]
+class ContainerAttributeFilterGroupOutputTypeDef(TypedDict):
+    AttributeFilters: NotRequired[list[ContainerAttributePredicateTypeDef]]
 
 
-class ContainerMonitoringConfigurationTypeDef(TypedDict):
-    ClusterArn: str
-    AttributeFilters: NotRequired[Sequence[ContainerAttributeTypeDef]]
+class ContainerAttributeFilterGroupTypeDef(TypedDict):
+    AttributeFilters: NotRequired[Sequence[ContainerAttributePredicateTypeDef]]
 
 
 class ListResourcesInContextStoreRequestTypeDef(TypedDict):
@@ -1921,52 +1929,14 @@ class CapacityUsageSummaryTypeDef(TypedDict):
     CIDRs: NotRequired[CIDRSummaryTypeDef]
 
 
-CreateContainerAssociationResponseTypeDef = TypedDict(
-    "CreateContainerAssociationResponseTypeDef",
-    {
-        "ContainerAssociationName": str,
-        "ContainerAssociationArn": str,
-        "Description": str,
-        "Type": ContainerMonitoringTypeType,
-        "ContainerMonitoringConfigurations": list[ContainerMonitoringConfigurationOutputTypeDef],
-        "Status": ContainerAssociationStatusType,
-        "Tags": list[TagTypeDef],
-        "UpdateToken": str,
-        "ResponseMetadata": ResponseMetadataTypeDef,
-    },
-)
-DescribeContainerAssociationResponseTypeDef = TypedDict(
-    "DescribeContainerAssociationResponseTypeDef",
-    {
-        "ContainerAssociationName": str,
-        "ContainerAssociationArn": str,
-        "Description": str,
-        "Type": ContainerMonitoringTypeType,
-        "ContainerMonitoringConfigurations": list[ContainerMonitoringConfigurationOutputTypeDef],
-        "Status": ContainerAssociationStatusType,
-        "ResolvedCidrCount": int,
-        "LastUpdatedTime": datetime,
-        "Tags": list[TagTypeDef],
-        "UpdateToken": str,
-        "ResponseMetadata": ResponseMetadataTypeDef,
-    },
-)
-UpdateContainerAssociationResponseTypeDef = TypedDict(
-    "UpdateContainerAssociationResponseTypeDef",
-    {
-        "ContainerAssociationName": str,
-        "ContainerAssociationArn": str,
-        "Description": str,
-        "Type": ContainerMonitoringTypeType,
-        "ContainerMonitoringConfigurations": list[ContainerMonitoringConfigurationOutputTypeDef],
-        "Status": ContainerAssociationStatusType,
-        "Tags": list[TagTypeDef],
-        "UpdateToken": str,
-        "ResponseMetadata": ResponseMetadataTypeDef,
-    },
-)
-ContainerMonitoringConfigurationUnionTypeDef = Union[
-    ContainerMonitoringConfigurationTypeDef, ContainerMonitoringConfigurationOutputTypeDef
+class ContainerMonitoringConfigurationOutputTypeDef(TypedDict):
+    ClusterArn: str
+    AttributeFilters: NotRequired[list[ContainerAttributeTypeDef]]
+    AttributeFilterGroups: NotRequired[list[ContainerAttributeFilterGroupOutputTypeDef]]
+
+
+ContainerAttributeFilterGroupUnionTypeDef = Union[
+    ContainerAttributeFilterGroupTypeDef, ContainerAttributeFilterGroupOutputTypeDef
 ]
 
 
@@ -2238,28 +2208,56 @@ class FirewallStatusTypeDef(TypedDict):
     ContextStoreSyncState: NotRequired[ContextStoreSyncStateTypeDef]
 
 
-CreateContainerAssociationRequestTypeDef = TypedDict(
-    "CreateContainerAssociationRequestTypeDef",
+CreateContainerAssociationResponseTypeDef = TypedDict(
+    "CreateContainerAssociationResponseTypeDef",
     {
         "ContainerAssociationName": str,
+        "ContainerAssociationArn": str,
+        "Description": str,
         "Type": ContainerMonitoringTypeType,
-        "ContainerMonitoringConfigurations": Sequence[ContainerMonitoringConfigurationUnionTypeDef],
-        "Description": NotRequired[str],
-        "Tags": NotRequired[Sequence[TagTypeDef]],
-    },
-)
-UpdateContainerAssociationRequestTypeDef = TypedDict(
-    "UpdateContainerAssociationRequestTypeDef",
-    {
-        "Type": ContainerMonitoringTypeType,
-        "ContainerMonitoringConfigurations": Sequence[ContainerMonitoringConfigurationUnionTypeDef],
+        "ContainerMonitoringConfigurations": list[ContainerMonitoringConfigurationOutputTypeDef],
+        "Status": ContainerAssociationStatusType,
+        "Tags": list[TagTypeDef],
         "UpdateToken": str,
-        "ContainerAssociationName": NotRequired[str],
-        "ContainerAssociationArn": NotRequired[str],
-        "Description": NotRequired[str],
-        "Tags": NotRequired[Sequence[TagTypeDef]],
+        "ResponseMetadata": ResponseMetadataTypeDef,
     },
 )
+DescribeContainerAssociationResponseTypeDef = TypedDict(
+    "DescribeContainerAssociationResponseTypeDef",
+    {
+        "ContainerAssociationName": str,
+        "ContainerAssociationArn": str,
+        "Description": str,
+        "Type": ContainerMonitoringTypeType,
+        "ContainerMonitoringConfigurations": list[ContainerMonitoringConfigurationOutputTypeDef],
+        "Status": ContainerAssociationStatusType,
+        "ResolvedCidrCount": int,
+        "LastUpdatedTime": datetime,
+        "Tags": list[TagTypeDef],
+        "UpdateToken": str,
+        "ResponseMetadata": ResponseMetadataTypeDef,
+    },
+)
+UpdateContainerAssociationResponseTypeDef = TypedDict(
+    "UpdateContainerAssociationResponseTypeDef",
+    {
+        "ContainerAssociationName": str,
+        "ContainerAssociationArn": str,
+        "Description": str,
+        "Type": ContainerMonitoringTypeType,
+        "ContainerMonitoringConfigurations": list[ContainerMonitoringConfigurationOutputTypeDef],
+        "Status": ContainerAssociationStatusType,
+        "Tags": list[TagTypeDef],
+        "UpdateToken": str,
+        "ResponseMetadata": ResponseMetadataTypeDef,
+    },
+)
+
+
+class ContainerMonitoringConfigurationTypeDef(TypedDict):
+    ClusterArn: str
+    AttributeFilters: NotRequired[Sequence[ContainerAttributeTypeDef]]
+    AttributeFilterGroups: NotRequired[Sequence[ContainerAttributeFilterGroupUnionTypeDef]]
 
 
 class CreateFirewallRequestTypeDef(TypedDict):
@@ -2373,6 +2371,11 @@ class DescribeFirewallResponseTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 
+ContainerMonitoringConfigurationUnionTypeDef = Union[
+    ContainerMonitoringConfigurationTypeDef, ContainerMonitoringConfigurationOutputTypeDef
+]
+
+
 class FirewallPolicyOutputTypeDef(TypedDict):
     StatelessDefaultActions: list[str]
     StatelessFragmentDefaultActions: list[str]
@@ -2436,6 +2439,30 @@ class StatelessRulesAndCustomActionsOutputTypeDef(TypedDict):
 class StatelessRulesAndCustomActionsTypeDef(TypedDict):
     StatelessRules: Sequence[StatelessRuleTypeDef]
     CustomActions: NotRequired[Sequence[CustomActionTypeDef]]
+
+
+CreateContainerAssociationRequestTypeDef = TypedDict(
+    "CreateContainerAssociationRequestTypeDef",
+    {
+        "ContainerAssociationName": str,
+        "Type": ContainerMonitoringTypeType,
+        "ContainerMonitoringConfigurations": Sequence[ContainerMonitoringConfigurationUnionTypeDef],
+        "Description": NotRequired[str],
+        "Tags": NotRequired[Sequence[TagTypeDef]],
+    },
+)
+UpdateContainerAssociationRequestTypeDef = TypedDict(
+    "UpdateContainerAssociationRequestTypeDef",
+    {
+        "Type": ContainerMonitoringTypeType,
+        "ContainerMonitoringConfigurations": Sequence[ContainerMonitoringConfigurationUnionTypeDef],
+        "UpdateToken": str,
+        "ContainerAssociationName": NotRequired[str],
+        "ContainerAssociationArn": NotRequired[str],
+        "Description": NotRequired[str],
+        "Tags": NotRequired[Sequence[TagTypeDef]],
+    },
+)
 
 
 class DescribeFirewallPolicyResponseTypeDef(TypedDict):

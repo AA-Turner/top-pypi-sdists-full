@@ -11,7 +11,7 @@ from urllib.parse import quote_plus
 from flask import jsonify, send_from_directory, redirect, request, Response, abort
 
 from ...files import secure_filename
-from ...cookies import get_cookies_dir
+from ...cookies import get_cache_path
 from ...errors import VersionNotFoundError
 from ...config import STATIC_URL, DOWNLOAD_URL, DIST_DIR, GITHUB_URL
 from ... import version
@@ -22,10 +22,11 @@ from .versioned import (
     request_candidates,
     rewrite_versioned_html,
 )
+from typing import Any, cast
 
 _gui_session = requests.Session()
 _CONTENT_PATTERN = re.compile(r"<!-- CONTENT_START -->.*?<!-- CONTENT_END -->", re.DOTALL)
-_providers_cache: list[dict] | None = None
+_providers_cache: list[dict[str, Any]] | None = None
 _providers_cache_time: float = 0.0
 _providers_cards_cache: str | None = None
 _PROVIDERS_TTL: float = 300.0
@@ -42,7 +43,7 @@ from .mobile_bootstrap import (
 )
 
 
-def redirect_home():
+def redirect_home() -> Response:
     return redirect("/chat/")
 
 
@@ -80,7 +81,7 @@ def _html_response(html: str) -> Response:
     return response.make_conditional(request)
 
 
-def render(filename="home", download_url: str = GITHUB_URL):
+def render(filename: str = "home", download_url: str = GITHUB_URL) -> str | Response:
     if download_url == GITHUB_URL:
         filename += "" if "." in filename else ".html"
     html = None
@@ -111,11 +112,13 @@ def render(filename="home", download_url: str = GITHUB_URL):
             )
     latest_version = _latest_version()
     today = datetime.today().strftime("%Y-%m-%d")
-    cache_dir = os.path.join(get_cookies_dir(), ".gui_cache", today)
+    cache_dir = os.path.join(get_cache_path(".gui_cache"), today)
     qs_suffix = ""
     if not request.args.get("g4f_session") and request.query_string:
         qs_suffix = "_" + hashlib.md5(request.query_string, usedforsecurity=False).hexdigest()[:8]
-    safe_filename = secure_filename(os.path.basename(filename))
+    # The full path, not the basename: apps/index.html and index.html must
+    # not share one cache file (/apps/ showed the cached home page).
+    safe_filename = secure_filename(filename)
     safe_prefix = secure_filename(f"{version.utils.current_version}-{latest_version}")
     cache_file_name = f"{safe_prefix}{qs_suffix}.{safe_filename}"
     real_cache_dir = os.path.realpath(cache_dir)
@@ -165,12 +168,17 @@ def render(filename="home", download_url: str = GITHUB_URL):
                 dist_url = (
                     "/dist/" if os.path.exists(DIST_DIR) else f"{STATIC_URL}dist/"
                 )
+                # SVG <use href> only works same-origin: keep the
+                # brand icon sprite URL as written.
+                keep = "dist/img/brand-icons.svg"
+                html = html.replace(keep, "\0brand-icons\0")
                 html = html.replace('"../dist/', f'"{dist_url}')
                 html = html.replace('"/dist/', f'"{dist_url}')
                 html = html.replace('"dist/', f'"{dist_url}')
                 html = html.replace("'../dist/", f"'{dist_url}")
                 html = html.replace("'/dist/", f"'{dist_url}")
                 html = html.replace("'dist/", f"'{dist_url}")
+                html = html.replace("\0brand-icons\0", keep)
         if html is None:
             with open(cache_file, "wb") as f:
                 f.write(response.content)
@@ -186,7 +194,7 @@ def render(filename="home", download_url: str = GITHUB_URL):
 
 
 class Website:
-    def __init__(self, app) -> None:
+    def __init__(self, app: Any) -> None:
         self.app = app
         self.routes = {
             "/": {"function": self._index, "methods": ["GET", "POST"]},
@@ -213,6 +221,7 @@ class Website:
                 "function": self._playground,
                 "methods": ["GET"],
             },
+            "/apps": {"function": lambda: redirect("/apps/"), "methods": ["GET"]},
             "/apps/": {"function": self._apps, "methods": ["GET"]},
             "/apps/<path:filename>": {"function": self._apps, "methods": ["GET"]},
             "/agent": {"function": self._agent, "methods": ["GET"]},
@@ -233,7 +242,7 @@ class Website:
             "/docs/<path:filename>": {"function": self._docs, "methods": ["GET"]},
         }
 
-    def _headers(self):
+    def _headers(self) -> Response:
         # Avoid reflecting credentials or session cookies in a public endpoint.
         hidden = {"authorization", "proxy-authorization", "cookie", "x-api-key", "x-auth-token"}
         response = jsonify({key: "[redacted]" if key.lower() in hidden or any(
@@ -242,29 +251,29 @@ class Website:
         response.headers["Cache-Control"] = "no-store"
         return response
 
-    def _index(self, filename="home"):
+    def _index(self, filename: str = "home") -> str | Response:
         try:
             result = render(filename)
         except requests.RequestException:
             abort(404)
         return result
 
-    def _agent(self):
+    def _agent(self) -> str | Response:
         return render("agent")
 
-    def _stats(self):
+    def _stats(self) -> str | Response:
         return render("stats")
 
-    def _status(self):
+    def _status(self) -> str | Response:
         return render("status")
 
-    def _browser(self):
+    def _browser(self) -> str | Response:
         return render("browser")
 
-    def _logs(self):
+    def _logs(self) -> str | Response:
         return render("logs")
 
-    def _get_providers(self):
+    def _get_providers(self) -> list[dict[str, Any]]:
         """Load all providers and return a list of dicts with their attributes (cached with 300s TTL)."""
         global _providers_cache, _providers_cache_time
         now = time.time()
@@ -273,7 +282,7 @@ class Website:
 
         from g4f.Provider import ProviderLoader
 
-        providers = []
+        providers: list[dict[str, Any]] = []
         for name in ProviderLoader.names:
             try:
                 provider = ProviderLoader.from_name(name)
@@ -290,7 +299,7 @@ class Website:
                 supports_stream = getattr(provider, "supports_stream", False)
                 supports_message_history = getattr(provider, "supports_message_history", False)
                 supports_system_message = getattr(provider, "supports_system_message", False)
-                params = provider.get_params()
+                params = cast(Any, provider).get_params()
                 providers.append({
                     "name": name,
                     "url": url,
@@ -310,7 +319,7 @@ class Website:
         _providers_cache_time = now
         return providers
 
-    def _providers(self):
+    def _providers(self) -> str:
         global _providers_cards_cache
         providers = self._get_providers()
 
@@ -370,7 +379,7 @@ class Website:
         result = _CONTENT_PATTERN.sub(f"<!-- CONTENT_START -->{cards_html}<!-- CONTENT_END -->", html)
         return result
 
-    def _provider_detail(self, name: str = ""):
+    def _provider_detail(self, name: str = "") -> str:
         from html import escape
 
         providers = self._get_providers()
@@ -624,7 +633,7 @@ class Website:
         )
         return html
 
-    def _versioned(self, version: str, filename: str = ""):
+    def _versioned(self, version: str, filename: str = "") -> Response:
         """Serve the GUI files that were current for ``version``.
 
         ``/v8.8.12/chat/`` renders the chat page from the g4f.dev snapshot that
@@ -647,6 +656,7 @@ class Website:
                 continue
         if content is None:
             abort(404)
+        assert content is not None
 
         if mimetype == "text/html":
             html = content.decode("utf-8", errors="replace")
@@ -663,7 +673,7 @@ class Website:
             response.headers["X-G4F-Gui-Commit"] = commit
         return response
 
-    def _chat(self, filename="", locale="en"):
+    def _chat(self, filename: str = "", locale: str = "en") -> Any:
         filename = f"chat/{filename}" if filename else "chat/index.html"
         if locale and not re.fullmatch(r"[A-Za-z]{2,3}(?:[-_][A-Za-z0-9]{2,8})?", locale):
             abort(404)
@@ -671,21 +681,23 @@ class Website:
             filename = f"{locale}/{filename}"
         return with_mobile_mcp_bootstrap(render(filename, STATIC_URL), filename)
 
-    def _docs(self, filename=""):
+    def _docs(self, filename: str = "") -> str | Response:
         filename = f"docs/{filename}" if filename else "docs/index.html"
         return render(filename)
 
-    def _private(self, filename=""):
+    def _private(self, filename: str = "") -> str | Response:
         filename = f"private/{filename}" if filename else "private/index.html"
         return render(filename)
 
-    def _dist(self, name: str):
+    def _dist(self, name: str) -> str | Response:
         return render(f"dist/{name}")
 
-    def _apps(self, filename: str = "index.html"):
+    def _apps(self, filename: str = "index.html") -> str | Response:
+        if not filename or filename.endswith("/"):
+            filename += "index.html"
         return render(f"apps/{filename}")
 
-    def _playground(self, filename: str = "index.html"):
+    def _playground(self, filename: str = "index.html") -> Any:
         PLAYGROUND_URL = (
             "https://raw.githubusercontent.com/gpt4free/playground/refs/heads/main/"
         )
@@ -702,7 +714,7 @@ class Website:
                 max_age=31536000,
             )
         # Use cache dir
-        cache_dir = os.path.join(get_cookies_dir(), ".playground_cache")
+        cache_dir = get_cache_path(".playground_cache")
         safe_path = os.path.normpath(os.path.join(cache_dir, filename))
         if not safe_path.startswith(cache_dir + os.sep) and safe_path != cache_dir:
             return jsonify({"error": "Invalid filename"}), 400

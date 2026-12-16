@@ -20,6 +20,7 @@ import re  # noqa: F401
 from pydantic import BaseModel, ConfigDict, Field, StrictStr, ValidationError, field_validator
 from typing import Optional
 from arthur_client.api_bindings.models.alert_check_job_spec import AlertCheckJobSpec
+from arthur_client.api_bindings.models.apply_task_evals_job_spec import ApplyTaskEvalsJobSpec
 from arthur_client.api_bindings.models.compliance_policy_check_job_spec import CompliancePolicyCheckJobSpec
 from arthur_client.api_bindings.models.connector_check_job_spec import ConnectorCheckJobSpec
 from arthur_client.api_bindings.models.create_model_link_task_job_spec import CreateModelLinkTaskJobSpec
@@ -42,7 +43,7 @@ from typing import Union, Any, List, Set, TYPE_CHECKING, Optional, Dict
 from typing_extensions import Literal, Self
 from pydantic import Field
 
-JOBSPEC_ANY_OF_SCHEMAS = ["AlertCheckJobSpec", "CompliancePolicyCheckJobSpec", "ConnectorCheckJobSpec", "CreateModelLinkTaskJobSpec", "CreateModelTaskJobSpec", "DeleteModelTaskJobSpec", "DiscoverAgentsJobSpec", "FetchDataJobSpec", "FetchDiscoveredAgentsJobSpec", "FetchModelTaskJobSpec", "ListDatasetsJobSpec", "MetricsCalculationJobSpec", "OnboardingAnalysisJobSpec", "RegenerateTaskValidationKeyJobSpec", "ScheduleJobsJobSpec", "SchemaInspectionJobSpec", "TestCustomAggregationJobSpec", "TestDiscoverySourceJobSpec", "UpdateModelTaskRulesJobSpec"]
+JOBSPEC_ANY_OF_SCHEMAS = ["AlertCheckJobSpec", "ApplyTaskEvalsJobSpec", "CompliancePolicyCheckJobSpec", "ConnectorCheckJobSpec", "CreateModelLinkTaskJobSpec", "CreateModelTaskJobSpec", "DeleteModelTaskJobSpec", "DiscoverAgentsJobSpec", "FetchDataJobSpec", "FetchDiscoveredAgentsJobSpec", "FetchModelTaskJobSpec", "ListDatasetsJobSpec", "MetricsCalculationJobSpec", "OnboardingAnalysisJobSpec", "RegenerateTaskValidationKeyJobSpec", "ScheduleJobsJobSpec", "SchemaInspectionJobSpec", "TestCustomAggregationJobSpec", "TestDiscoverySourceJobSpec", "UpdateModelTaskRulesJobSpec"]
 
 class JobSpec(BaseModel):
     """
@@ -87,11 +88,13 @@ class JobSpec(BaseModel):
     anyof_schema_18_validator: Optional[TestDiscoverySourceJobSpec] = None
     # data type: OnboardingAnalysisJobSpec
     anyof_schema_19_validator: Optional[OnboardingAnalysisJobSpec] = None
+    # data type: ApplyTaskEvalsJobSpec
+    anyof_schema_20_validator: Optional[ApplyTaskEvalsJobSpec] = None
     if TYPE_CHECKING:
-        actual_instance: Optional[Union[AlertCheckJobSpec, CompliancePolicyCheckJobSpec, ConnectorCheckJobSpec, CreateModelLinkTaskJobSpec, CreateModelTaskJobSpec, DeleteModelTaskJobSpec, DiscoverAgentsJobSpec, FetchDataJobSpec, FetchDiscoveredAgentsJobSpec, FetchModelTaskJobSpec, ListDatasetsJobSpec, MetricsCalculationJobSpec, OnboardingAnalysisJobSpec, RegenerateTaskValidationKeyJobSpec, ScheduleJobsJobSpec, SchemaInspectionJobSpec, TestCustomAggregationJobSpec, TestDiscoverySourceJobSpec, UpdateModelTaskRulesJobSpec]] = None
+        actual_instance: Optional[Union[AlertCheckJobSpec, ApplyTaskEvalsJobSpec, CompliancePolicyCheckJobSpec, ConnectorCheckJobSpec, CreateModelLinkTaskJobSpec, CreateModelTaskJobSpec, DeleteModelTaskJobSpec, DiscoverAgentsJobSpec, FetchDataJobSpec, FetchDiscoveredAgentsJobSpec, FetchModelTaskJobSpec, ListDatasetsJobSpec, MetricsCalculationJobSpec, OnboardingAnalysisJobSpec, RegenerateTaskValidationKeyJobSpec, ScheduleJobsJobSpec, SchemaInspectionJobSpec, TestCustomAggregationJobSpec, TestDiscoverySourceJobSpec, UpdateModelTaskRulesJobSpec]] = None
     else:
         actual_instance: Any = None
-    any_of_schemas: Set[str] = { "AlertCheckJobSpec", "CompliancePolicyCheckJobSpec", "ConnectorCheckJobSpec", "CreateModelLinkTaskJobSpec", "CreateModelTaskJobSpec", "DeleteModelTaskJobSpec", "DiscoverAgentsJobSpec", "FetchDataJobSpec", "FetchDiscoveredAgentsJobSpec", "FetchModelTaskJobSpec", "ListDatasetsJobSpec", "MetricsCalculationJobSpec", "OnboardingAnalysisJobSpec", "RegenerateTaskValidationKeyJobSpec", "ScheduleJobsJobSpec", "SchemaInspectionJobSpec", "TestCustomAggregationJobSpec", "TestDiscoverySourceJobSpec", "UpdateModelTaskRulesJobSpec" }
+    any_of_schemas: Set[str] = { "AlertCheckJobSpec", "ApplyTaskEvalsJobSpec", "CompliancePolicyCheckJobSpec", "ConnectorCheckJobSpec", "CreateModelLinkTaskJobSpec", "CreateModelTaskJobSpec", "DeleteModelTaskJobSpec", "DiscoverAgentsJobSpec", "FetchDataJobSpec", "FetchDiscoveredAgentsJobSpec", "FetchModelTaskJobSpec", "ListDatasetsJobSpec", "MetricsCalculationJobSpec", "OnboardingAnalysisJobSpec", "RegenerateTaskValidationKeyJobSpec", "ScheduleJobsJobSpec", "SchemaInspectionJobSpec", "TestCustomAggregationJobSpec", "TestDiscoverySourceJobSpec", "UpdateModelTaskRulesJobSpec" }
 
     model_config = {
         "validate_assignment": True,
@@ -226,9 +229,15 @@ class JobSpec(BaseModel):
         else:
             return v
 
+        # validate data type: ApplyTaskEvalsJobSpec
+        if not isinstance(v, ApplyTaskEvalsJobSpec):
+            error_messages.append(f"Error! Input type `{type(v)}` is not `ApplyTaskEvalsJobSpec`")
+        else:
+            return v
+
         if error_messages:
             # no match
-            raise ValueError("No match found when setting the actual_instance in JobSpec with anyOf schemas: AlertCheckJobSpec, CompliancePolicyCheckJobSpec, ConnectorCheckJobSpec, CreateModelLinkTaskJobSpec, CreateModelTaskJobSpec, DeleteModelTaskJobSpec, DiscoverAgentsJobSpec, FetchDataJobSpec, FetchDiscoveredAgentsJobSpec, FetchModelTaskJobSpec, ListDatasetsJobSpec, MetricsCalculationJobSpec, OnboardingAnalysisJobSpec, RegenerateTaskValidationKeyJobSpec, ScheduleJobsJobSpec, SchemaInspectionJobSpec, TestCustomAggregationJobSpec, TestDiscoverySourceJobSpec, UpdateModelTaskRulesJobSpec. Details: " + ", ".join(error_messages))
+            raise ValueError("No match found when setting the actual_instance in JobSpec with anyOf schemas: AlertCheckJobSpec, ApplyTaskEvalsJobSpec, CompliancePolicyCheckJobSpec, ConnectorCheckJobSpec, CreateModelLinkTaskJobSpec, CreateModelTaskJobSpec, DeleteModelTaskJobSpec, DiscoverAgentsJobSpec, FetchDataJobSpec, FetchDiscoveredAgentsJobSpec, FetchModelTaskJobSpec, ListDatasetsJobSpec, MetricsCalculationJobSpec, OnboardingAnalysisJobSpec, RegenerateTaskValidationKeyJobSpec, ScheduleJobsJobSpec, SchemaInspectionJobSpec, TestCustomAggregationJobSpec, TestDiscoverySourceJobSpec, UpdateModelTaskRulesJobSpec. Details: " + ", ".join(error_messages))
         else:
             return v
 
@@ -355,10 +364,16 @@ class JobSpec(BaseModel):
             return instance
         except (ValidationError, ValueError) as e:
              error_messages.append(str(e))
+        # anyof_schema_20_validator: Optional[ApplyTaskEvalsJobSpec] = None
+        try:
+            instance.actual_instance = ApplyTaskEvalsJobSpec.from_json(json_str)
+            return instance
+        except (ValidationError, ValueError) as e:
+             error_messages.append(str(e))
 
         if error_messages:
             # no match
-            raise ValueError("No match found when deserializing the JSON string into JobSpec with anyOf schemas: AlertCheckJobSpec, CompliancePolicyCheckJobSpec, ConnectorCheckJobSpec, CreateModelLinkTaskJobSpec, CreateModelTaskJobSpec, DeleteModelTaskJobSpec, DiscoverAgentsJobSpec, FetchDataJobSpec, FetchDiscoveredAgentsJobSpec, FetchModelTaskJobSpec, ListDatasetsJobSpec, MetricsCalculationJobSpec, OnboardingAnalysisJobSpec, RegenerateTaskValidationKeyJobSpec, ScheduleJobsJobSpec, SchemaInspectionJobSpec, TestCustomAggregationJobSpec, TestDiscoverySourceJobSpec, UpdateModelTaskRulesJobSpec. Details: " + ", ".join(error_messages))
+            raise ValueError("No match found when deserializing the JSON string into JobSpec with anyOf schemas: AlertCheckJobSpec, ApplyTaskEvalsJobSpec, CompliancePolicyCheckJobSpec, ConnectorCheckJobSpec, CreateModelLinkTaskJobSpec, CreateModelTaskJobSpec, DeleteModelTaskJobSpec, DiscoverAgentsJobSpec, FetchDataJobSpec, FetchDiscoveredAgentsJobSpec, FetchModelTaskJobSpec, ListDatasetsJobSpec, MetricsCalculationJobSpec, OnboardingAnalysisJobSpec, RegenerateTaskValidationKeyJobSpec, ScheduleJobsJobSpec, SchemaInspectionJobSpec, TestCustomAggregationJobSpec, TestDiscoverySourceJobSpec, UpdateModelTaskRulesJobSpec. Details: " + ", ".join(error_messages))
         else:
             return instance
 
@@ -372,7 +387,7 @@ class JobSpec(BaseModel):
         else:
             return json.dumps(self.actual_instance)
 
-    def to_dict(self) -> Optional[Union[Dict[str, Any], AlertCheckJobSpec, CompliancePolicyCheckJobSpec, ConnectorCheckJobSpec, CreateModelLinkTaskJobSpec, CreateModelTaskJobSpec, DeleteModelTaskJobSpec, DiscoverAgentsJobSpec, FetchDataJobSpec, FetchDiscoveredAgentsJobSpec, FetchModelTaskJobSpec, ListDatasetsJobSpec, MetricsCalculationJobSpec, OnboardingAnalysisJobSpec, RegenerateTaskValidationKeyJobSpec, ScheduleJobsJobSpec, SchemaInspectionJobSpec, TestCustomAggregationJobSpec, TestDiscoverySourceJobSpec, UpdateModelTaskRulesJobSpec]]:
+    def to_dict(self) -> Optional[Union[Dict[str, Any], AlertCheckJobSpec, ApplyTaskEvalsJobSpec, CompliancePolicyCheckJobSpec, ConnectorCheckJobSpec, CreateModelLinkTaskJobSpec, CreateModelTaskJobSpec, DeleteModelTaskJobSpec, DiscoverAgentsJobSpec, FetchDataJobSpec, FetchDiscoveredAgentsJobSpec, FetchModelTaskJobSpec, ListDatasetsJobSpec, MetricsCalculationJobSpec, OnboardingAnalysisJobSpec, RegenerateTaskValidationKeyJobSpec, ScheduleJobsJobSpec, SchemaInspectionJobSpec, TestCustomAggregationJobSpec, TestDiscoverySourceJobSpec, UpdateModelTaskRulesJobSpec]]:
         """Returns the dict representation of the actual instance"""
         if self.actual_instance is None:
             return None

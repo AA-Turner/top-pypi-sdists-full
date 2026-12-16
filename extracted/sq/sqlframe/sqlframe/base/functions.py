@@ -457,6 +457,7 @@ def bitwiseNOT(col: ColumnOrName) -> Column:
 
 @meta()
 def bitwise_not(col: ColumnOrName) -> Column:
+    from sqlframe.base.column import _wrap_operand
     from sqlframe.base.function_alternatives import bitwise_not_from_bitnot
 
     session = _get_session()
@@ -464,7 +465,12 @@ def bitwise_not(col: ColumnOrName) -> Column:
     if session._is_snowflake:
         return bitwise_not_from_bitnot(col)
 
-    return Column.invoke_expression_over_column(col, expression.BitwiseNot)
+    operand = Column.ensure_col(col).column_expression
+    if isinstance(operand, expression.Neg):
+        operand = expression.Paren(this=operand)
+    else:
+        operand = _wrap_operand(expression.BitwiseNot, operand)
+    return Column(expression.BitwiseNot(this=operand))
 
 
 @meta()
@@ -1053,7 +1059,10 @@ def dayofweek(col: ColumnOrName) -> Column:
         Column(expression.TsOrDsToDate(this=Column.ensure_col(col).column_expression)),
         expression.DayOfWeek,
     )
-    if session._is_duckdb or session._is_snowflake:
+    # SQLGlot 30.36+ already converts Sunday from 0 to 1 for these dialects.
+    if "zero_based" not in expression.DayOfWeek.arg_types and (
+        session._is_duckdb or session._is_snowflake
+    ):
         return result + 1
     return result
 
@@ -1278,17 +1287,19 @@ def add_months(
 
     lit = get_func_from_session("lit")
     session = _get_session()
-    original_months = months
-
-    if session._is_databricks or session._is_postgres or session._is_spark:
-        months = 1
 
     if session._is_snowflake:
         return add_months_using_func(start, months, cast_as_date)
 
     start_col = Column(start).cast("date")
 
-    if isinstance(months, int):
+    if session._is_databricks or session._is_postgres or session._is_spark:
+        end_col = Column(
+            expression.Interval(this=lit(1).column_expression, unit=expression.Var(this="MONTH"))
+        )
+        multiple_value = lit(months) if isinstance(months, int) else Column.ensure_col(months)
+        result = start_col + end_col * multiple_value
+    elif isinstance(months, int):
         if months < 0:
             end_col = Column(
                 expression.Interval(
@@ -1310,14 +1321,6 @@ def add_months(
             )
         )
         result = start_col + end_col
-
-    if session._is_databricks or session._is_postgres or session._is_spark:
-        multiple_value = (
-            lit(original_months)
-            if isinstance(original_months, int)
-            else Column.ensure_col(original_months)
-        )
-        result = Column.ensure_col(result.column_expression.unnest()) * multiple_value
 
     if cast_as_date:
         return result.cast("date")
@@ -2703,12 +2706,12 @@ def map_values(col: ColumnOrName) -> Column:
     return Column.invoke_anonymous_function(col, "MAP_VALUES")
 
 
-@meta(unsupported_engines=["bigquery", "duckdb", "postgres", "snowflake"])
+@meta(unsupported_engines=["bigquery", "postgres", "snowflake"])
 def map_entries(col: ColumnOrName) -> Column:
     return Column.invoke_anonymous_function(col, "MAP_ENTRIES")
 
 
-@meta(unsupported_engines=["bigquery", "duckdb", "postgres", "snowflake"])
+@meta(unsupported_engines=["bigquery", "postgres", "snowflake"])
 def map_from_entries(col: ColumnOrName) -> Column:
     return Column.invoke_expression_over_column(col, expression.MapFromEntries)
 
@@ -6624,21 +6627,11 @@ def try_element_at(col: ColumnOrName, extraction: ColumnOrName) -> Column:
     >>> df.select(try_element_at(df.data, lit("a")).alias('r')).collect()
     [Row(r=1.0)]
     """
-    session = _get_session()
-
-    if session._is_databricks or session._is_duckdb or session._is_postgres or session._is_spark:
-        lit = get_func_from_session("lit")
-        extraction = Column.ensure_col(extraction)
-        if (
-            isinstance(extraction.column_expression, (expression.Literal, expression.Neg))
-            and extraction.column_expression.is_number
-        ):
-            extraction = extraction - lit(1)
-
     return Column(
         expression.Bracket(
             this=Column.ensure_col(col).column_expression,
             expressions=[Column.ensure_col(extraction).column_expression],
+            offset=1,
             safe=True,
         )
     )

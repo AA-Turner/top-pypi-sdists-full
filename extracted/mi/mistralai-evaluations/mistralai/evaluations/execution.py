@@ -2,7 +2,7 @@ import asyncio
 import collections
 import contextlib
 import inspect
-from collections.abc import Awaitable, Callable, Coroutine, Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Coroutine, Iterable, Mapping, Sequence
 from typing import Any
 
 import structlog
@@ -26,6 +26,8 @@ from mistralai.evaluations.models import (
     Score,
     ScorerContext,
     TaskContext,
+    _failed_evaluators,
+    _generation_failed,
     _Score,
 )
 from mistralai.evaluations.statistics import EvaluatorStatistics, compute_statistics
@@ -565,6 +567,7 @@ async def _score_generation(
     run_record: EvaluationRunRecord,
     generation: Generation,
     generation_index: int | None = None,
+    evaluator_names: Collection[str] | None = None,
 ) -> None:
     """Score a single existing generation with the run's generation evaluators, in place.
 
@@ -573,11 +576,16 @@ async def _score_generation(
     scorer runs once per score for all of its evaluators, when the first of them comes up.
     ``generation_index`` is the generation's index in its record; by default, its position in
     ``run_record.generations`` (only complete once every generation of the record is produced).
+    ``evaluator_names`` limits the scoring to those evaluators; a group is scored whole when one of its
+    evaluators is named, since its scorer returns the scores of all of them.
     """
     group_by_evaluator = {member.name: group for group in run.evaluator_groups for member in group.evaluators}
     scored_groups: set[str] = set()
     for evaluator in run.evaluators:
         group = group_by_evaluator.get(evaluator.name)
+        members = [evaluator.name] if group is None else [member.name for member in group.evaluators]
+        if evaluator_names is not None and not any(name in evaluator_names for name in members):
+            continue
         if group is None:
             await _score_evaluator(run, run_record, generation, evaluator, generation_index)
         elif group.name not in scored_groups:
@@ -647,6 +655,48 @@ async def _generate_and_score_record(
 ) -> None:
     """Produce and score the generations of a record, each inside its own ``slot``.
 
+    A record that already holds all its generations, as a retried one does, keeps the successful ones
+    (see ``_redo_failed_generations``). Any other record is produced whole.
+    """
+    if run_record.generations and len(run_record.generations) == run.num_generations:
+        await _redo_failed_generations(run, run_record, pass_system=pass_system, slot=slot, concurrent=concurrent)
+    else:
+        # Missing generations leave no trace of their index: the record runs again whole.
+        run_record.generations = []
+        await _produce_generations(run, run_record, pass_system=pass_system, slot=slot, concurrent=concurrent)
+    _finalize_record_statistics(run, run_record)
+
+
+async def _redo_failed_generations(
+    run: EvaluationRun, run_record: EvaluationRunRecord, *, pass_system: bool, slot: Slot, concurrent: bool
+) -> None:
+    """Produce again, at its own index, a generation whose task failed, and score again one where only a
+    score failed; keep the others. An expensive task call is not repeated for a flaky scorer."""
+    num_scores = {evaluator.name: evaluator.num_scores for evaluator in run.evaluators}
+
+    async def redo(index: int) -> None:
+        generation = run_record.generations[index]
+        if not _generation_failed(generation, num_scores):
+            return
+        async with slot():
+            if generation.status != "error":
+                # Only the failed evaluators: a good score is not drawn again from a non-deterministic judge.
+                failed = _failed_evaluators(generation, num_scores)
+                await _score_generation(run, run_record, generation, index, evaluator_names=failed)
+                return
+            generation = await _generate(run, run_record.input_record, index, pass_system=pass_system)
+            run_record.generations[index] = generation
+            if generation.status != "error":
+                await _score_generation(run, run_record, generation, index)
+
+    await _for_each_index(run.num_generations, redo, concurrent=concurrent)
+
+
+async def _produce_generations(
+    run: EvaluationRun, run_record: EvaluationRunRecord, *, pass_system: bool, slot: Slot, concurrent: bool
+) -> None:
+    """Produce and score every generation of a record that has none.
+
     A generation is scored as soon as it is produced. Generations finish in any order when
     ``concurrent``, but ``run_record.generations`` keeps them in index order.
     """
@@ -662,7 +712,6 @@ async def _generate_and_score_record(
                 await _score_generation(run, run_record, generation, index)
 
     await _for_each_index(run.num_generations, generate_and_score, concurrent=concurrent)
-    _finalize_record_statistics(run, run_record)
 
 
 async def _run_concurrently(coroutines: Iterable[Coroutine[Any, Any, None]]) -> None:
@@ -739,7 +788,25 @@ async def execute_evaluation_in_place(
     if any(record.generations for record in run.output_records):
         logger.warning("Evaluation run already contains results; skipping re-execution")
         return
+    await _execute_records(run, on_record_complete, max_concurrency, record_metadata)
 
+
+async def retry_records_in_place(
+    run: EvaluationRun,
+    on_record_complete: OnRecordComplete | None = None,
+    max_concurrency: int = DEFAULT_MAX_CONCURRENCY,
+) -> None:
+    """Complete every record of ``run`` again, in place, as ``execute_evaluation_in_place`` does, keeping
+    the successful generations of a record that has all of them: only what failed runs again."""
+    await _execute_records(run, on_record_complete, max_concurrency, None)
+
+
+async def _execute_records(
+    run: EvaluationRun,
+    on_record_complete: OnRecordComplete | None,
+    max_concurrency: int,
+    record_metadata: RecordMetadataFunction | None,
+) -> None:
     logger.debug(
         "Starting evaluation run",
         run_name=run.name,

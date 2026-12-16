@@ -28,6 +28,7 @@ class RoleOverrideCapabilities:
         manage_triggers (Union[Unset, bool]):
         run (Union[Unset, bool]):
         fork (Union[Unset, bool]):
+        fork_data (Union[Unset, bool]):
         visibility (Union[Unset, RoleOverrideCapabilitiesVisibility]):
     """
 
@@ -38,6 +39,7 @@ class RoleOverrideCapabilities:
     manage_triggers: Union[Unset, bool] = UNSET
     run: Union[Unset, bool] = UNSET
     fork: Union[Unset, bool] = UNSET
+    fork_data: Union[Unset, bool] = UNSET
     visibility: Union[Unset, "RoleOverrideCapabilitiesVisibility"] = UNSET
     additional_properties: Dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -55,6 +57,7 @@ class RoleOverrideCapabilities:
         manage_triggers = self.manage_triggers
         run = self.run
         fork = self.fork
+        fork_data = self.fork_data
         visibility: Union[Unset, Dict[str, Any]] = UNSET
         if not isinstance(self.visibility, Unset):
             visibility = self.visibility.to_dict()
@@ -76,6 +79,8 @@ class RoleOverrideCapabilities:
             field_dict["run"] = run
         if fork is not UNSET:
             field_dict["fork"] = fork
+        if fork_data is not UNSET:
+            field_dict["fork_data"] = fork_data
         if visibility is not UNSET:
             field_dict["visibility"] = visibility
 
@@ -110,6 +115,8 @@ class RoleOverrideCapabilities:
 
         fork = d.pop("fork", UNSET)
 
+        fork_data = d.pop("fork_data", UNSET)
+
         _visibility = d.pop("visibility", UNSET)
         visibility: Union[Unset, RoleOverrideCapabilitiesVisibility]
         if isinstance(_visibility, Unset):
@@ -125,6 +132,7 @@ class RoleOverrideCapabilities:
             manage_triggers=manage_triggers,
             run=run,
             fork=fork,
+            fork_data=fork_data,
             visibility=visibility,
         )
 

@@ -9,6 +9,29 @@ parser: numpy
 # ----
 site_url: "https://posit-dev.github.io/nokap/"
 
+# Logo, Favicon and Hero
+# ----------------------
+# All drawn by scripts/brand.py (which renders the PNGs with nokap itself)
+logo:
+  light: assets/logo/nokap-logo.svg
+  dark: assets/logo/nokap-logo-dark.svg
+
+favicon: assets/logo/favicon-512.png
+
+hero:
+  logo:
+    light: assets/logo/nokap-logo-animated.svg
+    dark: assets/logo/nokap-logo-animated-dark.svg
+    alt: The nokap logo, a worn ball cap with a red slash torn through it, beside the word nokap
+  logo_height: 200px
+  name: false
+  tagline: "Screenshots and PDFs of any web page, from Python. No cap."
+  badges: false
+
+social_cards:
+  image: assets/logo/social-card.png
+  twitter_card: summary_large_image
+
 # Dynamic Introspection
 # ---------------------
 dynamic: true
@@ -37,7 +60,21 @@ reference:
     contents:
       - webshot
       - from_html
+      - capture
       - close
+
+  - title: Results
+    desc: What a capture returns, and the problems it noticed
+    contents:
+      - name: Capture
+        members: true
+      - Diagnostic
+
+  - title: Renderers
+    desc: A browser of your own, launched or already running
+    contents:
+      - name: Renderer
+        members: true
 
   - title: Browser Management
     desc: Chrome process lifecycle and discovery
@@ -61,6 +98,8 @@ reference:
       - ChromeNotFoundError
       - ChromeStartError
       - NavigationError
+      - BlockedError
+      - CaptureProblemError
       - PageLoadTimeout
       - SelectorError
 

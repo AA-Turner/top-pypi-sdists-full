@@ -5,7 +5,7 @@ import json
 import time
 import asyncio
 import uuid
-from typing import AsyncIterator
+from typing import Any, Optional, AsyncIterator
 
 from ...requests.cdp_browser import cdp
 from ...typing import Messages, AsyncResult
@@ -26,9 +26,9 @@ class Conversation(JsonConversation):
     def __init__(
         self,
         conversation_id: str,
-        initial_load_id: str = None,
-        initial_leaf_id: str = None,
-        active_response_id: str = None,
+        initial_load_id: Optional[str] = None,
+        initial_leaf_id: Optional[str] = None,
+        active_response_id: Optional[str] = None,
     ) -> None:
         self.conversation_id = conversation_id
         # ids tracked from the stream, needed to resume the conversation
@@ -82,27 +82,66 @@ class Grok(AsyncAuthedProvider, ProviderModelMixin):
     }
 
     @classmethod
-    async def on_auth_async(cls, proxy: str = None, **kwargs) -> AsyncIterator:
-        auth_result = AuthResult(headers=DEFAULT_HEADERS, impersonate="chrome")
+    async def _browser_auth(
+        cls, proxy: Optional[str] = None, timeout: int = 300, **browser_kwargs: Any
+    ) -> AuthResult:
+        """Open grok.com in the CDP browser and wait for the login cookies.
+
+        Returns the AuthResult; ``logged_in`` tells whether the "sso"
+        cookie appeared within *timeout* seconds.
+        """
+        auth_result = AuthResult(headers=dict(DEFAULT_HEADERS), impersonate="chrome")
         auth_result.headers["referer"] = cls.url + "/"
-        async with get_nodriver_session(proxy=proxy) as browser:
-            yield RequestLogin(cls.__name__, os.environ.get("G4F_LOGIN_URL") or "")
+        auth_result.cookies = {}
+        async with get_nodriver_session(proxy=proxy, **browser_kwargs) as browser:
             page = await browser.get(cls.url)
-            auth_result.headers["user-agent"] = await page.evaluate(
-                "window.navigator.userAgent", return_by_value=True
+            try:
+                auth_result.headers["user-agent"] = await page.evaluate(
+                    "window.navigator.userAgent", return_by_value=True
+                )
+                # Wait for the login cookies (allows the user to log in manually).
+                # The mgw WebSocket is authenticated with these cookies only.
+                deadline = time.time() + timeout
+                while True:
+                    result = await page.send(cdp.network.get_cookies([cls.url]))
+                    auth_result.cookies = {
+                        c["name"]: c["value"] for c in result.get("cookies", [])
+                    }
+                    if "sso" in auth_result.cookies or "sso_rw" in auth_result.cookies:
+                        break
+                    if time.time() >= deadline:
+                        break
+                    await asyncio.sleep(2)
+            finally:
+                await page.close()
+        return auth_result
+
+    @staticmethod
+    def _logged_in(auth_result: AuthResult) -> bool:
+        cookies = getattr(auth_result, "cookies", None) or {}
+        return "sso" in cookies or "sso_rw" in cookies
+
+    @classmethod
+    async def on_auth_async(cls, proxy: Optional[str] = None, **kwargs: Any) -> AsyncIterator[Any]:
+        yield RequestLogin(cls.__name__, os.environ.get("G4F_LOGIN_URL") or "")
+        yield await cls._browser_auth(proxy)
+
+    @classmethod
+    async def login(cls, proxy: Optional[str] = None, timeout: int = 300) -> dict[str, Any]:
+        """Log in to grok.com in a visible CDP browser window.
+
+        Wired to the chat UI's Login button (backend OAuth endpoint): the
+        captured cookies are saved as this provider's auth cache, which
+        the next request uses.
+        """
+        auth_result = await cls._browser_auth(proxy, timeout, headless=False)
+        if not cls._logged_in(auth_result):
+            raise MissingAuthError(
+                "Grok: login was not completed in the browser window in time"
             )
-            # Wait for the login cookies (allows the user to log in manually).
-            # The mgw WebSocket is authenticated with these cookies only.
-            deadline = time.time() + 300
-            while time.time() < deadline:
-                result = await page.send(cdp.network.get_cookies([cls.url]))
-                auth_result.cookies = {
-                    c["name"]: c["value"] for c in result.get("cookies", [])
-                }
-                if "sso" in auth_result.cookies or "sso_rw" in auth_result.cookies:
-                    break
-                await asyncio.sleep(2)
-        yield auth_result
+        cls.write_cache_file(cls.get_cache_file(), auth_result)
+        debug.log("Grok: login captured via CDP")
+        return {"success": True, "message": "Login successful"}
 
     @classmethod
     def _get_mode_id(cls, model: str) -> str:
@@ -120,7 +159,7 @@ class Grok(AsyncAuthedProvider, ProviderModelMixin):
         return "fast"
 
     @classmethod
-    def _create_session_event(cls, mode_id: str, conversation: Conversation = None) -> dict:
+    def _create_session_event(cls, mode_id: str, conversation: Optional[Conversation] = None) -> dict[str, Any]:
         x_grok = {
             "protocol_capabilities": [
                 "conversation_attached",
@@ -145,7 +184,7 @@ class Grok(AsyncAuthedProvider, ProviderModelMixin):
                 "x_grok": x_grok,
             },
         }
-        message = {"event": event}
+        message: dict[str, Any] = {"event": event}
         if conversation is not None and conversation.conversation_id:
             # Resume an existing conversation (matches the captured client trace)
             conversation_id = conversation.conversation_id
@@ -166,8 +205,8 @@ class Grok(AsyncAuthedProvider, ProviderModelMixin):
         model: str,
         messages: Messages,
         auth_result: AuthResult,
-        conversation: Conversation = None,
-        **kwargs,
+        conversation: Optional[Conversation] = None,
+        **kwargs: Any,
     ) -> AsyncResult:
         conversation_id = None if conversation is None else conversation.conversation_id
         prompt = (
@@ -200,7 +239,7 @@ class Grok(AsyncAuthedProvider, ProviderModelMixin):
             await ws.send_str(json.dumps(cls._create_session_event(mode_id, conversation)))
 
             # 2. Keep the gateway connection alive (server replies with pong, which is ignored)
-            async def heartbeat():
+            async def heartbeat() -> None:
                 while True:
                     await asyncio.sleep(20)
                     try:

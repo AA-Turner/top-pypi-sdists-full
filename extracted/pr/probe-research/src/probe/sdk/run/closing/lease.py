@@ -23,6 +23,11 @@ _CLOSE_BEAT_SECONDS = 5.0
 #: was still delivering, and `writer_lost` fired falsely. It holds a close past
 #: its deadline by at most this much.
 _DRAINING_BEAT_MIN_SECONDS = 1.0
+#: Keys of a close's report (never of the run's row) that say some write of the run is not stored (T3b).
+_NOT_STORED_KEYS = frozenset({
+    "finish_queued", "finish_in_progress", "remaining", "close_rejected", "close_unrecorded", "dead_lettered",
+    "set_aside", "dropped_writes", "undelivered",
+})
 
 
 class WriterLeaseMixin:
@@ -181,9 +186,7 @@ class WriterLeaseMixin:
             )
         resp = self._send_release(status, sync=sync, strict=strict)
         self._closed_status = status
-        from ..launch import daemon_channel
-
-        daemon_channel.run_ended(self.id, status)
+        _daemon_channel.run_ended(self.id, status)
         if not isinstance(resp, dict):
             # Journaled (fail-open) or queued: the release lands on the next
             # drain. `finish()` reads it as the pending terminal op.
@@ -202,6 +205,67 @@ class WriterLeaseMixin:
             row["ended_at"] = ended_at
         self._data = row
         return row
+
+    def _end_run_token(self, result: Any, *, status: str, is_preempted: bool) -> None:
+        """The job's end (audit 12-13 T3b): its last request. When this close stored every write of the run and ended
+        ``completed`` on a `leases` run, ask the server to stop the run token this process holds; it does only when
+        every writer of the run has ended its own use this way (`POST .../tokens/end`). Anything else leaves the token
+        to its 30-day silence limit. A failed, stopped or preempted job may be restarted with this same token
+        (torchrun, a requeue), so it never asks. When the log still sends what prints after `finish()` at exit (T15),
+        the ask waits for that send (`OutputCapture.defer_token_end`). Sent once, bounded; never raises."""
+        try:
+            if is_preempted or status != "completed" or not self._is_every_write_stored(result):
+                return
+            session = (self._lease or {}).get("session_id")
+            if not self._leased() or not session or getattr(self, "_is_lease_released", False):
+                return
+            if str(self._client.settings.get_bearer_run_id() or "").lower() != str(self.id).lower():
+                return  # a login or a team key: no token of this run's to end
+            capture = getattr(self, "_capture", None)
+            if capture is not None and (capture.is_log_late() or not getattr(capture, "_log_done", True)):
+                return  # the log helper still uploads the whole log with this token (T21), or a frozen home kept it
+            run_id, epoch = self.id, self.write_epoch or 1
+
+            def send(client: Any) -> None:
+                client.end_run_token(run_id, session_id=session, write_epoch=epoch)
+
+            if capture is not None and capture.defer_token_end(send):
+                return
+            from ...delivery.transport.deadlines import fresh_deadline_scope
+
+            # Inside the close's own limit (`finish(flush_timeout=...)`): a spent one skips the ask.
+            by = min(time.monotonic() + _CLOSE_BEAT_SECONDS, getattr(self, "_finish_deadline", None) or float("inf"))
+            if by <= time.monotonic():
+                return
+            with fresh_deadline_scope(by):
+                send(self._client)
+        except Exception:  # noqa: BLE001 -- the silence limit retires a token this missed
+            pass
+
+    def _is_every_write_stored(self, result: Any) -> bool:
+        """Whether this close's answer is the run's row with every write of this attempt stored: not a queued,
+        deferred, kept or rejected close, nothing dead-lettered, set aside, dropped or lost, nothing still queued on
+        this machine for the run, and the server's store caught up. Unknown is no."""
+        if not isinstance(result, dict) or result.keys() & _NOT_STORED_KEYS or result.get("row_fresh") is False:
+            return False
+        from ..losses import LossKind
+        from .close import is_close_kept
+        from .stored import has_reached
+
+        ingest = result.get("ingest")
+        if is_close_kept(result):
+            return False
+        losses = getattr(self, "losses", None)
+        if losses is not None and losses.get_total(LossKind.WRITES):
+            return False  # writes dropped before the outbox took them: the close's summary holds them, not the row
+        if isinstance(ingest, dict) and not has_reached(ingest, ingest.get("accepted_offset")):
+            return False
+        try:
+            from ...delivery.outbox.waiter.scan import has_nothing_left
+
+            return has_nothing_left(self._client.journal, self.id, min_epoch=self.write_epoch)
+        except Exception:  # noqa: BLE001
+            return False
 
     def _draining_beat(self, *, draining: bool = True) -> None:
         """One synchronous lease beat saying this writer is finishing (2.8),
@@ -241,3 +305,4 @@ class WriterLeaseMixin:
             pass
 from probe.sdk.run.summary import _summary_wire  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.run.closing.heartbeat import _delivery_body  # noqa: E402 -- pieces need each other; the front door loads this one first
+import probe.sdk.run.launch.daemon_channel as _daemon_channel  # noqa: E402 -- loaded before a close: a frozen home holds an import (S6b)

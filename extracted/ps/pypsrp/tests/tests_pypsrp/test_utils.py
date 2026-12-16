@@ -2,66 +2,8 @@ import pytest
 
 from pypsrp._utils import (
     get_hostname,
-    to_bytes,
-    to_string,
-    to_unicode,
     version_equal_or_newer,
 )
-
-
-def test_unicode_to_bytes_default():
-    expected = b"\x61\x62\x63"
-    actual = to_bytes("abc")
-    assert actual == expected
-
-
-def test_unicode_to_bytes_diff_encoding():
-    expected = b"\x61\x00\x62\x00\x63\x00"
-    actual = to_bytes("abc", encoding="utf-16-le")
-    assert actual == expected
-
-
-def test_bytes_to_bytes():
-    expected = b"\x01\x02\x03\x04"
-    actual = to_bytes(b"\x01\x02\x03\x04")
-    assert actual == expected
-
-
-def test_str_to_bytes():
-    # Python 3 the default string type is unicode so the expected value will
-    # be "abc" in UTF-16 form while Python 2 "abc" is the bytes representation
-    # already
-    expected = b"\x61\x00\x62\x00\x63\x00"
-    actual = to_bytes("abc", encoding="utf-16-le")
-    assert actual == expected
-
-
-def test_unicode_to_unicode():
-    expected = "abc"
-    actual = to_unicode("abc")
-    assert actual == expected
-
-
-def test_byte_to_unicode():
-    expected = "abc"
-    actual = to_unicode(b"\x61\x62\x63")
-    assert actual == expected
-
-
-def test_byte_to_unicode_diff_encoding():
-    expected = "abc"
-    actual = to_unicode(b"\x61\x00\x62\x00\x63\x00", encoding="utf-16-le")
-    assert actual == expected
-
-
-def test_str_to_unicode():
-    expected = "a\x00b\x00c\x00"
-    actual = to_unicode("a\x00b\x00c\x00", encoding="utf-16-le")
-    assert actual == expected
-
-
-def test_to_str():
-    assert str(to_string).startswith("<function to_unicode")
 
 
 @pytest.mark.parametrize(
@@ -80,7 +22,7 @@ def test_to_str():
         ["2.3", "2.3.1", False],
     ],
 )
-def test_version_newer(version, reference_version, expected):
+def test_version_newer(version: str, reference_version: str, expected: bool) -> None:
     assert version_equal_or_newer(version, reference_version) == expected
 
 
@@ -116,5 +58,5 @@ def test_version_newer(version, reference_version, expected):
         ["https://1.2.3.4:1234/path", "1.2.3.4"],
     ],
 )
-def test_get_hostname(url, expected):
+def test_get_hostname(url: str, expected: str) -> None:
     assert expected == get_hostname(url)

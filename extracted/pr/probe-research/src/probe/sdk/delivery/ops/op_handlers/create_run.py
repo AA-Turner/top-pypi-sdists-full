@@ -84,7 +84,7 @@ def bind_local_refs(journal: Journal, op: dict, client: Client | None = None) ->
         raise errors.OfflineRunNotCreated(
             f"offline run {ref} is not on the server yet: its create has not been "
             "delivered (still queued, or refused: its own error says why and names the "
-            "fix). `probe sync --list` shows it."
+            "fix). `probe sync --list` shows it.", waits_for=ref
         )
     run_id = str(entry["id"])
     if isinstance(op.get("path"), str):
@@ -94,6 +94,9 @@ def bind_local_refs(journal: Journal, op: dict, client: Client | None = None) ->
     upload = op.get("upload")
     if isinstance(upload, dict) and upload.get("anchor_id") == ref:
         upload["anchor_id"] = run_id
+    if entry.get(HOME_MARKS_KEY):
+        # A waiting run's metadata write keeps the marks its bound create carried (daemon-files-runs D19).
+        keep_home_marks(op, entry[HOME_MARKS_KEY])
 
 
 def _raise_if_create_refused(journal: Journal, client: Client | None, ref: str, what: str) -> None:
@@ -196,7 +199,7 @@ def _bind_run_ref(journal: Journal, client: Client | None, ref: str, parent: dic
         _raise_if_create_refused(journal, client, ref, "What names it is set aside with it")
     if not entry or not entry.get("id"):
         raise errors.OfflineRunNotCreated(
-            f"this write names run {ref}, which is not on the server yet: it waits for that run's create"
+            f"this write names run {ref}, which is not on the server yet: it waits for that run's create", waits_for=ref
         )
     return str(entry["id"])
 
@@ -237,7 +240,7 @@ def _replace(value: Any, old: str, new: str) -> Any:
     return value
 
 
-def deliver_create(journal: Journal, client: Client, op: dict, op_path: Path | None = None) -> dict:
+def deliver_create(journal: Journal, client: Client, op: dict, op_path: Path) -> dict:
     """Deliver an offline run's create and record ``key -> id`` before the op is
     dequeued. Idempotent by creation key: a crash between create and mapping replays the
     create and gets the same run.
@@ -245,7 +248,11 @@ def deliver_create(journal: Journal, client: Client, op: dict, op_path: Path | N
     The OFFLINE create always goes first. A create the init fallback kept a sent request
     for (``create["request"]``) replays it verbatim only when the server answers that the
     key already made a run (422 ``creation_key_reused``: the online create landed, its
-    answer was lost). Never on a client-side guess."""
+    answer was lost). Never on a client-side guess.
+
+    ``op_path`` is the queued op's file, required on every send path (the drain's lone op and its batches both pass
+    it): what is settled before the first POST (its stage, a waiting run's project) is saved there first
+    (`_save_op`), so a retry re-sends exactly what went."""
     create = op.get("create") or {}
     key = str(create.get("creation_key") or "")
     if not key:
@@ -254,6 +261,7 @@ def deliver_create(journal: Journal, client: Client, op: dict, op_path: Path | N
     if known and known.get("id"):
         # Replayed after a crash between the mapping and the requeue below: requeue now.
         _move_back_letters_waiting_for(journal, local_ref(key))
+        _forget_waiting(create, key)
         return {"id": known["id"]}
     kept = create.get("request")
     via = "offline"
@@ -266,11 +274,13 @@ def deliver_create(journal: Journal, client: Client, op: dict, op_path: Path | N
             path, parent = _fetch_parent_home(client, create, key, journal)
             create["body"] = {**(create.get("body") or {}), "parent_run_id": parent["id"]}
         else:
+            from ..awaited import bind_awaited
+
+            # A run waiting for its chat's project: that project, fixed into the op before the first send (D19).
+            bind_session_home(journal, op, client, op_path)
             create["body"] = _bind_run_fields(journal, client, create.get("body"))
             # A project or experiment it names whose create was queued first: filed in what that create made, or
             # waits for it, or is set aside with it (`ops/awaited.py`), never filed in whoever holds the slug now.
-            from ..awaited import bind_awaited
-
             bind_awaited(journal, op, client, is_run_create=True)
             path = create.get("path") or _home_path(client, create, key, journal, op_id=op.get("op_id"))
         if path == UNFILED_CREATE_PATH:
@@ -323,10 +333,13 @@ def deliver_create(journal: Journal, client: Client, op: dict, op_path: Path | N
         is_made = settled_id is not None and str(settled_id) == create.get(MADE_EXPERIMENT_KEY)
         if settled_id is not None and not is_made:
             notes.append(get_taken_experiment_note(create.get("experiment")))
-        _write_mapping(journal.dir, key, row["id"], via=via, **({HOME_NOTES_KEY: notes} if notes else {}))
+        marks = get_bound_home_marks(create)
+        bound = {HOME_MARKS_KEY: marks, HOME_PROJECT_KEY: create.get("project")} if marks else {}
+        _write_mapping(journal.dir, key, row["id"], via=via, **({HOME_NOTES_KEY: notes} if notes else {}), **bound)
         if settled_id is not None:
             settle_made_create(journal, str(create[MADE_CREATE_KEY]), str(settled_id) if is_made else None)
     _move_back_letters_waiting_for(journal, local_ref(key))
+    _forget_waiting(create, key)
     warn_if_stage_not_applied((create.get("body") or {}).get("stage"), row)
     # Said as online: a queued slug taken meanwhile is stored as `<slug>-N` (`_add_slug_policy`), never refused.
     from probe.generated.enums import OnSlugTaken
@@ -336,7 +349,18 @@ def deliver_create(journal: Journal, client: Client, op: dict, op_path: Path | N
     return row
 
 
-def _settle_stage(client: Client, op: dict, op_path: Path | None) -> None:
+def _forget_waiting(create: dict, key: str) -> None:
+    """A run that waited for its chat's project landed: off the chat's waiting list (`<sid>.waiting`, D25)."""
+    from ..ops import HOME_OF_SESSION_KEY
+
+    session_id = create.get(HOME_OF_SESSION_KEY)
+    if session_id:
+        from .... import session_marker
+
+        session_marker.remove_waiting_run(str(session_id), local_ref(key))
+
+
+def _settle_stage(client: Client, op: dict, op_path: Path) -> None:
     """Decide once whether the queued create sends its stage: a server without plan stages gets none (one
     warning). The decision is saved to the op before the first POST, so every retry sends the same body: an
     upgrade between attempts never changes the creation fingerprint."""
@@ -348,8 +372,13 @@ def _settle_stage(client: Client, op: dict, op_path: Path | None) -> None:
         stage = body.pop("stage")
         warn_stage_once("old", f"probe: this Probe server has no plan stages yet; synced without stage {stage!r}.")
     create["stage_settled"] = True
-    if op_path is not None:
-        write_text_atomic(op_path, json.dumps(op, indent=2) + "\n", mode=0o600)
+    _save_op(op_path, op)
+
+
+def _save_op(op_path: Path, op: dict) -> None:
+    """Write what the create settled into its queued op, fsynced, before the first POST: a retry after a lost answer
+    sends the same body to the same place (no `422 creation_key_reused`)."""
+    write_text_atomic(op_path, json.dumps(op, indent=2) + "\n", mode=0o600)
 
 
 def _key_made_a_run(exc: errors.RosError) -> bool:
@@ -606,4 +635,41 @@ from probe.sdk.delivery.offline.offline import CREATE_KINDS, LOCAL_PREFIX, local
 from probe.sdk.delivery.journal.paths import credential_queue_dirs  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.offline.queue import _write_mapping, read_manifest, read_mapping  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.ops import WAITS_FOR_RUN_KEY  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.ops.waiting_creates import HOME_MARKS_KEY, HOME_PROJECT_KEY, get_bound_home_marks, keep_home_marks  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.artifact.storage_handlers.multipart import list_letters_waiting_for_run  # noqa: E402 -- pieces need each other; the front door loads this one first
+
+
+# -- a run waiting for its chat's project (daemon-files-runs D18, D19) ----------------------------------------------
+
+
+def bind_session_home(journal: Journal, op: dict, client: Any, op_path: Path) -> None:
+    """A run waiting for its chat's project (`create_waiting_run`, daemon-files-runs D18, D19): at its first send the
+    chat's project (`probe session home set`) is fixed into the op, written (fsynced) and only then sent, so a retry
+    after a lost answer goes to the same project even if the chat moved meanwhile (no `422 creation_key_reused`).
+    Raises `RunWaitsForChatProject` while the chat has none here: the run waits on its own lane, uncharged and never
+    dead-lettered, while other runs land, and a drain left with only such runs exits as an idle one does.
+    Its project set for another server or team never lands it there: it keeps waiting, and the op records that
+    record (`HOME_TRIED_KEY`) so the rescue sweep asks for no drain again until the chat's project changes."""
+    from ..awaited import get_session_home_wait
+    from ..waiting_creates import HOME_ELSEWHERE, fix_session_home, get_session_home_mark, load_chat_home
+    from ..ops import HOME_OF_SESSION_KEY, HOME_TRIED_KEY
+
+    create = op.get("create")
+    if not isinstance(create, dict) or create.get("project") or not create.get(HOME_OF_SESSION_KEY):
+        return
+    session_id = str(create[HOME_OF_SESSION_KEY])
+    record, elsewhere = load_chat_home(session_id, client.settings)
+    if record is None:
+        mark = get_session_home_mark(elsewhere)
+        if mark is not None and op.get(HOME_TRIED_KEY) != mark:
+            op[HOME_TRIED_KEY] = mark
+            try:
+                _save_op(op_path, op)
+            except OSError:
+                pass  # only spares the rescue sweep a look: waiting never fails on it (the next pass writes it)
+        why = f" ({HOME_ELSEWHERE})" if elsewhere else " (`probe session home set`)"
+        raise errors.RunWaitsForChatProject(
+            f"run {op.get('run_ref')} waits for {get_session_home_wait(session_id)}{why}", session_id=session_id,
+            home_mark=mark)
+    fix_session_home(op, record, op_path)
+

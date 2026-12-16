@@ -4,7 +4,7 @@ import io
 from urllib.parse import urlsplit
 from typing import List, Union, BinaryIO, Optional, Any
 from markitdown import MarkItDown as BaseMarkItDown
-from markitdown._stream_info import StreamInfo
+from markitdown._stream_info import StreamInfo as StreamInfo
 from markitdown._base_converter import DocumentConverterResult
 
 from markitdown._exceptions import (
@@ -176,15 +176,15 @@ class MarkItDown(BaseMarkItDown):
 
     def __init__(
         self,
-        **kwargs,
-    ):
+        **kwargs: Any,
+    ) -> None:
         super().__init__(**kwargs)
         self.register_converter(AudioConverter())
         self.register_converter(ImageConverter())
         self.register_converter(YouTubeConverter())
 
     def _convert(
-        self, *, file_stream: BinaryIO, stream_info_guesses: List[StreamInfo], **kwargs
+        self, *, file_stream: BinaryIO, stream_info_guesses: List[StreamInfo], **kwargs: Any
     ) -> DocumentConverterResult:
         res: Union[None, DocumentConverterResult] = None
 

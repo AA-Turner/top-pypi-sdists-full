@@ -42,6 +42,8 @@ class PullAiSessionBackupsResponse200SessionsItem:
             `resume`
         moved (Union[Unset, bool]): the backup kept changing while this page was read, so it may mix two versions; the
             browser starts the session over
+        older_cipher (Union[Unset, bool]): the head was opened with the cipher from before the instance-derived one,
+            which anyone holding the workspace key can also write; the browser keeps no arrangement (pin) it carries
     """
 
     id: str
@@ -52,6 +54,7 @@ class PullAiSessionBackupsResponse200SessionsItem:
     artifacts: Union[Unset, "PullAiSessionBackupsResponse200SessionsItemArtifacts"] = UNSET
     next_: Union[Unset, "PullAiSessionBackupsResponse200SessionsItemNext"] = UNSET
     moved: Union[Unset, bool] = UNSET
+    older_cipher: Union[Unset, bool] = UNSET
     additional_properties: Dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
@@ -80,6 +83,7 @@ class PullAiSessionBackupsResponse200SessionsItem:
             next_ = self.next_.to_dict()
 
         moved = self.moved
+        older_cipher = self.older_cipher
 
         field_dict: Dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -98,6 +102,8 @@ class PullAiSessionBackupsResponse200SessionsItem:
             field_dict["next"] = next_
         if moved is not UNSET:
             field_dict["moved"] = moved
+        if older_cipher is not UNSET:
+            field_dict["older_cipher"] = older_cipher
 
         return field_dict
 
@@ -156,6 +162,8 @@ class PullAiSessionBackupsResponse200SessionsItem:
 
         moved = d.pop("moved", UNSET)
 
+        older_cipher = d.pop("older_cipher", UNSET)
+
         pull_ai_session_backups_response_200_sessions_item = cls(
             id=id,
             head=head,
@@ -165,6 +173,7 @@ class PullAiSessionBackupsResponse200SessionsItem:
             artifacts=artifacts,
             next_=next_,
             moved=moved,
+            older_cipher=older_cipher,
         )
 
         pull_ai_session_backups_response_200_sessions_item.additional_properties = d

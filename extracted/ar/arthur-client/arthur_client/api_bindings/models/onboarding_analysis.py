@@ -18,11 +18,11 @@ import re  # noqa: F401
 import json
 
 from datetime import datetime
-from pydantic import BaseModel, ConfigDict, Field, StrictStr
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
 from typing import Any, ClassVar, Dict, List, Optional
 from arthur_client.api_bindings.models.onboarding_analysis_error import OnboardingAnalysisError
 from arthur_client.api_bindings.models.onboarding_analysis_progress import OnboardingAnalysisProgress
-from arthur_client.api_bindings.models.onboarding_analysis_report import OnboardingAnalysisReport
+from arthur_client.api_bindings.models.onboarding_analysis_result import OnboardingAnalysisResult
 from arthur_client.api_bindings.models.onboarding_analysis_state import OnboardingAnalysisState
 from typing import Optional, Set
 from typing_extensions import Self
@@ -33,12 +33,13 @@ class OnboardingAnalysis(BaseModel):
     """ # noqa: E501
     analysis_id: StrictStr = Field(description="The analysis; equal to its job's id.")
     state: OnboardingAnalysisState
-    result: Optional[OnboardingAnalysisReport] = None
+    result: Optional[OnboardingAnalysisResult] = None
+    min_traces: StrictInt = Field(description="The fewest traces in the window the analysis needs to run its checks: one, so it ends insufficient_traces only when the window has none. Set in every state, so the wizard can say how many were needed.")
     error: Optional[OnboardingAnalysisError] = None
     queued_at: datetime = Field(description="When the analysis was started.")
     progress: Optional[OnboardingAnalysisProgress] = None
     progress_lines: Optional[List[OnboardingAnalysisProgress]] = Field(default=None, description="Info or warning lines the analysis job logged about its work, oldest first, at most 5: the newest, or with progress_since the oldest logged after it, so a poller that passes the last line's 'at' as its next progress_since sees every line, even several logged between two polls. With progress_since, lines that share the last one's 'at' all come in the same page, so there can be more than 5. Empty without project_job_read_logs on the analysis's project.")
-    __properties: ClassVar[List[str]] = ["analysis_id", "state", "result", "error", "queued_at", "progress", "progress_lines"]
+    __properties: ClassVar[List[str]] = ["analysis_id", "state", "result", "min_traces", "error", "queued_at", "progress", "progress_lines"]
 
     model_config = ConfigDict(
         populate_by_name=True,
@@ -124,7 +125,8 @@ class OnboardingAnalysis(BaseModel):
         _obj = cls.model_validate({
             "analysis_id": obj.get("analysis_id"),
             "state": obj.get("state"),
-            "result": OnboardingAnalysisReport.from_dict(obj["result"]) if obj.get("result") is not None else None,
+            "result": OnboardingAnalysisResult.from_dict(obj["result"]) if obj.get("result") is not None else None,
+            "min_traces": obj.get("min_traces"),
             "error": OnboardingAnalysisError.from_dict(obj["error"]) if obj.get("error") is not None else None,
             "queued_at": obj.get("queued_at"),
             "progress": OnboardingAnalysisProgress.from_dict(obj["progress"]) if obj.get("progress") is not None else None,

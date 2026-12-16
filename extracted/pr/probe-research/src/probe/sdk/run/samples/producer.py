@@ -102,11 +102,14 @@ def attach_producer(
 
 
 def _get_log_name() -> str:
-    """A producer's own log: never the owner's ``probe/run.log``."""
+    """A producer's own log: never the owner's ``probe/run.log``. A node's rank (SkyPilot) is shared by every
+    producer on that node, so only a per-process rank names it."""
     from probe.foundation.process_rank import read_process_rank
 
     launched = read_process_rank(os.environ)
-    return f"probe/run.rank{launched.rank}.log" if launched is not None else f"probe/run.{os.getpid()}.log"
+    if launched is None or launched.scheme.is_node_rank:
+        return f"probe/run.{os.getpid()}.log"
+    return f"probe/run.rank{launched.rank}.log"
 
 
 def _read_epoch() -> int | None:

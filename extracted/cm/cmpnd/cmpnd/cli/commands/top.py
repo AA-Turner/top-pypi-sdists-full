@@ -15,7 +15,9 @@ import time
 from argparse import ArgumentParser, ArgumentTypeError, Namespace, _SubParsersAction
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, NoReturn
+from typing import Any
+
+from cmpnd_ingest.endpoints import Endpoints
 
 from ... import _deployments, deployment_runs, provider_failures
 from ...deployment_metadata import DeploymentMetadataError
@@ -226,11 +228,6 @@ def _hint_program_name(verb: str, *, source: str | None = None, name: str = "cap
     return f"cmpnd deploy {source} {name}"
 
 
-def hint_programs_create(name: str = "capital-qa") -> str:
-    """How to create a program with a program name. The shell has no programs verb, so this is the CLI form."""
-    return f"cmpnd programs create {name}"
-
-
 def hint_programs(verb: str, *args: str) -> str:
     """How to run a ``cmpnd programs`` verb with ARGS. The shell has no programs verb, so this is the CLI form."""
     return " ".join(("cmpnd programs", verb, *args))
@@ -290,8 +287,8 @@ def _resolve_id(client: api_client.ApiClient, partial: str) -> str:
     """Resolve a possibly-prefixed id to a full deployment_id.
 
     If the input looks like a full UUID (length>=32 sans dashes), pass through.
-    Otherwise list deployments and match unique prefixes — paginating
-    until we either find a unique match or exhaust the org's deployments.
+    Otherwise list deployments and match unique prefixes, following each
+    next_cursor until the org's deployments are exhausted.
     Without pagination, an org with >200 deployments would silently
     return "no match" for any prefix outside the most-recent 200.
     """
@@ -300,20 +297,17 @@ def _resolve_id(client: api_client.ApiClient, partial: str) -> str:
         return partial
 
     matches: list[str] = []
-    page_num = 1
-    per_page = 200
+    params = {"per_page": "200"}
     while True:
-        page = client.get(
-            "/api/v1/deployments",
-            params={"per_page": str(per_page), "page": str(page_num)},
-        )
+        page = client.get("/api/v1/deployments", params=params)
         for d in page.get("deployments", []):
             did = d["deployment_id"]
             if did.startswith(partial) or did.replace("-", "").startswith(raw):
                 matches.append(did)
-        if not page.get("has_more"):
+        cursor = page.get("next_cursor")
+        if not cursor:
             break
-        page_num += 1
+        params = {"per_page": "200", "cursor": cursor}
 
     if not matches:
         raise api_client.CliError(f"No deployment matches '{partial}'. Try `{_hint_ps()}`.")
@@ -427,7 +421,7 @@ def render_traces_table(traces: list[dict[str, Any]]) -> str:
 # name + no in-file caller would trip the lint even though the registry
 # wires them up.
 def cmd_ps(client: api_client.ApiClient, args: Any) -> None:
-    params: dict[str, str] = pagination.wire(args, "per_page", as_str=True)
+    params: dict[str, str] = pagination.cursor_wire(args, size_field="per_page", as_str=True)
     if args.status:
         params["status"] = args.status
     params.update(deployment_commands.program_params(args))
@@ -474,7 +468,7 @@ def _render_worker(worker: dict[str, Any] | None) -> None:
         print(f"  Worker error:  {worker['error']}")
 
 
-def _render_status(d: dict[str, Any], endpoint: str) -> None:
+def _render_status(d: dict[str, Any], endpoints: Endpoints) -> None:
     did = d["deployment_id"]
     short = _short_id(did)
     age = _age(d.get("created_at"))
@@ -485,13 +479,6 @@ def _render_status(d: dict[str, Any], endpoint: str) -> None:
     program_id = d.get("program_id")
     if program_id:
         print(f"  Program id:    {program_id}")
-    deploy_program_id = d.get("deploy_program_id")
-    if deploy_program_id:
-        # Surface the AWS-side program id — what the deploy stub serves under
-        # /execute/<id>/, what S3 keys are namespaced by, and what the web
-        # view labels as "Deploy program ID". Different from `deployment_id`
-        # (Rails UUID) which the rest of the CLI uses.
-        print(f"  Deploy prog:   {deploy_program_id}")
     print(f"  Status:        {_status(d.get('status', '—'))}  ({age})")
     if "worker" in d:
         _render_worker(d["worker"])
@@ -509,7 +496,9 @@ def _render_status(d: dict[str, Any], endpoint: str) -> None:
         print()
         print(_c("  ✓ Ready to invoke:", "green"))
         print(f"     {_hint_run(did)}")
-        print(f"     OpenAPI: {endpoint}/api/v1/deployments/{did}/openapi")
+        # The document is an API route, so its link names the API address.
+        openapi = endpoints.url("GET", f"/api/v1/deployments/{did}/openapi")
+        print(f"     OpenAPI: {openapi}")
     elif status == "parsing":
         print()
         print(_c(f"  ⏳ Parser is running ({age}). Usually takes 10–60s.", "yellow"))
@@ -563,7 +552,7 @@ def cmd_status(client: api_client.ApiClient, args: Any) -> None:
         print(json.dumps(d, indent=2, default=str))
         return
 
-    _render_status(d, client._endpoint)
+    _render_status(d, client.endpoints)
     if not args.follow:
         return
 
@@ -598,7 +587,7 @@ def cmd_status(client: api_client.ApiClient, args: Any) -> None:
             last_status = new_status
             print()
             print(_c(f"— state changed → {last_status or 'unknown'} —", "dim"))
-            _render_status(d, client._endpoint)
+            _render_status(d, client.endpoints)
 
 
 # --------------------------------------------------------------------------
@@ -971,14 +960,6 @@ def _parse_deploy_metadata(raw: str | None) -> dict[str, Any] | None:
         raise api_client.CliError(f"--metadata is invalid: {exc}")
 
 
-# Deprecated program id input: the CLI's refusal for every one of them, which goes when they are stripped out.
-def refuse_deprecated_program_id_input(source: str, example: str) -> NoReturn:
-    """Refuse the deprecated program id input ``source``, and show the program name form."""
-    raise api_client.CliError(
-        f"{source} is deprecated and no longer accepted; give a program name instead, as in `{example}`."
-    )
-
-
 def _program_name_arg(value: str | None) -> str | None:
     """The program name a deploy or optimize names, checked before a file is staged."""
     if value is None:
@@ -1006,24 +987,16 @@ def sdk_config(client: api_client.ApiClient) -> Any:
 def _program_args(args: Any, verb: str, *, needs_name: bool = True) -> str | None:
     """The program name a deploy or optimize names, checked before a file is staged.
 
-    The name follows the source file. ``--program-id`` and ``CMPND_PROGRAM_ID`` are
-    deprecated program id inputs. ``--program-id`` is always refused. ``CMPND_PROGRAM_ID``
-    is refused only when the command looks like it relies on it: no program name, and
-    no reused deployment that already names its program. A command that gives a
-    program name never reads the variable. The CLI never runs inside a worker, so the
-    variable here is a user's input, not a worker's. A command with no name warns that
-    it will need one, unless ``needs_name`` is false because a deployment it reuses
-    already names its program.
+    The name follows the source file. A command with no name warns that it will need
+    one, unless ``needs_name`` is false because a deployment it reuses already names
+    its program.
     """
     name = _program_name_arg(getattr(args, "program_name", None))
-    example = _hint_program_name(verb)
-    # Deprecated program id input: both refusals go when the deprecated inputs are stripped out.
-    if getattr(args, "program_id", None) is not None:
-        refuse_deprecated_program_id_input("program_id=" if _SHELL_MODE else "--program-id", example)
-    if name is None and needs_name and os.environ.get("CMPND_PROGRAM_ID"):
-        refuse_deprecated_program_id_input("CMPND_PROGRAM_ID", example)
     if name is None and needs_name:
-        print(f"warning: this command has no program name; give one, as in `{example}`.", file=sys.stderr)
+        print(
+            f"warning: this command has no program name; give one, as in `{_hint_program_name(verb)}`.",
+            file=sys.stderr,
+        )
     return name
 
 
@@ -1047,7 +1020,7 @@ class _ProviderLookup:
         """A transport on the account the command line resolved."""
         from ... import _http
 
-        return _http.ApiClient(self._client._api_key, self._client._endpoint)
+        return _http.ApiClient(self._client._api_key, self._client.endpoints)
 
     def __call__(self, flag: str, name: str) -> Any:
         """The provider ``name``. ``flag`` is how the command line spelled it, for the error."""
@@ -1072,7 +1045,7 @@ def kernel_line_for_dspy(client: api_client.ApiClient, dspy: str | None) -> Any:
     from ... import _http, kernel_lines
 
     try:
-        lines = kernel_lines.list_lines(_http.ApiClient(client._api_key, client._endpoint))
+        lines = kernel_lines.list_lines(_http.ApiClient(client._api_key, client.endpoints))
         return kernel_lines.for_dspy(lines, dspy)
     except (kernel_lines.KernelLineNotOffered, ValueError) as exc:
         raise api_client.CliError(f"--dspy {dspy}: {exc}") from exc
@@ -1119,7 +1092,7 @@ def cmd_deploy(client: api_client.ApiClient, args: Any) -> None:
                 sys.stdin.buffer.read(),
                 entrypoint=args.entrypoint,
                 api_key=client._api_key,
-                endpoint=client._endpoint,
+                endpoint=client.endpoints,
             )
         else:
             prepared = authored.prepare_file(
@@ -1128,7 +1101,7 @@ def cmd_deploy(client: api_client.ApiClient, args: Any) -> None:
                 includes=[Path(item) for item in args.include],
                 entrypoint=args.entrypoint,
                 api_key=client._api_key,
-                endpoint=client._endpoint,
+                endpoint=client.endpoints,
             )
     except (OSError, ValueError) as exc:
         raise api_client.CliError(str(exc)) from exc
@@ -1375,7 +1348,7 @@ def cmd_optimize(client: api_client.ApiClient, args: Any) -> Any:
                 optimizer=args.optimizer,
                 program_allowed=deployment_id is None,
                 api_key=client._api_key,
-                endpoint=client._endpoint,
+                endpoint=client.endpoints,
             )
         else:
             prepared = authored.prepare_optimize_file(
@@ -1385,7 +1358,7 @@ def cmd_optimize(client: api_client.ApiClient, args: Any) -> Any:
                 includes=[Path(item) for item in args.include],
                 program_allowed=deployment_id is None,
                 api_key=client._api_key,
-                endpoint=client._endpoint,
+                endpoint=client.endpoints,
             )
     except (OSError, ValueError) as exc:
         raise api_client.CliError(str(exc)) from exc
@@ -1554,7 +1527,7 @@ def cmd_run(client: api_client.ApiClient, args: Any) -> None:
 
 
 def _add_program_options(parser: ArgumentParser, role: str) -> None:
-    """The program name, a positional after the source, and the ``--program-id`` it replaces."""
+    """The program name, a positional after the source."""
     parser.add_argument(
         "program_name",
         nargs="?",
@@ -1562,15 +1535,6 @@ def _add_program_options(parser: ArgumentParser, role: str) -> None:
         default=None,
         help=f"Program name {role}. The platform makes the program the first time "
         "your organization uses the program name",
-    )
-    # Deprecated program id input: --program-id is refused, and goes when the deprecated inputs are stripped out.
-    # It stays declared so that a command that passes it gets an error naming the program name form.
-    parser.add_argument(
-        "--program-id",
-        dest="program_id",
-        default=None,
-        # Hidden so that help shows program names only.
-        help=argparse.SUPPRESS,
     )
     # argparse leaves a name given after other options unplaced; cli.parse places it.
     parser.set_defaults(_late_positional="program_name")
@@ -1597,7 +1561,6 @@ def _add_source_options(parser: ArgumentParser) -> None:
 
 
 def register(subparsers: _SubParsersAction[ArgumentParser]) -> None:
-    import argparse
 
     from .. import verbs
 
@@ -1630,7 +1593,7 @@ def register(subparsers: _SubParsersAction[ArgumentParser]) -> None:
     )
     ps.add_argument("--status", help="Filter by status: pending|parsing|optimizing|ready|failed")
     deployment_commands.add_program_arg(ps)
-    pagination.add_args(ps, with_page_aliases=False, default_limit=50)
+    pagination.add_cursor_args(ps, with_page_aliases=False, default_limit=50)
     ps.add_argument("--json", action="store_true", help="Emit raw JSON (stable shape)")
     ps.set_defaults(func=_handler("ps"))
 

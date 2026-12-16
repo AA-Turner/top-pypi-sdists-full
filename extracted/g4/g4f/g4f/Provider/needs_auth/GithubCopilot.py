@@ -9,12 +9,13 @@ from ...requests.raise_for_status import raise_for_status
 from ...requests.aiohttp import get_connector
 from ...providers.helper import format_prompt, get_last_user_message
 from ...cookies import get_cookies, get_cookies_async
+from typing import Any, Optional
 
 
 class Conversation(BaseConversation):
     conversation_id: str
 
-    def __init__(self, conversation_id: str):
+    def __init__(self, conversation_id: str) -> None:
         self.conversation_id = conversation_id
 
 
@@ -81,13 +82,13 @@ class GithubCopilot(AsyncGeneratorProvider, ProviderModelMixin):
         model: str,
         messages: Messages,
         stream: bool = True,
-        api_key: str = None,
-        proxy: str = None,
-        cookies: Cookies = None,
-        conversation_id: str = None,
-        conversation: Conversation = None,
+        api_key: Optional[str] = None,
+        proxy: Optional[str] = None,
+        cookies: Optional[Cookies] = None,
+        conversation_id: Optional[str] = None,
+        conversation: Optional[Conversation] = None,
         return_conversation: bool = True,
-        **kwargs,
+        **kwargs: Any,
     ) -> AsyncResult:
         if not model:
             model = cls.default_model

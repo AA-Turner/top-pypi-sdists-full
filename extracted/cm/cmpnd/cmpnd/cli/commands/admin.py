@@ -18,8 +18,7 @@ for one org, `cmpnd admin plans …` edits a plan's draft, publishes it as a new
 version, moves orgs between versions and pins a plan's feature flags, and `cmpnd admin signup …` sets who may sign up
 and the plan a new account's org lands on. `cmpnd admin feature-flags …` reads and
 toggles the server's runtime flags. `cmpnd admin feedback …` lists the feedback sent to the Cmpnd
-team and acknowledges it. `cmpnd admin trace-storage show` reads whether the install is ready
-for the trace storage swap release. These hit
+team and acknowledges it. These hit
 /api/v1/admin/* and require an API key carrying the admin:* scopes — the server
 is the real authority. The CLI lists the group only while the stored key in use
 came from ``cmpnd login --admin``; that keeps it out of customers' --help and
@@ -46,7 +45,6 @@ def register(subparsers: _SubParsersAction[ArgumentParser]) -> None:
     _register_signup(sub)
     _register_feature_flags(sub)
     _register_feedback(sub)
-    _register_trace_storage(sub)
 
 
 # The signup modes, as serve names them. argparse refuses a typo before the request,
@@ -454,16 +452,6 @@ def _register_feedback(sub: _SubParsersAction[ArgumentParser]) -> None:
     ack.set_defaults(func=handle_feedback_acknowledge)
 
 
-def _register_trace_storage(sub: _SubParsersAction[ArgumentParser]) -> None:
-    group = sub.add_parser("trace-storage", help="Whether trace storage is ready for the swap release")
-    actions = group.add_subparsers(dest="trace_storage_action")
-
-    show = actions.add_parser(
-        "show", help="Show whether the install is ready for the trace storage swap release, and what is missing"
-    )
-    show.set_defaults(func=handle_trace_storage_show)
-
-
 # --- org handlers ---------------------------------------------------------
 
 
@@ -526,7 +514,7 @@ def handle_org_enter(_client: api_client.ApiClient | None, args: Any) -> dict[st
     endpoint = api_client.resolve_endpoint(args)
     api_client.require_home_org(endpoint)
     key, endpoint = api_client.resolve_config(args, use_support=False)
-    client = api_client.ApiClient(key, endpoint)
+    client = api_client.ApiClient(key, api_client.resolve_endpoints(args))
     entry = client.post(_ORG_SUPPORT_PATH, json={"org_id": args.org_id, "reason": args.reason})
     if not isinstance(entry, dict) or not isinstance(entry.get("id"), str) or not entry["id"]:
         raise api_client.CliError("Serve did not return an organization support entry ID.")
@@ -541,7 +529,9 @@ def handle_org_leave(_client: api_client.ApiClient | None, args: Any) -> dict[st
         return {"left": False}
     if not args.local:
         key, endpoint = api_client.resolve_config(args, use_support=False)
-        api_client.ApiClient(key, endpoint).delete(f"{_ORG_SUPPORT_PATH}/{quote(entry, safe='')}")
+        api_client.ApiClient(key, api_client.resolve_endpoints(args)).delete(
+            f"{_ORG_SUPPORT_PATH}/{quote(entry, safe='')}"
+        )
     credentials.clear_support(endpoint, entry)
     return {"left": True}
 
@@ -818,10 +808,6 @@ def handle_feedback_list(client: api_client.ApiClient, args: Any) -> Any:
 
 def handle_feedback_acknowledge(client: api_client.ApiClient, args: Any) -> Any:
     return client.post(f"/api/v1/admin/product-feedback/{args.id}/acknowledge")
-
-
-def handle_trace_storage_show(client: api_client.ApiClient, _args: Any) -> Any:
-    return client.get("/api/v1/admin/trace-storage/swap-readiness")
 
 
 def handle_feature_flags_list(client: api_client.ApiClient, _args: Any) -> Any:

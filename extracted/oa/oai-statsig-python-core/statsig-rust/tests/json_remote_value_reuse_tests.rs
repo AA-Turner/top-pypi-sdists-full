@@ -262,9 +262,9 @@ async fn initialize_with_store(
             StatsigOptions {
                 data_store: Some(store.clone()),
                 specs_url: Some(format!("{}{DCS_PATH}", server.uri())),
+                id_lists_url: Some(format!("{}/v1/get_id_lists", server.uri())),
                 remote_config_value_source_url: Some(server.uri()),
                 specs_sync_interval_ms: Some(40),
-                enable_id_lists: Some(false),
                 disable_country_lookup: Some(true),
                 fallback_to_statsig_api: Some(false),
                 disable_all_logging: Some(true),
@@ -653,7 +653,6 @@ async fn assert_offline_follower(server: &MockServer, bytes: &[u8], remote: &Rem
                     domain_name: None,
                 }]),
                 remote_config_value_source_url: Some(server.uri()),
-                enable_id_lists: Some(false),
                 disable_country_lookup: Some(true),
                 fallback_to_statsig_api: Some(false),
                 disable_all_logging: Some(true),

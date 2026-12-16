@@ -79,7 +79,9 @@ class ProvidedToolDefinition(RuntimeModel):
         default=None,
         exclude_if=lambda value: value is None,
     )
-    """The hints the tool declares, for approvals. None when it declares none."""
+    """The hints the tool's source gives: an agent config tool's as written, ``{}`` included;
+    an MCP tool's known hints, None when it has none. Saved as released builds save them.
+    Approvals and Hooks read them through the route's ``declared_annotations``."""
     namespace_owner: ProvidedToolNamespaceOwner = Field(
         default_factory=lambda: ProvidedToolNamespaceOwner(type="direct", key="client")
     )
@@ -805,8 +807,16 @@ class ProvidedToolExecutionRoute(RuntimeModel):
         default=None,
         exclude_if=lambda value: value is None,
     )
-    """The hints the tool declares, copied to each approval of it. None when it declares none."""
+    """The hints as the tool's definition holds them, saved as released builds save them.
+    Approvals and Hooks read ``declared_annotations``."""
     required_session_input_ids: list[str] = Field(default_factory=list)
+
+    @property
+    def declared_annotations(self) -> ToolAnnotations | None:
+        """The hints the tool declares, copied to each approval of it and each tool-call Hook
+        invocation. None when it declares none: an empty hints object declares none, as for
+        Agents SDK and MCP tools."""
+        return None if self.annotations == ToolAnnotations() else self.annotations
 
 
 class HookExecutionRoute(RuntimeModel):
@@ -945,6 +955,12 @@ class PreAgentTurnHookInvocation(HookInvocationBase):
     when empty, so a worker that predates it reads the invocation as before."""
 
 
+# The usage a model-call Hook reads is the one Core measured: its category id is open, so an
+# invocation from a newer Core still reads.
+HookContextCategory = core_protocol.HookContextCategory
+HookContextUsage = core_protocol.HookContextUsage
+
+
 class PreLlmCallHookInvocation(HookInvocationBase):
     type: Literal["pre_llm_call_hook"] = "pre_llm_call_hook"
 
@@ -952,11 +968,19 @@ class PreLlmCallHookInvocation(HookInvocationBase):
 class PostLlmCallHookInvocation(HookInvocationBase):
     type: Literal["post_llm_call_hook"] = "post_llm_call_hook"
     candidate: core_protocol.CompletionCandidate
+    context: HookContextUsage | None = Field(default=None, exclude_if=lambda value: value is None)
+    """Experimental, read-only: how full the model's context is with the reply, and what fills
+    it. None only for a Hook left pending by an earlier release, whose Core did not measure
+    it."""
 
 
 class PostAgentTurnHookInvocation(HookInvocationBase):
     type: Literal["post_agent_turn_hook"] = "post_agent_turn_hook"
     candidate: core_protocol.CompletionCandidate
+    context: HookContextUsage | None = Field(default=None, exclude_if=lambda value: value is None)
+    """Experimental, read-only: how full the model's context is with the reply, and what fills
+    it. None only for a Hook left pending by an earlier release, whose Core did not measure
+    it."""
 
 
 class PreToolCallHookInvocation(HookInvocationBase):
@@ -978,15 +1002,16 @@ class PostToolCallHookInvocation(HookInvocationBase):
     """The tool call: its ``call_id``, and in ``call`` the tool and the arguments."""
     tool_result: core_protocol.ToolResult
     """The tool's result."""
-    # Omitted at 0, so a worker whose harness predates the field accepts the hook activity.
+    # Omitted at 0, so a worker whose harness predates the field reads the invocation when
+    # the tool took no time; it refuses one with a duration above 0.
     duration_ms: Annotated[int, Field(ge=0)] = Field(default=0, exclude_if=lambda value: value == 0)
     """How long the tool ran, in milliseconds of Host time."""
     tool_annotations: ToolAnnotations | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
-    """The hints the called tool declares, as for ``pre_tool_call``, but in the revision the
-    Hook runs under: a refresh while the tool ran may have changed them, or dropped the tool
-    (None). Left out when None."""
+    """The hints the called tool declares when its call ran, as for ``pre_tool_call``; when the
+    Hook was restored from saved state, or carried by a continue-as-new, the hints of the
+    Hook's own revision. Left out when None."""
 
 
 type CapabilityInvocation = Annotated[
@@ -1298,6 +1323,8 @@ __all__ = [
     "HarnessHookMatcher",
     "HookExecutionRoute",
     "HookInvocationBase",
+    "HookContextCategory",
+    "HookContextUsage",
     "HookNotice",
     "ModelAccess",
     "McpHostSourceConfiguration",

@@ -23,8 +23,10 @@ from typing_extensions import Annotated
 from arthur_client.api_bindings.models.onboarding_analysis_finding import OnboardingAnalysisFinding
 from arthur_client.api_bindings.models.onboarding_analysis_sample_summary import OnboardingAnalysisSampleSummary
 from arthur_client.api_bindings.models.onboarding_analysis_skipped import OnboardingAnalysisSkipped
+from arthur_client.api_bindings.models.onboarding_analysis_span import OnboardingAnalysisSpan
 from arthur_client.api_bindings.models.onboarding_analysis_totals import OnboardingAnalysisTotals
 from arthur_client.api_bindings.models.onboarding_analysis_window import OnboardingAnalysisWindow
+from arthur_client.api_bindings.models.onboarding_lookup_tool import OnboardingLookupTool
 from typing import Optional, Set
 from typing_extensions import Self
 
@@ -37,10 +39,12 @@ class OnboardingAnalysisReport(BaseModel):
     sample: Optional[OnboardingAnalysisSampleSummary] = None
     calls_validate: Optional[StrictBool] = None
     span_names: Optional[Annotated[List[StrictStr], Field(max_length=2000)]] = Field(default=None, description="Distinct span names seen, from which transforms are built.")
+    spans: Optional[Annotated[List[OnboardingAnalysisSpan], Field(max_length=2000)]] = Field(default=None, description="The span names with their kinds and positions, so a transform can pick, say, the agent's last LLM span. Empty from an engine that does not report them.")
     findings: Optional[Annotated[List[OnboardingAnalysisFinding], Field(max_length=50)]] = None
     skipped: Optional[Annotated[List[OnboardingAnalysisSkipped], Field(max_length=50)]] = None
-    baselines: Optional[Dict[str, Dict[str, Dict[str, Union[StrictFloat, StrictInt]]]]] = Field(default=None, description="Baselines by group, then check or metric, then statistic, for example guardrails.toxicity.per_hour.")
-    __properties: ClassVar[List[str]] = ["window", "totals", "sample", "calls_validate", "span_names", "findings", "skipped", "baselines"]
+    baselines: Optional[Dict[str, Dict[str, Dict[str, Union[StrictFloat, StrictInt]]]]] = Field(default=None, description="Baselines by group, then check or metric, then statistic, for example guardrails.toxicity.per_hour. Accepted for compatibility; no recommendation reads them.")
+    lookup_tools: Optional[Annotated[List[OnboardingLookupTool], Field(max_length=2000)]] = Field(default=None, description="The agent's look-up tools, which Create's hallucination check and groundedness eval can read when ticked (context_tools). Empty when it has none, and from an engine that does not report them.")
+    __properties: ClassVar[List[str]] = ["window", "totals", "sample", "calls_validate", "span_names", "spans", "findings", "skipped", "baselines", "lookup_tools"]
 
     model_config = ConfigDict(
         populate_by_name=True,
@@ -90,6 +94,13 @@ class OnboardingAnalysisReport(BaseModel):
         # override the default output from pydantic by calling `to_dict()` of sample
         if self.sample:
             _dict['sample'] = self.sample.to_dict()
+        # override the default output from pydantic by calling `to_dict()` of each item in spans (list)
+        _items = []
+        if self.spans:
+            for _item_spans in self.spans:
+                if _item_spans:
+                    _items.append(_item_spans.to_dict())
+            _dict['spans'] = _items
         # override the default output from pydantic by calling `to_dict()` of each item in findings (list)
         _items = []
         if self.findings:
@@ -104,6 +115,13 @@ class OnboardingAnalysisReport(BaseModel):
                 if _item_skipped:
                     _items.append(_item_skipped.to_dict())
             _dict['skipped'] = _items
+        # override the default output from pydantic by calling `to_dict()` of each item in lookup_tools (list)
+        _items = []
+        if self.lookup_tools:
+            for _item_lookup_tools in self.lookup_tools:
+                if _item_lookup_tools:
+                    _items.append(_item_lookup_tools.to_dict())
+            _dict['lookup_tools'] = _items
         # set to None if sample (nullable) is None
         # and model_fields_set contains the field
         if self.sample is None and "sample" in self.model_fields_set:
@@ -131,9 +149,11 @@ class OnboardingAnalysisReport(BaseModel):
             "sample": OnboardingAnalysisSampleSummary.from_dict(obj["sample"]) if obj.get("sample") is not None else None,
             "calls_validate": obj.get("calls_validate"),
             "span_names": obj.get("span_names"),
+            "spans": [OnboardingAnalysisSpan.from_dict(_item) for _item in obj["spans"]] if obj.get("spans") is not None else None,
             "findings": [OnboardingAnalysisFinding.from_dict(_item) for _item in obj["findings"]] if obj.get("findings") is not None else None,
             "skipped": [OnboardingAnalysisSkipped.from_dict(_item) for _item in obj["skipped"]] if obj.get("skipped") is not None else None,
-            "baselines": obj.get("baselines")
+            "baselines": obj.get("baselines"),
+            "lookup_tools": [OnboardingLookupTool.from_dict(_item) for _item in obj["lookup_tools"]] if obj.get("lookup_tools") is not None else None
         })
         return _obj
 

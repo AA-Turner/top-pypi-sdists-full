@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: microsoft-agents-hosting-core
-Version: 1.10.0
+Version: 1.11.0
 Summary: Core library for Microsoft Agents
 Author: Microsoft Corporation
 License-Expression: MIT
@@ -15,7 +15,7 @@ Classifier: Operating System :: OS Independent
 Requires-Python: >=3.11
 Description-Content-Type: text/markdown
 License-File: LICENSE
-Requires-Dist: microsoft-agents-activity==1.10.0
+Requires-Dist: microsoft-agents-activity==1.11.0
 Requires-Dist: pyjwt>=2.10.1
 Requires-Dist: isodate>=0.6.1
 Requires-Dist: python-dotenv>=1.1.1
@@ -44,6 +44,15 @@ This library is part of the **Microsoft 365 Agents SDK for Python** - a comprehe
     <th style="width:20%">Version</th>
     <th style="width:20%">Date</th>
     <th style="width:60%">Release Notes</th>
+  </tr>
+  <tr>
+    <td>1.11.0</td>
+    <td>2026-12-15</td>
+    <td>
+      <a href="https://github.com/microsoft/Agents-for-python/blob/main/changelog.md#microsoft-365-agents-sdk-for-python---release-notes-v1110">
+        1.11.0 Release Notes
+      </a>
+    </td>
   </tr>
   <tr>
     <td>1.10.0</td>

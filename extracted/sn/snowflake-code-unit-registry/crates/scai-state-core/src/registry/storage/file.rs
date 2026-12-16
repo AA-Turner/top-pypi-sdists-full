@@ -295,18 +295,11 @@ impl FileStorage {
 
     #[cfg(windows)]
     fn write_through_rename(from: &Path, to: &Path) -> Result<()> {
-        use std::os::windows::ffi::OsStrExt;
         use windows_sys::Win32::Storage::FileSystem::{
             MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
         };
-        fn wide(p: &Path) -> Vec<u16> {
-            p.as_os_str()
-                .encode_wide()
-                .chain(std::iter::once(0))
-                .collect()
-        }
-        let from_w = wide(from);
-        let to_w = wide(to);
+        let from_w = win32_path(from)?;
+        let to_w = win32_path(to)?;
         // SAFETY: both pointers reference NUL-terminated UTF-16 buffers that
         // outlive the call; flags are valid MOVE_FILE_FLAGS constants.
         let ok = unsafe {
@@ -321,6 +314,50 @@ impl FileStorage {
         }
         Ok(())
     }
+}
+
+/// `path` as a NUL-terminated UTF-16 string for a Win32 file call, at any
+/// length. Unless the process declares `longPathAware`, Win32 refuses a plain
+/// path of `MAX_PATH` (260) characters or more with `ERROR_PATH_NOT_FOUND`
+/// (os error 3), even with `LongPathsEnabled` set. So a path of 248 characters
+/// or more is made absolute (`/` becomes `\`, `.` and `..` are resolved) and
+/// gets the `\\?\` prefix (`\\?\UNC\` for a share), as Rust std does for its
+/// own file calls. Shorter paths, and paths that already start with `\\?\` or
+/// `\\.\`, are passed as they are.
+#[cfg(windows)]
+fn win32_path(path: &Path) -> std::io::Result<Vec<u16>> {
+    use std::os::windows::ffi::OsStrExt;
+    use std::path::{Component, Prefix};
+    // `CreateDirectoryW`'s limit: Rust std adds the prefix from this length on.
+    const LEGACY_MAX_PATH: usize = 248;
+    fn prefix(path: &Path) -> Option<Prefix<'_>> {
+        match path.components().next() {
+            Some(Component::Prefix(p)) => Some(p.kind()),
+            _ => None,
+        }
+    }
+    fn verbatim(prefix: Prefix<'_>) -> bool {
+        prefix.is_verbatim() || matches!(prefix, Prefix::DeviceNS(_))
+    }
+    let mut wide: Vec<u16> = path.as_os_str().encode_wide().collect();
+    if !prefix(path).is_some_and(verbatim) {
+        let absolute = std::path::absolute(path)?;
+        let long: Vec<u16> = absolute.as_os_str().encode_wide().collect();
+        if long.len() >= LEGACY_MAX_PATH {
+            wide = r"\\?\".encode_utf16().collect();
+            match prefix(&absolute) {
+                // `\\server\share\…` becomes `\\?\UNC\server\share\…`.
+                Some(Prefix::UNC(..)) => {
+                    wide.extend("UNC".encode_utf16());
+                    wide.extend(&long[1..]);
+                }
+                Some(Prefix::Disk(_)) => wide.extend(long),
+                _ => wide = long,
+            }
+        }
+    }
+    wide.push(0);
+    Ok(wide)
 }
 
 /// The fingerprint `stat` gives a file (see [`Fingerprint`]).
@@ -355,6 +392,189 @@ fn mtime_ns(meta: &fs::Metadata) -> i64 {
                 Err(e) => -i64::try_from(e.duration().as_nanos()).unwrap_or(i64::MAX),
             },
             Err(_) => 0,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A new chain of eight folders under `root`, long enough that a file in
+    /// it passes `MAX_PATH` (260 characters) on every OS.
+    fn long_dir(root: &Path) -> PathBuf {
+        let mut dir = root.to_path_buf();
+        for i in 0..8 {
+            dir.push(format!("{i}{}", "d".repeat(39)));
+        }
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// Durable and plain writes both replace an existing file on a path longer
+    /// than `MAX_PATH` and leave no temp file. On Windows the durable one is
+    /// the write-through `MoveFileExW` with `MOVEFILE_REPLACE_EXISTING`;
+    /// elsewhere both are a plain `rename`, with no path conversion.
+    #[test]
+    fn a_write_replaces_a_file_on_a_long_path() {
+        let root = tempfile::tempdir().unwrap();
+        let path = long_dir(root.path()).join("unit.json");
+        assert!(path.as_os_str().len() > 260, "{}", path.display());
+        for durable in [true, false] {
+            FileStorage::write_text(&path, "first", durable).unwrap();
+            FileStorage::write_text(&path, "second", durable).unwrap();
+            assert_eq!(fs::read_to_string(&path).unwrap(), "second");
+            assert!(!path.with_extension("json.tmp").exists());
+        }
+    }
+
+    /// A rename onto a folder fails: the error is returned and the folder is
+    /// left alone. The next write reuses the same temp file name, so once the
+    /// target is free it lands and no temp file is left.
+    #[test]
+    fn a_failed_rename_keeps_the_target_and_the_next_write_cleans_up() {
+        let root = tempfile::tempdir().unwrap();
+        let path = long_dir(root.path()).join("unit.json");
+        let blocker = path.join("child");
+        fs::create_dir_all(&blocker).unwrap();
+        for durable in [true, false] {
+            assert!(FileStorage::write_text(&path, "text", durable).is_err());
+            assert!(blocker.is_dir());
+        }
+
+        fs::remove_dir_all(&path).unwrap();
+        FileStorage::write_text(&path, "text", true).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "text");
+        assert!(!path.with_extension("json.tmp").exists());
+    }
+
+    #[cfg(windows)]
+    mod on_windows {
+        use super::super::win32_path;
+        use std::path::Path;
+
+        /// Two folder names that together pass `MAX_PATH`.
+        fn deep(separator: &str) -> String {
+            ["d".repeat(150), "e".repeat(150)].join(separator)
+        }
+
+        /// An absolute drive path of exactly `len` UTF-16 units: `C:\` and
+        /// folders of at most 100 `d`s.
+        fn disk_path(len: usize) -> String {
+            let body: String = (0..len - 3)
+                .map(|i| if i % 101 == 100 { '\\' } else { 'd' })
+                .collect();
+            format!(r"C:\{body}")
+        }
+
+        /// The text of the `win32_path` of `path`, without its NUL.
+        fn win32(path: &str) -> String {
+            let wide = win32_path(Path::new(path)).unwrap();
+            let text = wide.strip_suffix(&[0]).unwrap();
+            String::from_utf16(text).unwrap()
+        }
+
+        #[test]
+        fn a_short_path_is_passed_as_it_is() {
+            assert_eq!(win32(r"C:\registry\a.json"), r"C:\registry\a.json");
+            assert_eq!(win32(r"registry\a.json"), r"registry\a.json");
+        }
+
+        #[test]
+        fn a_path_below_the_threshold_is_passed_as_it_is() {
+            let path = disk_path(247);
+            assert_eq!(path.len(), 247);
+            assert_eq!(win32(&path), path);
+        }
+
+        #[test]
+        fn a_path_at_or_above_the_threshold_gets_the_extended_length_prefix() {
+            for len in [248, 259, 260, 261, 400] {
+                let path = disk_path(len);
+                assert_eq!(path.len(), len);
+                assert_eq!(win32(&path), format!(r"\\?\{path}"), "{len} units");
+            }
+        }
+
+        #[test]
+        fn a_long_disk_path_gets_the_extended_length_prefix() {
+            let path = format!("C:/{}/./registry/a.json", deep("/"));
+            let expected = format!(r"\\?\C:\{}\registry\a.json", deep(r"\"));
+            assert_eq!(win32(&path), expected);
+        }
+
+        /// `\\?\` turns off Win32 path parsing, so `.`, `..` and `/` must be
+        /// resolved before the prefix is added.
+        #[test]
+        fn dots_and_forward_slashes_are_resolved_before_the_prefix() {
+            let path = format!("C:/x/../{}/./registry/../a.json", deep("/"));
+            let expected = format!(r"\\?\C:\{}\a.json", deep(r"\"));
+            assert_eq!(win32(&path), expected);
+        }
+
+        #[test]
+        fn a_long_file_name_gets_the_extended_length_prefix() {
+            let path = format!(r"C:\registry\{}.json", "f".repeat(250));
+            assert_eq!(win32(&path), format!(r"\\?\{path}"));
+        }
+
+        #[test]
+        fn a_long_chain_of_short_folders_gets_the_extended_length_prefix() {
+            let folders: Vec<String> = (0..60).map(|i| format!("dir{i:02}")).collect();
+            let path = format!(r"C:\{}\a.json", folders.join(r"\"));
+            assert_eq!(win32(&path), format!(r"\\?\{path}"));
+        }
+
+        #[test]
+        fn a_long_relative_path_is_made_absolute_against_the_current_folder() {
+            let relative = format!(r"{}\a.json", deep(r"\"));
+            let cwd = std::env::current_dir().unwrap();
+            let expected = format!(r"\\?\{}\{relative}", cwd.display());
+            assert_eq!(win32(&relative), expected);
+        }
+
+        #[test]
+        fn a_long_share_path_gets_the_unc_extended_length_prefix() {
+            let path = format!(r"\\server\share\{}\a.json", deep(r"\"));
+            let expected = format!(r"\\?\UNC\server\share\{}\a.json", deep(r"\"));
+            assert_eq!(win32(&path), expected);
+        }
+
+        #[test]
+        fn verbatim_and_device_paths_are_passed_as_they_are() {
+            let paths = [
+                format!(r"\\?\C:\{}\a.json", deep(r"\")),
+                format!(r"\\?\UNC\server\share\{}\a.json", deep(r"\")),
+                format!(r"\\.\C:\{}\a.json", deep(r"\")),
+            ];
+            for path in paths {
+                assert_eq!(win32(&path), path);
+            }
+        }
+
+        /// The threshold counts UTF-16 units, as Win32 does: U+65E5 is one
+        /// unit (three UTF-8 bytes), U+1F600 is two units (one `char`).
+        #[test]
+        fn the_threshold_counts_utf16_units() {
+            let below = format!(r"C:\{}", "\u{65e5}".repeat(244));
+            assert_eq!(win32(&below), below);
+            let at = format!(r"C:\{}d", "\u{1f600}".repeat(122));
+            assert_eq!(at.chars().count(), 126);
+            assert_eq!(win32(&at), format!(r"\\?\{at}"));
+        }
+
+        #[test]
+        fn converting_twice_gives_the_same_path() {
+            let paths = [
+                format!("C:/{}/./a.json", deep("/")),
+                format!(r"\\server\share\{}\a.json", deep(r"\")),
+                format!(r"{}\a.json", deep(r"\")),
+                disk_path(247),
+            ];
+            for path in paths {
+                let once = win32(&path);
+                assert_eq!(win32(&once), once);
+            }
         }
     }
 }

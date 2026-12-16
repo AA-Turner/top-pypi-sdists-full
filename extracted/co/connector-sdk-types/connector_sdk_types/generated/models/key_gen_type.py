@@ -32,6 +32,7 @@ class KeyGenType(str, Enum):
     PGP = 'PGP'
     JWK_RSA = 'JWK_RSA'
     JWK_RSA_JWKS = 'JWK_RSA_JWKS'
+    JWK_RSA_OBJECT = 'JWK_RSA_OBJECT'
 
     @classmethod
     def from_json(cls, json_str: str) -> Self:

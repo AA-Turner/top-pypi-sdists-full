@@ -78,13 +78,19 @@ def _can_write(path: Path) -> bool:
     return True
 
 
+def get_named_state_base() -> Path:
+    """The folder `state_base` starts from, as the environment names it: ``$XDG_STATE_HOME``, else
+    ``~/.local/state``. Never looks at the disk (a frozen home's helper key, S6b)."""
+    xdg = os.environ.get("XDG_STATE_HOME")
+    return Path(xdg) if xdg else home() / ".local" / "state"
+
+
 def state_base() -> Path:
     """The folder capture state lives under: ``$XDG_STATE_HOME``, else ``~/.local/state``, or
     :func:`stand_in`'s ``.local/state`` when nothing can be written there (``HOME=/``, a
     read-only HOME; environment suite, lane E3). Decided once per folder per process, so a
     run's capture never moves mid-run. Why: DESIGN.md (homedir.py)."""
-    xdg = os.environ.get("XDG_STATE_HOME")
-    base = Path(xdg) if xdg else home() / ".local" / "state"
+    base = get_named_state_base()
     key = str(base)
     writable = _state_writable.get(key)
     if writable is None:

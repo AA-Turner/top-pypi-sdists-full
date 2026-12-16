@@ -13,8 +13,8 @@ from .common import import_error_message
 from .common import perform_regression_check
 
 if TYPE_CHECKING:
-    from pytest_datadir.plugin import LazyDataDir
     from PIL import Image
+    from pytest_datadir.plugin import LazyDataDir
 
 
 class ImageRegressionFixture:
@@ -47,7 +47,7 @@ class ImageRegressionFixture:
             raise ModuleNotFoundError(import_error_message("Pillow"))
 
         img = Image.open(str(filename), "r")
-        if img.mode not in ("L" or "RGB"):
+        if img.mode not in ("L", "RGB"):
             return img.convert("RGB")
         else:
             return img
@@ -57,7 +57,7 @@ class ImageRegressionFixture:
         Computes a percentage of similarity of the difference image given.
 
         :param diff_image:
-            An image in RGB mode computed from ImageChops.difference
+            An image in L or RGB mode computed from ImageChops.difference
         """
         try:
             import numpy
@@ -72,8 +72,8 @@ class ImageRegressionFixture:
                 # Compute the sum of differences
                 numpy.sum(diff_image)
                 /
-                # Divide by the number of channel differences RGB * Pixels
-                float(3 * number_of_pixels)
+                # Divide by the number of bands times the number of pixels
+                float(len(diff_image.getbands()) * number_of_pixels)
             )
             # Normalize between 0.0 -> 1.0
             / 255.0
@@ -122,13 +122,13 @@ class ImageRegressionFixture:
         def check_result(equal: bool, manhattan_distance: float | None) -> None:
             if equal != expect_equal:
                 if expect_equal:
-                    assert (
-                        False
-                    ), f"Difference between images too high: {manhattan_distance} %\n{expected_file}\n{obtained_file}"
+                    assert False, (
+                        f"Difference between images too high: {manhattan_distance} %\n{expected_file}\n{obtained_file}"
+                    )
                 else:
-                    assert (
-                        False
-                    ), f"Difference between images too small: {manhattan_distance} %\n{expected_file}\n{obtained_file}"
+                    assert False, (
+                        f"Difference between images too small: {manhattan_distance} %\n{expected_file}\n{obtained_file}"
+                    )
 
         # 1st check: identical
         diff_img = ImageChops.difference(obtained_img, expected_img)
@@ -158,9 +158,8 @@ class ImageRegressionFixture:
             image should be considered different at least above the threshold.
         :param diff_threshold:
             Tolerance as a percentage (1 to 100) on how the images are allowed to differ.
-        :param fullpath: complete path to use as a reference file. This option
-            will ignore ``lazy_datadir`` fixture when reading *expected* files but will still use it to
-            write *obtained* files. Useful if a reference file is located in the session data dir for example.
+        :param fullpath: complete path to the recorded reference, overriding the default path
+            under ``original_datadir``. Obtained files are still written to ``lazy_datadir``.
 
         ``basename`` and ``fullpath`` are exclusive.
         """

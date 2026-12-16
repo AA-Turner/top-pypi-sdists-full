@@ -69,7 +69,6 @@ def test_bg_tasks_shutdown(httpserver: HTTPServer):
     options.log_event_url = mock_scrapi.url_for_endpoint("/v1/log_event")
     options.event_logging_flush_interval_ms = 1
 
-    options.enable_id_lists = True
     options.id_lists_url = mock_scrapi.url_for_endpoint("/v1/get_id_lists")
     options.id_lists_sync_interval_ms = 1
 

@@ -41,13 +41,16 @@ _MOMENTS_RELATIVE_VARIANCE_FLOOR = 1e-4
 # this floor keeps a 1000x margin and leaves images whose std is at least 0.01% of the mean on the one-pass path.
 _FLOAT32_MOMENTS_CANCELLATION_FLOOR = 1e-8
 # Host NEON-half NumKong moments reported a 1.68e-4 relative variance for constant 0.575 inputs.
+# upstream: ashvardanian/NumKong#426 (open; PR #428 open): remove the floor when a release ships float64 accumulation
+# for float16 moments.
 _NUMKONG_MOMENTS_RELATIVE_VARIANCE_FLOOR = 1e-2
 _NUMKONG_FLOAT16_HWC_STATS_MIN_ELEMENTS = 20_480
 _FLOAT16_PER_CHANNEL_TORCH_MIN_ELEMENTS = 20_480
 _FLOAT16_TENSOR_MEAN_MIN_ELEMENTS = 40_960
 _FLOAT16_TENSOR_REDUCE_SUM_MIN_ELEMENTS = 256
 _FLOAT16_GLOBAL_NUMPY_REDUCE_SUM_MIN_ELEMENTS = 20_480
-# OpenCV #25019 tracks CV_16F meanStdDev accuracy; revisit this cap when that issue is resolved.
+# upstream: opencv/opencv#30964 (open): PR #30965 rejected for performance, new approach pending; revisit this cap when
+# fixed.
 _FLOAT16_OPENCV_STATS_MAX_CHANNELS = min(get_opencv_max_channels(), MAX_OPENCV_WORKING_CHANNELS)
 _FLOAT16_GLOBAL_MEAN_OPENCV_MIN_ELEMENTS = 4_096
 _FLOAT16_GLOBAL_TENSOR_MOMENTS_MIN_ELEMENTS = 20_480
@@ -119,13 +122,10 @@ def _numkong_float16_hwc_stats_eligible(
 def _float16_per_channel_torch_minimum(
     arr: NDArray[np.uint8] | NDArray[np.float16] | NDArray[np.float32],
     axes: tuple[int, ...] | None,
-    keepdims: bool,
 ) -> int | None:
     if arr.dtype != np.float16 or axes != _per_channel_spatial_axes(arr) or not arr.flags.c_contiguous:
         return None
     if arr.ndim == 3:
-        if keepdims:
-            return None
         max_elements = _FLOAT16_PER_CHANNEL_TORCH_MAX_ELEMENTS_BY_CHANNELS.get(arr.shape[-1])
     elif arr.ndim == 4 and arr.shape[-1] == 3:
         max_elements = _FLOAT16_RANK4_PER_CHANNEL_TORCH_MAX_ELEMENTS
@@ -257,7 +257,7 @@ def _reduce_sum_float16_torch(
         if result is not None:
             return result
     torch_axes = tuple(range(arr.ndim)) if axes is None else axes
-    minimum_elements = _float16_per_channel_torch_minimum(arr, axes, keepdims)
+    minimum_elements = _float16_per_channel_torch_minimum(arr, axes)
     return reduce_sum_torch(arr, torch_axes, keepdims=keepdims, minimum_elements=minimum_elements)
 
 
@@ -303,6 +303,8 @@ def _reduce_sum_float16_tensor(
     return torch.sum(arr, dim=axes, dtype=torch.float64, keepdim=keepdims)
 
 
+# upstream: ashvardanian/NumKong#311 (closed 2026-12-09, unreleased after 7.8.7): after the next release, re-benchmark
+# an axis-aware call against this per-plane loop and delete the loser.
 def _uint8_tensor_channel_sums(
     arr: torch.Tensor,
     axis: AxisSpec,
@@ -571,6 +573,10 @@ def _mean_std_per_channel_float64(
     eps: float,
 ) -> tuple[np.ndarray, np.ndarray]:
     axes = _per_channel_spatial_axes(arr)
+    if _NUMPY_STD_MEAN_SUPPORTED:
+        mean_keepdims = np.asarray(np.mean(arr, axis=axes, dtype=np.float64, keepdims=True), dtype=np.float64)
+        std_values = np.asarray(np.std(arr, axis=axes, dtype=np.float64, mean=mean_keepdims) + eps, dtype=np.float64)
+        return mean_keepdims.reshape(arr.shape[-1]), std_values
     mean_values = np.asarray(np.mean(arr, axis=axes, dtype=np.float64), dtype=np.float64)
     std_values = np.asarray(np.std(arr, axis=axes, dtype=np.float64) + eps, dtype=np.float64)
     return mean_values, std_values
@@ -609,6 +615,8 @@ def _mean_std_per_channel_float32(arr: NDArray[np.float32], eps: float) -> tuple
     return means, stds
 
 
+# upstream: ashvardanian/NumKong#311 (closed 2026-12-09, unreleased after 7.8.7): after the next release, re-benchmark
+# axis-aware moments against this per-channel loop; also #426 (open) for float16 accumulation.
 def _mean_std_per_channel_numkong(
     arr: NDArray[np.uint8] | NDArray[np.float16] | NDArray[np.float32],
     eps: float,
@@ -684,6 +692,11 @@ def _mean_std_global_float16_fallback(
     arr: NDArray[np.uint8] | NDArray[np.float16] | NDArray[np.float32],
     eps: float,
 ) -> tuple[float, float]:
+    if _NUMPY_STD_MEAN_SUPPORTED:
+        mean_keepdims = np.asarray(np.mean(arr, dtype=np.float64, keepdims=True), dtype=np.float64)
+        mean_value = float(mean_keepdims.reshape(())[()])
+        std_value = float(np.std(arr, dtype=np.float64, mean=mean_keepdims)) + eps
+        return mean_value, std_value
     mean_value = float(np.mean(arr, dtype=np.float64))
     std_value = float(np.std(arr, dtype=np.float64)) + eps
     return mean_value, std_value
@@ -963,8 +976,13 @@ def _mean_std_per_channel(
     if arr.ndim == 3 and not keepdims and axes == spatial_axes and arr.shape[-1] <= MAX_OPENCV_WORKING_CHANNELS:
         return _mean_std_per_channel_float32(cast("NDArray[np.float32]", arr), eps)
 
-    m = arr.mean(axis=axes, dtype=np.float64, keepdims=keepdims)
-    st = arr.std(axis=axes, dtype=np.float64, keepdims=keepdims) + eps
+    if _NUMPY_STD_MEAN_SUPPORTED:
+        mean_keepdims = arr.mean(axis=axes, dtype=np.float64, keepdims=True)
+        st = arr.std(axis=axes, dtype=np.float64, keepdims=keepdims, mean=mean_keepdims) + eps
+        m = mean_keepdims if keepdims else np.squeeze(mean_keepdims, axis=axes)
+    else:
+        m = arr.mean(axis=axes, dtype=np.float64, keepdims=keepdims)
+        st = arr.std(axis=axes, dtype=np.float64, keepdims=keepdims) + eps
     return m, st
 
 
@@ -1026,11 +1044,17 @@ def _mean_per_channel(
     if _is_uint8_image(arr) and axes == spatial_axes:
         return _mean_per_channel_uint8(arr, axes, keepdims=keepdims)
     c = arr.shape[-1]
-    # HWC, C ≤ 4: cv2.mean is fastest.
-    if arr.ndim == 3 and not keepdims and axes == spatial_axes and c <= MAX_OPENCV_WORKING_CHANNELS:
+    # HWC, C ≤ 4: cv2.mean is fastest (keep float32 keepdims separate).
+    if (
+        arr.ndim == 3
+        and (not keepdims or arr.dtype == np.float16)
+        and axes == spatial_axes
+        and c <= MAX_OPENCV_WORKING_CHANNELS
+    ):
         # CV_16F mean can lose precision on skewed and subnormal inputs.
         mu = cv2.mean(_cast_float_numpy(arr, np.float32)) if arr.dtype == np.float16 else cv2.mean(arr)
-        return np.asarray(mu[:c], dtype=np.float64)
+        result = np.asarray(mu[:c], dtype=np.float64)
+        return result.reshape(1, 1, c) if keepdims else result
     if arr.ndim == 4 and axes == spatial_axes and 1 <= c <= MAX_OPENCV_WORKING_CHANNELS:
         return _mean_per_channel_rank4(arr, axes, keepdims=keepdims)
     if c > MAX_OPENCV_WORKING_CHANNELS and axes == spatial_axes and arr.size // c >= 16_384:

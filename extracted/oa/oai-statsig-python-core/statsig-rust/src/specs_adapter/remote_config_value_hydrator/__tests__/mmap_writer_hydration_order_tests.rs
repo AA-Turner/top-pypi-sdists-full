@@ -75,6 +75,14 @@ async fn json_download_deadline_releases_response_budget() {
     let mut hydrator = RemoteConfigValueHydrator::new_with_ops_stats(
         Arc::new(network),
         Arc::new(OpsStatsForInstance::new()),
+    )
+    .with_options(
+        &crate::StatsigOptions::builder()
+            .dynamic_values(Some(crate::DynamicValuesOptions {
+                hydration_timeout_ms: Some(60_000),
+                ..Default::default()
+            }))
+            .build(),
     );
     hydrator.response_budget = Arc::clone(&budget);
     let sha: String = Sha256::digest(BODY)
@@ -114,6 +122,8 @@ async fn json_download_deadline_releases_response_budget() {
     assert_eq!(budget.bytes.available_permits(), 0);
     tokio::time::pause();
     tokio::time::advance(HYDRATION_TIMEOUT + Duration::from_secs(1)).await;
+    assert!(poll!(update.as_mut()).is_pending());
+    tokio::time::advance(Duration::from_secs(30)).await;
     let error = match poll!(update.as_mut()) {
         Poll::Ready(Err(error)) => error,
         _ => panic!("a blocked blob download must time out"),

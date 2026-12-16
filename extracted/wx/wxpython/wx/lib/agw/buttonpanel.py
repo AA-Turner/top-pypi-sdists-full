@@ -537,7 +537,7 @@ class BPArt(object):
         elif id == BP_BUTTONTEXT_FONT:
             return self._buttontext_font
 
-        return wx.NoneFont
+        return wx.NullFont
 
 
     def SetFont(self, id, font):
@@ -648,7 +648,7 @@ class BPArt(object):
         :param string `text`: the button label.
         """
 
-        bmpxsize, bmpysize = buttonBitmap.GetWidth(), buttonBitmap.GetHeight()
+        bmpxsize, bmpysize = buttonBitmap.GetLogicalSize()
         dx = dy = focus = 0
 
         borderw = self._caption_border_size
@@ -1411,8 +1411,7 @@ class ButtonInfo(Control):
         :return: An instance of :class:`wx.Size`.
         """
 
-        xsize = self.GetBitmap().GetWidth()
-        ysize = self.GetBitmap().GetHeight()
+        xsize, ysize = self.GetBitmap().GetLogicalSize()
 
         if self.HasText():
             # We have text in the button
@@ -2127,7 +2126,8 @@ class ButtonPanel(wx.Panel):
          the main caption will not be displayed.
         """
 
-        children = self._mainsizer.GetChildren()
+        oldSizer = self._mainsizer
+        children = list(oldSizer.GetChildren())
         self.RemoveAllButtons()
         self.RemoveAllSeparators()
 
@@ -2161,8 +2161,11 @@ class ButtonPanel(wx.Panel):
                                    child.GetFlag())
                 else:
                     # This is a wxPython control
-                    self.AddControl(child.GetWindow(), child.GetProportion(),
-                                    child.GetFlag(), child.GetBorder())
+                    window = child.GetWindow()
+                    proportion, flag, border = (child.GetProportion(),
+                                                child.GetFlag(), child.GetBorder())
+                    oldSizer.Detach(window)
+                    self.AddControl(window, proportion, flag, border)
 
         self.SetSizer(self._mainsizer)
 

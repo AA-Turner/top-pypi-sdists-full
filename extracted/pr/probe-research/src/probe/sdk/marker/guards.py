@@ -184,7 +184,7 @@ REMOVAL_WRITES = frozenset({"pin rm"})
 UNGATED_COMMANDS = frozenset(
     {"notes sync", "project use", "wandb discover", "wandb find", "wandb key set", "wandb key status", "wandb login",
      "wandb key request", "wandb key receive", "example keep", "import folders", "import review", "import status",
-     "import question", "import cancel"}
+     "import question", "import cancel", "import key request", "import key receive"}
 )
 
 #: `probe companion feedback` steers the daemon (its note reaches the model as
@@ -873,6 +873,8 @@ _DAEMON_PROFILE_EVERY_PAGE_NO_DAEMON_HEAD = (
 DAEMON_PROFILE_EVERY_PAGE_NO_DAEMON_DENY = _DAEMON_PROFILE_EVERY_PAGE_NO_DAEMON_HEAD + _INLINE_TAIL
 DAEMON_PROFILE_EVERY_PAGE_NO_DAEMON_DENY_AUTO = _DAEMON_PROFILE_EVERY_PAGE_NO_DAEMON_HEAD + _INLINE_TAIL_AUTO
 
+#: The head of the refusal while the Probe daemon is down (`get_daemon_down_deny`).
+DAEMON_DOWN_DENY_HEAD = "`{matched}` was refused before it ran. "
 #: `DAEMON_PROFILE_DENY` for a WRITE: `--directed` admits one the researcher
 #: asked for, and the daemon's writer takes any other (`probe ask --writer`). A
 #: read keeps the plain text: no flag admits it, `probe ask` reads.
@@ -891,6 +893,9 @@ def get_daemon_profile_deny(session_id: "str | None", is_write: bool = False) ->
     """The daemon profile's refusal (unformatted): the auto mode one in an auto chat,
     and the no-daemon wording when no daemon serves the chat (`_is_daemon_absent`)."""
     auto = bool(session_id and is_auto_chat(session_id))
+    outage = get_daemon_outage(session_id) if session_id and not _is_daemon_absent(session_id) else None
+    if outage is not None:
+        return get_daemon_down_deny(session_id, outage, auto, is_write)
     if _is_daemon_absent(session_id):
         if auto:
             return DAEMON_PROFILE_NO_DAEMON_DENY_WRITE_AUTO if is_write else DAEMON_PROFILE_NO_DAEMON_DENY_AUTO
@@ -898,6 +903,14 @@ def get_daemon_profile_deny(session_id: "str | None", is_write: bool = False) ->
     if auto:
         return DAEMON_PROFILE_DENY_WRITE_AUTO if is_write else DAEMON_PROFILE_DENY_AUTO
     return DAEMON_PROFILE_DENY_WRITE if is_write else DAEMON_PROFILE_DENY
+
+
+def get_daemon_down_deny(session_id: str, reason: str, is_auto: bool, is_write: bool = False) -> str:
+    """The daemon profile's refusal (unformatted) while this chat's Probe daemon is down (`get_daemon_outage`,
+    daemon-files-runs D16): the outage's agent text, never "the Probe daemon records this session"."""
+    text = make_daemon_down_agent_text(reason, get_waiting_names(session_id), is_auto)
+    said = DAEMON_DOWN_DENY_HEAD + text.replace("{", "{{").replace("}", "}}")
+    return said + "\n\n" + DIRECTED_RETRY if is_write and not is_auto else said
 
 
 def get_every_page_deny(session_id: "str | None") -> str:
@@ -1169,13 +1182,17 @@ UPKEEP_FLAG_RULES = {
     "repair": ("--json", ""),
     "update": ("--check --yes -y --plugin --json", "--no-plugin --channel"),
     "status": ("--json --refresh --timeout --check --repaste-choice --past-work-choice --demo-choice --gpus-choice "
-               "--gpus-targets", ""),
+               "--gpus-targets --queue-choice --queue-targets", ""),
     "uninstall": ("--yes -y --json --backup-unsent --discard-unsent --force --offline", ""),
     "import review": ("--sessions --folder --workspace --agent --wandb-project --wandb-folder --wandb-key "
                       "--skip-files-over --json --chats-agent --chats-since --chats-folder --chats-limit --chats-all "
-                      "--background --renews",
+                      "--background --renews --source --script --key --into",
                       ""),
     "import folders": ("--json", ""),
+    "import find": ("--folder --json", ""),
+    "import check": ("--source --script --key --json", ""),
+    "import key request": ("--source --key --json", ""),
+    "import key receive": ("--request --wait --json", ""),
     "import status": ("--review --wait --json", ""),
     "import question": ("--review --after-install --tutorial --wandb-only --wandb-project --json", ""),
     "import cancel": ("<job_id> --json", ""),
@@ -1224,9 +1241,13 @@ PROBE_UPKEEP = {
     "example keep": {"--json": 0},
     "example status": {"--json": 0},
     "import cancel": {"--json": 0, "<arguments>": 1},
+    "import check": {"--json": 0, "--key": 1, "--script": 1, "--source": 1},
+    "import find": {"--folder": 1, "--json": 0},
     "import folders": {"--json": 0},
+    "import key receive": {"--json": 0, "--request": 1, "--wait": 0},
+    "import key request": {"--json": 0, "--key": 1, "--source": 1},
     "import question": {"--after-install": 0, "--json": 0, "--review": 1, "--tutorial": 1, "--wandb-only": 0, "--wandb-project": 1},
-    "import review": {"--agent": 1, "--background": 0, "--chats-agent": 1, "--chats-all": 0, "--chats-folder": 1, "--chats-limit": 1, "--chats-since": 1, "--folder": 1, "--json": 0, "--renews": 1, "--sessions": 1, "--skip-files-over": 1, "--wandb-folder": 1, "--wandb-key": 1, "--wandb-project": 1, "--workspace": 1},
+    "import review": {"--agent": 1, "--background": 0, "--chats-agent": 1, "--chats-all": 0, "--chats-folder": 1, "--chats-limit": 1, "--chats-since": 1, "--folder": 1, "--into": 1, "--json": 0, "--key": 1, "--renews": 1, "--script": 1, "--sessions": 1, "--skip-files-over": 1, "--source": 1, "--wandb-folder": 1, "--wandb-key": 1, "--wandb-project": 1, "--workspace": 1},
     "import status": {"--json": 0, "--review": 1, "--wait": 0},
     "install": {"--agent": 1, "--agent-rules": 0, "--auto-update": 0, "--capture": 0, "--json": 0, "--profile": 1, "--tracking": 0, "--yes": 0, "-y": 0},
     "login": {"--device": 0, "--email": 1, "--json": 0, "--team": 1},
@@ -1238,7 +1259,7 @@ PROBE_UPKEEP = {
     "session control": {"--json": 0, "<arguments>": 1},
     "session default": {"--json": 0, "<arguments>": 1},
     "setup": {"--action": 1, "--agent": 1, "--agent-rules": 0, "--attempt": 1, "--auto-update": 0, "--capture": 0, "--json": 0, "--no-browser": 0, "--pending": 0, "--profile": 1, "--recommended": 0, "--reinstall": 0, "--session-control": 1, "--session-default": 1, "--tracking": 0, "--who-records": 1, "--yes": 0, "-y": 0},
-    "status": {"--check": 0, "--demo-choice": 1, "--gpus-choice": 1, "--gpus-targets": 1, "--json": 0, "--past-work-choice": 1, "--refresh": 0, "--repaste-choice": 1, "--timeout": 1},
+    "status": {"--check": 0, "--demo-choice": 1, "--gpus-choice": 1, "--gpus-targets": 1, "--json": 0, "--past-work-choice": 1, "--queue-choice": 1, "--queue-targets": 1, "--refresh": 0, "--repaste-choice": 1, "--timeout": 1},
     "uninstall": {"--backup-unsent": 0, "--discard-unsent": 0, "--force": 0, "--json": 0, "--offline": 0, "--yes": 0, "-y": 0},
     "update": {"--check": 0, "--json": 0, "--plugin": 0, "--yes": 0, "-y": 0},
     "wandb discover": {"--json": 0, "<arguments>": 1},
@@ -1332,6 +1353,19 @@ def upkeep_offender(args: "list[str]") -> "str | None":
     return _check_upkeep(args)[1]
 
 
+#: The shell variables an upkeep value may hold (`--source aim=$PWD`, `"$HOME/runs"`): the call's own folder and the
+#: home folder, always a path, so the value stays a value (R4-I: agents retried with the path typed out). Anything
+#: else the shell fills in still keeps the command from running as upkeep, and the CLI's own gate checks the
+#: expanded argv (`write_gate`), so a path that splits into more words is judged there.
+_PATH_VARIABLE = re.compile(r"\$(?:\{(?:PWD|HOME)\}|(?:PWD|HOME)(?![A-Za-z0-9_]))")
+
+
+def _is_still_expanded(arg: str) -> bool:
+    """Does the shell still fill in part of this word, past a `$PWD` or `$HOME` in its value?"""
+    name, eq, value = arg.partition("=") if arg.startswith("-") else ("", "", arg)
+    return not _SHELL_EXPANSION_CHARS.isdisjoint(name + eq + _PATH_VARIABLE.sub("", value))
+
+
 def _check_upkeep(args: "list[str]") -> "tuple[str | None, str | None]":
     """`(key, offender)`: the upkeep command these args name (None: none) and
     the first word that keeps it from running as upkeep (None: it runs)."""
@@ -1340,7 +1374,7 @@ def _check_upkeep(args: "list[str]") -> "tuple[str | None, str | None]":
     if key is None:
         return (None, None)
     for arg in own:
-        if arg == "--" or not _SHELL_EXPANSION_CHARS.isdisjoint(arg):
+        if arg == "--" or _is_still_expanded(arg):
             return (key, arg)
     if own[: len(key.split())] != key.split():
         return (key, own[0])  # a root option before it (`--base-url`), or one between its words
@@ -1444,6 +1478,9 @@ def grants_auto(args: "list[str]") -> "str | None":
 #: runs any of it: those commands are SETUP in its command rules (`command_rules.OWNERS`).
 COMPUTE_READS = frozenset({"compute nodes", "compute node", "compute clusters", "compute queue", "compute idle",
                            "compute usage", "compute history", "compute run", "compute enroll-token list"})
+#: ...and what changes only this computer (its tunnel to the team's queue and sky's config there), never the team's
+#: machines or credentials: no flag, as reads.
+COMPUTE_LOCAL = frozenset({"compute queue login", "compute queue logout"})
 COMPUTE_CHANGES = frozenset(
     {"compute connect", "compute disconnect", "compute enroll-token create", "compute enroll-token revoke"})
 #: ...and the change whose `--dry-run`, or no `--target`, only detects targets and prints each plan.
@@ -1462,15 +1499,15 @@ COMPUTE_DIRECTED_DENY = (
 
 
 def compute_command(args: "list[str]") -> "tuple[str | None, bool]":
-    """`(key, changes)` for `probe compute` setup these args (after `probe`) run: the `COMPUTE_READS` or
-    `COMPUTE_CHANGES` key, and whether it changes anything (a connect with a plain `--dry-run`, or naming no
-    `--target`, does not).
+    """`(key, changes)` for `probe compute` setup these args (after `probe`) run: the `COMPUTE_READS`,
+    `COMPUTE_LOCAL` or `COMPUTE_CHANGES` key, and whether it changes anything (a connect with a plain
+    `--dry-run`, or naming no `--target`, does not).
     `(None, False)` for anything else. A `--dry-run` counts only as a flag click reads as one: before any
     `--`, not the value of the option before it, and with no word the shell still expands before it."""
     own = [arg for arg in args if arg != DIRECTED_FLAG]
     words = command_words(own)
     for key in (" ".join(words[:3]), " ".join(words[:2])):
-        if key in COMPUTE_READS:
+        if key in COMPUTE_READS or key in COMPUTE_LOCAL:
             return (key, False)
         if key in COMPUTE_CHANGES:
             return (key, not (key in COMPUTE_DRY_RUNS and (_plain_dry_run(own) or _names_no_target(own))))
@@ -1794,6 +1831,9 @@ AUTO_READ_LINE = (
 )
 #: On (the daemon's or the agent's) or inline (`{state}`).
 AUTO_ON_LINE = "Probe is {state} here (auto mode). If the work has clearly left ML, run `probe session state off`."
+#: A chat the researcher took on an auto machine (`is_auto_chat` False): the rules block still says auto mode, so
+#: once per switch change and after a compaction (`claim_manual_line`) the agent hears whose the switch is.
+MANUAL_STATE_LINE = "Probe is {state} here (set by the researcher with /probe)."
 #: Added while off or read when the prompt names an ML word (`{word}`, as the prompt spells it).
 AUTO_PROMPT_MENTION = ' It mentions "{word}".'
 

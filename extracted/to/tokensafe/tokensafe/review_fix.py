@@ -14,6 +14,7 @@ import subprocess
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from tokensafe.atomic_io import write_atomic
+from tokensafe.oracle_firewall import is_protected_review_path
 from tokensafe.secret_redactor import SecretRedactor
 
 SECRET_ENV_NAMES = {
@@ -96,10 +97,30 @@ def _ensure_python_import_os(text: str) -> str:
     if _IMPORT_OS_RE.search(text):
         return text
     lines = text.splitlines(keepends=True)
-    insert_at = 0
-    if lines and lines[0].startswith("#!"):
-        insert_at = 1
-    return "".join(lines[:insert_at] + ["import os\n"] + lines[insert_at:])
+    idx = 0
+    if idx < len(lines) and lines[idx].startswith("#!"):
+        idx += 1
+    if idx < len(lines) and re.match(r"^#.*coding[:=]", lines[idx]):
+        idx += 1
+    while idx < len(lines) and not lines[idx].strip():
+        idx += 1
+    # Skip leading module docstring
+    if idx < len(lines):
+        stripped = lines[idx].lstrip()
+        for quote in ('"""', "'''"):
+            if stripped.startswith(quote):
+                if stripped.count(quote) >= 2 and len(stripped) > len(quote) * 2:
+                    idx += 1
+                else:
+                    idx += 1
+                    while idx < len(lines) and quote not in lines[idx]:
+                        idx += 1
+                    if idx < len(lines):
+                        idx += 1
+                break
+    while idx < len(lines) and (not lines[idx].strip() or lines[idx].lstrip().startswith("from __future__ import ")):
+        idx += 1
+    return "".join(lines[:idx] + ["import os\n"] + lines[idx:])
 
 
 def _read(path: str) -> str:
@@ -125,6 +146,9 @@ def _secret_fixes(workspace: str, raw_diff: str) -> Tuple[List[Dict[str, Any]], 
     fixes: List[Dict[str, Any]] = []
     skipped: List[str] = []
     for rel, lines in added_lines(raw_diff).items():
+        if is_protected_review_path(rel):
+            skipped.append(f"{rel}: protected test/policy path excluded from auto-fix")
+            continue
         if not (rel.lower().endswith(_PY_EXTS) or rel.lower().endswith(_JS_EXTS)):
             if any(_secret_literals(line) for line in lines):
                 skipped.append(f"{rel}: unsupported language for mechanical secret fix")
@@ -150,8 +174,15 @@ def _secret_fixes(workspace: str, raw_diff: str) -> Tuple[List[Dict[str, Any]], 
                 old_line = next((candidate for candidate in new_text.splitlines() if literal in candidate), "")
                 if not old_line:
                     continue
-                new_line = old_line.replace(literal, expression)
-                new_text = new_text.replace(old_line, new_line)
+                new_line = old_line
+                for q in ('"', "'", "`"):
+                    quoted = f"{q}{literal}{q}"
+                    if quoted in old_line:
+                        new_line = old_line.replace(quoted, expression, 1)
+                        break
+                if new_line == old_line:
+                    new_line = old_line.replace(literal, expression, 1)
+                new_text = new_text.replace(old_line, new_line, 1)
                 changed = True
                 fixes.append(
                     {
@@ -253,7 +284,8 @@ def plan_fixes(
         return result
 
     changes = added_lines(raw_diff)
-    target_files = list(files) if files is not None else list(changes)
+    raw_targets = list(files) if files is not None else list(changes)
+    target_files = [f for f in raw_targets if not is_protected_review_path(f)]
     fixes, skipped = _secret_fixes(ws, raw_diff) if apply else _preview_secret_fixes(ws, raw_diff)
     result["fixes"] = fixes
     result["skipped"] = skipped
@@ -289,6 +321,9 @@ def _preview_secret_fixes(workspace: str, raw_diff: str) -> Tuple[List[Dict[str,
     fixes: List[Dict[str, Any]] = []
     skipped: List[str] = []
     for rel, lines in added_lines(raw_diff).items():
+        if is_protected_review_path(rel):
+            skipped.append(f"{rel}: protected test/policy path excluded from auto-fix")
+            continue
         if not (rel.lower().endswith(_PY_EXTS) or rel.lower().endswith(_JS_EXTS)):
             if any(_secret_literals(line) for line in lines):
                 skipped.append(f"{rel}: unsupported language for mechanical secret fix")

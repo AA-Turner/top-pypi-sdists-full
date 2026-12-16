@@ -16,8 +16,8 @@ class SiteCdnSettingsSupportedValues:
 
     ⛔ Per FIELD was still not fine-grained enough, and the gap arrived as an error on the customer's save button.
     `cache_level` is `basic | simplified | aggressive`, while Bunny's and KeyCDN's controls are booleans, and CDN77's
-    and Gcore's third state is a named parameter list rather than `basic`. So four of five providers take two of the
-    three values, and a client must grey out the option rather than offering it and failing the save.
+    third state is a named parameter list rather than `basic`. So every provider but Cloudflare takes two of the three
+    values, and a client must grey out the option rather than offering it and failing the save.
 
     ⚠️ It narrows **writes only**. `cache_level` may be reported as `by_parameters`, which appears in no provider's list
     here by construction, so a client validating the CURRENT value against this map would reject two adapters' honest

@@ -55,6 +55,7 @@ __all__ = (
     "ListHealthChecksBySourcePaginatorName",
     "ListHealthChecksPaginatorName",
     "ListHostedZoneChangeBatchesPaginatorName",
+    "ListHostedZonesByVPCPaginatorName",
     "ListHostedZonesPaginatorName",
     "ListQueryLoggingConfigsPaginatorName",
     "ListResourceRecordSetChangesPaginatorName",
@@ -224,6 +225,7 @@ ListHealthCheckSourcesPaginatorName = Literal["list_health_check_sources"]
 ListHealthChecksBySourcePaginatorName = Literal["list_health_checks_by_source"]
 ListHealthChecksPaginatorName = Literal["list_health_checks"]
 ListHostedZoneChangeBatchesPaginatorName = Literal["list_hosted_zone_change_batches"]
+ListHostedZonesByVPCPaginatorName = Literal["list_hosted_zones_by_vpc"]
 ListHostedZonesPaginatorName = Literal["list_hosted_zones"]
 ListQueryLoggingConfigsPaginatorName = Literal["list_query_logging_configs"]
 ListResourceRecordSetChangesPaginatorName = Literal["list_resource_record_set_changes"]
@@ -817,6 +819,7 @@ PaginatorName = Literal[
     "list_health_checks_by_source",
     "list_hosted_zone_change_batches",
     "list_hosted_zones",
+    "list_hosted_zones_by_vpc",
     "list_query_logging_configs",
     "list_resource_record_set_changes",
     "list_resource_record_set_protections",

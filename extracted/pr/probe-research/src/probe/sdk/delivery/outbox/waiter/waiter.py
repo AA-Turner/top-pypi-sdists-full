@@ -91,6 +91,8 @@ class DeliveryWaiter:
         #: The run's delivered total when its worker first died: a crash loop delivers nothing.
         self._delivered_at_death: int | None = None
         self._old_since: dict[str, float] = {}
+        #: Queue dir -> (its progress record's `updated_at` last seen, when that last changed) (`_is_publishing`).
+        self._record_moves: dict[str, tuple[float | None, float | None]] = {}
         self._holder: str | None = None
         #: The full count's tallies, kept across counts so each op file is parsed once.
         self._tallies: dict = {}
@@ -250,26 +252,27 @@ class DeliveryWaiter:
             PROGRESS_FEATURE,
             _lease_is_free,
             ask_worker_to_step_aside,
+            get_holder_name,
             live_worker_has,
-            worker_holder,
         )
 
         for queue in list(self.holding):
             key = str(queue.dir)
             if not _lease_is_free(queue):
-                if live_worker_has(PROGRESS_FEATURE, key) is False:
+                if live_worker_has(PROGRESS_FEATURE, key) is False and not self._is_publishing(key, view, now):
                     # R3: an older release publishes no record; ask it to step aside.
                     ask_worker_to_step_aside(PROGRESS_FEATURE, key)
                     since = self._old_since.setdefault(key, now)
                     if now - since >= self.stall_limit:
-                        holder = worker_holder(queue)
-                        self._holder = f"pid {holder[0]}, {holder[1] or 'unknown release'}" if holder else None
+                        self._holder = get_holder_name(queue)
                         return WaitOutcome.OLD_WORKER
                 else:
                     self._old_since.pop(key, None)
                 self._seen_alive[key] = True
                 self._kicks[key] = 0
                 continue
+            self._old_since.pop(key, None)
+            self._record_moves.pop(key, None)  # the next holder is judged afresh
             if self._seen_alive.pop(key, False) and not view.workers.get(key, (None, True))[1]:
                 # Its lease is free and its record never said it exited: it died.
                 if self._delivered_at_death is None or view.delivered_total > self._delivered_at_death:
@@ -295,6 +298,18 @@ class DeliveryWaiter:
                     return WaitOutcome.NO_SENDER
         return None
 
+    def _is_publishing(self, key: str, view: RunView, now: float) -> bool:
+        """Has ``key``'s progress record moved within the stall limit? Only the lease holder writes it, so that
+        holder publishes records whatever its caps file says (one from another host that recorded no host, before
+        0.871, reads as a gone local pid: F11). A holder whose record stopped moving is judged by its caps again."""
+        record_at = view.worker_updated_at.get(key)
+        # A record unread, or a worker's last as it exited (not the holder's), never counts as one that moved.
+        if record_at is not None and not view.workers.get(key, (None, False))[1]:
+            seen, moved_at = self._record_moves.get(key, (record_at, None))
+            self._record_moves[key] = (record_at, now if record_at != seen else moved_at)
+        moved_at = self._record_moves.get(key, (None, None))[1]
+        return moved_at is not None and now - moved_at < self.stall_limit
+
     def _kick(self, queue: Any) -> None:
         """Start the queue's worker: its own with this client's credential, others plainly."""
         try:
@@ -314,11 +329,14 @@ class DeliveryWaiter:
     # -- the result --------------------------------------------------------------------------
     def _settle(self, full: RunView) -> WaitResult:
         """Nothing of the run is queued any more: delivered, or what stayed behind and why."""
-        if full.failed:
+        if full.failed > full.unsent:
             outcome = WaitOutcome.REFUSED
         elif full.set_aside:
             # Refused for good (the run in the trash, or a newer attempt owns it): not delivered.
             outcome = WaitOutcome.SET_ASIDE
+        elif full.unsent:
+            # Kept unsent, never refused: their live send may already be in Probe (`KEY_EXPIRED_KEY`).
+            outcome = WaitOutcome.UNSENT
         elif full.held:
             outcome = WaitOutcome.STALLED
         else:
@@ -336,6 +354,7 @@ class DeliveryWaiter:
             pending_bytes=view.pending_bytes,
             held=view.held,
             failed=view.failed,
+            unsent=view.unsent,
             discarded=view.discarded,
             set_aside=view.set_aside,
             delivered=max(0, view.delivered_total - (start or 0)) if start is not None else 0,
@@ -351,7 +370,7 @@ def _with_counts_of(view: RunView, full: RunView) -> RunView:
     """The records' view (progress, errors, workers) with the folders' counts of what is left."""
     return replace(
         view, pending=full.pending, pending_bytes=full.pending_bytes, held=full.held, failed=full.failed,
-        discarded=full.discarded, set_aside=full.set_aside, best_effort=full.best_effort,
+        unsent=full.unsent, discarded=full.discarded, set_aside=full.set_aside, best_effort=full.best_effort,
     )
 
 

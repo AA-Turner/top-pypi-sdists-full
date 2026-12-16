@@ -15,7 +15,7 @@ from pathlib import Path
 import re
 import shutil
 import sys
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 import websockets
@@ -27,10 +27,30 @@ from open_terminal.env import (
     BROWSER_CDP_URL, BROWSER_MODE, BROWSER_NO_SANDBOX, BROWSER_USER_DATA_DIR,
     sanitized_environ,
 )
-from .rewrite import target_url
 
 log = logging.getLogger(__name__)
 ref_ids = count(1)
+
+
+def target_url(url: str) -> str:
+    parsed = urlsplit(url)
+    if (
+        parsed.scheme not in {"http", "https"}
+        or not parsed.hostname
+        or parsed.username
+        or parsed.password
+    ):
+        raise ValueError("Only HTTP(S) URLs can be opened in Browser")
+    parsed.port  # Validate malformed port numbers before dispatching a request.
+    return urlunsplit(
+        (
+            parsed.scheme,
+            parsed.netloc,
+            parsed.path or "/",
+            parsed.query,
+            parsed.fragment,
+        )
+    )
 
 
 def find_browser():
@@ -63,6 +83,10 @@ def find_browser():
         "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
     ]
     return next((p for p in candidates if p and Path(p).is_file()), None)
+
+
+def available():
+    return BROWSER_MODE == "personal" or find_browser() is not None
 
 
 async def personal_endpoint():
@@ -541,7 +565,7 @@ class Chrome:
     def ref_node(self, ref):
         node_id = self.refs.get("@" + ref.lstrip("@"))
         if node_id is None:
-            raise ValueError("Unknown or expired element ref. Take a new browser_snapshot.")
+            raise ValueError("Unknown or expired element ref. View the page again.")
         return {"backendNodeId": node_id}
 
     async def ref_position(self, node):
@@ -550,7 +574,7 @@ class Chrome:
         for quad in result.get("quads", []):
             if len(quad) == 8 and max(quad[::2]) > min(quad[::2]) and max(quad[1::2]) > min(quad[1::2]):
                 return sum(quad[::2]) / 4, sum(quad[1::2]) / 4
-        raise ValueError("Element has no visible bounds. Take a new browser_snapshot.")
+        raise ValueError("Element has no visible bounds. View the page again.")
 
     def navigate(self, url):
         url = target_url(url)

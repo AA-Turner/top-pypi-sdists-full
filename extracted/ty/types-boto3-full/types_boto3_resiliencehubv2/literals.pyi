@@ -72,6 +72,7 @@ __all__ = (
     "ListTestRunSourcesPaginatorName",
     "ListTestRunsPaginatorName",
     "ListTestSourcesPaginatorName",
+    "ListTestTemplateVersionsPaginatorName",
     "ListTestTemplatesPaginatorName",
     "ListTestsPaginatorName",
     "ListUserJourneysPaginatorName",
@@ -108,6 +109,8 @@ __all__ = (
     "SortOrderType",
     "StopConditionSourceType",
     "SystemEventTypeType",
+    "TestBoundaryType",
+    "TestEvaluationCriteriaType",
     "TestRunDependencySourceType",
     "TestRunReasonCodeType",
     "TestRunSourceEventErrorCodeType",
@@ -116,6 +119,9 @@ __all__ = (
     "TestRunStatusType",
     "TestSourceOutcomeType",
     "TestSourceTypeType",
+    "TestTemplateEvaluationCriteriaType",
+    "TestTemplateSourceType",
+    "TestTemplateTestBoundaryType",
     "TopologyTypeType",
     "WaiterName",
 )
@@ -198,6 +204,7 @@ ListTestRunSourceEventsPaginatorName = Literal["list_test_run_source_events"]
 ListTestRunSourcesPaginatorName = Literal["list_test_run_sources"]
 ListTestRunsPaginatorName = Literal["list_test_runs"]
 ListTestSourcesPaginatorName = Literal["list_test_sources"]
+ListTestTemplateVersionsPaginatorName = Literal["list_test_template_versions"]
 ListTestTemplatesPaginatorName = Literal["list_test_templates"]
 ListTestsPaginatorName = Literal["list_tests"]
 ListUserJourneysPaginatorName = Literal["list_user_journeys"]
@@ -297,6 +304,8 @@ SystemEventTypeType = Literal[
     "SYSTEM_USER_JOURNEY_DELETED",
     "SYSTEM_USER_JOURNEY_UPDATED",
 ]
+TestBoundaryType = Literal["AVAILABILITY_ZONE", "MULTI_REGION", "REGION"]
+TestEvaluationCriteriaType = Literal["RTO", "SUSTAINED_HEALTH"]
 TestRunDependencySourceType = Literal["DISCOVERED", "MANUAL"]
 TestRunReasonCodeType = Literal[
     "INTERNAL_ERROR",
@@ -325,6 +334,9 @@ TestRunStatusType = Literal[
 ]
 TestSourceOutcomeType = Literal["ERROR", "FAILED", "PASSED"]
 TestSourceTypeType = Literal["OBSERVABILITY", "SUCCESS_CRITERIA"]
+TestTemplateEvaluationCriteriaType = Literal["RTO", "SUSTAINED_HEALTH"]
+TestTemplateSourceType = Literal["AWS", "CROSS_ACCOUNT", "SELF"]
+TestTemplateTestBoundaryType = Literal["AVAILABILITY_ZONE", "MULTI_REGION", "REGION"]
 TopologyTypeType = Literal["CONTAINMENT", "DATA_FLOW", "OBSERVABILITY", "PERMISSIONS"]
 ResilienceHubV2ServiceName = Literal["resiliencehubv2"]
 ServiceName = Literal[
@@ -812,6 +824,7 @@ PaginatorName = Literal[
     "list_test_run_sources",
     "list_test_runs",
     "list_test_sources",
+    "list_test_template_versions",
     "list_test_templates",
     "list_tests",
     "list_user_journeys",

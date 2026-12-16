@@ -7,6 +7,7 @@ reference instead of a second copy (:mod:`cmpnd.references` writes them):
   another span's ``inputs``, ``outputs`` or ``attributes``.
 - ``{"_extends": {...}, "_prefix_chars": N, "_suffix": "..."}`` is the first
   ``N`` code points of the named string followed by the suffix.
+- A list extension keeps the first ``_prefix_items`` elements and appends ``_items``.
 
 Serve returns span bodies as stored, so a client that wants the value a span
 saw resolves them here. A reference whose base is missing, redacted or
@@ -82,6 +83,24 @@ def is_extends(value: Any) -> bool:
     )
 
 
+def is_list_extension(value: Any) -> bool:
+    return (
+        isinstance(value, dict)
+        and set(value) == {"_extends", "_prefix_items", "_items"}
+        and as_ref(value["_extends"]) is not None
+        and type(value["_prefix_items"]) is int
+        and value["_prefix_items"] >= 0
+        and (
+            isinstance(value["_items"], list)
+            or (
+                is_truncation(value["_items"])
+                and value["_items"]["_type"] == "list"
+                and isinstance(value["_items"]["_preview"], list)
+            )
+        )
+    )
+
+
 def is_truncation(value: Any) -> bool:
     return (
         isinstance(value, dict)
@@ -94,7 +113,7 @@ def is_truncation(value: Any) -> bool:
 
 def envelopes(value: Any, path: tuple[Any, ...] = ()) -> list[tuple[tuple[Any, ...], dict[str, Any]]]:
     """Every reference envelope in ``value``, with its path."""
-    if is_same_as(value) or is_extends(value):
+    if is_same_as(value) or is_extends(value) or is_list_extension(value):
         return [(path, value)]
     out: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
     if isinstance(value, dict):
@@ -114,9 +133,14 @@ def walk(value: Any, path: list[Any]) -> Any:
     for step in path:
         if isinstance(step, str) and isinstance(value, dict) and step in value:
             value = value[step]
-        elif (
-            isinstance(step, int) and not isinstance(step, bool) and isinstance(value, list) and 0 <= step < len(value)
-        ):
+        elif type(step) is int:
+            # A text reference names its logical message index even when the
+            # previous span stores that message in a list extension's suffix.
+            if is_list_extension(value):
+                step -= value["_prefix_items"]
+                value = value["_items"]
+            if not isinstance(value, list) or not 0 <= step < len(value):
+                return None
             value = value[step]
         else:
             return None
@@ -209,7 +233,7 @@ class Resolver:
             if is_truncation(t):
                 return _band(ref, t["_preview"])
             return t
-        if is_extends(value):
+        if is_extends(value) or is_list_extension(value):
             return self._extends(value)
         if isinstance(value, dict):
             return {k: self.value(v) for k, v in value.items()}
@@ -229,6 +253,9 @@ class Resolver:
         # Walk back along the chain through stored values until a base that is
         # not an _extends: a plain string, another envelope, or a resolved
         # value the memo holds. hops runs from the outermost envelope inward.
+        items = is_list_extension(envelope)
+        matches = is_list_extension if items else is_extends
+        suffix_key = "_items" if items else "_suffix"
         hops: list[dict[str, Any]] = [envelope]
         seen: set[tuple[str, str, str]] = set()
         base: Any = _MISSING
@@ -236,7 +263,7 @@ class Resolver:
             ref = hops[-1]["_extends"]
             mark = (canonical(ref["span_id"]), ref["field"], repr(ref["path"]))
             if mark in seen:
-                return _band(envelope["_extends"], self.value(envelope["_suffix"]))
+                return _band(envelope["_extends"], self.value(envelope[suffix_key]))
             seen.add(mark)
             memo_key = (mark[0], mark[1])
             if memo_key in self._memo:
@@ -249,10 +276,40 @@ class Resolver:
                 # span the trace lacks: resolve the base field whole.
                 base = self.target(ref)
                 break
-            if not is_extends(stored):
+            if (items and is_extends(stored)) or (not items and is_list_extension(stored)):
+                return _band(envelope["_extends"], self.value(envelope[suffix_key]))
+            if not matches(stored):
                 base = self.value(stored)
                 break
             hops.append(stored)
+        if items:
+            if not isinstance(base, list):
+                return _band(envelope["_extends"], self.value(envelope["_items"]))
+            # Trim before resolving. Each superseded item could itself extend
+            # a long text chain, and the base is already resolved.
+            result = base.copy()
+            kept = len(base)
+            for hop in reversed(hops):
+                n = hop["_prefix_items"]
+                if n > len(result):
+                    return _band(envelope["_extends"], self.value(envelope["_items"]))
+                del result[n:]
+                kept = min(kept, n)
+                added = hop["_items"]
+                if isinstance(added, dict):
+                    total = added.get("_total_items")
+                    if hop is not envelope or type(total) is not int or total < len(added["_preview"]):
+                        return _band(envelope["_extends"], self.value(envelope["_items"]))
+                    result.extend(added["_preview"])
+                    return {
+                        "_truncated": True,
+                        "_type": "list",
+                        "_total_items": n + total,
+                        "_shown_items": len(result),
+                        "_preview": result[:kept] + self.value(result[kept:]),
+                    }
+                result.extend(added)
+            return result[:kept] + self.value(result[kept:])
         # Each hop keeps the first _prefix_chars of the hop inside it. Check
         # every length from the base outward before building anything.
         if not isinstance(base, str):

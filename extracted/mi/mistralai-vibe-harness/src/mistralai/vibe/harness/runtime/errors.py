@@ -26,6 +26,15 @@ class HarnessCompletionFailedError(RuntimeError):
         self.error = error
 
 
+class HarnessTurnFailedError(RuntimeError):
+    """Raised by a built-in tool, a filesystem write or sandbox provisioning to fail its Turn with
+    `error`."""
+
+    def __init__(self, error: core_protocol.ProtocolError) -> None:
+        super().__init__(error.message)
+        self.error = error
+
+
 class HarnessCommandRejectedError(RuntimeError):
     def __init__(
         self,
@@ -64,8 +73,10 @@ class ApplicationFailure(Exception):  # noqa: N818 - Temporal's name for the fai
 
     Host-neutral code raises it where it would raise Temporal's ``ApplicationError``: the
     ``activity_errors`` helpers read its ``type`` and ``retryable`` as they read that error's.
-    A host maps it where Temporal would read it (the Workflows host: ``application_errors``). In
-    Workflow code it is a plain error, which fails the Workflow task: catch it there.
+    ``runtime.application_errors`` maps it where Temporal would read it, reading ``temporalio``
+    and ``mistralai.workflows`` only from ``sys.modules``; the Workflows host's
+    ``application_errors`` re-exports that module. In Workflow code it is a plain error, which
+    fails the Workflow task: catch it there.
     ``retryable`` has no default: ``ApplicationError`` is retried unless told otherwise,
     so code moving from one to the other says which it means.
     """
@@ -108,6 +119,7 @@ __all__ = [
     "HarnessCommandRejectedError",
     "HarnessCompletionFailedError",
     "HarnessInterruptedError",
+    "HarnessTurnFailedError",
     "RuntimeCommitError",
     "ToolNameCollisionError",
     "UnboundCapabilityRouteError",

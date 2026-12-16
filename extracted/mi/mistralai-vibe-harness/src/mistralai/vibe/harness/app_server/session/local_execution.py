@@ -24,7 +24,11 @@ from ...runtime.capabilities import (
     MistralConnectorHost,
     SkillHost,
 )
-from ...runtime.capabilities.app_tool_calls import AppToolCallRefusedError, tool_call_response
+from ...runtime.capabilities.app_tool_calls import (
+    AppToolCallNotRecordedError,
+    AppToolCallRefusedError,
+    tool_call_response,
+)
 from ...runtime.capabilities.models import PLUGIN_SERVER_IDLE_SECONDS
 from ...runtime.capabilities.plugin_mount import PluginCatalog, PluginMount
 from ...runtime.completion.budget import CompletionBudget
@@ -380,7 +384,7 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
         self._closing = False
         self._closed = False
         self._close_task: asyncio.Task[None] | None = None
-        self._host = LocalSessionHost(
+        self._host: LocalSessionHost | None = LocalSessionHost(
             completion_provider_factory=completion_provider_factory,
             provider_credentials=provider_credentials,
             http_transport_pool=http_transport_pool,
@@ -529,7 +533,7 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
         config = self.record.agent_config
         if config is None:
             raise LocalSessionProcedureError("Cannot reload a Session without its configuration")
-        self._runtime = await self._host.open(
+        self._runtime = await self._require_host().open(
             agent_config=config,
             registrations=self._registrations,
             session_id=self.record.session_id,
@@ -709,6 +713,8 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
     async def close(self) -> None:
         """Release execution and its clients, preserving logical Session resources."""
 
+        if self._closed:
+            return
         task = self._close_task
         if task is None:
             self._closing = True
@@ -723,7 +729,7 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
 
     async def dispose(self) -> None:
         """Logically close this Session and its owned processes/resources, never descendants."""
-        if self._close_task is not None and not self._disposing:
+        if (self._closing or self._closed) and not self._disposing:
             raise LocalSessionProcedureError("Reload the Session execution before logical disposal")
         self._disposing = True
         await self.close()
@@ -769,8 +775,11 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
                 if self._disposing:
                     await self.record.terminate()
         finally:
+            self._runtime = None
+            self._host = None
             async with self._condition:
                 self._closed = True
+                self._close_task = None
                 if self._disposing:
                     self.record.closed = True
                 self._condition.notify_all()
@@ -852,7 +861,7 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
         )
         runtime: SessionRuntime | None = None
         try:
-            runtime = await self._host.open(
+            runtime = await self._require_host().open(
                 agent_config=params.agent_config,
                 registrations=self._registrations,
                 initial_history=core_history,
@@ -1546,6 +1555,14 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
             )
         except AppToolCallRefusedError as error:
             raise LocalSessionProcedureError(str(error)) from error
+        except AppToolCallNotRecordedError as error:
+            # The Session closed while the tool ran, so the history cannot keep the result the
+            # caller earned. Mapped here it reads as a procedure error; unmapped it leaves as is.
+            # This type alone: another `RuntimeError` out of the call says nothing about whether
+            # the entry was written, and a commit failure after it is written leaves it there.
+            raise LocalSessionProcedureError(
+                f"The Session could not record the app's tool call: {error}"
+            ) from error
         return tool_call_response(result)
 
     async def _write_config(self, params: ConfigWriteParams) -> ConfigWriteResponse:
@@ -1643,7 +1660,7 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
             next_policy, next_agents, definition = self._resolve_agents(config, definition)
         revision = runtime.state.active_capability_revision
         try:
-            await self._host.refresh(
+            await self._require_host().refresh(
                 runtime,
                 agent_config=config,
                 registrations=self._registrations,
@@ -1925,6 +1942,11 @@ class LocalSessionExecution(SessionEventPublisher, SessionTransport):
     def _ensure_open(self) -> None:
         if self._closing or self._closed:
             raise LocalSessionClosedError("The local Session transport is closed")
+
+    def _require_host(self) -> LocalSessionHost:
+        if self._host is None:
+            raise LocalSessionClosedError("The local Session host has been released")
+        return self._host
 
 
 def _require_params[ParamsT: SessionModel](

@@ -12,7 +12,10 @@ import os
 import sys
 import threading
 from collections.abc import Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 #: The switches that turn the console log off before any run exists (outputs/ reads the same names).
 LOG_ENV = "PROBE_CAPTURE_LOG"
@@ -26,6 +29,8 @@ LOG_OWNER_ENV = "PROBE_CAPTURE_LOG_OWNER"
 #: Set while this process tees itself, for its children: ``dev:inode`` of the stream fd 1 is. A child whose
 #: own fd 1 is that stream (a spawn-method worker, a subprocess) already lands in this tee: no second one.
 TEED_ENV = "PROBE_CAPTURE_TEED"
+#: The console logs' folder: `<state>/probe/logs`, or `<local root>/logs` beside a network home (`get_logs_dir`).
+LOGS_NAME = "logs"
 
 #: (exit-time sender) the last finished run's: called with ``(path, stats)`` of what printed after it, or
 #: None when nothing more will come (the next run took that output as its head, or the tee stopped or died).
@@ -328,11 +333,19 @@ def _is_within(path: str, root: str) -> bool:
     return path == root or path.startswith(root.rstrip(os.sep) + os.sep)
 
 
-def get_logs_dir() -> str:
-    """Where this process's console logs are written: `outputs.log.reserve_log_path`'s folder."""
+def get_logs_path() -> Path:
+    """Where this process's console logs are written: `outputs.log.reserve_log_path`'s folder, on this machine's own
+    disk when the home is network storage (`get_local_state_dir`): a frozen home never holds a job's `print()`.
+    Not made here (`get_logs_dir`)."""
     from ....foundation.durable import homedir
+    from ....foundation.outbox_root import get_local_state_dir
 
-    directory = homedir.state_base() / "probe" / "logs"
+    return get_local_state_dir(homedir.state_base() / "probe" / LOGS_NAME, LOGS_NAME)
+
+
+def get_logs_dir() -> str:
+    """`get_logs_path`, made when missing."""
+    directory = get_logs_path()
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     return str(directory)
 

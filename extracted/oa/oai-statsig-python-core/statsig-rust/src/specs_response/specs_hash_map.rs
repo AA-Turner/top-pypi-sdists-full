@@ -4,6 +4,9 @@ use std::{
     sync::Arc,
 };
 
+use crate::spec_store::lazy_dynamic_configs::DeferredConfig;
+use crate::specs_response::dynamic_config_load_mode::DynamicConfigLoadMode;
+use crate::specs_response::parse_options::should_defer_lazy_dynamic_configs;
 use ahash::{HashMap, HashMapExt};
 use rkyv::{primitive::ArchivedU64, vec::ArchivedVec};
 use serde::{
@@ -22,9 +25,11 @@ use crate::{
         mmap_data_v2::{
             ArchivedMmapDynamicString, ArchivedMmapReturnable, ArchivedMmapRule, MmapSpecHandle,
         },
+        mmap_data_v3::ArchivedDirectSpec,
     },
     log_e,
     specs_response::{
+        explicit_params::ExplicitParameters,
         parse_options::{
             should_preserve_session_update_mode, should_skip_unhydrated_dynamic_configs_for_preload,
         },
@@ -262,7 +267,7 @@ impl<'de> Deserialize<'de> for SpecsHashMap {
         let raw_values: HashMap<InternedString, Box<RawValue>> =
             Deserialize::deserialize(deserializer)?;
 
-        decode_raw_specs(raw_values, false)
+        decode_raw_specs(raw_values, false, false)
     }
 }
 
@@ -284,12 +289,14 @@ pub(crate) fn decode_raw_dynamic_configs<E: SerdeError, R: Borrow<RawValue>>(
     decode_raw_specs(
         raw_values,
         should_skip_unhydrated_dynamic_configs_for_preload(),
+        should_defer_lazy_dynamic_configs(),
     )
 }
 
 fn decode_raw_specs<E: SerdeError, R: Borrow<RawValue>>(
     raw_values: HashMap<InternedString, R>,
     skip_unhydrated_remote_configs: bool,
+    defer_lazy_dynamic_configs: bool,
 ) -> Result<SpecsHashMap, E> {
     let strict = crate::specs_response::parse_options::is_strict_full();
     let preserve_session_update_mode = should_preserve_session_update_mode();
@@ -297,6 +304,19 @@ fn decode_raw_specs<E: SerdeError, R: Borrow<RawValue>>(
     for (key, raw_value) in raw_values.into_iter() {
         let json_string = raw_value.borrow().get();
         if raw_spec_has_unhydrated_remote_config_metadata(json_string) {
+            if defer_lazy_dynamic_configs
+                && DynamicConfigLoadMode::from_json_spec(json_string) == DynamicConfigLoadMode::Lazy
+            {
+                match DeferredConfig::from_json(json_string) {
+                    Ok(config) => {
+                        result.insert(key, SpecPointer::from_deferred(config));
+                    }
+                    Err(error) => {
+                        log_e!(TAG, "Failed to deserialize lazy config: {}", error);
+                    }
+                }
+                continue;
+            }
             if skip_unhydrated_remote_configs {
                 continue;
             }
@@ -327,13 +347,15 @@ fn decode_inline_spec(
         LazyCell::new(|| SpecIdentity::parse(json_string, preserve_session_update_mode).ok());
     let preloaded = InternedStore::try_reuse_spec(key, |candidate| {
         let identity = identity.as_ref()?;
-        if candidate.view().entity().as_str() != identity.entity {
+        if candidate.view().entity().as_str() != identity.entity
+            || !candidate.matches_checksum(identity.checksum.as_deref())
+        {
             return None;
         }
         candidate.matching_metadata(
-            identity.checksum.as_deref(),
             identity.served_version,
             identity.session_update_mode.as_deref(),
+            preserve_session_update_mode,
         )
     });
 
@@ -445,6 +467,8 @@ impl SpecsHashMap {
     }
 }
 
+/// A spec that can be shared across snapshots. Cloning a mapped handle
+/// keeps its backing storage and avoids copying the rules and values.
 #[derive(Clone /* Clone Ok because Arc or process-lifetime mmap */)]
 pub struct SpecPointer {
     inner: SpecPointerInner,
@@ -455,9 +479,67 @@ enum SpecPointerInner {
     Pointer(Arc<Spec>),
     Static(&'static Spec),
     Mmap(MmapSpecHandle<'static>),
+    Deferred(Arc<DeferredConfig>),
+    Direct(DirectSpecHandle),
+}
+
+// Keep SpecPointer compact for the other spec types and for V3 specs without parameters.
+#[derive(Clone)]
+enum DirectSpecHandle {
+    Plain(&'static ArchivedDirectSpec),
+    WithParameters(Arc<(&'static ArchivedDirectSpec, ExplicitParameters)>),
+}
+
+impl DirectSpecHandle {
+    fn parts(&self) -> (&'static ArchivedDirectSpec, Option<&ExplicitParameters>) {
+        match self {
+            Self::Plain(spec) => (spec, None),
+            Self::WithParameters(entry) => (entry.0, Some(&entry.1)),
+        }
+    }
 }
 
 impl SpecPointer {
+    pub(crate) fn from_deferred(config: DeferredConfig) -> Self {
+        Self {
+            inner: SpecPointerInner::Deferred(Arc::new(config)),
+        }
+    }
+
+    pub(crate) fn deferred(&self) -> Option<&Arc<DeferredConfig>> {
+        match &self.inner {
+            SpecPointerInner::Deferred(config) => Some(config),
+            _ => None,
+        }
+    }
+
+    /// Whether this diagnostic pointer still has unresolved lazy values.
+    /// This is advisory: callers should use SDK evaluation methods for values,
+    /// rather than pairing a readiness check with a separately obtained snapshot.
+    pub fn has_pending_lazy_values(&self) -> bool {
+        self.deferred()
+            .is_some_and(|config| config.ready().is_none() || config.fallback.get().is_some())
+    }
+
+    /// Read the ready pointer once so evaluation cannot pair a pending
+    /// template with the ready state from a concurrent completion.
+    pub(crate) fn evaluation_view(
+        &self,
+    ) -> (SpecView<'_>, bool, Option<&crate::spec_store::ConditionMap>) {
+        match &self.inner {
+            SpecPointerInner::Deferred(config) => {
+                if let Some((ready, conditions)) = config.fallback.get() {
+                    (ready.pointer.view(), false, Some(conditions))
+                } else if let Some(ready) = config.ready() {
+                    (ready.pointer.view(), false, None)
+                } else {
+                    (SpecView::Owned(&config.template), true, None)
+                }
+            }
+            _ => (self.view(), false, None),
+        }
+    }
+
     #[allow(non_snake_case)]
     pub fn Pointer(spec: Arc<Spec>) -> Self {
         Self {
@@ -472,31 +554,56 @@ impl SpecPointer {
         }
     }
 
+    /// Returns spec metadata. While lazy values are pending, return values are
+    /// empty metadata placeholders and must not be evaluated by the caller.
+    /// Use SDK evaluation methods to obtain usable values.
     pub fn as_spec_ref(&self) -> &Spec {
-        match &self.inner {
-            SpecPointerInner::Pointer(spec) => spec,
-            SpecPointerInner::Static(spec) => spec,
-            SpecPointerInner::Mmap(handle) if handle.is_live() => {
-                InternedStore::materialize_mmap_live_spec(*handle)
-            }
-            SpecPointerInner::Mmap(handle) => InternedStore::materialize_mmap_spec(*handle),
-        }
+        self.view().materialize()
     }
 
     /// Reads session update mode without materializing mmap-backed specs.
     pub fn session_update_mode(&self) -> Option<&str> {
         match &self.inner {
+            SpecPointerInner::Direct(handle) => handle
+                .parts()
+                .0
+                .session_update_mode
+                .as_ref()
+                .map(|mode| mode.as_str()),
             SpecPointerInner::Pointer(spec) => spec.session_update_mode.as_deref(),
             SpecPointerInner::Static(spec) => spec.session_update_mode.as_deref(),
             SpecPointerInner::Mmap(handle) => handle.is_live().then_some("live"),
+            SpecPointerInner::Deferred(config) => config
+                .available()
+                .map(|ready| ready.pointer.session_update_mode())
+                .unwrap_or_else(|| config.template.session_update_mode.as_deref()),
         }
     }
 
+    /// Metadata view; pending lazy values are placeholders. Evaluation must use
+    /// `evaluation_view` to read the view and readiness as one decision.
     pub(crate) fn view(&self) -> SpecView<'_> {
         match &self.inner {
+            SpecPointerInner::Direct(handle) => {
+                let (spec, parameters) = handle.parts();
+                SpecView::Direct(spec, parameters)
+            }
             SpecPointerInner::Pointer(spec) => SpecView::Owned(spec),
+            SpecPointerInner::Deferred(config) => config
+                .available()
+                .map(|ready| ready.pointer.view())
+                .unwrap_or_else(|| SpecView::Owned(&config.template)),
             SpecPointerInner::Static(spec) => SpecView::Owned(spec),
             SpecPointerInner::Mmap(handle) => SpecView::Archived(*handle),
+        }
+    }
+
+    pub(crate) fn from_direct_mmap(spec: &'static ArchivedDirectSpec) -> Self {
+        Self {
+            inner: SpecPointerInner::Direct(match spec.materialize_explicit_parameters() {
+                Some(parameters) => DirectSpecHandle::WithParameters(Arc::new((spec, parameters))),
+                None => DirectSpecHandle::Plain(spec),
+            }),
         }
     }
 
@@ -514,21 +621,26 @@ impl SpecPointer {
         self
     }
 
+    /// Missing or empty checksums can match. In that case, compare content before reuse.
+    pub(crate) fn matches_checksum(&self, checksum: Option<&str>) -> bool {
+        self.view().checksum().map(|value| value.as_str()) == checksum
+    }
+
     /// A checksum can stay the same when serving metadata changes.
-    /// Callers must also compare content if there is no usable checksum.
     pub(crate) fn matching_metadata(
         &self,
-        checksum: Option<&str>,
         served_version: Option<u32>,
         session_update_mode: Option<&str>,
+        preserve_mode: bool,
     ) -> Option<Self> {
-        let view = self.view();
-        if view.served_version() != served_version
-            || view.checksum().map(|value| value.as_str()) != checksum
-        {
+        if self.view().served_version() != served_version {
             return None;
         }
-        self.with_session_update_mode(session_update_mode)
+        if preserve_mode {
+            self.with_session_update_mode(session_update_mode)
+        } else {
+            Some(self.clone().without_archived_mode())
+        }
     }
 
     pub(crate) fn stores_served_version(&self) -> bool {
@@ -554,24 +666,36 @@ impl SpecPointer {
 
     pub(crate) fn matches_owned_spec(&self, spec: &Spec) -> bool {
         match &self.inner {
+            SpecPointerInner::Direct(handle) => {
+                // A refresh comparison must not populate the process-lifetime materialization cache.
+                let (archived, parameters) = handle.parts();
+                archived.to_spec(parameters) == *spec
+            }
             SpecPointerInner::Mmap(handle) => {
                 (!handle.is_live() || spec.session_update_mode.as_deref() == Some("live"))
                     && handle.matches(spec)
             }
             SpecPointerInner::Pointer(existing) => existing.as_ref() == spec,
             SpecPointerInner::Static(existing) => *existing == spec,
+            SpecPointerInner::Deferred(_) => false,
         }
     }
 
     pub(crate) fn into_pointer(self) -> Option<Arc<Spec>> {
         match self.inner {
             SpecPointerInner::Pointer(spec) => Some(spec),
-            SpecPointerInner::Static(_) | SpecPointerInner::Mmap(_) => None,
+            SpecPointerInner::Direct(_)
+            | SpecPointerInner::Static(_)
+            | SpecPointerInner::Mmap(_)
+            | SpecPointerInner::Deferred(_) => None,
         }
     }
 
     pub(crate) fn is_mmap(&self) -> bool {
-        matches!(self.inner, SpecPointerInner::Mmap(_))
+        matches!(
+            self.inner,
+            SpecPointerInner::Mmap(_) | SpecPointerInner::Direct(_)
+        )
     }
 }
 
@@ -582,7 +706,19 @@ impl Serialize for SpecPointer {
     {
         match &self.inner {
             SpecPointerInner::Pointer(spec) => spec.serialize(serializer),
+            SpecPointerInner::Deferred(config) => {
+                match config.ready().filter(|_| config.fallback.get().is_none()) {
+                    Some(ready) => ready.pointer.serialize(serializer),
+                    None => Err(serde::ser::Error::custom(
+                        "Cannot export specs while a lazy dynamic config is unresolved",
+                    )),
+                }
+            }
             SpecPointerInner::Static(spec) => spec.serialize(serializer),
+            SpecPointerInner::Direct(handle) => {
+                let (spec, parameters) = handle.parts();
+                spec.to_spec(parameters).serialize(serializer)
+            }
             SpecPointerInner::Mmap(handle) => handle.serialize(serializer),
         }
     }
@@ -773,6 +909,15 @@ impl SpecPointer {
 impl PartialEq for SpecPointer {
     fn eq(&self, other: &Self) -> bool {
         match (&self.inner, &other.inner) {
+            (SpecPointerInner::Deferred(left), SpecPointerInner::Deferred(right)) => {
+                left.matches(right)
+            }
+            (SpecPointerInner::Deferred(_), _) | (_, SpecPointerInner::Deferred(_)) => false,
+            (SpecPointerInner::Direct(left), SpecPointerInner::Direct(right))
+                if std::ptr::eq(left.parts().0, right.parts().0) =>
+            {
+                true
+            }
             (SpecPointerInner::Mmap(left), SpecPointerInner::Mmap(right))
                 if left.address() == right.address() =>
             {
@@ -792,6 +937,11 @@ impl std::fmt::Debug for SpecPointer {
             SpecPointerInner::Static(spec) => formatter.debug_tuple("Static").field(spec).finish(),
             SpecPointerInner::Mmap(handle) if handle.is_live() => formatter.write_str("MmapLive"),
             SpecPointerInner::Mmap(_) => formatter.write_str("Mmap"),
+            SpecPointerInner::Deferred(config) => formatter
+                .debug_struct("Deferred")
+                .field("ready", &config.ready().is_some())
+                .finish(),
+            SpecPointerInner::Direct(_) => formatter.write_str("DirectMmap"),
         }
     }
 }

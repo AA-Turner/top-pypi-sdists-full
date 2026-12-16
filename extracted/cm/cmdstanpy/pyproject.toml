@@ -1,19 +1,25 @@
 [build-system]
-requires = ["setuptools"]
+requires = ["setuptools>=77.0.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "cmdstanpy"
 description = "Python interface to CmdStan"
 readme = "README.md"
-license = { text = "BSD-3-Clause" }
+license = "BSD-3-Clause"
+license-files = ["LICENSE.md"]
 authors = [{ name = "Stan Dev Team" }]
-requires-python = ">=3.9"
-dependencies = ["pandas", "numpy>=1.21", "tqdm", "stanio>=0.4.0,<2.0.0"]
+requires-python = ">=3.10"
+dependencies = [
+    "pandas",
+    "numpy>=1.21",
+    "tqdm",
+    "stanio>=0.4.0,<2.0.0",
+    "pydantic>=2.5",
+]
 dynamic = ["version"]
 classifiers = [
     "Programming Language :: Python :: 3",
-    "License :: OSI Approved :: BSD License",
     "Operating System :: OS Independent",
     "Development Status :: 5 - Production/Stable",
     "Intended Audience :: Science/Research",
@@ -67,6 +73,10 @@ docs = [
 [tool.black]
 line-length = 80
 skip-string-normalization = true
+target-version = ['py310', 'py311', 'py312', 'py313', 'py314']
+
+[tool.codespell]
+skip = "*.lock,./docs"
 
 [tool.isort]
 multi_line_output = 3

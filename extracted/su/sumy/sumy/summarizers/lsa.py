@@ -1,5 +1,3 @@
-
-
 import math
 from warnings import warn
 
@@ -18,16 +16,6 @@ from ._summarizer import AbstractSummarizer
 class LsaSummarizer(AbstractSummarizer):
     MIN_DIMENSIONS = 3
     REDUCTION_RATIO = 1/1
-    _stop_words = frozenset()
-
-    @property
-    def stop_words(self):
-        return self._stop_words
-
-    @stop_words.setter
-    def stop_words(self, words):
-        self._stop_words = frozenset(map(self.normalize_word, words))
-
     def __call__(self, document, sentences_count):
         self._ensure_dependecies_installed()
 
@@ -69,7 +57,7 @@ class LsaSummarizer(AbstractSummarizer):
                 "Number of words (%d) is lower than number of sentences (%d). "
                 "LSA algorithm may not work properly."
             )
-            warn(message % (words_count, sentences_count))
+            warn(message % (words_count, sentences_count), stacklevel=3)
 
         # create matrix |unique words|×|sentences| filled with zeroes
         matrix = numpy.zeros((words_count, sentences_count))
@@ -91,13 +79,10 @@ class LsaSummarizer(AbstractSummarizer):
         assert 0.0 <= smooth < 1.0
 
         max_word_frequencies = numpy.max(matrix, axis=0)
-        rows, cols = matrix.shape
-        for row in range(rows):
-            for col in range(cols):
-                max_word_frequency = max_word_frequencies[col]
-                if max_word_frequency != 0:
-                    frequency = matrix[row, col]/max_word_frequency
-                    matrix[row, col] = smooth + (1.0 - smooth)*frequency
+        # sentences without any word stay all zeroes
+        has_words = max_word_frequencies != 0
+        frequencies = matrix[:, has_words]/max_word_frequencies[has_words]
+        matrix[:, has_words] = smooth + (1.0 - smooth)*frequencies
 
         return matrix
 

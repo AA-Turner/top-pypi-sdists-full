@@ -1,6 +1,19 @@
+from dataclasses import replace
 from pathlib import Path
-from typing import Any, Dict, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence
 from teddy_executor.core.domain.models import ProjectContext
+from teddy_executor.core.domain.models.exceptions import (
+    ImageRejectionCandidateError,
+)
+from teddy_executor.core.domain.models.project_context import ImageAttachment
+from teddy_executor.core.ports.outbound.llm_client import LlmApiError, MessageContent
+from teddy_executor.core.utils.image_tokens import correct_image_token_total
+from teddy_executor.core.utils.images import (
+    image_reference_line,
+    image_request_label,
+    image_unsupported_line,
+    to_data_url,
+)
 from teddy_executor.core.domain.models.config_schema import (
     resolve_agent_llm_overrides,
     resolve_effective_model,
@@ -51,8 +64,16 @@ class PlanningService(IPlanningUseCase):
         user_message: Optional[str],
         turn_dir: str,
         context_files: Optional[Dict[str, Sequence[str]]] = None,
+        *,
+        hold_wait: bool = False,
     ) -> tuple[str, float, ProjectContext]:
-        """Generates a new plan.md file."""
+        """Generates a new plan.md file.
+
+        ``hold_wait`` keeps the transient wait region open when generation
+        succeeds, so the caller erases it once the plan is visible; a raised
+        failure or interrupt still erases it here. The default erases exactly
+        once at completion.
+        """
         import re
 
         turn_path = Path(turn_dir)
@@ -134,22 +155,16 @@ class PlanningService(IPlanningUseCase):
         )
 
         # Context is purely project state (including initial_request.md via session.context).
-        full_context = f"{context.header}\n{context.content}"
-        messages = [
-            {"role": "system", "content": system_prompt},
-            {
-                "role": "user",
-                "content": full_context,
-            },
-        ]
-
-        self._file_system_manager.write_file(
-            (turn_path / "input.md").as_posix(), full_context
-        )
-
-        response, token_count, plan_content, turn_cost = (
-            self._run_interruptible_generation(
-                messages, model, meta, llm_overrides, agent_name=agent_name
+        response, token_count, plan_content, turn_cost, context = (
+            self._run_generation_with_image_fallback(
+                turn_path,
+                system_prompt,
+                context,
+                model,
+                meta,
+                llm_overrides,
+                agent_name=agent_name,
+                hold_wait=hold_wait,
             )
         )
 
@@ -182,14 +197,17 @@ class PlanningService(IPlanningUseCase):
 
         return plan_path, cost_val, context
 
-    def _run_planning_phase(
+    def _run_planning_phase(  # noqa: PLR0913  # hold_wait threads the wait seam
         self,
-        messages: list[Dict[str, str]],
+        messages: list[Dict[str, Any]],
         model: str,
         meta: Dict[str, Any],
         llm_overrides: Optional[Dict[str, Any]] = None,
         *,
         agent_name: str,
+        hold_wait: bool = False,
+        attachments: Sequence[ImageAttachment] = (),
+        display_telemetry: bool = True,
     ) -> tuple[Any, int, str, float]:
         """Perform every blocking planning call on the interruptible worker.
 
@@ -208,8 +226,9 @@ class PlanningService(IPlanningUseCase):
                 self._llm_client.get_token_count(messages=messages, model=model)
             )
         )
+        token_count = correct_image_token_total(token_count, model, attachments)
 
-        if self._user_interactor:
+        if self._user_interactor and display_telemetry:
             self._display_telemetry(meta, token_count, model)
 
         self._check_context_budget(token_count, model)
@@ -219,17 +238,21 @@ class PlanningService(IPlanningUseCase):
             model=model,
             llm_overrides=llm_overrides,
             agent_name=agent_name,
+            hold_wait=hold_wait,
         )
         return response, token_count, plan_content, turn_cost
 
-    def _run_interruptible_generation(
+    def _run_interruptible_generation(  # noqa: PLR0913  # forwards hold_wait
         self,
-        messages: list[Dict[str, str]],
+        messages: list[Dict[str, Any]],
         model: str,
         meta: Dict[str, Any],
         llm_overrides: Optional[Dict[str, Any]],
         *,
         agent_name: str,
+        hold_wait: bool = False,
+        attachments: Sequence[ImageAttachment] = (),
+        display_telemetry: bool = True,
     ) -> tuple[Any, int, str, float]:
         """Run the planning phase on the worker, erasing the wait on a quit.
 
@@ -242,7 +265,14 @@ class PlanningService(IPlanningUseCase):
         try:
             return run_interruptible(
                 lambda: self._run_planning_phase(
-                    messages, model, meta, llm_overrides, agent_name=agent_name
+                    messages,
+                    model,
+                    meta,
+                    llm_overrides,
+                    agent_name=agent_name,
+                    hold_wait=hold_wait,
+                    attachments=attachments,
+                    display_telemetry=display_telemetry,
                 )
             )
         except KeyboardInterrupt:
@@ -252,27 +282,32 @@ class PlanningService(IPlanningUseCase):
 
     def _perform_generation_with_retry(
         self,
-        messages: list[Dict[str, str]],
+        messages: list[Dict[str, Any]],
         model: str,
         llm_overrides: Optional[Dict[str, Any]] = None,
         *,
         agent_name: str,
+        hold_wait: bool = False,
     ) -> tuple[Any, str, float]:
         """Implements retry loop for empty LLM content."""
-        max_retries_val = self._config_service.get_setting("llm.max_retries")
-        max_retries = int(max_retries_val) if max_retries_val is not None else 3
+        max_retries = int(self._config_service.get_setting("plan.max_retries"))
+        max_attempts = max_retries + 1
         response = None
         plan_content = ""
         turn_cost = 0.0
+        completed = False
+        keep_region_for_retry = False
         interactor = self._user_interactor
 
         # One wait spans every attempt, so the indicator neither flickers
         # between the retry notice and the next completion nor survives a
-        # failure: the ``finally`` erases it before the error propagates.
+        # failure: the ``finally`` erases it before the error propagates. A
+        # held generation that succeeds leaves the region open for the caller,
+        # which erases it once the plan is visible.
         if interactor:
             interactor.begin_waiting(waiting_label(agent_name))
         try:
-            for attempt in range(max_retries):
+            for attempt in range(max_attempts):
                 # The overlay key is added only when the persona configures one, so a
                 # project without an ``agents`` block issues the same call shape as
                 # before this feature existed.
@@ -290,17 +325,53 @@ class PlanningService(IPlanningUseCase):
                 turn_cost += attempt_cost
 
                 if plan_content and plan_content.strip():
+                    completed = True
                     break
 
-                if attempt < max_retries - 1 and interactor:
+                if attempt < max_attempts - 1 and interactor:
                     interactor.display_message(
-                        f"[yellow]Empty response received (Attempt {attempt + 1}/{max_retries}). Retrying...[/yellow]"
+                        f"[yellow]Empty response received (Attempt {attempt + 1}/{max_attempts}). Retrying...[/yellow]"
                     )
+            if not completed:
+                raise LlmApiError(
+                    f"LLM returned empty plan content after {max_attempts} attempt(s)."
+                )
+        except ImageRejectionCandidateError:
+            # The image fallback retries immediately on this rejection, so the
+            # region stays open: the retry's ``begin_waiting`` only relabels the
+            # open region instead of erasing and redrawing the spinner.
+            keep_region_for_retry = True
+            raise
         finally:
-            if interactor:
-                interactor.end_waiting()
+            self._close_wait(
+                interactor,
+                hold_wait=hold_wait,
+                completed=completed,
+                keep_region=keep_region_for_retry,
+            )
 
         return response, plan_content, turn_cost
+
+    @staticmethod
+    def _close_wait(
+        interactor: Any,
+        *,
+        hold_wait: bool,
+        completed: bool,
+        keep_region: bool = False,
+    ) -> None:
+        """Erase the wait region unless a hold or an image retry owns it.
+
+        A held generation that succeeds leaves the region open for the caller to
+        erase once the plan is visible, and a candidate image rejection leaves it
+        open because the fallback retries immediately — so the retry's
+        ``begin_waiting`` only relabels the open region rather than erasing and
+        redrawing the spinner. A raised failure or interrupt leaves ``completed``
+        false, so the region is erased here before the error propagates.
+        """
+        if interactor is None or keep_region or (hold_wait and completed):
+            return
+        interactor.end_waiting()
 
     def _run_preflight_check(self) -> None:
         """Ensures system is configured before attempting generation.
@@ -326,6 +397,224 @@ class PlanningService(IPlanningUseCase):
         if hasattr(response, "choices") and len(response.choices) > 0:
             return getattr(response.choices[0].message, "content", "") or ""
         return ""
+
+    def _build_user_content(
+        self, full_context: str, context: ProjectContext
+    ) -> MessageContent:
+        """Return the user content: a plain string, or a labelled content list.
+
+        A text-only turn keeps the plain string so every existing caller and
+        assertion is untouched. An image-bearing turn returns an ordered list —
+        the text prefix, then per attachment a label naming the file followed by
+        its bytes — so the model sees each image directly after the label that
+        ties it to the file it came from.
+        """
+        if not context.attachments:
+            return full_context
+
+        # ``detail`` is an image-request field, not a completion-level parameter,
+        # so the knob is read only on an image-bearing turn and placed inside the
+        # ``image_url`` object. An unset knob omits the key, keeping the request
+        # shape every existing caller already sends.
+        detail = self._config_service.get_setting("read.image_detail", "")
+        content: List[Dict[str, Any]] = [{"type": "text", "text": full_context}]
+        for attachment in context.attachments:
+            # A URL image's bytes were fetched during assembly and ride on the
+            # context, so only a local image is read back from disk.
+            data = context.attachment_data.get(attachment.path)
+            if data is None:
+                data = self._file_system_manager.read_file_bytes(attachment.path)
+            content.append({"type": "text", "text": image_request_label(attachment)})
+            image_url: Dict[str, Any] = {
+                "url": to_data_url(attachment.media_type, data)
+            }
+            if detail:
+                image_url["detail"] = detail
+            content.append({"type": "image_url", "image_url": image_url})
+        return content
+
+    def _build_messages(
+        self, system_prompt: str, full_context: str, context: ProjectContext
+    ) -> list[Dict[str, Any]]:
+        """Assemble the request messages from the system prompt and user content."""
+        return [
+            {"role": "system", "content": system_prompt},
+            {
+                "role": "user",
+                "content": self._build_user_content(full_context, context),
+            },
+        ]
+
+    def _prepare_generation_request(
+        self,
+        turn_path: Path,
+        system_prompt: str,
+        full_context: str,
+        context: ProjectContext,
+    ) -> list[Dict[str, Any]]:
+        """Record the payload as this turn's ``input.md`` and build the messages.
+
+        Writing the file before the call keeps the exact payload the request
+        carried even when generation fails, and building the messages from the
+        same ``full_context`` keeps the recorded file and the sent request
+        identical by construction — so the up-front-degraded path and the
+        catch-and-retry path cannot drift apart.
+        """
+        self._file_system_manager.write_file(
+            (turn_path / "input.md").as_posix(), full_context
+        )
+        return self._build_messages(system_prompt, full_context, context)
+
+    def _run_generation_with_image_fallback(  # noqa: PLR0913 - the call inputs are already resolved in generate_plan; a parameter object would only relocate the same fields
+        self,
+        turn_path: Path,
+        system_prompt: str,
+        context: ProjectContext,
+        model: str,
+        meta: Dict[str, Any],
+        llm_overrides: Optional[Dict[str, Any]],
+        *,
+        agent_name: str,
+        hold_wait: bool = False,
+    ) -> tuple[Any, int, str, float, ProjectContext]:
+        """Generate the turn, degrading image input instead of ending the session.
+
+        Images this model already refused are degraded before the request is
+        built, so a later turn neither re-sends nor re-bills them while a
+        different image is still sent. When the provider signals a rejection
+        candidate — the request carried an image and failed permanently for a
+        reason that is not authentication — the named digests are stripped and
+        the request retried once. Only a passing confirmation records the image
+        as refused, because the retry clearing the failure proves the image was
+        the cause; a still-failing retry surfaces its own failure instead of the
+        original cause, so an unrelated fault is reported as itself, and a second
+        rejection is translated from its own provider cause. The first attempt
+        leaves the wait region open across the retry, so the spinner is relabelled
+        instead of erased and redrawn. Only the first attempt announces the turn,
+        so a degraded retry never re-renders the telemetry block. The returned
+        context is the one actually sent.
+        """
+        full_context = f"{context.header}\n{context.content}"
+
+        recorded = self._recorded_rejected_digests(meta, model, context.attachments)
+        if recorded and context.attachments:
+            full_context, context = self._degrade_image_context(
+                full_context, context, model, recorded
+            )
+
+        messages = self._prepare_generation_request(
+            turn_path, system_prompt, full_context, context
+        )
+
+        try:
+            response, token_count, plan_content, turn_cost = (
+                self._run_interruptible_generation(
+                    messages,
+                    model,
+                    meta,
+                    llm_overrides,
+                    agent_name=agent_name,
+                    hold_wait=hold_wait,
+                    attachments=context.attachments,
+                )
+            )
+        except ImageRejectionCandidateError as candidate:
+            try:
+                full_context, context = self._degrade_image_context(
+                    full_context, context, model, candidate.digests
+                )
+                messages = self._prepare_generation_request(
+                    turn_path, system_prompt, full_context, context
+                )
+                try:
+                    response, token_count, plan_content, turn_cost = (
+                        self._run_interruptible_generation(
+                            messages,
+                            model,
+                            meta,
+                            llm_overrides,
+                            agent_name=agent_name,
+                            hold_wait=hold_wait,
+                            attachments=context.attachments,
+                            display_telemetry=False,
+                        )
+                    )
+                except ImageRejectionCandidateError as second_candidate:
+                    # The retry still sent an image the model refused, so that
+                    # rejection's provider cause is the real failure; translate it
+                    # to a domain error rather than letting a raw library type
+                    # escape.
+                    raise LlmApiError(
+                        f"LLM Completion failed: {second_candidate.cause}"
+                    ) from second_candidate.cause
+            except BaseException:
+                # The first attempt left the wait region open for this retry, so
+                # any failure here must erase it before the error propagates; an
+                # already-closed region makes this a no-op.
+                if self._user_interactor:
+                    self._user_interactor.end_waiting()
+                raise
+            self._record_rejected_digests(meta, model, candidate.digests)
+
+        return response, token_count, plan_content, turn_cost, context
+
+    def _recorded_rejected_digests(
+        self,
+        meta: Dict[str, Any],
+        model: str,
+        attachments: Sequence[ImageAttachment],
+    ) -> List[str]:
+        """Return the digests ``model`` already refused, so only they are skipped.
+
+        The record maps a model to the digests it refused, so a different image
+        in the same turn is still sent and inspected. A legacy record that stored
+        a bare list of model strings means that model refused every image it was
+        sent, so every current attachment counts as recorded.
+        """
+        record = meta.get("images_unsupported")
+        if isinstance(record, dict):
+            return list(record.get(model, []))
+        if isinstance(record, list) and model in record:
+            return [attachment.digest for attachment in attachments]
+        return []
+
+    def _record_rejected_digests(
+        self, meta: Dict[str, Any], model: str, digests: Sequence[str]
+    ) -> None:
+        """Record each ``digest`` as refused by ``model``, deduplicated."""
+        record = meta.get("images_unsupported")
+        if not isinstance(record, dict):
+            record = {}
+            meta["images_unsupported"] = record
+        recorded = record.setdefault(model, [])
+        for digest in digests:
+            if digest not in recorded:
+                recorded.append(digest)
+
+    def _degrade_image_context(
+        self,
+        full_context: str,
+        context: ProjectContext,
+        model: str,
+        digests: Sequence[str],
+    ) -> tuple[str, ProjectContext]:
+        """Rewrite the named image references and drop only those bytes.
+
+        Each listed digest has its reference line replaced with the statement
+        naming the refusing model, and only those attachments are removed, so an
+        unrecorded image carried in the same turn is still inspected.
+        """
+        targets = set(digests)
+        degraded = full_context
+        remaining: List[ImageAttachment] = []
+        for attachment in context.attachments:
+            if attachment.digest in targets:
+                degraded = degraded.replace(
+                    image_reference_line(attachment), image_unsupported_line(model)
+                )
+            else:
+                remaining.append(attachment)
+        return degraded, replace(context, attachments=remaining)
 
     def _display_telemetry(
         self,

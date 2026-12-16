@@ -11,6 +11,10 @@ the first of these that names one:
 
 The stored key belongs to one endpoint, so the endpoint is found first.
 
+The endpoint is the platform's address, the one ``CMPND_ENDPOINT`` names and
+``cmpnd login`` stores keys under. :func:`endpoints` finds it, and the platform
+states its API and ingest addresses (:class:`cmpnd_ingest.endpoints.Endpoints`).
+
 This module imports only the standard library at module scope, because
 :mod:`cmpnd.credentials` must import in a hosted kernel. The credential store is
 imported when a call reaches it.
@@ -20,15 +24,23 @@ from __future__ import annotations
 
 import os
 
-DEFAULT_ENDPOINT = "https://platform.cmpnd.ai"
+from cmpnd_ingest.endpoints import HOSTED_APP, Endpoints
+
+DEFAULT_ENDPOINT = HOSTED_APP
 
 # A hosted kernel sets this in its own environment (cmpnd.credentials reads it too).
 SANDBOX_ENV = "CMPND_SANDBOX"
 
 
-def endpoint(explicit: str | None, configured: str | None = None) -> str:
-    """The argument, else the configured endpoint, else ``CMPND_ENDPOINT``, else the public platform."""
-    return explicit or configured or os.getenv("CMPND_ENDPOINT") or DEFAULT_ENDPOINT
+def endpoints(explicit: str | Endpoints | None, configured: Endpoints | None = None) -> Endpoints:
+    """The argument's platform, else the configured one, else ``CMPND_ENDPOINT``'s, else the public platform."""
+    if isinstance(explicit, Endpoints):
+        return explicit
+    if explicit:
+        return Endpoints(explicit)
+    if configured is not None:
+        return configured
+    return Endpoints(os.getenv("CMPND_ENDPOINT") or DEFAULT_ENDPOINT)
 
 
 def api_key(explicit: str | None, for_endpoint: str, configured: str | None = None) -> str | None:

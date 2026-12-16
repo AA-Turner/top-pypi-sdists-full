@@ -7,8 +7,9 @@ use super::{
     DownloadedIdList, ID_LIST_DOWNLOAD_CONCURRENCY, IdListDownloadJob, PrivateBuildAttempt,
     publication_stopped, snapshot_http,
 };
+use crate::id_list_snapshot;
 use crate::id_lists_adapter::{
-    IdListManifest,
+    IdListEncoding, IdListManifest,
     id_list_load_timing::{self, Phase},
     id_list_propagation::downloaded_range,
 };
@@ -22,7 +23,6 @@ use crate::networking::{
 };
 use crate::observability::observability_client_adapter::{MetricType, ObservabilityEvent};
 use crate::observability::ops_stats::OpsStatsForInstance;
-use crate::portable_id_list_ef;
 use crate::sdk_diagnostics::marker::{ActionType, KeyType, Marker, StepType};
 use crate::{StatsigErr, StatsigOptions};
 use std::{collections::HashMap, io::Read, ops::Range, sync::Arc};
@@ -75,8 +75,8 @@ impl IdListHttpTransport {
             .download_id_list_file_api
             .as_deref()
             .map(url::Url::parse);
-        // Snapshot negotiation disables redirects, so it requires explicit opt-in.
-        let snapshot_enabled = options.enable_id_list_elias_fano == Some(true)
+        let snapshot_enabled = IdListEncoding::from_options(Some(options))
+            == IdListEncoding::EliasFano
             && matches!(&download_id_list_file_api, Some(Ok(endpoint)) if snapshot_http::supports_snapshots(endpoint));
 
         Self {
@@ -256,11 +256,14 @@ impl IdListHttpTransport {
                 .await;
             id_list_load_timing::end_phase(Phase::HttpBody, started);
             let response = response.map_err(StatsigErr::NetworkError)?;
-            if response
+            let is_snapshot = response
                 .data
                 .as_ref()
-                .is_some_and(snapshot_http::is_snapshot_response)
-            {
+                .is_some_and(snapshot_http::is_snapshot_response);
+            if started.is_some() && response.data.is_some() {
+                id_list_load_timing::record_response_format(is_snapshot);
+            }
+            if is_snapshot {
                 if !offer_snapshot {
                     return Err(StatsigErr::InvalidOperation(
                         "unsolicited ID-list snapshot".into(),
@@ -341,7 +344,7 @@ impl IdListHttpTransport {
             ("Accept-Encoding".into(), "identity".into()),
         ]);
         if offer_snapshot {
-            headers.insert("Accept".into(), portable_id_list_ef::MEDIA_TYPE.into());
+            headers.insert("Accept".into(), id_list_snapshot::MEDIA_TYPE.into());
         }
         if let Some(etag) = pending
             .etag
@@ -478,7 +481,7 @@ fn normalize_id_list_download(
     };
     // A proxy can strip the snapshot headers even when the body is valid UTF-8.
     let reject_snapshot = |prefix: &[u8], total| {
-        if portable_id_list_ef::matches_v1_prefix(prefix, total) {
+        if id_list_snapshot::matches_v1_prefix(prefix, total) {
             return Err(request_failed(
                 "Received a binary ID-list snapshot as raw data",
             ));
@@ -536,7 +539,7 @@ fn normalize_id_list_download(
     // A range can split the count itself, which can contain an LF. Inspect the
     // prefix against the whole representation before publishing a line.
     if check_snapshot_body && committed_start == 0 {
-        if !pending.bytes.is_empty() && pending.bytes.len() < portable_id_list_ef::V1_COUNT_BYTES {
+        if !pending.bytes.is_empty() && pending.bytes.len() < id_list_snapshot::V1_COUNT_BYTES {
             bytes.splice(..0, pending.bytes.drain(..));
         }
         let prefix = if pending.bytes.is_empty() {
@@ -556,8 +559,8 @@ fn normalize_id_list_download(
             .filter(|_| {
                 !(check_snapshot_body
                     && committed_start == 0
-                    && range.end < portable_id_list_ef::V1_COUNT_BYTES as u64
-                    && portable_id_list_ef::matches_partial_v1_count(&bytes, total))
+                    && range.end < id_list_snapshot::V1_COUNT_BYTES as u64
+                    && id_list_snapshot::matches_partial_v1_count(&bytes, total))
             })
             .map(|i| i + 1)
     };

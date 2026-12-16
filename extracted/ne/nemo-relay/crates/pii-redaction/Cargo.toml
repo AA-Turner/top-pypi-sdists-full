@@ -5,6 +5,7 @@
 name = "nemo-relay-pii-redaction"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "First-party deterministic and model-backed PII redaction plugin surfaces for NeMo Relay."
@@ -13,25 +14,27 @@ readme = "README.md"
 [lints]
 workspace = true
 
-[features]
-default = []
-schema = ["dep:schemars", "nemo-relay/schema"]
-
 [dependencies]
 # First-party crates.
-nemo-relay.workspace = true
+nemo-relay-codecs.workspace = true
+nemo-relay-diagnostics.workspace = true
+nemo-relay-observability.workspace = true
+nemo-relay-plugin-host.workspace = true
+nemo-relay-runtime.workspace = true
+nemo-relay-types.workspace = true
 
 # Third-party dependencies.
+chrono.workspace = true
 log = { workspace = true, features = ["kv"] }
 regex.workspace = true
-schemars = { workspace = true, optional = true }
+schemars = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 sha2.workspace = true
 
 [dev-dependencies]
 # First-party crates.
-nemo-relay = { workspace = true, features = ["__test-plugin-host"] }
+nemo-relay-logging.workspace = true
 
 # Third-party dependencies.
 futures.workspace = true

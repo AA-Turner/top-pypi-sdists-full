@@ -9,7 +9,13 @@ run's first user message names another lane (a subagent task's prompt), so
 a chat and its task are scripted apart. A lane with no turn left says
 "Done."; anything else (a title) is answered at once.
 
-    python _approvals_site.py --serve SUSPEND_AFTER ARGS…   (the server)
+    python _approvals_site.py --serve SUSPEND_AFTER REVIEWER ARGS…   (the server)
+
+``REVIEWER``, a directory (``0``: none), gives the assistant an
+``approval_handler`` that approves a call whose arguments say "reviewed" and
+leaves the rest to the card. One that says "held" is approved only once the
+test lets it: the reviewer writes ``reviewing`` in that directory and waits
+for ``open`` there (see :func:`hold_review`).
 """
 
 from __future__ import annotations
@@ -18,11 +24,39 @@ import json
 import sys
 
 if __name__ == "__main__":  # the server, under the server's interpreter
+    import lovia.web.__main__ as cli
     import lovia.web.default
-    from lovia.web.__main__ import main
 
     lovia.web.default.SUSPEND_AFTER = float(sys.argv[2])
-    sys.exit(main(sys.argv[3:]))
+    if sys.argv[3] != "0":
+        import asyncio
+        from pathlib import Path
+
+        gate = Path(sys.argv[3])
+        built = cli.default_app
+
+        async def review(request, ctx):  # type: ignore[no-untyped-def]
+            if "held" in request.call.arguments:
+                (gate / "reviewing").touch()
+                for _ in range(1500):  # 30 s, then the card asks
+                    if (gate / "open").exists():
+                        (gate / "open").unlink()
+                        return "allow"
+                    await asyncio.sleep(0.02)
+                return "ask"
+            return "allow" if "reviewed" in request.call.arguments else "ask"
+
+        def reviewed(**kw):  # type: ignore[no-untyped-def]
+            inner = kw.get("customize")
+
+            def customize(agent):  # type: ignore[no-untyped-def]
+                agent = inner(agent) if inner is not None else agent
+                return agent.clone(approval_handler=review)
+
+            return built(**{**kw, "customize": customize})
+
+        cli.default_app = reviewed  # type: ignore[assignment]
+    sys.exit(cli.main(sys.argv[4:]))
 
 
 import contextlib  # noqa: E402  (not needed by the server)
@@ -101,7 +135,7 @@ class Model:
                 raw = self.rfile.read(int(self.headers["content-length"]))
                 try:
                     body = json.loads(raw)
-                    if not body.get("tools"):  # a title: not a run's call
+                    if not body.get("tools") or _titling(body):  # not a run's
                         msg = {"role": "assistant", "content": "A title"}
                         choice = {"index": 0, "message": msg, "finish_reason": "stop"}
                         data = json.dumps({"choices": [choice]}).encode()
@@ -166,6 +200,16 @@ class Model:
         sent = [b["messages"] for lane, b in self.bodies if lane == "main"]
         longest = max(sent, key=len, default=[])
         return [m["content"] for m in longest if m["role"] == "tool"]
+
+
+def _titling(body: dict) -> bool:
+    """A chat's title, which may offer tools too: it quotes the chat's first
+    message, so it would otherwise take a turn meant for a run."""
+    from lovia.web.titles import TITLE_INSTRUCTIONS
+
+    return any(
+        TITLE_INSTRUCTIONS in str(m.get("content")) for m in body.get("messages", [])
+    )
 
 
 def decisions(page: Any) -> list:
@@ -242,10 +286,14 @@ def coding(model_url: str, **assistant: Any) -> dict[str, Any]:
 
 
 @contextlib.contextmanager
-def serving_site(root: Path, conf: dict, suspend_after: float = 60) -> Iterator[Site]:
+def serving_site(
+    root: Path, conf: dict, suspend_after: float = 60, reviewer: bool = False
+) -> Iterator[Site]:
     """``lovia web`` in ``root/ws`` with ``conf`` as its config.json; an
-    unanswered card suspends its run after ``suspend_after`` seconds."""
-    for d in ("home", "ws", "other"):
+    unanswered card suspends its run after ``suspend_after`` seconds. With
+    ``reviewer``, calls whose arguments say "reviewed" need no card, and
+    ones that say "held" wait on :func:`hold_review`."""
+    for d in ("home", "ws", "other", "gate"):
         (root / d).mkdir()
     (root / "home" / "config.json").write_text(json.dumps(conf))
 
@@ -255,6 +303,7 @@ def serving_site(root: Path, conf: dict, suspend_after: float = 60) -> Iterator[
             str(HERE),
             "--serve",
             str(suspend_after),
+            str(root / "gate") if reviewer else "0",
             "--port",
             str(port),
             "--home",
@@ -264,3 +313,21 @@ def serving_site(root: Path, conf: dict, suspend_after: float = 60) -> Iterator[
 
     with serving(command, root) as url:
         yield Site(url, root)
+
+
+@contextlib.contextmanager
+def hold_review(site: Site, timeout: float = 10.0) -> Iterator[None]:
+    """Wait until the reviewer is reviewing a "held" call; the body runs
+    while it waits, and leaving lets it approve."""
+    import time
+
+    gate = site.root / "gate"
+    deadline = time.monotonic() + timeout
+    while not (gate / "reviewing").exists():
+        assert time.monotonic() < deadline, "the reviewer was never asked"
+        time.sleep(0.02)
+    (gate / "reviewing").unlink()
+    try:
+        yield
+    finally:
+        (gate / "open").touch()

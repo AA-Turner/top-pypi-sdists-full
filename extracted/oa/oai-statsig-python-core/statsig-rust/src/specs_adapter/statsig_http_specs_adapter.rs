@@ -28,8 +28,8 @@ use chrono::Utc;
 use parking_lot::RwLock;
 use percent_encoding::percent_encode;
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Weak};
 use std::time::Duration;
 use tokio::sync::Notify;
 use tokio::time::sleep;
@@ -49,8 +49,19 @@ pub(crate) enum SpecsBody {
     Optional,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SpecsRequestKind {
+    Poll,
+    Full,
+    DeltaOnly,
+}
+
 pub const DEFAULT_SYNC_INTERVAL_MS: u32 = 10_000;
 const DEFAULT_INIT_REQUEST_TIMEOUT_MS: u64 = 5_000;
+
+#[cfg(all(test, feature = "with_grpc"))]
+#[path = "grpc_delta_http.rs"]
+mod grpc_delta_http;
 
 #[cfg(test)]
 #[path = "__tests__/state_read_retry_tests.rs"]
@@ -219,10 +230,10 @@ impl StatsigHttpSpecsAdapter {
             background_retry_policy: retry_override.unwrap_or(BACKGROUND_RETRY_POLICY),
             listener: RwLock::new(None),
             network: network.clone(),
-            remote_config_value_hydrator: Arc::new(RemoteConfigValueHydrator::new_with_ops_stats(
-                network,
-                ops_stats.clone(),
-            )),
+            remote_config_value_hydrator: Arc::new(
+                RemoteConfigValueHydrator::new_with_ops_stats(network, ops_stats.clone())
+                    .with_options(options_ref),
+            ),
             specs_url,
             remote_config_value_source_url: options_ref.remote_config_value_source_url.clone(),
             fallback_url,
@@ -433,10 +444,29 @@ impl StatsigHttpSpecsAdapter {
         trigger: SpecsSyncTrigger,
         supports_proto: bool,
     ) -> RequestArgs {
+        self.build_request_args(
+            current_specs_info,
+            trigger,
+            supports_proto,
+            SpecsRequestKind::Poll,
+        )
+        .expect("ordinary polling can always fall back to a full request")
+    }
+
+    fn build_request_args(
+        &self,
+        current_specs_info: &SpecsInfo,
+        trigger: SpecsSyncTrigger,
+        supports_proto: bool,
+        kind: SpecsRequestKind,
+    ) -> Option<RequestArgs> {
         // Recheck at request time: a concurrent sync may have installed a partial snapshot.
         let listener = self.listener.try_read();
         let listener = listener.as_deref().and_then(Option::as_ref);
         let needs_full = listener.is_some_and(|l| l.as_listener().needs_blob_hydration_repair());
+        if needs_full && kind == SpecsRequestKind::DeltaOnly {
+            return None;
+        }
         let current_specs_info = if needs_full {
             &SpecsInfo::empty()
         } else {
@@ -462,16 +492,22 @@ impl StatsigHttpSpecsAdapter {
         };
 
         if let Some(cs) = &current_specs_info.checksum {
-            params.insert(
-                "checksum".to_string(),
-                percent_encode(cs.as_bytes(), percent_encoding::NON_ALPHANUMERIC).to_string(),
-            );
+            let checksum = if kind == SpecsRequestKind::Poll {
+                percent_encode(cs.as_bytes(), percent_encoding::NON_ALPHANUMERIC).to_string()
+            } else {
+                // The recovery transport encodes query values once.
+                cs.clone()
+            };
+            params.insert("checksum".to_string(), checksum);
         }
 
-        let use_deltas_next_req =
-            !needs_full && self.use_deltas_next_request.load(Ordering::SeqCst);
+        let use_deltas_next_req = kind != SpecsRequestKind::Full
+            && !needs_full
+            && self.use_deltas_next_request.load(Ordering::SeqCst);
         if use_deltas_next_req {
-            params.insert("accept_deltas".to_string(), "true".to_string());
+            if kind == SpecsRequestKind::Poll {
+                params.insert("accept_deltas".to_string(), "true".to_string());
+            }
             if let (true, Some(HttpSpecsListener::Store(store))) = (supports_proto, listener) {
                 if let Some(digest) = store.experiment_to_layer_sha256(current_specs_info) {
                     params.insert(
@@ -495,17 +531,17 @@ impl StatsigHttpSpecsAdapter {
             None
         };
 
-        RequestArgs {
+        Some(RequestArgs {
             url: config_specs_url(self.specs_url.as_str()),
             retries: self.retry_policy(trigger).attempts - 1,
             query_params: Some(params),
-            deltas_enabled: use_deltas_next_req,
+            deltas_enabled: kind == SpecsRequestKind::DeltaOnly || use_deltas_next_req,
             accept_gzip_response: true,
             diagnostics_key: Some(KeyType::DownloadConfigSpecs),
             timeout_ms,
             headers,
             ..RequestArgs::new()
-        }
+        })
     }
 
     pub async fn run_background_sync(self: Arc<Self>) {
@@ -890,22 +926,15 @@ impl SpecsAdapter for StatsigHttpSpecsAdapter {
         self: Arc<Self>,
         statsig_runtime: &Arc<StatsigRuntime>,
     ) -> Result<(), StatsigErr> {
-        self.output_policy.scope(async {
-        let weak_self: Weak<StatsigHttpSpecsAdapter> = Arc::downgrade(&self);
+        let _output_scope = self.output_policy.enter();
+        let weak_self = Arc::downgrade(&self);
         let interval_duration = self.sync_interval_duration;
         let shutdown_notify = self.shutdown_notify.clone();
 
         statsig_runtime.spawn("http_specs_bg_sync", move |rt_shutdown_notify| async move {
             loop {
                 tokio::select! {
-                    () = sleep(interval_duration) => {
-                        if let Some(strong_self) = weak_self.upgrade() {
-                            Self::run_background_sync(strong_self).await;
-                        } else {
-                            log_e!(TAG, "Strong reference to StatsigHttpSpecsAdapter lost. Stopping background sync");
-                            break;
-                        }
-                    }
+                    () = sleep(interval_duration) => {}
                     () = rt_shutdown_notify.notified() => {
                         log_d!(TAG, "Runtime shutdown. Shutting down specs background sync");
                         break;
@@ -915,11 +944,19 @@ impl SpecsAdapter for StatsigHttpSpecsAdapter {
                         break;
                     }
                 }
+
+                let Some(adapter) = weak_self.upgrade() else {
+                    log_e!(
+                        TAG,
+                        "Strong reference to StatsigHttpSpecsAdapter lost. Stopping background sync"
+                    );
+                    break;
+                };
+                adapter.run_background_sync().await;
             }
         })?;
 
         Ok(())
-            }).await
     }
 
     async fn shutdown(
@@ -934,6 +971,10 @@ impl SpecsAdapter for StatsigHttpSpecsAdapter {
                 Ok(())
             })
             .await
+    }
+
+    fn retries_failed_start(&self) -> bool {
+        true
     }
 
     fn get_type_name(&self) -> String {

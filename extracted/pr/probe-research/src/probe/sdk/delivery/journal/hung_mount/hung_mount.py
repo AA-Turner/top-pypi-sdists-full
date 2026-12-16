@@ -101,7 +101,7 @@ class AppendHelper:
         self._thread: threading.Thread | None = None
 
     def run(self, work: Callable[[], Any], *, bound: float, landing: Any,
-            on_late_error: Callable[[BaseException], None] | None = None) -> Any:
+            on_late_error: Callable[[BaseException], None] | None = None, can_skip: bool = False) -> Any:
         """``work()`` on the helper: its answer, or its error raised here. ``landing`` when the caller gave up after
         the write was claimed (it lands when the outbox answers; ``on_late_error`` hears if it fails after all).
         `OutboxNotAnswering` when nothing was claimed in ``bound`` + `HAND_BACK_SECONDS`, or at once while the
@@ -116,6 +116,8 @@ class AppendHelper:
                 self._jobs.append(job)
                 self._changed.notify_all()
         if job is None:
+            if can_skip:  # work its caller may go without never blocks this thread (`sink.run_on_home`)
+                raise OutboxNotAnswering(self.directory, bound)
             return work()  # no thread could start (the interpreter is exiting): as before, on this thread
         return self._wait_for(job, landing)
 
@@ -228,9 +230,12 @@ def get_append_helper(directory: Any) -> AppendHelper:
 
 
 def run_bounded(directory: Any, work: Callable[[], Any], *, bound: float | None, landing: Any,
-                on_late_error: Callable[[BaseException], None] | None = None) -> Any:
+                on_late_error: Callable[[BaseException], None] | None = None, can_skip: bool = False) -> Any:
     """``work()`` within ``bound`` seconds on the outbox's helper (`AppendHelper.run`); on this thread when there is
-    no bound (`0`) or this already is a helper."""
+    no bound (None: `PROBE_OUTBOX_LOCK_TIMEOUT_SEC` of 0) or this already is a helper. A bound of 0 still runs on the
+    helper: its caller waits `HAND_BACK_SECONDS` (`sink.run_on_home`). ``can_skip``: when no helper thread can start,
+    `OutboxNotAnswering` rather than ``work()`` on this thread."""
     if bound is None or getattr(_current, "job", None) is not None:
         return work()
-    return get_append_helper(directory).run(work, bound=bound, landing=landing, on_late_error=on_late_error)
+    return get_append_helper(directory).run(work, bound=bound, landing=landing, on_late_error=on_late_error,
+                                            can_skip=can_skip)

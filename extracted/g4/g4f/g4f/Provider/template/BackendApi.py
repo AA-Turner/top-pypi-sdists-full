@@ -8,20 +8,21 @@ from ...image import to_data_uri
 from ...providers.base_provider import AsyncGeneratorProvider, ProviderModelMixin
 from ...providers.response import RawResponse
 from ... import debug
+from typing import Any, Optional
 
 
 class BackendApi(AsyncGeneratorProvider, ProviderModelMixin):
     ssl = None
-    headers = {}
+    headers: dict[str, str] = {}
 
     @classmethod
     async def create_async_generator(
         cls,
         model: str,
         messages: Messages,
-        media: MediaListType = None,
-        api_key: str = None,
-        **kwargs,
+        media: Optional[MediaListType] = None,
+        api_key: Optional[str] = None,
+        **kwargs: Any,
     ) -> AsyncResult:
         debug.log(f"{cls.__name__}: {api_key}")
         if media is not None:

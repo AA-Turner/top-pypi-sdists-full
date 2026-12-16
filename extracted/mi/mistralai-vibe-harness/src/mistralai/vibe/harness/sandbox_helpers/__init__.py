@@ -67,7 +67,7 @@ from .workspace import (
 if TYPE_CHECKING:
     from .processes.windows import ProcessTreeJob
 
-BUNDLE_DIGEST = "sha256:50f851663327e34e1fe61e9c5e9bd502cc8de7f0f0924d413e74da42fe2a40cc"
+BUNDLE_DIGEST = "sha256:095607bcde4393602e5187f1d214513c78800112b706fc334dbd5b77bc3dd331"
 FILE_DIFF_PREVIEW_BLOCKS_ANNOTATION_KEY = "mistralai.vibe.harness.file_diff_preview_blocks"
 # The exact text a write or an edit replaced, so a reader can restore the file.
 # Not exact on hosts that redact secrets from tool output: the mask replaces them.

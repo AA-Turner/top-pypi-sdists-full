@@ -4,7 +4,8 @@ import json
 import logging
 import os
 import shlex
-import shutil
+import shutil  # noqa: F401 -- retained for test_checkpoint_undo_identity
+import stat
 import subprocess
 import tempfile
 import time
@@ -19,13 +20,22 @@ from tensor_grep.cli._index_lock import (
     atomic_write_bytes_confined,
     atomic_write_json,
     dir_identity,
-    index_lock,
+)
+from tensor_grep.cli._index_lock import (
+    index_lock as index_lock,
 )
 
 # The creation helper reads these through this module so existing monkeypatch seams remain live.
+from tensor_grep.cli.checkpoint_create import filesystem_snapshot_entries
 from tensor_grep.cli.checkpoint_retention import (
     _check_checkpoint_disk_budget,  # noqa: F401
     _select_retained_checkpoints,  # noqa: F401 -- retained module attribute used by tests
+    commit_rebuilt_index,
+    is_confined_metadata_entry,
+    load_evicted_checkpoint_ids,
+    rebuild_missing_indexes_from_metadata,
+    resolve_latest_checkpoint_impl,
+    validate_checkpoint_storage_confined,
 )
 from tensor_grep.cli.checkpoint_scope import (
     matches_scoped_paths,
@@ -34,11 +44,14 @@ from tensor_grep.cli.checkpoint_scope import (
     undo_prune_candidates,
 )
 from tensor_grep.cli.checkpoint_undo_io import (
+    PriorContent,
     close_published_identity,
     publish_restored_file,
+    publish_restored_symlink,
     read_for_rollback,
     rollback_overwrites,
     rollback_removes,
+    stage_snapshot_entry,
     unlink_with_pinned_parent,
 )
 from tensor_grep.cli.subprocess_policy import configured_git_timeout_seconds, run_subprocess
@@ -210,7 +223,9 @@ def _resolve_within_root(root: Path, root_resolved: Path, rel_path: str) -> Path
     return resolved
 
 
-def _resolve_parent_within_root(root: Path, root_resolved: Path, rel_path: str) -> tuple[Path, str]:
+def _resolve_parent_within_root(
+    root: Path, root_resolved: Path, rel_path: str, *, require_exists: bool = True
+) -> tuple[Path, str]:
     """Resolve ONLY the parent chain of ``root / rel_path`` and assert containment.
 
     Create-side twin of the undo-side snapshot-source guard in ``_resolve_within_root``
@@ -226,7 +241,12 @@ def _resolve_parent_within_root(root: Path, root_resolved: Path, rel_path: str) 
     helper must NOT copy ``_resolve_within_root``'s leaf-following ``resolve()``).
     """
     candidate = Path(rel_path)
-    if candidate.is_absolute() or any(part == ".." for part in candidate.parts):
+    if (
+        candidate.is_absolute()
+        or candidate.drive
+        or not candidate.name
+        or any(part == ".." for part in candidate.parts)
+    ):
         raise ValueError(f"Refusing checkpoint entry outside root: {rel_path!r}")
     parent_resolved = (root / candidate).parent.resolve()
     if parent_resolved != root_resolved and root_resolved not in parent_resolved.parents:
@@ -236,10 +256,18 @@ def _resolve_parent_within_root(root: Path, root_resolved: Path, rel_path: str) 
             "resolves outside the checkpoint root)"
         )
     leaf = candidate.name
-    # lstat the leaf: a symlink at the leaf is SEEN as a link here and never followed;
-    # a vanished leaf is an honest missing-source OSError (the copy below would fail too).
-    os.lstat(parent_resolved / leaf)
+    if require_exists:
+        # lstat the leaf: a symlink at the leaf is SEEN as a link here and never followed;
+        # a vanished leaf is an honest missing-source OSError (the copy below would fail too).
+        os.lstat(parent_resolved / leaf)
     return parent_resolved, leaf
+
+
+def _resolve_leaf_under_confined_parent(root: Path, root_resolved: Path, rel_path: str) -> Path:
+    parent_resolved, leaf = _resolve_parent_within_root(
+        root, root_resolved, rel_path, require_exists=False
+    )
+    return parent_resolved / leaf
 
 
 @dataclass
@@ -311,6 +339,7 @@ class CheckpointLatestResult:
     checkpoint_id: str
     root: str
     mode: str
+    target_path: str | None = None
 
 
 @dataclass(frozen=True)
@@ -616,20 +645,33 @@ def _load_index(root: Path) -> list[CheckpointRecord]:
 
 
 def _rebuild_index_from_checkpoint_metadata(root: Path) -> Path | None:
+    if not validate_checkpoint_storage_confined(root):
+        return None
+    index_path = _index_path(root)
+    if index_path.is_symlink():
+        return None
+    if index_path.exists():
+        return index_path
     storage_dir = _checkpoint_storage_dir(root)
     if not storage_dir.exists():
         return None
+    try:
+        evicted_ids = load_evicted_checkpoint_ids(root)
+    except CheckpointCorruptError:
+        return None
     records: list[CheckpointRecord] = []
     for metadata_path in sorted(storage_dir.glob(f"*/{_METADATA_FILE}")):
+        if not is_confined_metadata_entry(metadata_path):
+            continue
         try:
             payload = json.loads(metadata_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+        except (OSError, json.JSONDecodeError, UnicodeDecodeError):
             continue
         if not isinstance(payload, dict) or payload.get("active", True) is False:
             continue
         checkpoint_id = str(payload.get("checkpoint_id") or metadata_path.parent.name)
         created_at = str(payload.get("created_at") or "")
-        if not checkpoint_id or not created_at:
+        if not checkpoint_id or not created_at or checkpoint_id in evicted_ids:
             continue
         records.append(
             CheckpointRecord(
@@ -645,12 +687,7 @@ def _rebuild_index_from_checkpoint_metadata(root: Path) -> Path | None:
     records.sort(key=lambda record: record.created_at, reverse=True)
     if not records:
         return None
-    # q10 RMW race: this is a 4th writer of index.json (reached from the discovery/list path
-    # via _full_checkpoint_index_paths) that can otherwise clobber, or be clobbered by,
-    # create_checkpoint's RMW outside the new lock.
-    with index_lock(_index_path(root)):
-        _write_index(root, records)
-    return _index_path(root)
+    return commit_rebuilt_index(root, records)
 
 
 def _write_index(root: Path, records: list[CheckpointRecord], *, owner: Any | None = None) -> None:
@@ -712,26 +749,11 @@ def _git_snapshot_entries(root: Path) -> tuple[dict[str, bool], list[str]]:
 
 
 def _filesystem_snapshot_entries(root: Path) -> dict[str, bool]:
-    entries: dict[str, bool] = {}
-    # Audit HIGH (symlink disclosure): os.walk with followlinks=False (the default) does NOT
-    # descend symlinked directories, so a symlink pointing OUTSIDE the checkpoint root cannot pull
-    # out-of-root file CONTENT into the snapshot. Symlinked files are skipped too — a checkpoint
-    # restores content, and copying a link's target would disclose out-of-root data (and could
-    # re-materialize it into the tree on undo). rglob previously followed symlinked dirs.
-    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
-        dirnames[:] = sorted(name for name in dirnames if not _is_ignored_snapshot_dir(name))
-        for filename in sorted(filenames):
-            full = Path(dirpath) / filename
-            if full.is_symlink():
-                continue
-            try:
-                relative = full.relative_to(root)
-            except ValueError:
-                continue
-            if any(_is_ignored_snapshot_dir(part) for part in relative.parts):
-                continue
-            entries[relative.as_posix()] = True
-    return dict(sorted(entries.items()))
+    return filesystem_snapshot_entries(
+        root,
+        is_ignored_dir=_is_ignored_snapshot_dir,
+        walk_fn=os.walk,
+    )
 
 
 def _snapshot_entries(scope: _CheckpointScope) -> tuple[dict[str, bool], list[str]]:
@@ -956,19 +978,7 @@ def _full_checkpoint_index_paths(search_root: Path) -> set[Path]:
         )
     except OSError:
         pass
-    try:
-        for metadata_path in search_root.rglob(_METADATA_FILE):
-            if (
-                metadata_path.parent.parent.name != _CHECKPOINTS_SUBDIR
-                or metadata_path.parent.parent.parent.name != _CHECKPOINT_DIRNAME
-            ):
-                continue
-            root = metadata_path.parent.parent.parent.parent
-            rebuilt = _rebuild_index_from_checkpoint_metadata(root)
-            if rebuilt is not None:
-                index_paths.add(rebuilt)
-    except OSError:
-        pass
+    rebuild_missing_indexes_from_metadata(search_root, index_paths)
     return index_paths
 
 
@@ -1067,53 +1077,9 @@ def discover_cached_checkpoint_scopes(path: str = ".") -> list[CheckpointScopeRe
 
 
 def resolve_latest_checkpoint(path: str = ".") -> CheckpointLatestResult:
-    scope = describe_checkpoint_scope(path)
-    if scope.checkpoints:
-        record = scope.checkpoints[0]
-        return CheckpointLatestResult(
-            checkpoint_id=record.checkpoint_id,
-            root=scope.root,
-            mode=scope.mode,
-        )
+    from typing import cast
 
-    resolved = Path(path).expanduser().resolve()
-    search_root = resolved if resolved.is_dir() else resolved.parent
-    discovered = [
-        child_scope
-        for child_scope in [
-            *discover_nearby_checkpoint_scopes(path),
-            *discover_cached_checkpoint_scopes(path),
-        ]
-        if child_scope.checkpoints
-        and _path_is_relative_to(Path(child_scope.root).expanduser().resolve(), search_root)
-    ]
-    deduped: list[CheckpointScopeResult] = []
-    seen_roots: set[str] = set()
-    for child_scope in discovered:
-        key = child_scope.root.lower() if os.name == "nt" else child_scope.root
-        if key in seen_roots:
-            continue
-        seen_roots.add(key)
-        deduped.append(child_scope)
-    discovered = deduped
-    if not discovered:
-        raise CheckpointNotFoundError(f"No checkpoints found under {resolved}.")
-    if len(discovered) > 1:
-        roots = ", ".join(scope.root for scope in discovered[:5])
-        suffix = "" if len(discovered) <= 5 else f", ... ({len(discovered)} total)"
-        raise ValueError(
-            "Multiple checkpoint scopes found under "
-            f"{Path(path).expanduser().resolve()}; pass a narrower PATH or explicit checkpoint id. "
-            f"Scopes: {roots}{suffix}"
-        )
-
-    child_scope = discovered[0]
-    record = child_scope.checkpoints[0]
-    return CheckpointLatestResult(
-        checkpoint_id=record.checkpoint_id,
-        root=child_scope.root,
-        mode=child_scope.mode,
-    )
+    return cast(CheckpointLatestResult, resolve_latest_checkpoint_impl(path))
 
 
 def load_checkpoint_metadata(checkpoint_id: str, path: str = ".") -> dict[str, Any]:
@@ -1170,8 +1136,15 @@ def _paths_modified_since_checkpoint(
     return sorted(diverged), sorted(unchecked)
 
 
-def undo_checkpoint(checkpoint_id: str, path: str = ".") -> CheckpointUndoResult:
-    root, mode = _detect_checkpoint_root(Path(path))
+def undo_checkpoint(
+    checkpoint_id: str,
+    path: str = ".",
+    *,
+    _resolved_scope: tuple[Path, str] | None = None,
+) -> CheckpointUndoResult:
+    root, mode = (
+        _resolved_scope if _resolved_scope is not None else _detect_checkpoint_root(Path(path))
+    )
     metadata_path = _existing_metadata_path(root, checkpoint_id)
 
     metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
@@ -1200,10 +1173,11 @@ def undo_checkpoint(checkpoint_id: str, path: str = ".") -> CheckpointUndoResult
     #    containment helper used for targets, scoped to snapshot_dir, so any entry whose
     #    resolved source escapes the snapshot is refused before any file is touched.
     resolved_targets = {
-        rel_path: _resolve_within_root(root, root_resolved, rel_path) for rel_path in entries
+        rel_path: _resolve_leaf_under_confined_parent(root, root_resolved, rel_path)
+        for rel_path in entries
     }
     resolved_sources = {
-        rel_path: _resolve_within_root(snapshot_dir, snapshot_dir_resolved, rel_path)
+        rel_path: _resolve_leaf_under_confined_parent(snapshot_dir, snapshot_dir_resolved, rel_path)
         for rel_path in entries
     }
 
@@ -1219,35 +1193,7 @@ def undo_checkpoint(checkpoint_id: str, path: str = ".") -> CheckpointUndoResult
         str(metadata.get("created_at") or ""), resolved_targets
     )
 
-    # 2. Verify every snapshot source that should exist is present and readable BEFORE
-    #    mutating any file.  A missing or unreadable blob means the checkpoint is corrupt;
-    #    we must raise CheckpointCorruptError NOW — before removing or overwriting a
-    #    single working-tree file — so the caller's tree is left completely intact (H2).
-    missing: list[str] = []
-    for rel_path, exists in entries.items():
-        if not exists:
-            continue
-        source = resolved_sources[rel_path]
-        if not source.exists():
-            missing.append(rel_path)
-        else:
-            # Probe readability: a zero-length open is enough to catch permission errors.
-            try:
-                source.open("rb").close()
-            except OSError:
-                missing.append(rel_path)
-
-    if missing:
-        first = missing[0]
-        raise CheckpointCorruptError(
-            f"Checkpoint {checkpoint_id!r} is corrupt: "
-            f"{len(missing)} snapshot file(s) are missing or unreadable "
-            f"(first: {first!r}). "
-            "No working-tree files were modified.",
-            missing_files=missing,
-        )
-
-    # --- STAGING PHASE (copy into temp dir, no working-tree mutations yet) ---
+    # --- STAGING PHASE (validate + copy under pinned parent handles, no tree mutations yet) ---
     #
     # Stage every snapshot before attempting working-tree mutations; commit rollback is best effort.
 
@@ -1273,26 +1219,38 @@ def undo_checkpoint(checkpoint_id: str, path: str = ".") -> CheckpointUndoResult
                 raise CheckpointCorruptError(msg)
     expected_paths = set(entries.keys())
 
-    # Build a list of (staged_source, final_target) pairs for files to restore.
-    staging_pairs: list[tuple[Path, Path]] = []
+    # Build a list of (staged_source, final_target, is_dir_symlink) tuples to restore.
+    staging_pairs: list[tuple[Path, Path, bool]] = []
     staging_dir_obj = tempfile.TemporaryDirectory(prefix="tg-undo-staging-")
     try:
         staging_root = Path(staging_dir_obj.name)
 
         restored_files = 0
+        missing: list[str] = []
         for rel_path, exists in entries.items():
             target = resolved_targets[rel_path]
             if exists:
                 source = resolved_sources[rel_path]
                 staged = staging_root / Path(rel_path)
                 staged.parent.mkdir(parents=True, exist_ok=True)
-                # This copy is safe: source existence AND containment were verified in
-                # pre-flight (H2 + H3). follow_symlinks=False: a stored symlink stays a link
-                # and is never followed to re-materialize out-of-root content on undo
-                # (audit HIGH — symlink disclosure).
-                shutil.copy2(source, staged, follow_symlinks=False)
-                staging_pairs.append((staged, target))
+                staged_ok, is_dir_symlink = stage_snapshot_entry(
+                    snapshot_dir, snapshot_dir_resolved, source, staged, rel_path
+                )
+                if not staged_ok:
+                    missing.append(rel_path)
+                    continue
+                staging_pairs.append((staged, target, is_dir_symlink))
                 restored_files += 1
+
+        if missing:
+            first = missing[0]
+            raise CheckpointCorruptError(
+                f"Checkpoint {checkpoint_id!r} is corrupt: "
+                f"{len(missing)} snapshot file(s) are missing or unreadable "
+                f"(first: {first!r}). "
+                "No working-tree files were modified.",
+                missing_files=missing,
+            )
 
         # --- COMMIT PHASE (mutate working tree only after all copies succeed) ---
         #
@@ -1301,15 +1259,15 @@ def undo_checkpoint(checkpoint_id: str, path: str = ".") -> CheckpointUndoResult
         # here we attempt a best-effort revert of already-committed changes.
 
         removed_paths = 0
-        # round-7 rank-6: store (path, prior_bytes) -- NOT just the path -- so a commit-phase
+        # round-7 rank-6: store (path, prior_content) -- NOT just the path -- so a commit-phase
         # failure can recreate a file it already unlinked. Previously the revert had only the path
         # and permanently lost the content.
-        committed_removes: list[tuple[Path, bytes, os.stat_result, tuple[int, int]]] = []
+        committed_removes: list[tuple[Path, PriorContent, os.stat_result, tuple[int, int]]] = []
         restored_removes: dict[Path, list[tuple[int, int] | None]] = {}
         committed_overwrites: list[
             tuple[
                 Path,
-                bytes | None,
+                PriorContent | None,
                 os.stat_result | None,
                 tuple[int, int],
                 list[tuple[int, int] | None],
@@ -1318,61 +1276,44 @@ def undo_checkpoint(checkpoint_id: str, path: str = ".") -> CheckpointUndoResult
         ] = []
 
         try:
-            # Remove files that exist in the current tree but not in the snapshot.
-            for rel_path in sorted(set(current_entries) - expected_paths, reverse=True):
-                current_path = root / Path(rel_path)
-                if current_path.exists():
-                    # Task #297: fail CLOSED. Setting `removed_bytes = None` and unlinking anyway
-                    # destroys a file whose content was never captured, so `committed_removes`
-                    # cannot recreate it and the revert below provably cannot restore it -- the
-                    # exact permanent loss the round-7 rank-6 note above says was fixed. Aborting
-                    # here is strictly better: the `except Exception` handler rolls back every
-                    # mutation already applied and re-raises, so the tree stays consistent.
-                    removed_info = current_path.lstat()
+            removal_targets = [
+                root / Path(rel_path)
+                for rel_path in sorted(set(current_entries) - expected_paths, reverse=True)
+            ] + [resolved_targets[rel_path] for rel_path, exists in entries.items() if not exists]
+            for remove_path in removal_targets:
+                if os.path.lexists(remove_path):
+                    # Task #297: fail CLOSED if rollback capture fails, rolling back already
+                    # applied mutations so no file is permanently lost.
+                    removed_info = remove_path.lstat()
                     removed_bytes, removed_parent, removed_leaf = read_for_rollback(
-                        root, current_path, checkpoint_id, _bytes_or_abort_undo
+                        root, remove_path, checkpoint_id, _bytes_or_abort_undo
                     )
                     if (removed_info.st_dev, removed_info.st_ino) != removed_leaf:
                         raise OSError("checkpoint removal target changed during rollback read")
                     committed_removes.append((
-                        current_path,
+                        remove_path,
                         removed_bytes,
                         removed_info,
                         removed_parent,
                     ))
-                    unlink_with_pinned_parent(root, current_path, removed_parent, removed_leaf)
+                    unlink_with_pinned_parent(
+                        root,
+                        remove_path,
+                        removed_parent,
+                        removed_leaf,
+                        allow_reparse_leaf=stat.S_ISLNK(removed_info.st_mode),
+                    )
                     removed_paths += 1
 
-            # Remove files that the snapshot records as deleted.
-            for rel_path, exists in entries.items():
-                if not exists:
-                    target = resolved_targets[rel_path]
-                    if target.exists():
-                        # Task #297, same reasoning as the branch above.
-                        removed_info = target.lstat()
-                        removed_bytes, removed_parent, removed_leaf = read_for_rollback(
-                            root, target, checkpoint_id, _bytes_or_abort_undo
-                        )
-                        if (removed_info.st_dev, removed_info.st_ino) != removed_leaf:
-                            raise OSError("checkpoint removal target changed during rollback read")
-                        committed_removes.append((
-                            target,
-                            removed_bytes,
-                            removed_info,
-                            removed_parent,
-                        ))
-                        unlink_with_pinned_parent(root, target, removed_parent, removed_leaf)
-                        removed_paths += 1
-
             # Swap staged copies into the working tree.
-            for staged, target in staging_pairs:
+            for staged, target, is_dir_symlink in staging_pairs:
                 # Record pre-existing content for revert.
                 target.parent.mkdir(parents=True, exist_ok=True)
                 parent_identity = dir_identity(target.parent)
-                prior_bytes: bytes | None = None
+                prior_bytes: PriorContent | None = None
                 prior_info: os.stat_result | None = None
                 prior_leaf_identity: tuple[int, int] | None = None
-                if target.exists():
+                if os.path.lexists(target):
                     # Task #297: an unreadable target used to be OVERWRITTEN with
                     # `prior_bytes = None`, so its original content never reached
                     # `committed_overwrites` and the revert left it clobbered for good.
@@ -1404,17 +1345,31 @@ def undo_checkpoint(checkpoint_id: str, path: str = ".") -> CheckpointUndoResult
                 ) -> None:
                     published[0] = True
 
-                publish_restored_file(
-                    root,
-                    target,
-                    staged.read_bytes(),
-                    staged.stat(follow_symlinks=False),
-                    expected_parent_identity=parent_identity,
-                    expected_file_identity=prior_leaf_identity,
-                    expect_absent=prior_info is None,
-                    on_new_file_identity=record_published_identity,
-                    on_publication=mark_publication,
-                )
+                staged_info = staged.lstat()
+                if stat.S_ISLNK(staged_info.st_mode):
+                    publish_restored_symlink(
+                        root,
+                        target,
+                        os.readlink(staged),
+                        target_is_directory=is_dir_symlink,
+                        expected_parent_identity=parent_identity,
+                        expected_file_identity=prior_leaf_identity,
+                        expect_absent=prior_info is None,
+                        on_new_file_identity=record_published_identity,
+                        on_publication=mark_publication,
+                    )
+                else:
+                    publish_restored_file(
+                        root,
+                        target,
+                        staged.read_bytes(),
+                        staged_info,
+                        expected_parent_identity=parent_identity,
+                        expected_file_identity=prior_leaf_identity,
+                        expect_absent=prior_info is None,
+                        on_new_file_identity=record_published_identity,
+                        on_publication=mark_publication,
+                    )
 
         except BaseException as original_error:
             rollback_interruptions: list[BaseException] = []

@@ -61,6 +61,7 @@ class ProvisionSalesContractRequest(google.protobuf.message.Message):
     NEW_TERM_START_FIELD_NUMBER: builtins.int
     INVOICED_FIELD_NUMBER: builtins.int
     SALES_CONFIG_FIELD_NUMBER: builtins.int
+    OVERRIDE_TERM_START_TS_FIELD_NUMBER: builtins.int
     organization_id: builtins.int
     package_uid: builtins.str
     """The enterprise package the contract moves to."""
@@ -91,6 +92,13 @@ class ProvisionSalesContractRequest(google.protobuf.message.Message):
         Unset keeps the current prices and soft caps.
         """
 
+    @property
+    def override_term_start_ts(self) -> google.protobuf.timestamp_pb2.Timestamp:
+        """With timing COTERM, the start of the deal's term, at or before now. The deal
+        still applies now, but in a new term anchored to this date instead of the
+        current one. Usage before now stays on the current contract.
+        """
+
     def __init__(
         self,
         *,
@@ -102,9 +110,10 @@ class ProvisionSalesContractRequest(google.protobuf.message.Message):
         new_term_start: google.protobuf.timestamp_pb2.Timestamp | None = ...,
         invoiced: sentry_protos.billing.v1.services.contract.v2.billing_config_pb2.InvoicedConfig | None = ...,
         sales_config: sentry_protos.billing.v1.services.contract.v2.sales_config_pb2.SalesConfig | None = ...,
+        override_term_start_ts: google.protobuf.timestamp_pb2.Timestamp | None = ...,
     ) -> None: ...
-    def HasField(self, field_name: typing.Literal["_sales_config", b"_sales_config", "effective", b"effective", "invoiced", b"invoiced", "new_term_start", b"new_term_start", "sales_config", b"sales_config", "timing", b"timing"]) -> builtins.bool: ...
-    def ClearField(self, field_name: typing.Literal["_sales_config", b"_sales_config", "effective", b"effective", "invoiced", b"invoiced", "month_interval", b"month_interval", "new_term_start", b"new_term_start", "organization_id", b"organization_id", "package_uid", b"package_uid", "sales_config", b"sales_config", "timing", b"timing", "user_configs", b"user_configs"]) -> None: ...
+    def HasField(self, field_name: typing.Literal["_sales_config", b"_sales_config", "effective", b"effective", "invoiced", b"invoiced", "new_term_start", b"new_term_start", "override_term_start_ts", b"override_term_start_ts", "sales_config", b"sales_config", "timing", b"timing"]) -> builtins.bool: ...
+    def ClearField(self, field_name: typing.Literal["_sales_config", b"_sales_config", "effective", b"effective", "invoiced", b"invoiced", "month_interval", b"month_interval", "new_term_start", b"new_term_start", "organization_id", b"organization_id", "override_term_start_ts", b"override_term_start_ts", "package_uid", b"package_uid", "sales_config", b"sales_config", "timing", b"timing", "user_configs", b"user_configs"]) -> None: ...
     @typing.overload
     def WhichOneof(self, oneof_group: typing.Literal["_sales_config", b"_sales_config"]) -> typing.Literal["sales_config"] | None: ...
     @typing.overload

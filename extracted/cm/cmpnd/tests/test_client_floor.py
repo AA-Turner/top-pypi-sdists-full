@@ -10,6 +10,7 @@ from __future__ import annotations
 import ast
 import os
 import signal
+import sys
 import threading
 import time
 import warnings
@@ -51,6 +52,14 @@ def test_a_client_below_the_floor_is_told_to_upgrade_once() -> None:
     # A user who stays on this release on purpose learns from the warning itself
     # how to silence it.
     assert "CMPND_NO_UPGRADE_WARNING=1" in message
+
+
+def test_the_warning_names_the_callers_line() -> None:
+    with _http.new_client(transport=_answering({FLOOR: "0.47.0"})) as client:
+        with pytest.warns(client_floor.UpgradeRequiredWarning) as caught:
+            call_line = sys._getframe().f_lineno + 1
+            client.get("https://app.cmpnd.ai/api/v1/deployments")
+    assert (caught[0].filename, caught[0].lineno) == (__file__, call_line)
 
 
 def test_a_user_who_stays_on_purpose_can_silence_it(monkeypatch: pytest.MonkeyPatch) -> None:

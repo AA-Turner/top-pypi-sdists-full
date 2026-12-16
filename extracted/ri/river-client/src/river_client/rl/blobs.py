@@ -342,6 +342,28 @@ def _array_json(value, written):
     }
 
 
+def encode_json(value, *, sort_keys=False, surrogate_errors="replace"):
+    """Encode ``value`` as compact UTF-8 JSON bytes.
+
+    Valid UTF-8 takes the strict fast path; lone UTF-16 surrogates
+    (U+D800..U+DFFF) fall back to ``surrogate_errors`` (default ``"replace"``
+    so persisted blobs and manifests are always valid RFC 8259 UTF-8 JSON;
+    callers computing cryptographic digests may pass ``"surrogatepass"`` for
+    lossless encoding of distinct surrogate code points).
+    """
+    text = json.dumps(
+        value,
+        sort_keys=sort_keys,
+        ensure_ascii=False,
+        separators=(",", ":"),
+        allow_nan=False,
+    )
+    try:
+        return text.encode("utf-8")
+    except UnicodeEncodeError:
+        return text.encode("utf-8", errors=surrogate_errors)
+
+
 def encode_span(span, written=None):
     """A span's metadata record: its fields and array references, no array
     bytes. ``written`` maps ``id(array)`` to ``(file name, offset)`` for
@@ -357,9 +379,7 @@ def encode_span(span, written=None):
             chunk = {**chunk, "tokens": _array_json(raw["tokens"], written)}
         chunks.append(chunk)
     state["chunks"] = chunks
-    return json.dumps(
-        state, ensure_ascii=False, separators=(",", ":"), allow_nan=False
-    ).encode()
+    return encode_json(state)
 
 
 def _array_value(entry, files):
@@ -422,12 +442,7 @@ def decode_span(blob, files, ref=None, images=None):
 
 
 def encode_message(message):
-    return json.dumps(
-        encode_state(dict(message)),
-        ensure_ascii=False,
-        separators=(",", ":"),
-        allow_nan=False,
-    ).encode()
+    return encode_json(encode_state(dict(message)))
 
 
 def decode_message(blob, ref, remap=None):

@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 import time
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from probe.sdk.delivery.outbox.drainers.detached import _LOG_NAME, _env_fingerprints, _worker_env, maybe_spawn
@@ -197,6 +198,7 @@ def maybe_rescue(journal, status: dict) -> bool:
             not _writes_held_back(journal, status)
             and not _discards_held_in_queues(journal)
             and not journal.has_final_letter()
+            and not _find_landable_waiting_queues()
         ):
             return False
     except Exception:  # noqa: BLE001 -- the every-command path never raises
@@ -439,6 +441,8 @@ def rescue(directory: str) -> int:
             )
         deferred += _settle_restore(restoring, restored)
         _sweep_final_letters(_rescue_roots(root))
+        if _rescue_waiting_runs():
+            deferred += 1  # runs still wait for their chat's project: the next look stays 10 min away, not 6 h
         if rescued:
             from .... import analytics as telemetry
 
@@ -461,6 +465,61 @@ def rescue(directory: str) -> int:
         except Exception:  # noqa: BLE001
             pass
     return 0
+
+
+def _find_landable_waiting_queues() -> set:
+    """The queues of runs waiting for their chat's project (`<sid>.waiting`, daemon-files-runs B4) whose chat has one
+    now that no drain has tried for them: a drain lands them. One a drain found set for another Probe server or team
+    (`HOME_TRIED_KEY` on the run's create) asks for none until the chat's project changes; an offline run's
+    (`offline: true`) waits for `probe sync` (P25). A listing of the sessions folder, one read per chat with a waiting
+    run, and one per waiting create once its chat has a project."""
+    from ... import session_marker
+    from ..ops.waiting_creates import get_session_home_mark
+
+    queues: set = set()
+    for session_id in session_marker.list_waiting_sessions():
+        if not session_marker.prune_waiting_runs(session_id):  # every run of it landed or went: the list goes
+            continue
+        runs = [entry for entry in session_marker.read_waiting_runs(session_id) if not entry.get("offline")]
+        mark = get_session_home_mark(session_marker.read_run_home(session_id)) if runs else None
+        if mark is not None:
+            queues |= {str(entry["queue"]) for entry in runs if entry.get("queue") and _get_home_tried(entry) != mark}
+    return queues
+
+
+def _get_home_tried(entry: dict) -> "str | None":
+    """The chat's project a drain last found set for another server or team for this waiting run (`HOME_TRIED_KEY` on
+    its queued create), or None."""
+    import json
+
+    from ..ops.ops import HOME_TRIED_KEY
+
+    try:
+        op = json.loads((Path(str(entry["queue"])) / "ops" / str(entry["op"])).read_text())
+    except (OSError, ValueError, KeyError):
+        return None
+    tried = op.get(HOME_TRIED_KEY) if isinstance(op, dict) else None
+    return tried if isinstance(tried, str) else None
+
+
+def _rescue_waiting_runs() -> bool:
+    """The backstop for a run waiting for its chat's project when `probe session home set`'s own ask was missed (its
+    drain exits while it waits; daemon-files-runs D20, P24): wake or start a drain of each queue whose run's chat has a
+    project now. True while any run still waits (the next look must not back off). Never raises."""
+    from ... import session_marker
+    from .lease import signal_worker
+
+    try:
+        queues = _find_landable_waiting_queues()
+        for queue in sorted(queues):
+            signal_worker(queue)
+            if maybe_spawn(queue):
+                print(f"started a drain for runs whose chat's project is now set: {queue}", flush=True)
+        return any(not entry.get("offline") for session_id in session_marker.list_waiting_sessions()
+                   for entry in session_marker.read_waiting_runs(session_id))
+    except Exception as exc:  # noqa: BLE001 -- the next look tries again
+        print(f"waiting runs look failed: {type(exc).__name__}", flush=True)
+        return True
 
 
 def _sweep_final_letters(roots: list) -> None:

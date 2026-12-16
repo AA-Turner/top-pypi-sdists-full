@@ -12,6 +12,7 @@ from ..base_provider import AsyncGeneratorProvider, ProviderModelMixin
 from ..helper import format_media_prompt
 from .utils import get_zerogpu_token
 from .raise_for_status import raise_for_status
+from typing import Any, Optional
 
 
 class BlackForestLabs_Flux1KontextDev(AsyncGeneratorProvider, ProviderModelMixin):
@@ -32,8 +33,8 @@ class BlackForestLabs_Flux1KontextDev(AsyncGeneratorProvider, ProviderModelMixin
         method: str,
         session: StreamSession,
         conversation: JsonConversation,
-        data: list = None,
-    ):
+        data: Optional[list[Any]] = None,
+    ) -> Any:
         headers = {
             # Different accept header based on GET or POST
             "accept": "application/json" if method == "post" else "text/event-stream",
@@ -74,17 +75,17 @@ class BlackForestLabs_Flux1KontextDev(AsyncGeneratorProvider, ProviderModelMixin
         cls,
         model: str,
         messages: Messages,
-        prompt: str = None,
-        media: MediaListType = None,
-        proxy: str = None,
+        prompt: Optional[str] = None,
+        media: Optional[MediaListType] = None,
+        proxy: Optional[str] = None,
         guidance_scale: float = 2.5,
         num_inference_steps: int = 28,
         seed: int = 0,
         randomize_seed: bool = True,
-        cookies: dict = None,
-        api_key: str = None,
-        zerogpu_uuid: str = None,
-        **kwargs,
+        cookies: Optional[dict[str, Any]] = None,
+        api_key: Optional[str] = None,
+        zerogpu_uuid: Optional[str] = None,
+        **kwargs: Any,
     ) -> AsyncResult:
         # Create a conversation/session data container holding tokens and session hash
         conversation = JsonConversation(
@@ -93,34 +94,35 @@ class BlackForestLabs_Flux1KontextDev(AsyncGeneratorProvider, ProviderModelMixin
             session_hash=uuid.uuid4().hex,
         )
         async with StreamSession(impersonate="chrome", proxy=proxy) as session:
-            media = list(merge_media(media, messages))
-            if media:
-                data = FormData()
-                for i in range(len(media)):
-                    if media[i][1] is None and isinstance(media[i][0], str):
-                        media[i] = media[i][0], os.path.basename(media[i][0])
-                    media[i] = (to_bytes(media[i][0]), media[i][1])
-                for image, image_name in media:
-                    data.add_field(f"files", image, filename=image_name)
+            items: list[Any] = list(merge_media(media or [], messages))
+            files: list[Any] = []
+            if items:
+                form = FormData()
+                for i in range(len(items)):
+                    if items[i][1] is None and isinstance(items[i][0], str):
+                        items[i] = items[i][0], os.path.basename(items[i][0])
+                    items[i] = (to_bytes(items[i][0]), items[i][1])
+                for image, image_name in items:
+                    form.add_field(f"files", image, filename=image_name)
                 async with session.post(
                     f"{cls.url}/gradio_api/upload",
                     params={"upload_id": conversation.session_hash},
-                    data=data,
+                    data=form,
                 ) as response:
                     await raise_for_status(response)
                     image_files = await response.json()
-                media = [
+                files = [
                     {
                         "path": image_file,
                         "url": f"{cls.url}/gradio_api/file={image_file}",
-                        "orig_name": media[i][1],
-                        "size": len(media[i][0]),
-                        "mime_type": is_accepted_format(media[i][0]),
+                        "orig_name": items[i][1],
+                        "size": len(items[i][0]),
+                        "mime_type": is_accepted_format(items[i][0]),
                         "meta": {"_type": "gradio.FileData"},
                     }
                     for i, image_file in enumerate(image_files)
                 ]
-            if not media:
+            if not files:
                 raise ValueError("No media files provided for image generation.")
 
             # Format the prompt from messages, e.g. extract text or media description
@@ -128,7 +130,7 @@ class BlackForestLabs_Flux1KontextDev(AsyncGeneratorProvider, ProviderModelMixin
 
             # Build the data payload sent to the API
             data = [
-                media.pop(),
+                files.pop(),
                 prompt,
                 seed,
                 randomize_seed,

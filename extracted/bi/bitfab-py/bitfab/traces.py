@@ -82,6 +82,15 @@ class TracePropertyValue(TypedDict):
 
 
 class TraceSearchEntry(TypedDict):
+    """One trace from ``search``.
+
+    ``properties`` holds the trace's properties keyed by property name, for
+    example ``{"intent": "billing", "resolution_time_seconds": 184}``: a
+    number for a metric, the chosen option for a classification, ``{}`` when
+    none is saved. ``get_property_values`` reads each value's kind and
+    options.
+    """
+
     id: str
     traceFunctionKey: str | None
     name: str | None
@@ -91,7 +100,7 @@ class TraceSearchEntry(TypedDict):
     experimentId: str | None
     durationMs: int | None
     tokens: TokenUsage | None
-    propertyValues: list[TracePropertyValue]
+    properties: dict[str, float | str]
 
 
 class TraceSearchResult(TypedDict):

@@ -1,11 +1,34 @@
+# Copyright (C) 2022 - 2026 Synopsys, Inc. and ANSYS, Inc. All rights reserved.
+# SPDX-License-Identifier: MIT
+#
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
 """HFSS extent information."""
+
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Tuple
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from ansys.edb.core.typing import ValueLike
     from ansys.edb.core.primitive.primitive import Primitive
+    from ansys.edb.core.typing import ValueLike
 
 from enum import Enum
 
@@ -87,12 +110,12 @@ class HfssExtentInfo:
         base_polygon: Primitive = None,
         dielectric_extent_type: HFSSExtentInfoType = HFSSExtentInfoType.BOUNDING_BOX,
         dielectric_base_polygon: Primitive = None,
-        dielectric: Tuple[float, bool] = (0, True),
+        dielectric: tuple[float, bool] = (0, True),
         honor_user_dielectric: bool = True,
         airbox_truncate_at_ground: bool = False,
-        airbox_horizontal: Tuple[float, bool] = (0.15, True),
-        airbox_vertical_positive: Tuple[float, bool] = (0.15, True),
-        airbox_vertical_negative: Tuple[float, bool] = (0.15, True),
+        airbox_horizontal: tuple[float, bool] = (0.15, True),
+        airbox_vertical_positive: tuple[float, bool] = (0.15, True),
+        airbox_vertical_negative: tuple[float, bool] = (0.15, True),
         sync_airbox_vertical_extent: bool = True,
         is_pml_visible: bool = False,
         operating_frequency: ValueLike = "5GHz",

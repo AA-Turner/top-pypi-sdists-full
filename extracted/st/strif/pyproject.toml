@@ -14,7 +14,7 @@ authors = [
 readme = "README.md"
 license = "MIT"
 
-requires-python = ">=3.10,<4.0"
+requires-python = ">=3.11,<4.0"
 dynamic = ["version"]
 
 # https://pypi.org/classifiers/
@@ -27,11 +27,11 @@ classifiers = [
     "Operating System :: OS Independent",
     "Programming Language :: Python",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Typing :: Typed",
     # Include this to avoid accidentally publishing to PyPI:
     # "Private :: Do Not Upload",
@@ -47,14 +47,19 @@ dependencies = [
 # ---- Dev dependencies ----
 
 [dependency-groups]
+build = [
+    "hatchling==1.33.0",
+    "uv-dynamic-versioning==0.14.1",
+]
 dev = [
-    "pytest>=9.0.2",
+    "pytest>=9.1.1",
     "pytest-sugar>=1.1.1",
-    "ruff>=0.15.1",
-    "codespell>=2.4.1",
-    "rich>=14.3.2",
-    "basedpyright>=1.38.0",
+    "ruff>=0.16.1",
+    "codespell>=2.4.3",
+    "rich>=15.0.0",
+    "basedpyright>=1.39.9",
     "funlog>=0.2.1",
+    "packaging>=26.4",
 ]
 
 # ---- Build system ----
@@ -63,7 +68,7 @@ dev = [
 # https://github.com/ninoseki/uv-dynamic-versioning/
 
 [build-system]
-requires = ["hatchling", "uv-dynamic-versioning"]
+requires = ["hatchling==1.33.0", "uv-dynamic-versioning==0.14.1"]
 build-backend = "hatchling.build"
 
 [tool.hatch.version]
@@ -83,14 +88,26 @@ packages = ["src/strif"]
 
 [tool.hatch.build.targets.sdist]
 # Keep agent/tooling state out of the published source distribution.
-exclude = [".claude", ".tbd", ".github", ".copier-answers.yml", "attic"]
+exclude = [
+    ".agents",
+    ".claude",
+    ".codex",
+    ".tbd",
+    ".github",
+    ".copier-answers.yml",
+    "AGENTS.md",
+    "CLAUDE.md",
+    "attic",
+]
 
 
-# ---- Settings ----
+# ---- Tool Settings ----
 
 [tool.ruff]
 # Set as desired, typically 88 (black standard) or 100 (wide).
 line-length = 100
+# Flowmark owns Markdown formatting; Ruff owns Python source formatting.
+extend-exclude = ["*.md"]
 
 [tool.ruff.lint]
 select = [
@@ -110,9 +127,7 @@ select = [
 ]
 ignore = [
     # Disable some rules that are overly pedantic. Add/remove as desired:
-    "UP038", 
     "E501", # https://docs.astral.sh/ruff/rules/line-too-long/
-    "E402", # https://docs.astral.sh/ruff/rules/module-import-not-at-top-of-file/
     "E731", # https://docs.astral.sh/ruff/rules/lambda-assignment/
     # We use both ruff formatter and linter so some rules should always be disabled.
     # See: https://docs.astral.sh/ruff/formatter/#conflicting-lint-rules
@@ -137,6 +152,7 @@ ignore = [
 # https://marketplace.visualstudio.com/items?itemName=detachhead.basedpyright
 # https://docs.basedpyright.com/latest/configuration/config-files/#sample-pyprojecttoml-file
 include = ["src", "tests", "devtools"]
+pythonVersion = "3.11"
 # By default BasedPyright is very strict, so you almost certainly want to disable
 # some of the rules.
 # First, these turn off warnings about (yes) how you ignore warnings:
@@ -150,7 +166,8 @@ reportUnusedCallResult = false
 reportAny = false
 reportExplicitAny = false
 reportImplicitStringConcatenation = false
-reportUnreachable = false
+# Deliberate exception: strif has zero runtime dependencies, so it does not import
+# typing_extensions for @override (and Python 3.11 lacks typing.override).
 reportImplicitOverride = false
 # reportPrivateImportUsage = false
 # reportPrivateLocalImportUsage = false
@@ -174,3 +191,5 @@ testpaths = [
 ]
 norecursedirs = []
 filterwarnings = []
+# Delete passing runs' tmp_path directories so repeated local/agent runs don't fill disk.
+tmp_path_retention_policy = "failed"

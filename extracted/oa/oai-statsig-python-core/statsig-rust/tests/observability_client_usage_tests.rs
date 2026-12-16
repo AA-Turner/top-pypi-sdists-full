@@ -138,7 +138,6 @@ async fn setup_with_id_list_specs(
         Some(Arc::new(StatsigOptions {
             observability_client: Some(weak_obs_client),
             specs_url: Some(mock_scrapi.url_for_endpoint(Endpoint::DownloadConfigSpecs)),
-            enable_id_lists: Some(true),
             id_lists_url: Some(manifest_url.clone()),
             disable_all_logging: Some(true),
             output_log_level: Some(LogLevel::Debug),
@@ -207,7 +206,6 @@ async fn setup_with_id_lists_single_list_failure(
         Some(Arc::new(StatsigOptions {
             observability_client: Some(weak_obs_client),
             specs_url: Some(mock_scrapi.url_for_endpoint(Endpoint::DownloadConfigSpecs)),
-            enable_id_lists: Some(true),
             id_lists_url: Some(manifest_url.clone()),
             disable_all_logging: Some(true),
             output_log_level: Some(LogLevel::Debug),

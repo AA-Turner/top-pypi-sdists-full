@@ -19,6 +19,7 @@ class ContainerAppListPlansItem:
         disk_gb (int):
         price_minor (int): Monthly price in minor units.
         currency (str):
+        available (int): Paid subscriptions of this plan with no app on them yet.
     """
 
     code: str
@@ -27,6 +28,7 @@ class ContainerAppListPlansItem:
     disk_gb: int
     price_minor: int
     currency: str
+    available: int
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -42,6 +44,8 @@ class ContainerAppListPlansItem:
 
         currency = self.currency
 
+        available = self.available
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -52,6 +56,7 @@ class ContainerAppListPlansItem:
                 "disk_gb": disk_gb,
                 "price_minor": price_minor,
                 "currency": currency,
+                "available": available,
             }
         )
 
@@ -72,6 +77,8 @@ class ContainerAppListPlansItem:
 
         currency = d.pop("currency")
 
+        available = d.pop("available")
+
         container_app_list_plans_item = cls(
             code=code,
             memory_mb=memory_mb,
@@ -79,6 +86,7 @@ class ContainerAppListPlansItem:
             disk_gb=disk_gb,
             price_minor=price_minor,
             currency=currency,
+            available=available,
         )
 
         container_app_list_plans_item.additional_properties = d

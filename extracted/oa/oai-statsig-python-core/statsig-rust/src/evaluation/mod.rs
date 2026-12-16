@@ -18,10 +18,12 @@ pub mod user_agent_parsing;
 
 pub(crate) mod cmab_evaluator;
 pub(crate) mod comparisons;
+pub(crate) mod compiled;
 pub(crate) mod country_lookup;
 pub(crate) mod cron_window;
 pub(crate) mod get_unit_id;
 mod id_list_membership;
+mod layer_values;
 
 #[cfg(test)]
 mod __tests__;

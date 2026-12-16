@@ -49,6 +49,10 @@ class CreateTicket(BaseModel):
     subject: Optional[ITSMUserIdentifier] = Field(
         default=None, description="The person the work is for, when it differs from the requester."
     )
+    assignees: Optional[List[ITSMUserIdentifier]] = Field(
+        default=None,
+        description="The people the ticket may be assigned to, in order of preference. A ticket has one assignee: the connector assigns the first person it finds an account for on the ticketing system, and files the ticket unassigned when it finds none, instead of failing the create.",
+    )
     idempotency_key: StrictStr = Field(
         description="A caller-generated key, stable for the thing the ticket is about. A connector whose ticketing system can deduplicate on an external reference uses it so a repeated call doesn't file a second ticket; a connector that can't ignores it. Deduplication is best-effort and documented per connector.",
         json_schema_extra={"x-semantic": "idempotency-key"},
@@ -62,6 +66,7 @@ class CreateTicket(BaseModel):
         "tags",
         "requester",
         "subject",
+        "assignees",
         "idempotency_key",
     ]
     model_config = ConfigDict(
@@ -100,6 +105,12 @@ class CreateTicket(BaseModel):
             _dict["requester"] = self.requester.to_dict()
         if self.subject:
             _dict["subject"] = self.subject.to_dict()
+        _items = []
+        if self.assignees:
+            for _item_assignees in self.assignees:
+                if _item_assignees:
+                    _items.append(_item_assignees.to_dict())
+            _dict["assignees"] = _items
         return _dict
 
     @classmethod
@@ -122,6 +133,9 @@ class CreateTicket(BaseModel):
                 else None,
                 "subject": ITSMUserIdentifier.from_dict(obj["subject"])
                 if obj.get("subject") is not None
+                else None,
+                "assignees": [ITSMUserIdentifier.from_dict(_item) for _item in obj["assignees"]]
+                if obj.get("assignees") is not None
                 else None,
                 "idempotency_key": obj.get("idempotency_key"),
             }

@@ -2,7 +2,10 @@ from abc import abstractmethod
 from http import HTTPStatus
 from typing import final, override
 
-from pkgs.serialization_util import serialize_for_storage
+from pkgs.serialization_util import (
+    convert_decimals_to_strings,
+    serialize_for_storage,
+)
 from uncountable.integration.http_server import GenericHttpRequest, GenericHttpResponse
 from uncountable.integration.job import HttpJob, Job, JobArguments
 from uncountable.integration.job_queue import JobQueue
@@ -39,7 +42,9 @@ class QueuedCustomHttpJob[PT](Job[PT], HttpJob):
             payloads=tuple(
                 queued_job_t.QueuedJobPayload(
                     invocation_context=queued_job_t.InvocationContextWebhook(
-                        webhook_payload=serialize_for_storage(parsed_payload),
+                        webhook_payload=convert_decimals_to_strings(
+                            serialize_for_storage(parsed_payload)
+                        ),
                         request_context=request_context,
                     )
                 )

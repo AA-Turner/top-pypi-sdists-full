@@ -210,12 +210,58 @@ SPAN_TYPES: list[SpanType] = [
 def build_input_meta(
     args: list[Any], kwargs: dict[str, Any], readable_input: Any
 ) -> dict[str, Any] | None:
-    meta: dict[str, Any] = {}
-    if kwargs:
-        meta["kwarg_names"] = list(kwargs)
-    root = [*args, kwargs] if kwargs else list(args)
-    meta.update(_value_meta(root, readable_input))
-    return meta or None
+    return InputMeta.build(args, kwargs, readable_input).meta
+
+
+@dataclasses.dataclass
+class InputMeta:
+    meta: dict[str, Any] | None
+    arg_count: int
+    kwarg_names: list[str]
+    recorder: _Recorder | None
+
+    @classmethod
+    def build(
+        cls, args: list[Any], kwargs: dict[str, Any], readable_input: Any
+    ) -> InputMeta:
+        root = [*args, kwargs] if kwargs else list(args)
+        value_meta, recorder = _recorded_value_meta(root, readable_input)
+        names = list(kwargs)
+        return cls(_with_kwarg_names(names, value_meta), len(args), names, recorder)
+
+    def arranged_as(self, arg_count: int, kwarg_names: list[str]) -> InputMeta | None:
+        if arg_count == self.arg_count and kwarg_names == self.kwarg_names:
+            return self
+        if self.recorder is None or not all(type(name) is str for name in kwarg_names):
+            return None
+        moved = self.recorder.moved(
+            dict(
+                zip(
+                    _value_paths(self.arg_count, self.kwarg_names),
+                    _value_paths(arg_count, kwarg_names),
+                )
+            ),
+            extra_nodes=bool(kwarg_names) - bool(self.kwarg_names),
+        )
+        if moved is None:
+            return None
+        return InputMeta(
+            _with_kwarg_names(kwarg_names, moved.meta()), arg_count, kwarg_names, moved
+        )
+
+
+def _with_kwarg_names(
+    kwarg_names: list[str], value_meta: dict[str, Any]
+) -> dict[str, Any] | None:
+    names = {"kwarg_names": list(kwarg_names)} if kwarg_names else {}
+    return {**names, **value_meta} or None
+
+
+def _value_paths(arg_count: int, kwarg_names: list[str]) -> list[Path]:
+    return [
+        *((str(index),) for index in range(arg_count)),
+        *((str(arg_count), name) for name in kwarg_names),
+    ]
 
 
 def build_output_meta(value: Any, readable_output: Any) -> dict[str, Any] | None:
@@ -252,6 +298,12 @@ def restore_output(raw_output: Any, output_meta: Any) -> Any:
 
 
 def _value_meta(value: Any, readable: Any) -> dict[str, Any]:
+    return _recorded_value_meta(value, readable)[0]
+
+
+def _recorded_value_meta(
+    value: Any, readable: Any
+) -> tuple[dict[str, Any], _Recorder | None]:
     recorder = _Recorder()
     try:
         recorder.walk(value, readable, ())
@@ -260,8 +312,8 @@ def _value_meta(value: Any, readable: Any) -> dict[str, Any]:
             raise _GiveUp
     except Exception:
         copy = _encode(value)
-        return {"copy": copy} if copy is not None else {}
-    return meta
+        return ({"copy": copy} if copy is not None else {}), None
+    return meta, recorder
 
 
 def _restores_exactly(
@@ -306,6 +358,28 @@ class _Recorder:
                 _stringify_path(path): copy for path, copy in self.copies.items()
             }
         return meta
+
+    def moved(self, places: dict[Path, Path], *, extra_nodes: int) -> _Recorder | None:
+        if self.nodes + extra_nodes > _MAX_NODES:
+            return None
+        longest = max((len(place) for place in places), default=0)
+
+        def moved_path(path: Path) -> Path:
+            for length in range(1, longest + 1):
+                place = places.get(path[:length])
+                if place is not None:
+                    return (*place, *path[length:])
+            raise _GiveUp
+
+        moved = _Recorder()
+        moved.nodes = self.nodes + extra_nodes
+        try:
+            moved.values = {moved_path(path): v for path, v in self.values.items()}
+            moved.same = [(moved_path(a), moved_path(b)) for a, b in self.same]
+            moved.copies = {moved_path(path): c for path, c in self.copies.items()}
+        except _GiveUp:
+            return None
+        return moved
 
     def walk(self, value: Any, readable: Any, path: Path) -> None:
         self.nodes += 1

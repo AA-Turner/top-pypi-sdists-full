@@ -36,6 +36,7 @@
 #include "a11/flow/parser.h"
 #include "a11/flow/plan.h"
 #include "a11/flow/resolve.h"
+#include "a11/flow/schema.h"
 #include "a11/flow/single_item.h"
 #include "a11/flow/values.h"
 
@@ -71,7 +72,8 @@ class CompiledProgram {
   static absl::StatusOr<std::shared_ptr<CompiledProgram>> Compile(
       std::string source, std::string source_name = {},
       const ModuleSources& modules = {}, ModuleResolver resolver = {},
-      CompilationLimits limits = {}, bool single_item_slots = true);
+      CompilationLimits limits = {}, bool single_item_slots = true,
+      const ModuleImports& imports = {});
 
   [[nodiscard]] const Program& program() const { return resolved_.program; }
 
@@ -113,7 +115,9 @@ class CompiledProgram {
       std::string source, std::string source_name, const ModuleSources& modules,
       ModuleResolver resolver, CompilationLimits limits, bool single_item_slots,
       absl::Span<const Symbol> bindings, bool retain_bindings,
-      const Program* absl_nullable context = nullptr);
+      const Program* absl_nullable context = nullptr,
+      const ModuleImports& imports = {},
+      const ModuleEnvironment* absl_nullable environment = nullptr);
 
   std::shared_ptr<const RuntimeLayouts> layouts_;
 
@@ -135,15 +139,6 @@ class CompiledProgram {
 /// dispatch an action can dispatch a composition without being told it is one.
 absl::StatusOr<actions::ActionSchema> FlowSchema(
     const FlowPlan& plan, const Program* absl_nullable shapes = nullptr);
-
-/// Import an action interface and representable object metadata for generation.
-struct ActionDeclaration {
-  FlowPlan interface;
-  std::vector<DtoPlan> types;
-  std::vector<Diagnostic> diagnostics;
-};
-
-ActionDeclaration DeclareAction(const actions::ActionSchema& schema);
 
 /// What a run needs besides the program.
 struct ExecutionSnapshot;

@@ -14,6 +14,7 @@ import sys
 import warnings
 from contextlib import aclosing
 from inspect import isawaitable, signature
+from pathlib import Path
 from subprocess import Popen
 from tempfile import mkdtemp
 from textwrap import dedent
@@ -41,6 +42,7 @@ from traitlets.config import LoggingConfigurable
 from . import orm
 from .objects import Server
 from .roles import roles_to_scopes
+from .scopes import Scope
 from .traitlets import ByteSpecification, Callable, Command
 from .utils import (
     AnyTimeoutError,
@@ -506,8 +508,9 @@ class Spawner(LoggingConfigurable):
                     raise ValueError(f"No such role(s): {', '.join(missing_roles)}")
                 scopes.extend(roles_to_scopes(roles))
 
-        # always add access scope
+        # always add access scope, openid
         scopes.append(f"access:servers!server={self.user.name}/{self.name}")
+        scopes.append(Scope.openid)
         return sorted(set(scopes))
 
     server_token_scopes = Union(
@@ -1379,6 +1382,7 @@ class Spawner(LoggingConfigurable):
         # the public URLs of this server and the Hub
         env["JUPYTERHUB_PUBLIC_URL"] = self.public_url
         env["JUPYTERHUB_PUBLIC_HUB_URL"] = self.public_hub_url
+        env["JUPYTERHUB_PUBLIC_BASE_URL"] = self.public_hub_url[:-4]
 
         # Put in limit and guarantee info if they exist.
         # Note that this is for use by the humans / notebook extensions in the
@@ -2119,10 +2123,24 @@ class LocalProcessSpawner(Spawner):
         home = user.pw_dir
 
         # Create dir for user's certs wherever we're starting
-        hub_dir = f"{home}/.jupyterhub"
-        out_dir = f"{hub_dir}/jupyterhub-certs"
-        shutil.rmtree(out_dir, ignore_errors=True)
-        os.makedirs(out_dir, 0o700, exist_ok=True)
+        home = Path(home)
+        hub_dir = home / ".jupyterhub"
+        if hub_dir.exists():
+            # validate that hub_dir is owned by the user
+            hub_dir_resolved = hub_dir.resolve()
+            owner = hub_dir.lstat().st_uid
+            if owner != uid:
+                raise ValueError(
+                    f"{hub_dir} ({hub_dir_resolved}) is owned by {owner}, not {uid}"
+                )
+        # always recreate the certs directory from scratch
+        out_dir = hub_dir / "jupyterhub-certs"
+        if out_dir.is_symlink():
+            out_dir.unlink()
+        elif out_dir.exists():
+            # this will raise if it is anything but a directory
+            shutil.rmtree(out_dir)
+        out_dir.mkdir(mode=0o700, parents=True)
 
         # Move certs to users dir
         shutil.move(paths['keyfile'], out_dir)
@@ -2135,7 +2153,7 @@ class LocalProcessSpawner(Spawner):
 
         # Set cert ownership to user
         for f in [hub_dir, out_dir, key, cert, ca]:
-            shutil.chown(f, user=uid, group=gid)
+            os.chown(str(f), uid=uid, gid=gid, follow_symlinks=False)
 
         return {"keyfile": key, "certfile": cert, "cafile": ca}
 

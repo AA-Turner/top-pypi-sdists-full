@@ -1,9 +1,11 @@
 from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping, Sequence
 from decimal import Decimal
 from enum import StrEnum
-from typing import IO, TYPE_CHECKING, Any, Protocol, override
+from typing import IO, TYPE_CHECKING, Any, override
 
 import yaml
+
+from .yaml_tag_resolution import resolved_tag
 
 if TYPE_CHECKING:
     from _typeshed import SupportsRead as SupportsReadT, SupportsWrite as SupportsWriteT
@@ -175,22 +177,6 @@ def libyaml_safe_dump(
     )
 
 
-class _ImplicitTagResolver(Protocol):
-    def resolve(
-        self, kind: type[yaml.Node], value: object, implicit: object
-    ) -> str: ...
-
-
-def _resolved_tag(
-    *,
-    resolver: _ImplicitTagResolver,
-    kind: type[yaml.Node],
-    value: object,
-    implicit: object,
-) -> str:
-    return resolver.resolve(kind, value, implicit)
-
-
 def _represent_uncached(
     *, dumper: _StorageFormatLibyamlSafeDumper, data: object
 ) -> yaml.Node:
@@ -208,7 +194,7 @@ def _mapping_start_event(
         None,
         node.tag,
         node.tag
-        == _resolved_tag(
+        == resolved_tag(
             resolver=dumper, kind=yaml.MappingNode, value=node.value, implicit=True
         ),
         flow_style=node.flow_style,
@@ -225,14 +211,14 @@ def _node_events(
                 node.tag,
                 (
                     node.tag
-                    == _resolved_tag(
+                    == resolved_tag(
                         resolver=dumper,
                         kind=yaml.ScalarNode,
                         value=node.value,
                         implicit=(True, False),
                     ),
                     node.tag
-                    == _resolved_tag(
+                    == resolved_tag(
                         resolver=dumper,
                         kind=yaml.ScalarNode,
                         value=node.value,
@@ -247,7 +233,7 @@ def _node_events(
                 None,
                 node.tag,
                 node.tag
-                == _resolved_tag(
+                == resolved_tag(
                     resolver=dumper,
                     kind=yaml.SequenceNode,
                     value=node.value,

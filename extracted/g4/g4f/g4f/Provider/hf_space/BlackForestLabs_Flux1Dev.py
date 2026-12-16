@@ -17,6 +17,7 @@ from ..base_provider import AsyncGeneratorProvider, ProviderModelMixin
 from ..helper import format_media_prompt
 from .utils import get_zerogpu_token
 from .raise_for_status import raise_for_status
+from typing import Any, Optional
 
 
 class BlackForestLabs_Flux1Dev(AsyncGeneratorProvider, ProviderModelMixin):
@@ -39,8 +40,8 @@ class BlackForestLabs_Flux1Dev(AsyncGeneratorProvider, ProviderModelMixin):
         method: str,
         session: StreamSession,
         conversation: JsonConversation,
-        data: list = None,
-    ):
+        data: Optional[list[Any]] = None,
+    ) -> Any:
         headers = {
             "accept": "application/json",
             "content-type": "application/json",
@@ -78,29 +79,29 @@ class BlackForestLabs_Flux1Dev(AsyncGeneratorProvider, ProviderModelMixin):
         cls,
         model: str,
         messages: Messages,
-        prompt: str = None,
-        proxy: str = None,
+        prompt: Optional[str] = None,
+        proxy: Optional[str] = None,
         aspect_ratio: str = "1:1",
-        width: int = None,
-        height: int = None,
+        width: Optional[int] = None,
+        height: Optional[int] = None,
         guidance_scale: float = 3.5,
         num_inference_steps: int = 28,
         seed: int = 0,
         randomize_seed: bool = True,
-        cookies: dict = None,
-        api_key: str = None,
+        cookies: Optional[dict[str, Any]] = None,
+        api_key: Optional[str] = None,
         zerogpu_uuid: str = "[object Object]",
-        **kwargs,
+        **kwargs: Any,
     ) -> AsyncResult:
         async with StreamSession(impersonate="chrome", proxy=proxy) as session:
             prompt = format_media_prompt(messages, prompt)
-            data = use_aspect_ratio({"width": width, "height": height}, aspect_ratio)
+            size = use_aspect_ratio({"width": width, "height": height}, aspect_ratio)
             data = [
                 prompt,
                 seed,
                 randomize_seed,
-                data.get("width"),
-                data.get("height"),
+                size.get("width"),
+                size.get("height"),
                 guidance_scale,
                 num_inference_steps,
             ]

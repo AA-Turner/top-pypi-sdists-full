@@ -1,6 +1,6 @@
-"""Definition file for functions that wrap calls to the C-layer EAPS graphLib
+"""Definition file for functions that wrap calls to the C-layer EAPS graphLib.
 
-This definition file corresponds to the graphLib.pyx implementation file, and 
+This definition file corresponds to the graphLib.pyx implementation file, and
 allows other Cython modules access to bare wrappers of the C graphLib API.
 https://cython.readthedocs.io/en/latest/src/userguide/sharing_declarations.html#sharing-extension-types
 """
@@ -33,15 +33,20 @@ cdef int gp_IsNeighbor(graphP theGraph, int u, int v)
 cdef int gp_FindEdge(graphP theGraph, int u, int v)
 cdef int gp_GetVertexDegree(graphP theGraph, int v)
 
-cdef int gp_IsNeighborDirected(graphP theGraph, int u, int v, unsigned direction)
-cdef int gp_FindDirectedEdge(graphP theGraph, int u, int v, unsigned direction)
+cdef int gp_IsNeighborDirected(graphP theGraph, int u, int v, int direction)
+cdef int gp_FindDirectedEdge(graphP theGraph, int u, int v, int direction)
 cdef int gp_GetVertexInDegree(graphP theGraph, int v)
 cdef int gp_GetVertexOutDegree(graphP theGraph, int v)
 
 cdef int gp_AddEdge(graphP theGraph, int u, int ulink, int v, int vlink)
 cdef int gp_DynamicAddEdge(graphP theGraph, int u, int ulink, int v, int vlink)
-cdef int gp_InsertEdge(graphP theGraph, int u, int e_u, int e_ulink, int v, int e_v, int e_vlink)
+cdef int gp_InsertEdge(graphP theGraph, int u, int e_u, int e_ulink, int v,
+                       int e_v, int e_vlink)
+cdef int gp_DynamicInsertEdge(graphP theGraph, int u, int e_u, int e_ulink, int v,
+                              int e_v, int e_vlink)
 cdef int gp_DeleteEdge(graphP theGraph, int e)
+cdef int gp_ClearEdgeDirectionFlags(graphP theGraph)
+cdef int gp_TransposeDirectedGraph(graphP theGraph)
 
 cdef void gp_HideEdge(graphP theGraph, int e)
 cdef void gp_RestoreEdge(graphP theGraph, int e)
@@ -143,10 +148,10 @@ cdef int gp_UpperBoundEdgeStorage(graphP theGraph)
 
 
 # Surfaced from planarity/c/graphLib/io/graphIO.h
-cdef int gp_Read(graphP theGraph, char *fileName)
+cdef int gp_Read(graphP theGraph, const char *fileName)
 cdef int gp_ReadFromString(graphP theGraph, char *inputStr)
 
-cdef int gp_Write(graphP theGraph, char *fileName, int writeMode)
+cdef int gp_Write(graphP theGraph, const char *fileName, int writeMode)
 cdef int gp_WriteToString(graphP theGraph, char **pOutputStr, int writeMode)
 
 
@@ -154,7 +159,8 @@ cdef int gp_WriteToString(graphP theGraph, char **pOutputStr, int writeMode)
 cdef int g6_NewReader(G6ReadIteratorP *pG6ReadIterator, graphP theGraph)
 
 cdef int g6_InitReaderWithString(G6ReadIteratorP theG6ReadIterator, char *inputString)
-cdef int g6_InitReaderWithFileName(G6ReadIteratorP theG6ReadIterator, char *infileName)
+cdef int g6_InitReaderWithFileName(G6ReadIteratorP theG6ReadIterator,
+                                   const char *infileName)
 
 cdef int g6_ReadGraph(G6ReadIteratorP theG6ReadIterator)
 
@@ -164,8 +170,12 @@ cdef void g6_FreeReader(G6ReadIteratorP *pG6ReadIterator)
 # Surfaced from planarity/c/graphLib/io/g6-write-iterator.h
 cdef int g6_NewWriter(G6WriteIteratorP *pG6WriteIterator, graphP theGraph)
 
-cdef int g6_InitWriterWithString(G6WriteIteratorP theG6WriteIterator, char **pOutputString)
-cdef int g6_InitWriterWithFileName(G6WriteIteratorP theG6WriteIterator, char *outputFileName)
+cdef int g6_InitWriterWithString(G6WriteIteratorP theG6WriteIterator,
+                                 char **pOutputString)
+cdef int g6_InitWriterWithFileName(G6WriteIteratorP theG6WriteIterator,
+                                   char *outputFileName)
+
+cdef void g6_SetOutputErrorFlag(G6WriteIteratorP theG6WriteIterator)
 
 cdef int g6_WriteGraph(G6WriteIteratorP theG6WriteIterator)
 
@@ -177,28 +187,23 @@ cdef int gp_ExtendWith_DFSUtils(graphP theGraph)
 cdef int gp_Detach_DFSUtils(graphP theGraph)
 
 cdef int gp_DepthFirstSearch(graphP theGraph)
+cdef int gp_DepthFirstSearchEx(graphP theGraph, int mode)
 cdef int gp_SortVertices(graphP theGraph)
 cdef int gp_ComputeLowpoints(graphP theGraph)
 cdef int gp_ComputeLeastAncestors(graphP theGraph)
 
+cdef int gp_CountConnectedComponents(graphP theGraph)
 cdef int gp_GetParent(graphP theGraph, int v)
+cdef int gp_GetVisitedIndex(graphP theGraph, int v)
 cdef int gp_GetLeastAncestor(graphP theGraph, int v)
 cdef int gp_GetLowpoint(graphP theGraph, int v)
 
-# FIXME: We fail to link due to issue where these macros call private
-# gp_GetVertexParent() rather than public gp_GetParent(). These can
-# be added in once EAPS is fixed.
-# cdef int gp_IsDFSTreeRoot(graphP theGraph, int v)
-# cdef int gp_IsNotDFSTreeRoot(graphP theGraph, int v)
+cdef int gp_IsDFSTreeRoot(graphP theGraph, int v)
+cdef int gp_IsNotDFSTreeRoot(graphP theGraph, int v)
 
 cdef int gp_GetBicompRootFromDFSChild(graphP theGraph, int c)
 cdef int gp_GetDFSChildFromBicompRoot(graphP theGraph, int R)
-
-# FIXME: We fail to link due to issue where this macro calls private 
-# gp_GetVertexParent() rather than public gp_GetParent(). This can
-# added in once EAPS is fixed.
-# cdef int gp_GetVertexFromBicompRoot(graphP theGraph, int R)
-
+cdef int gp_GetVertexFromBicompRoot(graphP theGraph, int R)
 cdef int gp_IsBicompRoot(graphP theGraph, int v)
 
 cdef int gp_IsSeparatedDFSChild(graphP theGraph, int theChild)
@@ -209,12 +214,15 @@ cdef int gp_IsNotSeparatedDFSChild(graphP theGraph, int theChild)
 cdef int gp_ExtendWith_Planarity(graphP theGraph)
 cdef int gp_Detach_Planarity(graphP theGraph)
 
-cdef int gp_Embed(graphP theGraph, unsigned int embedFlags)
+cdef int gp_Embed(graphP theGraph, int embedFlags)
 cdef int gp_TestEmbedResultIntegrity(graphP theGraph, graphP origGraph, int embedResult)
+
+cdef int gp_CountEmbeddingFaces(graphP theGraph)
+cdef int gp_CreateEmbeddingFaceList(graphP theGraph, char **pFaceList)
 
 cdef int gp_GetEmbedFlags(graphP theGraph)
 
-cdef unsigned gp_GetObstructionMinorType(graphP theGraph)
+cdef int gp_GetObstructionMinorType(graphP theGraph)
 
 
 # Surfaced from planarity/c/graphLib/planarityRelated/graphOuterplanarity.h

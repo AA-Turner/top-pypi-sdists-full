@@ -110,6 +110,7 @@ enum MmapProjectSelection {
     Unscoped,
     Missing,
     Index(usize),
+    V3(&'static crate::MmapSpecs),
 }
 
 thread_local! {
@@ -128,6 +129,10 @@ impl MmapRegistryBuilder {
             projects: Vec::new(),
             pending_remote_values: Vec::new(),
         }
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.projects.is_empty()
     }
 
     pub(super) fn format_version(&self) -> u32 {
@@ -150,7 +155,7 @@ impl MmapRegistryBuilder {
         if self
             .projects
             .iter()
-            .any(|project| project.id == id || project.id.aliases_artifact(id))
+            .any(|project| project.id.aliases_artifact(id))
         {
             return Err(StatsigErr::InvalidOperation(format!(
                 "Duplicate or colliding interned mmap SDK key identifier {}",
@@ -173,7 +178,7 @@ impl MmapRegistryBuilder {
     }
 
     pub(super) fn install(self, options: &MmapPreloadOptions) -> Result<(), StatsigErr> {
-        if self.projects.is_empty() {
+        if self.is_empty() {
             return Err(StatsigErr::InvalidOperation(
                 "No interned mmap V2 artifacts were loaded".to_string(),
             ));
@@ -326,15 +331,19 @@ pub(super) fn memory_snapshot() -> Result<Option<MmapReaderMemorySnapshot>, Stat
 }
 
 pub(super) fn with_project<T>(id: MmapProjectId, callback: impl FnOnce() -> T) -> T {
-    let selection = MMAP_DATA
-        .get()
-        .and_then(|registry| {
-            registry
-                .projects
-                .iter()
-                .position(|project| project.id == id)
-        })
-        .map_or(MmapProjectSelection::Missing, MmapProjectSelection::Index);
+    let selection = if let Some(specs) = crate::MmapSpecs::preloaded(id) {
+        MmapProjectSelection::V3(specs)
+    } else {
+        MMAP_DATA
+            .get()
+            .and_then(|registry| {
+                registry
+                    .projects
+                    .iter()
+                    .position(|project| project.id == id)
+            })
+            .map_or(MmapProjectSelection::Missing, MmapProjectSelection::Index)
+    };
     let previous = ACTIVE_MMAP_PROJECT.with(|active| active.replace(selection));
     let _guard = MmapProjectScopeGuard { previous };
     callback()
@@ -687,6 +696,13 @@ pub(super) enum MmapSpecKind {
     LayerConfig,
 }
 
+pub(super) fn active_snapshot() -> Option<&'static super::SpecsResponseFull> {
+    match ACTIVE_MMAP_PROJECT.with(Cell::get) {
+        MmapProjectSelection::V3(specs) => Some(specs.snapshot()),
+        _ => None,
+    }
+}
+
 pub(super) fn get_spec(kind: MmapSpecKind, hash: u64) -> Option<MmapSpecHandle<'static>> {
     let registry = MMAP_DATA.get()?;
     let project = active_project(registry)?;
@@ -741,6 +757,8 @@ fn active_project(registry: &'static LoadedMmapRegistry) -> Option<&'static Load
     match selected {
         MmapProjectSelection::Index(index) => registry.projects.get(index),
         MmapProjectSelection::Unscoped if registry.projects.len() == 1 => registry.projects.first(),
-        MmapProjectSelection::Unscoped | MmapProjectSelection::Missing => None,
+        MmapProjectSelection::Unscoped
+        | MmapProjectSelection::Missing
+        | MmapProjectSelection::V3(_) => None,
     }
 }

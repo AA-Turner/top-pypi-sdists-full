@@ -10,7 +10,7 @@ import time
 from typing import Any, Callable
 
 from probe.foundation.durable.durable import fsync_directory, now_iso, write_text_atomic
-from probe.sdk import errors
+from probe.sdk import errors, session_marker
 from probe.sdk.delivery.journal.artifact_names.artifact_names import get_artifact_name, get_name_refusal
 from probe.sdk.delivery.ops.ops import CATALOG_HOST, DIAGNOSTIC_BUNDLE, NOTE_CHANGE, TAG_CHANGE
 from probe.sdk.secret_gate import CredentialBlocked
@@ -309,6 +309,40 @@ class DrainSettleMixin:
                 self.stalled[lane] = LaneStall(note, held=True)
         log.debug("outbox: %d op(s) of run %s held: %s", len(ops), lane, held)
 
+    def _hold_for_chat_project(self, lane: Any, session_id: str, why: str) -> None:
+        """A run's create waits for its chat's project (daemon-files-runs B4), or an op of another lane waits for that
+        run (a child's create, its upload): it stays queued as it is, no attempt charged, and its lane's later ops
+        wait the pass behind it (counted in `chat_held`). Not a transient stop: a worker left with nothing else exits
+        as an idle one does, and `probe session home set` wakes it (D20)."""
+        report = self.report
+        report.chat_held += 1
+        report.chat_lanes[lane] = session_id
+        report.errors.append(_redact(why))
+        # Held for the pass (a waiter reads why); never backed off (`LaneBackoff.record`): a pass looks again.
+        # Waiting by design only while the chat has no project: one set for another server or team needs a person.
+        is_unset = session_marker.read_run_home(session_id) is None
+        self.stalled[lane] = LaneStall(_redact(why), held=True, is_waiting_for_chat=is_unset)
+
+    def _get_waited_chat(self, ref: Any) -> "str | None":
+        """The chat whose project the run ``ref`` waits for, or None: held this pass already (`chat_lanes`), or its
+        queued create, read from this pass's scan, is a `create_waiting_run` with no project fixed yet, or a child's
+        create whose `local:` parent waits so, up the chain (`waiting_creates.get_waited_chat`). From the ops, not the
+        pass's order: a child a `finish()` waits on is sent before its parent's create is tried. Only a lane's first
+        create-kind op is the run's create: the walk stops there, never reading the run's other writes."""
+        from ...ops.ops import RUN_CREATE_KINDS
+        from ...ops.waiting_creates import get_waited_chat
+
+        if not isinstance(ref, str) or not ref:
+            return None
+        if ref in self.report.chat_lanes:
+            return self.report.chat_lanes[ref]
+
+        def find_create(run_ref: str) -> "dict | None":
+            return next((op for _, op in self.lanes.get(run_ref, ())
+                         if isinstance(op, dict) and op.get("kind") in RUN_CREATE_KINDS), None)
+
+        return get_waited_chat(ref, find_create)
+
     def mark_run_busy(self, lane: Any) -> None:
         """Another drain is sending ``lane`` (it let go of the drain lock for that run's
         upload, #3618): the run waits out this pass, its later ops with it. Not a failure:
@@ -393,6 +427,17 @@ class DrainSettleMixin:
         report = self.report
         if isinstance(exc, UploadReplaced):
             return self._settle_replaced(path, op, exc, lane)
+        if isinstance(exc, errors.RunWaitsForChatProject):
+            report.chat_homes[exc.session_id] = exc.home_mark
+            self._hold_for_chat_project(lane, exc.session_id, str(exc))
+            return "continue"
+        waited_chat = self._get_waited_chat(getattr(exc, "waits_for", None)) if isinstance(
+            exc, errors.OfflineRunNotCreated) else None
+        if waited_chat is not None:
+            # It waits for a run that waits for its chat's project: so does this, on its own lane, never on a 30 s look
+            # that keeps a worker up while nothing can land.
+            self._hold_for_chat_project(lane, waited_chat, str(exc))
+            return "continue"
         if isinstance(exc, errors.OfflineRunNotCreated):
             # A `local:` run's op ahead of its run: its create was refused, waits behind a transient stop, or is
             # another node's (T9.8). Not this op's fault: no attempt charged, it keeps its place. Only its run

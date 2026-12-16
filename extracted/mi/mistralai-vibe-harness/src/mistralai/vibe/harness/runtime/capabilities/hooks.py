@@ -159,6 +159,7 @@ async def execute_hook_action(
                     turn_id=action.turn_id,
                     binding_id=route.hook_id,
                     candidate=action.input.candidate,
+                    context=action.input.context,
                 ),
                 session_inputs,
             )
@@ -193,6 +194,7 @@ async def execute_hook_action(
                     turn_id=action.turn_id,
                     binding_id=route.hook_id,
                     candidate=action.input.candidate,
+                    context=action.input.context,
                 ),
                 session_inputs,
             )

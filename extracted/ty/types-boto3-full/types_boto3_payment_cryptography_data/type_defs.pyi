@@ -45,9 +45,9 @@ from .literals import (
 )
 
 if sys.version_info >= (3, 12):
-    from typing import NotRequired, TypedDict
+    from typing import Literal, NotRequired, TypedDict
 else:
-    from typing_extensions import NotRequired, TypedDict
+    from typing_extensions import Literal, NotRequired, TypedDict
 
 __all__ = (
     "AmexAttributesTypeDef",
@@ -101,14 +101,18 @@ __all__ = (
     "Ibm3624RandomPinTypeDef",
     "IncomingDiffieHellmanTr31KeyBlockTypeDef",
     "IncomingKeyMaterialTypeDef",
+    "IncomingZkaPekDerivationAttributesTypeDef",
     "KekValidationRequestTypeDef",
     "KekValidationResponseTypeDef",
     "MacAlgorithmDukptTypeDef",
     "MacAlgorithmEmvTypeDef",
+    "MacAlgorithmZkaGenerateTypeDef",
+    "MacAlgorithmZkaVerifyTypeDef",
     "MacAttributesTypeDef",
     "MasterCardAttributesTypeDef",
     "OutgoingKeyMaterialTypeDef",
     "OutgoingTr31KeyBlockTypeDef",
+    "OutgoingZkaPekDerivationAttributesTypeDef",
     "PinDataTypeDef",
     "PinGenerationAttributesTypeDef",
     "PinVerificationAttributesTypeDef",
@@ -148,6 +152,8 @@ __all__ = (
     "WrappedKeyMaterialTypeDef",
     "WrappedKeyTypeDef",
     "WrappedWorkingKeyTypeDef",
+    "ZkaDecryptAttributesTypeDef",
+    "ZkaEncryptAttributesTypeDef",
 )
 
 class CurrentPinAttributesTypeDef(TypedDict):
@@ -279,6 +285,16 @@ class SymmetricEncryptionAttributesTypeDef(TypedDict):
     InitializationVector: NotRequired[str]
     PaddingType: NotRequired[PaddingTypeType]
 
+class ZkaDecryptAttributesTypeDef(TypedDict):
+    Mode: Literal["CBC"]
+    RandomValue: str
+    InitializationVector: NotRequired[str]
+
+class ZkaEncryptAttributesTypeDef(TypedDict):
+    Mode: Literal["CBC"]
+    RandomValue: NotRequired[str]
+    InitializationVector: NotRequired[str]
+
 class VisaAmexDerivationOutputsTypeDef(TypedDict):
     AuthorizationRequestKeyArn: str
     AuthorizationRequestKeyCheckValue: str
@@ -317,6 +333,9 @@ class Ibm3624RandomPinTypeDef(TypedDict):
     PinValidationDataPadCharacter: str
     PinValidationData: str
 
+class IncomingZkaPekDerivationAttributesTypeDef(TypedDict):
+    RandomValue: str
+
 class MacAlgorithmDukptTypeDef(TypedDict):
     KeySerialNumber: str
     DukptKeyVariant: DukptKeyVariantType
@@ -326,8 +345,19 @@ class SessionKeyDerivationValueTypeDef(TypedDict):
     ApplicationCryptogram: NotRequired[str]
     ApplicationTransactionCounter: NotRequired[str]
 
+class MacAlgorithmZkaGenerateTypeDef(TypedDict):
+    Algorithm: Literal["ISO9797_ALGORITHM3"]
+    RandomValue: NotRequired[str]
+
+class MacAlgorithmZkaVerifyTypeDef(TypedDict):
+    Algorithm: Literal["ISO9797_ALGORITHM3"]
+    RandomValue: str
+
 class OutgoingTr31KeyBlockTypeDef(TypedDict):
     WrappingKeyIdentifier: str
+
+class OutgoingZkaPekDerivationAttributesTypeDef(TypedDict):
+    RandomValue: NotRequired[str]
 
 class VisaPinTypeDef(TypedDict):
     PinVerificationKeyIndex: int
@@ -433,6 +463,7 @@ class EncryptDataOutputTypeDef(TypedDict):
     KeyArn: str
     KeyCheckValue: str
     CipherText: str
+    RandomValue: str
     ResponseMetadata: ResponseMetadataTypeDef
 
 class GenerateAs2805KekValidationOutputTypeDef(TypedDict):
@@ -458,6 +489,7 @@ class GenerateMacOutputTypeDef(TypedDict):
     KeyArn: str
     KeyCheckValue: str
     Mac: str
+    RandomValue: str
     ResponseMetadata: ResponseMetadataTypeDef
 
 class ReEncryptDataOutputTypeDef(TypedDict):
@@ -470,6 +502,7 @@ class TranslatePinDataOutputTypeDef(TypedDict):
     PinBlock: str
     KeyArn: str
     KeyCheckValue: str
+    RandomValue: str
     ResponseMetadata: ResponseMetadataTypeDef
 
 class VerifyAuthRequestCryptogramOutputTypeDef(TypedDict):
@@ -509,16 +542,18 @@ class WrappedKeyMaterialTypeDef(TypedDict):
     Tr31KeyBlock: NotRequired[str]
     DiffieHellmanSymmetricKey: NotRequired[EcdhDerivationAttributesTypeDef]
 
+class ReEncryptionAttributesTypeDef(TypedDict):
+    Symmetric: NotRequired[SymmetricEncryptionAttributesTypeDef]
+    Asymmetric: NotRequired[AsymmetricEncryptionAttributesTypeDef]
+    Dukpt: NotRequired[DukptEncryptionAttributesTypeDef]
+
 class EncryptionDecryptionAttributesTypeDef(TypedDict):
     Symmetric: NotRequired[SymmetricEncryptionAttributesTypeDef]
     Asymmetric: NotRequired[AsymmetricEncryptionAttributesTypeDef]
     Dukpt: NotRequired[DukptEncryptionAttributesTypeDef]
     Emv: NotRequired[EmvEncryptionAttributesTypeDef]
-
-class ReEncryptionAttributesTypeDef(TypedDict):
-    Symmetric: NotRequired[SymmetricEncryptionAttributesTypeDef]
-    Asymmetric: NotRequired[AsymmetricEncryptionAttributesTypeDef]
-    Dukpt: NotRequired[DukptEncryptionAttributesTypeDef]
+    ZkaEncrypt: NotRequired[ZkaEncryptAttributesTypeDef]
+    ZkaDecrypt: NotRequired[ZkaDecryptAttributesTypeDef]
 
 class GenerateMacEmvPinChangeOutputTypeDef(TypedDict):
     NewPinPekArn: str
@@ -619,6 +654,8 @@ class MacAttributesTypeDef(TypedDict):
     DukptIso9797Algorithm1: NotRequired[MacAlgorithmDukptTypeDef]
     DukptIso9797Algorithm3: NotRequired[MacAlgorithmDukptTypeDef]
     DukptCmac: NotRequired[MacAlgorithmDukptTypeDef]
+    ZkaGenerate: NotRequired[MacAlgorithmZkaGenerateTypeDef]
+    ZkaVerify: NotRequired[MacAlgorithmZkaVerifyTypeDef]
 
 class GenerateAuthRequestCryptogramInputTypeDef(TypedDict):
     KeyIdentifier: str
@@ -689,6 +726,8 @@ class TranslatePinDataInputTypeDef(TypedDict):
     IncomingWrappedKey: NotRequired[WrappedKeyTypeDef]
     OutgoingWrappedKey: NotRequired[WrappedKeyTypeDef]
     IncomingAs2805Attributes: NotRequired[As2805PekDerivationAttributesTypeDef]
+    IncomingZkaAttributes: NotRequired[IncomingZkaPekDerivationAttributesTypeDef]
+    OutgoingZkaAttributes: NotRequired[OutgoingZkaPekDerivationAttributesTypeDef]
 
 class VerifyPinDataInputTypeDef(TypedDict):
     VerificationKeyIdentifier: str

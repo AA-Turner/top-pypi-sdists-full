@@ -18,9 +18,7 @@ from skylos.rules.danger._tito_guards import (
     TAINT_SQL,
     TAINT_SSRF,
     TAINT_SSTI,
-    TAINT_XSS,
     URL_QUOTE_SANITIZERS,
-    XSS_SANITIZERS,
     _guarded_var_and_bits,
     _is_fixed_host_string,
     negated_strip_regex_cleared_bits,
@@ -137,7 +135,6 @@ _CALL_PROVIDERS = (
     SAFE_FULL_SANITIZERS
     | PATH_SANITIZERS
     | URL_QUOTE_SANITIZERS
-    | XSS_SANITIZERS
     | SQL_IDENT_SANITIZERS
     | _PATH_WRAP_FUNCS
     | _PASSTHROUGH_BUILTINS
@@ -242,7 +239,6 @@ def _eval_builtin_sanitizer(
         (fn_name in {"shlex.quote", "shlex.join"}, TAINT_CMD),
         (fn_name in PATH_SANITIZERS, TAINT_PATH),
         (fn_name in URL_QUOTE_SANITIZERS, TAINT_SSRF),
-        (fn_name in XSS_SANITIZERS, TAINT_XSS),
         (fn_name in SQL_IDENT_SANITIZERS, TAINT_SQL),
     )
     for matches, bit in single_clear:
@@ -560,9 +556,22 @@ def _direct_sink_hit(call, env, hops, state):
         return None
     arg, bit, rule, severity, message = sink
     mask, trail = eval_expr(arg, env, hops, state)
-    if mask & bit:
+    if mask & bit and not _is_checked(rule, bit, call, arg, (env, hops, state)):
         return rule, severity, bit, message, trail
     return None
+
+
+def _is_checked(rule, bit, call, argument, flow):
+    """A check that runs before ``call`` already makes ``argument`` harmless."""
+    env, hops, state = flow
+
+    def carries_input(part):
+        return bool(eval_expr(part, env, hops, state)[0] & bit)
+
+    caller = state.caller
+    return state.index.checked_arguments(caller).proves(
+        rule, caller.func, call, argument, carries_input
+    )
 
 
 def _emit_tito_finding(
@@ -612,6 +621,10 @@ def _check_callee_sinks(
         arg_mask, _ = eval_expr(arg_node, env, hops, state)
         chain = (state.caller.display, *sink.chain)
         if not (arg_mask & sink.required_bit) or len(chain) > 10:
+            continue
+        if _is_checked(
+            sink.rule_id, sink.required_bit, node, arg_node, (env, hops, state)
+        ):
             continue
         if state.probe_param is not None:
             state.new_sinks.append(

@@ -11,6 +11,7 @@ from ..helper import format_prompt, get_last_user_message
 from ...providers.response import JsonConversation, TitleGeneration
 from ...errors import ModelNotFoundError
 from ... import debug
+from typing import Any, Optional
 
 
 class CohereForAI_C4AI_Command(AsyncGeneratorProvider, ProviderModelMixin):
@@ -39,7 +40,7 @@ class CohereForAI_C4AI_Command(AsyncGeneratorProvider, ProviderModelMixin):
     }
 
     @classmethod
-    def get_model(cls, model: str) -> str:
+    def get_model(cls, model: str, **kwargs: Any) -> str:
         """Get the internal model name from the user-provided model name."""
 
         if not model:
@@ -69,11 +70,11 @@ class CohereForAI_C4AI_Command(AsyncGeneratorProvider, ProviderModelMixin):
         cls,
         model: str,
         messages: Messages,
-        api_key: str = None,
-        proxy: str = None,
-        conversation: JsonConversation = None,
+        api_key: Optional[str] = None,
+        proxy: Optional[str] = None,
+        conversation: Optional[JsonConversation] = None,
         return_conversation: bool = True,
-        **kwargs,
+        **kwargs: Any,
     ) -> AsyncResult:
         model = cls.get_model(model)
         headers = {
@@ -95,7 +96,7 @@ class CohereForAI_C4AI_Command(AsyncGeneratorProvider, ProviderModelMixin):
         ) as session:
             system_prompt = "\n".join(
                 [
-                    message["content"]
+                    str(message["content"])
                     for message in messages
                     if message["role"] == "system"
                 ]

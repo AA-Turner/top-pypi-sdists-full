@@ -6,6 +6,7 @@ from autumn_sdk._hooks import HookContext
 from autumn_sdk.types import OptionalNullable, UNSET
 from autumn_sdk.utils.unmarshal_json_response import unmarshal_json_response
 from typing import Any, Dict, List, Mapping, Optional, Union
+from typing_extensions import deprecated
 
 
 class Billing(BaseSDK):
@@ -38,6 +39,7 @@ class Billing(BaseSDK):
         proration_behavior: Optional[models.AttachProrationBehavior] = None,
         redirect_mode: Optional[models.AttachAttachRedirectMode] = "if_required",
         subscription_id: Optional[str] = None,
+        payment_method_id: Optional[str] = None,
         discounts: Optional[
             Union[
                 List[models.AttachAttachDiscount],
@@ -125,6 +127,7 @@ class Billing(BaseSDK):
         :param proration_behavior: How to handle proration when updating an existing subscription. 'prorate_immediately' charges/credits prorated amounts now, 'none' skips creating any charges, 'bill_difference' bills the larger of the full-period price difference and the prorated amount (full difference on upgrades, prorated credit on downgrades) now without changing the billing cycle.
         :param redirect_mode: Controls when to return a checkout URL. 'always' returns a URL even if payment succeeds, 'if_required' only when payment action is needed, 'never' disables redirects. 'elements' works like 'if_required', but when a Stripe Checkout Session is needed it is created for Stripe Elements and returned as client_secret instead of payment_url.
         :param subscription_id: A unique ID to identify this subscription. Can be used to target specific subscriptions in update operations when a customer has multiple products with the same plan.
+        :param payment_method_id: The ID of a payment method saved to the customer. Charges it instead of the customer's default payment method, without changing that default. On a new subscription it becomes the subscription's payment method for renewals.
         :param discounts: List of discounts to apply. Each discount can be an Autumn reward ID, Stripe coupon ID, or Stripe promotion code.
         :param success_url: URL to redirect to after successful checkout.
         :param new_billing_subscription: Only applicable when the customer has an existing Stripe subscription. If true, creates a new separate subscription instead of merging into the existing one.
@@ -190,6 +193,7 @@ class Billing(BaseSDK):
             proration_behavior=proration_behavior,
             redirect_mode=redirect_mode,
             subscription_id=subscription_id,
+            payment_method_id=payment_method_id,
             discounts=utils.get_pydantic_model(
                 discounts, Optional[List[models.AttachAttachDiscount]]
             ),
@@ -326,6 +330,7 @@ class Billing(BaseSDK):
         proration_behavior: Optional[models.AttachProrationBehavior] = None,
         redirect_mode: Optional[models.AttachAttachRedirectMode] = "if_required",
         subscription_id: Optional[str] = None,
+        payment_method_id: Optional[str] = None,
         discounts: Optional[
             Union[
                 List[models.AttachAttachDiscount],
@@ -413,6 +418,7 @@ class Billing(BaseSDK):
         :param proration_behavior: How to handle proration when updating an existing subscription. 'prorate_immediately' charges/credits prorated amounts now, 'none' skips creating any charges, 'bill_difference' bills the larger of the full-period price difference and the prorated amount (full difference on upgrades, prorated credit on downgrades) now without changing the billing cycle.
         :param redirect_mode: Controls when to return a checkout URL. 'always' returns a URL even if payment succeeds, 'if_required' only when payment action is needed, 'never' disables redirects. 'elements' works like 'if_required', but when a Stripe Checkout Session is needed it is created for Stripe Elements and returned as client_secret instead of payment_url.
         :param subscription_id: A unique ID to identify this subscription. Can be used to target specific subscriptions in update operations when a customer has multiple products with the same plan.
+        :param payment_method_id: The ID of a payment method saved to the customer. Charges it instead of the customer's default payment method, without changing that default. On a new subscription it becomes the subscription's payment method for renewals.
         :param discounts: List of discounts to apply. Each discount can be an Autumn reward ID, Stripe coupon ID, or Stripe promotion code.
         :param success_url: URL to redirect to after successful checkout.
         :param new_billing_subscription: Only applicable when the customer has an existing Stripe subscription. If true, creates a new separate subscription instead of merging into the existing one.
@@ -478,6 +484,7 @@ class Billing(BaseSDK):
             proration_behavior=proration_behavior,
             redirect_mode=redirect_mode,
             subscription_id=subscription_id,
+            payment_method_id=payment_method_id,
             discounts=utils.get_pydantic_model(
                 discounts, Optional[List[models.AttachAttachDiscount]]
             ),
@@ -585,11 +592,17 @@ class Billing(BaseSDK):
 
         raise errors.AutumnDefaultError("Unexpected response received", http_res)
 
+    @deprecated(
+        "warning: ** DEPRECATED ** - This will be removed in a future release, please migrate away from it as soon as possible."
+    )
     def create_schedule(
         self,
         *,
         customer_id: str,
-        phases: Union[List[models.Phase], List[models.PhaseTypedDict]],
+        phases: Union[
+            List[models.CreateSchedulePhaseUnion],
+            List[models.CreateSchedulePhaseUnionTypedDict],
+        ],
         entity_id: Optional[str] = None,
         free_trial: OptionalNullable[
             Union[
@@ -618,14 +631,17 @@ class Billing(BaseSDK):
         enable_plan_immediately: Optional[bool] = None,
         preserve_add_ons: Optional[bool] = None,
         unscheduled_plans: Optional[
-            Union[List[models.UnscheduledPlan], List[models.UnscheduledPlanTypedDict]]
+            Union[
+                List[models.CreateScheduleUnscheduledPlan],
+                List[models.CreateScheduleUnscheduledPlanTypedDict],
+            ]
         ] = None,
         retries: OptionalNullable[utils.RetryConfig] = UNSET,
         server_url: Optional[str] = None,
         timeout_ms: Optional[int] = None,
         http_headers: Optional[Mapping[str, str]] = None,
     ) -> models.CreateScheduleResponse:
-        r"""Creates a multi-phase subscription schedule for a customer. The first phase starts immediately and subsequent phases automatically transition at their scheduled start times.
+        r"""Deprecated: use billing.set_plans, which takes the same phases. Creates a multi-phase subscription schedule for a customer. The first phase starts immediately and subsequent phases automatically transition at their scheduled start times.
 
         Use this endpoint to schedule future plan changes (e.g. switch from a trial plan to a paid plan on a specific date) or to define a sequence of plans that should activate over time.
 
@@ -680,9 +696,11 @@ class Billing(BaseSDK):
             enable_plan_immediately=enable_plan_immediately,
             preserve_add_ons=preserve_add_ons,
             unscheduled_plans=utils.get_pydantic_model(
-                unscheduled_plans, Optional[List[models.UnscheduledPlan]]
+                unscheduled_plans, Optional[List[models.CreateScheduleUnscheduledPlan]]
             ),
-            phases=utils.get_pydantic_model(phases, List[models.Phase]),
+            phases=utils.get_pydantic_model(
+                phases, List[models.CreateSchedulePhaseUnion]
+            ),
         )
 
         req = self._build_request(
@@ -744,11 +762,17 @@ class Billing(BaseSDK):
 
         raise errors.AutumnDefaultError("Unexpected response received", http_res)
 
+    @deprecated(
+        "warning: ** DEPRECATED ** - This will be removed in a future release, please migrate away from it as soon as possible."
+    )
     async def create_schedule_async(
         self,
         *,
         customer_id: str,
-        phases: Union[List[models.Phase], List[models.PhaseTypedDict]],
+        phases: Union[
+            List[models.CreateSchedulePhaseUnion],
+            List[models.CreateSchedulePhaseUnionTypedDict],
+        ],
         entity_id: Optional[str] = None,
         free_trial: OptionalNullable[
             Union[
@@ -777,14 +801,17 @@ class Billing(BaseSDK):
         enable_plan_immediately: Optional[bool] = None,
         preserve_add_ons: Optional[bool] = None,
         unscheduled_plans: Optional[
-            Union[List[models.UnscheduledPlan], List[models.UnscheduledPlanTypedDict]]
+            Union[
+                List[models.CreateScheduleUnscheduledPlan],
+                List[models.CreateScheduleUnscheduledPlanTypedDict],
+            ]
         ] = None,
         retries: OptionalNullable[utils.RetryConfig] = UNSET,
         server_url: Optional[str] = None,
         timeout_ms: Optional[int] = None,
         http_headers: Optional[Mapping[str, str]] = None,
     ) -> models.CreateScheduleResponse:
-        r"""Creates a multi-phase subscription schedule for a customer. The first phase starts immediately and subsequent phases automatically transition at their scheduled start times.
+        r"""Deprecated: use billing.set_plans, which takes the same phases. Creates a multi-phase subscription schedule for a customer. The first phase starts immediately and subsequent phases automatically transition at their scheduled start times.
 
         Use this endpoint to schedule future plan changes (e.g. switch from a trial plan to a paid plan on a specific date) or to define a sequence of plans that should activate over time.
 
@@ -839,9 +866,11 @@ class Billing(BaseSDK):
             enable_plan_immediately=enable_plan_immediately,
             preserve_add_ons=preserve_add_ons,
             unscheduled_plans=utils.get_pydantic_model(
-                unscheduled_plans, Optional[List[models.UnscheduledPlan]]
+                unscheduled_plans, Optional[List[models.CreateScheduleUnscheduledPlan]]
             ),
-            phases=utils.get_pydantic_model(phases, List[models.Phase]),
+            phases=utils.get_pydantic_model(
+                phases, List[models.CreateSchedulePhaseUnion]
+            ),
         )
 
         req = self._build_request_async(
@@ -934,6 +963,7 @@ class Billing(BaseSDK):
         redirect_mode: Optional[models.MultiAttachAttachRedirectMode] = "if_required",
         new_billing_subscription: Optional[bool] = None,
         enable_plan_immediately: Optional[bool] = None,
+        payment_method_id: Optional[str] = None,
         customer_data: Optional[
             Union[models.CustomerData, models.CustomerDataTypedDict]
         ] = None,
@@ -963,6 +993,7 @@ class Billing(BaseSDK):
         :param redirect_mode: Controls when to return a checkout URL. 'always' returns a URL even if payment succeeds, 'if_required' only when payment action is needed, 'never' disables redirects. 'elements' works like 'if_required', but when a Stripe Checkout Session is needed it is created for Stripe Elements and returned as client_secret instead of payment_url.
         :param new_billing_subscription: Only applicable when the customer has an existing Stripe subscription. If true, creates a new separate subscription instead of merging into the existing one.
         :param enable_plan_immediately: If true, the cusProducts are activated immediately even when payment is pending via Stripe checkout.
+        :param payment_method_id: The ID of a payment method saved to the customer. Charges it instead of the customer's default payment method, without changing that default. On a new subscription it becomes the subscription's payment method for renewals.
         :param customer_data: Customer details to set when creating a customer
         :param entity_data:
         :param retries: Override the default retry configuration for this method
@@ -1001,6 +1032,7 @@ class Billing(BaseSDK):
             redirect_mode=redirect_mode,
             new_billing_subscription=new_billing_subscription,
             enable_plan_immediately=enable_plan_immediately,
+            payment_method_id=payment_method_id,
             customer_data=utils.get_pydantic_model(
                 customer_data, Optional[models.CustomerData]
             ),
@@ -1099,6 +1131,7 @@ class Billing(BaseSDK):
         redirect_mode: Optional[models.MultiAttachAttachRedirectMode] = "if_required",
         new_billing_subscription: Optional[bool] = None,
         enable_plan_immediately: Optional[bool] = None,
+        payment_method_id: Optional[str] = None,
         customer_data: Optional[
             Union[models.CustomerData, models.CustomerDataTypedDict]
         ] = None,
@@ -1128,6 +1161,7 @@ class Billing(BaseSDK):
         :param redirect_mode: Controls when to return a checkout URL. 'always' returns a URL even if payment succeeds, 'if_required' only when payment action is needed, 'never' disables redirects. 'elements' works like 'if_required', but when a Stripe Checkout Session is needed it is created for Stripe Elements and returned as client_secret instead of payment_url.
         :param new_billing_subscription: Only applicable when the customer has an existing Stripe subscription. If true, creates a new separate subscription instead of merging into the existing one.
         :param enable_plan_immediately: If true, the cusProducts are activated immediately even when payment is pending via Stripe checkout.
+        :param payment_method_id: The ID of a payment method saved to the customer. Charges it instead of the customer's default payment method, without changing that default. On a new subscription it becomes the subscription's payment method for renewals.
         :param customer_data: Customer details to set when creating a customer
         :param entity_data:
         :param retries: Override the default retry configuration for this method
@@ -1166,6 +1200,7 @@ class Billing(BaseSDK):
             redirect_mode=redirect_mode,
             new_billing_subscription=new_billing_subscription,
             enable_plan_immediately=enable_plan_immediately,
+            payment_method_id=payment_method_id,
             customer_data=utils.get_pydantic_model(
                 customer_data, Optional[models.CustomerData]
             ),
@@ -1271,6 +1306,7 @@ class Billing(BaseSDK):
         proration_behavior: Optional[models.PreviewAttachProrationBehavior] = None,
         redirect_mode: Optional[models.PreviewAttachAttachRedirectMode] = "if_required",
         subscription_id: Optional[str] = None,
+        payment_method_id: Optional[str] = None,
         discounts: Optional[
             Union[
                 List[models.PreviewAttachAttachDiscount],
@@ -1378,6 +1414,7 @@ class Billing(BaseSDK):
         :param proration_behavior: How to handle proration when updating an existing subscription. 'prorate_immediately' charges/credits prorated amounts now, 'none' skips creating any charges, 'bill_difference' bills the larger of the full-period price difference and the prorated amount (full difference on upgrades, prorated credit on downgrades) now without changing the billing cycle.
         :param redirect_mode: Controls when to return a checkout URL. 'always' returns a URL even if payment succeeds, 'if_required' only when payment action is needed, 'never' disables redirects. 'elements' works like 'if_required', but when a Stripe Checkout Session is needed it is created for Stripe Elements and returned as client_secret instead of payment_url.
         :param subscription_id: A unique ID to identify this subscription. Can be used to target specific subscriptions in update operations when a customer has multiple products with the same plan.
+        :param payment_method_id: The ID of a payment method saved to the customer. Charges it instead of the customer's default payment method, without changing that default. On a new subscription it becomes the subscription's payment method for renewals.
         :param discounts: List of discounts to apply. Each discount can be an Autumn reward ID, Stripe coupon ID, or Stripe promotion code.
         :param success_url: URL to redirect to after successful checkout.
         :param new_billing_subscription: Only applicable when the customer has an existing Stripe subscription. If true, creates a new separate subscription instead of merging into the existing one.
@@ -1444,6 +1481,7 @@ class Billing(BaseSDK):
             proration_behavior=proration_behavior,
             redirect_mode=redirect_mode,
             subscription_id=subscription_id,
+            payment_method_id=payment_method_id,
             discounts=utils.get_pydantic_model(
                 discounts, Optional[List[models.PreviewAttachAttachDiscount]]
             ),
@@ -1589,6 +1627,7 @@ class Billing(BaseSDK):
         proration_behavior: Optional[models.PreviewAttachProrationBehavior] = None,
         redirect_mode: Optional[models.PreviewAttachAttachRedirectMode] = "if_required",
         subscription_id: Optional[str] = None,
+        payment_method_id: Optional[str] = None,
         discounts: Optional[
             Union[
                 List[models.PreviewAttachAttachDiscount],
@@ -1696,6 +1735,7 @@ class Billing(BaseSDK):
         :param proration_behavior: How to handle proration when updating an existing subscription. 'prorate_immediately' charges/credits prorated amounts now, 'none' skips creating any charges, 'bill_difference' bills the larger of the full-period price difference and the prorated amount (full difference on upgrades, prorated credit on downgrades) now without changing the billing cycle.
         :param redirect_mode: Controls when to return a checkout URL. 'always' returns a URL even if payment succeeds, 'if_required' only when payment action is needed, 'never' disables redirects. 'elements' works like 'if_required', but when a Stripe Checkout Session is needed it is created for Stripe Elements and returned as client_secret instead of payment_url.
         :param subscription_id: A unique ID to identify this subscription. Can be used to target specific subscriptions in update operations when a customer has multiple products with the same plan.
+        :param payment_method_id: The ID of a payment method saved to the customer. Charges it instead of the customer's default payment method, without changing that default. On a new subscription it becomes the subscription's payment method for renewals.
         :param discounts: List of discounts to apply. Each discount can be an Autumn reward ID, Stripe coupon ID, or Stripe promotion code.
         :param success_url: URL to redirect to after successful checkout.
         :param new_billing_subscription: Only applicable when the customer has an existing Stripe subscription. If true, creates a new separate subscription instead of merging into the existing one.
@@ -1762,6 +1802,7 @@ class Billing(BaseSDK):
             proration_behavior=proration_behavior,
             redirect_mode=redirect_mode,
             subscription_id=subscription_id,
+            payment_method_id=payment_method_id,
             discounts=utils.get_pydantic_model(
                 discounts, Optional[List[models.PreviewAttachAttachDiscount]]
             ),
@@ -1906,6 +1947,7 @@ class Billing(BaseSDK):
         ] = "if_required",
         new_billing_subscription: Optional[bool] = None,
         enable_plan_immediately: Optional[bool] = None,
+        payment_method_id: Optional[str] = None,
         customer_data: Optional[
             Union[models.CustomerData, models.CustomerDataTypedDict]
         ] = None,
@@ -1938,6 +1980,7 @@ class Billing(BaseSDK):
         :param redirect_mode: Controls when to return a checkout URL. 'always' returns a URL even if payment succeeds, 'if_required' only when payment action is needed, 'never' disables redirects. 'elements' works like 'if_required', but when a Stripe Checkout Session is needed it is created for Stripe Elements and returned as client_secret instead of payment_url.
         :param new_billing_subscription: Only applicable when the customer has an existing Stripe subscription. If true, creates a new separate subscription instead of merging into the existing one.
         :param enable_plan_immediately: If true, the cusProducts are activated immediately even when payment is pending via Stripe checkout.
+        :param payment_method_id: The ID of a payment method saved to the customer. Charges it instead of the customer's default payment method, without changing that default. On a new subscription it becomes the subscription's payment method for renewals.
         :param customer_data: Customer details to set when creating a customer
         :param entity_data:
         :param retries: Override the default retry configuration for this method
@@ -1976,6 +2019,7 @@ class Billing(BaseSDK):
             redirect_mode=redirect_mode,
             new_billing_subscription=new_billing_subscription,
             enable_plan_immediately=enable_plan_immediately,
+            payment_method_id=payment_method_id,
             customer_data=utils.get_pydantic_model(
                 customer_data, Optional[models.CustomerData]
             ),
@@ -2080,6 +2124,7 @@ class Billing(BaseSDK):
         ] = "if_required",
         new_billing_subscription: Optional[bool] = None,
         enable_plan_immediately: Optional[bool] = None,
+        payment_method_id: Optional[str] = None,
         customer_data: Optional[
             Union[models.CustomerData, models.CustomerDataTypedDict]
         ] = None,
@@ -2112,6 +2157,7 @@ class Billing(BaseSDK):
         :param redirect_mode: Controls when to return a checkout URL. 'always' returns a URL even if payment succeeds, 'if_required' only when payment action is needed, 'never' disables redirects. 'elements' works like 'if_required', but when a Stripe Checkout Session is needed it is created for Stripe Elements and returned as client_secret instead of payment_url.
         :param new_billing_subscription: Only applicable when the customer has an existing Stripe subscription. If true, creates a new separate subscription instead of merging into the existing one.
         :param enable_plan_immediately: If true, the cusProducts are activated immediately even when payment is pending via Stripe checkout.
+        :param payment_method_id: The ID of a payment method saved to the customer. Charges it instead of the customer's default payment method, without changing that default. On a new subscription it becomes the subscription's payment method for renewals.
         :param customer_data: Customer details to set when creating a customer
         :param entity_data:
         :param retries: Override the default retry configuration for this method
@@ -2150,6 +2196,7 @@ class Billing(BaseSDK):
             redirect_mode=redirect_mode,
             new_billing_subscription=new_billing_subscription,
             enable_plan_immediately=enable_plan_immediately,
+            payment_method_id=payment_method_id,
             customer_data=utils.get_pydantic_model(
                 customer_data, Optional[models.CustomerData]
             ),
@@ -2255,6 +2302,7 @@ class Billing(BaseSDK):
         proration_behavior: Optional[models.BillingUpdateProrationBehavior] = None,
         redirect_mode: Optional[models.BillingUpdateRedirectMode] = "if_required",
         subscription_id: Optional[str] = None,
+        payment_method_id: Optional[str] = None,
         discounts: Optional[
             Union[
                 List[models.BillingUpdateAttachDiscount],
@@ -2342,6 +2390,7 @@ class Billing(BaseSDK):
         :param proration_behavior: How to handle proration when updating an existing subscription. 'prorate_immediately' charges/credits prorated amounts now, 'none' skips creating any charges, 'bill_difference' bills the larger of the full-period price difference and the prorated amount (full difference on upgrades, prorated credit on downgrades) now without changing the billing cycle.
         :param redirect_mode: Controls when to return a checkout URL. 'always' returns a URL even if payment succeeds, 'if_required' only when payment action is needed, 'never' disables redirects.
         :param subscription_id: A unique ID to identify this subscription. Can be used to target specific subscriptions in update operations when a customer has multiple products with the same plan.
+        :param payment_method_id: The ID of a payment method saved to the customer. Charges it instead of the customer's default payment method, without changing that default. On a new subscription it becomes the subscription's payment method for renewals.
         :param discounts: List of discounts to apply. Each discount can be an Autumn reward ID, Stripe coupon ID, or Stripe promotion code.
         :param remove_discounts: Discounts to remove from the subscription, by reward ID. Discounts not listed are left unchanged.
         :param custom_line_items: Custom line items that replace the auto-generated proration invoice, or bill a standalone invoice when nothing else changes. Only valid on an existing recurring subscription.
@@ -2396,6 +2445,7 @@ class Billing(BaseSDK):
             proration_behavior=proration_behavior,
             redirect_mode=redirect_mode,
             subscription_id=subscription_id,
+            payment_method_id=payment_method_id,
             discounts=utils.get_pydantic_model(
                 discounts, Optional[List[models.BillingUpdateAttachDiscount]]
             ),
@@ -2528,6 +2578,7 @@ class Billing(BaseSDK):
         proration_behavior: Optional[models.BillingUpdateProrationBehavior] = None,
         redirect_mode: Optional[models.BillingUpdateRedirectMode] = "if_required",
         subscription_id: Optional[str] = None,
+        payment_method_id: Optional[str] = None,
         discounts: Optional[
             Union[
                 List[models.BillingUpdateAttachDiscount],
@@ -2615,6 +2666,7 @@ class Billing(BaseSDK):
         :param proration_behavior: How to handle proration when updating an existing subscription. 'prorate_immediately' charges/credits prorated amounts now, 'none' skips creating any charges, 'bill_difference' bills the larger of the full-period price difference and the prorated amount (full difference on upgrades, prorated credit on downgrades) now without changing the billing cycle.
         :param redirect_mode: Controls when to return a checkout URL. 'always' returns a URL even if payment succeeds, 'if_required' only when payment action is needed, 'never' disables redirects.
         :param subscription_id: A unique ID to identify this subscription. Can be used to target specific subscriptions in update operations when a customer has multiple products with the same plan.
+        :param payment_method_id: The ID of a payment method saved to the customer. Charges it instead of the customer's default payment method, without changing that default. On a new subscription it becomes the subscription's payment method for renewals.
         :param discounts: List of discounts to apply. Each discount can be an Autumn reward ID, Stripe coupon ID, or Stripe promotion code.
         :param remove_discounts: Discounts to remove from the subscription, by reward ID. Discounts not listed are left unchanged.
         :param custom_line_items: Custom line items that replace the auto-generated proration invoice, or bill a standalone invoice when nothing else changes. Only valid on an existing recurring subscription.
@@ -2669,6 +2721,7 @@ class Billing(BaseSDK):
             proration_behavior=proration_behavior,
             redirect_mode=redirect_mode,
             subscription_id=subscription_id,
+            payment_method_id=payment_method_id,
             discounts=utils.get_pydantic_model(
                 discounts, Optional[List[models.BillingUpdateAttachDiscount]]
             ),
@@ -2801,6 +2854,7 @@ class Billing(BaseSDK):
         proration_behavior: Optional[models.PreviewUpdateProrationBehavior] = None,
         redirect_mode: Optional[models.PreviewUpdateRedirectMode] = "if_required",
         subscription_id: Optional[str] = None,
+        payment_method_id: Optional[str] = None,
         discounts: Optional[
             Union[
                 List[models.PreviewUpdateAttachDiscount],
@@ -2888,6 +2942,7 @@ class Billing(BaseSDK):
         :param proration_behavior: How to handle proration when updating an existing subscription. 'prorate_immediately' charges/credits prorated amounts now, 'none' skips creating any charges, 'bill_difference' bills the larger of the full-period price difference and the prorated amount (full difference on upgrades, prorated credit on downgrades) now without changing the billing cycle.
         :param redirect_mode: Controls when to return a checkout URL. 'always' returns a URL even if payment succeeds, 'if_required' only when payment action is needed, 'never' disables redirects.
         :param subscription_id: A unique ID to identify this subscription. Can be used to target specific subscriptions in update operations when a customer has multiple products with the same plan.
+        :param payment_method_id: The ID of a payment method saved to the customer. Charges it instead of the customer's default payment method, without changing that default. On a new subscription it becomes the subscription's payment method for renewals.
         :param discounts: List of discounts to apply. Each discount can be an Autumn reward ID, Stripe coupon ID, or Stripe promotion code.
         :param remove_discounts: Discounts to remove from the subscription, by reward ID. Discounts not listed are left unchanged.
         :param custom_line_items: Custom line items that replace the auto-generated proration invoice, or bill a standalone invoice when nothing else changes. Only valid on an existing recurring subscription.
@@ -2943,6 +2998,7 @@ class Billing(BaseSDK):
             proration_behavior=proration_behavior,
             redirect_mode=redirect_mode,
             subscription_id=subscription_id,
+            payment_method_id=payment_method_id,
             discounts=utils.get_pydantic_model(
                 discounts, Optional[List[models.PreviewUpdateAttachDiscount]]
             ),
@@ -3075,6 +3131,7 @@ class Billing(BaseSDK):
         proration_behavior: Optional[models.PreviewUpdateProrationBehavior] = None,
         redirect_mode: Optional[models.PreviewUpdateRedirectMode] = "if_required",
         subscription_id: Optional[str] = None,
+        payment_method_id: Optional[str] = None,
         discounts: Optional[
             Union[
                 List[models.PreviewUpdateAttachDiscount],
@@ -3162,6 +3219,7 @@ class Billing(BaseSDK):
         :param proration_behavior: How to handle proration when updating an existing subscription. 'prorate_immediately' charges/credits prorated amounts now, 'none' skips creating any charges, 'bill_difference' bills the larger of the full-period price difference and the prorated amount (full difference on upgrades, prorated credit on downgrades) now without changing the billing cycle.
         :param redirect_mode: Controls when to return a checkout URL. 'always' returns a URL even if payment succeeds, 'if_required' only when payment action is needed, 'never' disables redirects.
         :param subscription_id: A unique ID to identify this subscription. Can be used to target specific subscriptions in update operations when a customer has multiple products with the same plan.
+        :param payment_method_id: The ID of a payment method saved to the customer. Charges it instead of the customer's default payment method, without changing that default. On a new subscription it becomes the subscription's payment method for renewals.
         :param discounts: List of discounts to apply. Each discount can be an Autumn reward ID, Stripe coupon ID, or Stripe promotion code.
         :param remove_discounts: Discounts to remove from the subscription, by reward ID. Discounts not listed are left unchanged.
         :param custom_line_items: Custom line items that replace the auto-generated proration invoice, or bill a standalone invoice when nothing else changes. Only valid on an existing recurring subscription.
@@ -3217,6 +3275,7 @@ class Billing(BaseSDK):
             proration_behavior=proration_behavior,
             redirect_mode=redirect_mode,
             subscription_id=subscription_id,
+            payment_method_id=payment_method_id,
             discounts=utils.get_pydantic_model(
                 discounts, Optional[List[models.PreviewUpdateAttachDiscount]]
             ),
@@ -4922,6 +4981,1214 @@ class Billing(BaseSDK):
 
         if utils.match_response(http_res, "200", "application/json"):
             return unmarshal_json_response(models.VerifyResponse, http_res)
+        if utils.match_response(http_res, "4XX", "*"):
+            http_res_text = await utils.stream_to_text_async(http_res)
+            raise errors.AutumnDefaultError(
+                "API error occurred", http_res, http_res_text
+            )
+        if utils.match_response(http_res, "5XX", "*"):
+            http_res_text = await utils.stream_to_text_async(http_res)
+            raise errors.AutumnDefaultError(
+                "API error occurred", http_res, http_res_text
+            )
+
+        raise errors.AutumnDefaultError("Unexpected response received", http_res)
+
+    def set_plans(
+        self,
+        *,
+        customer_id: str,
+        phases: Union[
+            List[models.SetPlansPhaseUnion], List[models.SetPlansPhaseUnionTypedDict]
+        ],
+        entity_id: Optional[str] = None,
+        free_trial: OptionalNullable[
+            Union[
+                models.SetPlansFreeTrialParams, models.SetPlansFreeTrialParamsTypedDict
+            ]
+        ] = UNSET,
+        currency: Optional[str] = None,
+        invoice_mode: Optional[
+            Union[models.SetPlansInvoiceMode, models.SetPlansInvoiceModeTypedDict]
+        ] = None,
+        discounts: Optional[
+            Union[
+                List[models.SetPlansAttachDiscount],
+                List[models.SetPlansAttachDiscountTypedDict],
+            ]
+        ] = None,
+        success_url: Optional[str] = None,
+        checkout_session_params: Optional[Dict[str, Any]] = None,
+        redirect_mode: Optional[models.SetPlansRedirectMode] = "if_required",
+        no_billing_changes: Optional[bool] = None,
+        enable_plan_immediately: Optional[bool] = None,
+        preserve_add_ons: Optional[bool] = None,
+        unscheduled_plans: Optional[
+            Union[
+                List[models.SetPlansUnscheduledPlan],
+                List[models.SetPlansUnscheduledPlanTypedDict],
+            ]
+        ] = None,
+        enable_plan: Optional[models.SetPlansEnablePlan] = None,
+        stripe_subscription_id: Optional[str] = None,
+        members: Optional[List[str]] = None,
+        shared_features: Optional[List[str]] = None,
+        undeclared_plans: Optional[models.SetPlansUndeclaredPlans] = None,
+        bill_upfront: Optional[
+            Union[models.SetPlansBillUpfront, models.SetPlansBillUpfrontTypedDict]
+        ] = None,
+        invoice_schedules: Optional[
+            Union[
+                List[models.SetPlansInvoiceSchedule],
+                List[models.SetPlansInvoiceScheduleTypedDict],
+            ]
+        ] = None,
+        ends_at: Optional[int] = None,
+        remove_discounts: Optional[
+            Union[
+                List[models.SetPlansRemoveDiscount],
+                List[models.SetPlansRemoveDiscountTypedDict],
+            ]
+        ] = None,
+        remove_lines: Optional[
+            Union[
+                List[models.SetPlansRemoveLine],
+                List[models.SetPlansRemoveLineTypedDict],
+            ]
+        ] = None,
+        add_lines: Optional[
+            Union[List[models.SetPlansAddLine], List[models.SetPlansAddLineTypedDict]]
+        ] = None,
+        custom_line_items: Optional[
+            Union[
+                List[models.SetPlansCustomLineItem],
+                List[models.SetPlansCustomLineItemTypedDict],
+            ]
+        ] = None,
+        subscription_params: Optional[Dict[str, Any]] = None,
+        refund_last_payment: Optional[models.SetPlansRefundLastPayment] = None,
+        carry_over_balances: Optional[
+            Union[
+                models.SetPlansCarryOverBalances,
+                models.SetPlansCarryOverBalancesTypedDict,
+            ]
+        ] = None,
+        new_billing_subscription: Optional[bool] = None,
+        processor_subscription_id: Optional[str] = None,
+        long_lived_checkout: Optional[bool] = None,
+        recalculate_balances: Optional[
+            Union[
+                models.SetPlansRecalculateBalances,
+                models.SetPlansRecalculateBalancesTypedDict,
+            ]
+        ] = None,
+        metadata: Optional[Dict[str, str]] = None,
+        tax: Optional[Union[models.SetPlansTax, models.SetPlansTaxTypedDict]] = None,
+        billing_details: Optional[
+            Union[models.SetPlansBillingDetails, models.SetPlansBillingDetailsTypedDict]
+        ] = None,
+        tax_rate_id: Optional[str] = None,
+        carry_over_usages: Optional[
+            Union[
+                models.SetPlansCarryOverUsages, models.SetPlansCarryOverUsagesTypedDict
+            ]
+        ] = None,
+        retries: OptionalNullable[utils.RetryConfig] = UNSET,
+        server_url: Optional[str] = None,
+        timeout_ms: Optional[int] = None,
+        http_headers: Optional[Mapping[str, str]] = None,
+    ) -> models.SetPlansResponse:
+        r"""Sets a customer's plans, now and over time, as ordered phases. The first phase applies now (or at its starts_at), and each later phase starts automatically at its starts_at. Plans in scope that no phase lists end.
+
+        Use this endpoint to change a customer's plans, schedule future plan changes (e.g. a trial plan, then a paid plan on a date), or schedule a customer's own prices or credit rates to change on a date (a later phase with the plan customized).
+
+        :param customer_id: The ID of the customer to create the schedule for.
+        :param phases: Ordered phase definitions. Together with unscheduled_plans they are the full list of the customer's plans in the request's scope: a current plan none of them lists ends now (with credit per the first phase's proration_behavior), and a plan a later phase leaves out ends when that phase starts. A single phase with no plans ends every plan in scope now, exactly as cancel_immediately does. One-off purchases are never ended. The first phase may start at a future starts_at: the current plans in scope end now (with credit per the first phase's proration_behavior) and billing starts on that date, by invoice on invoice_mode.net_terms_days when invoice_mode is set.
+        :param entity_id: Optional entity ID for an entity-scoped schedule.
+        :param free_trial: Free trial configuration applied to every plan in the immediate phase.
+        :param currency: Three-letter Stripe-supported currency code used to bill the immediate phase (for example, 'usd').
+        :param invoice_mode: Invoice mode creates and sends an invoice instead of charging the customer's payment method immediately for the first phase.
+        :param discounts: List of discounts to apply to the immediate phase. Each discount can be an Autumn reward ID, Stripe coupon ID, or Stripe promotion code.
+        :param success_url: URL to redirect to after successful checkout.
+        :param checkout_session_params: Additional parameters to pass into the creation of the Stripe checkout session.
+        :param redirect_mode: Controls when to return a checkout URL for the immediate phase. 'always' forces a confirmation or checkout flow, 'if_required' only redirects when needed, and 'never' disables redirects.
+        :param no_billing_changes: If true, skips any billing changes for the schedule.
+        :param enable_plan_immediately: Deprecated: use enable_plan. If true, the first phase's plans are activated before payment: on a future first phase starts_at they are usable now and first billed on that date, in invoice mode once the invoice is finalized, and with Stripe checkout before the customer completes the hosted form. Ignored when enable_plan is set.
+        :param preserve_add_ons: Deprecated and ignored. Active plans the schedule does not list keep running until a listed plan in their group replaces them or the schedule ends.
+        :param unscheduled_plans: Plans billed with the immediate phase that the schedule never expires or replaces. No phase may declare a plan in the same group and scope.
+        :param enable_plan: When the plan turns on. 'on_payment' (default) waits until the invoice is paid or checkout completes. 'on_finalize' turns it on once the invoice is finalized, before payment, and needs invoice_mode. 'immediately' turns it on now, even while the invoice is still a draft; voiding or deleting the draft leaves the plan on. Takes precedence over the deprecated enable_plan_immediately flags.
+        :param stripe_subscription_id: The Stripe subscription to edit when the customer has several. Only plans billed on it, and free plans, are changed; new paid plans bill on it.
+        :param members: Billing groups: customers to bill through this request's customer (the payer). Each is linked to the payer's customer account, its current plans end now without billing usage to date, that usage carries onto the plans listed for it, and those bill on the payer's subscription. A listed member's current plans that no phase lists end.
+        :param shared_features: Billing groups: features whose one balance lives on the payer and serves every member. A member's track and check on a shared feature use the payer's balance. No member may hold its own balance for a shared feature, or for a feature priced in a shared credit system. Omit to keep the current setting; pass [] to stop sharing.
+        :param undeclared_plans: What happens to a current plan in the request's scope that no phase or unscheduled plan lists: 'end' (default) ends it now, 'retain' keeps it running until a listed plan claims its group.
+        :param bill_upfront: Charge today for billing periods of the first phase that haven't started yet. Only base prices are billed upfront, and the request must have a single phase.
+        :param invoice_schedules: Collect windows of a plan's bills in installments on chosen dates, while the subscription keeps the plan's real price.
+        :param ends_at: Unix timestamp in milliseconds for when the plans should end. The Stripe subscription is cancelled on that date.
+        :param remove_discounts: Discounts to remove from the subscription, by reward ID. Discounts not listed are left unchanged; when the subscription is recreated, the rest carry over.
+        :param remove_lines: Lines to remove from the invoice this request creates. Never changes the subscription or later invoices.
+        :param add_lines: One-off lines added to the invoice this request creates. Only use these for charges that don't match a plan or feature in your catalog.
+        :param custom_line_items: Custom line items that replace the invoice billed now for the first phase. Only valid when the first phase updates an existing subscription immediately.
+        :param subscription_params: Additional parameters to pass into the Stripe subscription update or cancel call. Fields Autumn manages itself are rejected with a 400; use invoice_mode to bill by invoice.
+        :param refund_last_payment: Refund the last payment of the one paid plan the first phase ends now, instead of crediting its unused time. 'prorated' refunds the unused portion, 'full' the whole last payment. Can't be combined with the first phase's proration_behavior.
+        :param carry_over_balances: Whether to carry over balances from the previous plan.
+        :param new_billing_subscription: Only applicable when the customer has an existing Stripe subscription. If true, creates a new separate subscription instead of merging into the existing one.
+        :param processor_subscription_id: The processor subscription ID to link. Use this to attach an existing Stripe subscription instead of creating a new one.
+        :param long_lived_checkout: If true, returns an Autumn-hosted checkout link that can create a fresh Stripe checkout session when opened.
+        :param recalculate_balances: Controls whether balances should be recalculated during the subscription update.
+        :param metadata: Key-value metadata to attach to the Stripe subscription, invoice, and checkout session this request creates or updates. Keys prefixed with 'autumn_' are reserved and will be stripped.
+        :param tax: Tax behavior for this request. Use automatic_tax to turn automatic tax on or off, or rate_id to apply a fixed tax rate. Without either, an existing subscription keeps its default tax rate.
+        :param billing_details: Billing address, tax IDs and tax exemption to save to the customer before billing. Lets an invoice-mode request supply the address automatic tax needs in the same call.
+        :param tax_rate_id: Stripe tax rate ID (txr_...) to apply as the default tax rate on the subscription, its schedule phases, invoices, and checkout session line items.
+        :param carry_over_usages: Carry the consumable usage of a plan the first phase replaces onto the plan replacing it, instead of billing it now. Ignored when no plan is replaced immediately; usage of features left out of feature_ids is billed now.
+        :param retries: Override the default retry configuration for this method
+        :param server_url: Override the default server URL for this method
+        :param timeout_ms: Override the default request timeout configuration for this method in milliseconds
+        :param http_headers: Additional headers to set or replace on requests.
+        """
+        base_url = None
+        url_variables = None
+        if timeout_ms is None:
+            timeout_ms = self.sdk_configuration.timeout_ms
+
+        if server_url is not None:
+            base_url = server_url
+        else:
+            base_url = self._get_url(base_url, url_variables)
+
+        request = models.SetPlansParams(
+            customer_id=customer_id,
+            entity_id=entity_id,
+            free_trial=utils.get_pydantic_model(
+                free_trial, OptionalNullable[models.SetPlansFreeTrialParams]
+            ),
+            currency=currency,
+            invoice_mode=utils.get_pydantic_model(
+                invoice_mode, Optional[models.SetPlansInvoiceMode]
+            ),
+            discounts=utils.get_pydantic_model(
+                discounts, Optional[List[models.SetPlansAttachDiscount]]
+            ),
+            success_url=success_url,
+            checkout_session_params=checkout_session_params,
+            redirect_mode=redirect_mode,
+            no_billing_changes=no_billing_changes,
+            enable_plan_immediately=enable_plan_immediately,
+            preserve_add_ons=preserve_add_ons,
+            unscheduled_plans=utils.get_pydantic_model(
+                unscheduled_plans, Optional[List[models.SetPlansUnscheduledPlan]]
+            ),
+            phases=utils.get_pydantic_model(phases, List[models.SetPlansPhaseUnion]),
+            enable_plan=enable_plan,
+            stripe_subscription_id=stripe_subscription_id,
+            members=members,
+            shared_features=shared_features,
+            undeclared_plans=undeclared_plans,
+            bill_upfront=utils.get_pydantic_model(
+                bill_upfront, Optional[models.SetPlansBillUpfront]
+            ),
+            invoice_schedules=utils.get_pydantic_model(
+                invoice_schedules, Optional[List[models.SetPlansInvoiceSchedule]]
+            ),
+            ends_at=ends_at,
+            remove_discounts=utils.get_pydantic_model(
+                remove_discounts, Optional[List[models.SetPlansRemoveDiscount]]
+            ),
+            remove_lines=utils.get_pydantic_model(
+                remove_lines, Optional[List[models.SetPlansRemoveLine]]
+            ),
+            add_lines=utils.get_pydantic_model(
+                add_lines, Optional[List[models.SetPlansAddLine]]
+            ),
+            custom_line_items=utils.get_pydantic_model(
+                custom_line_items, Optional[List[models.SetPlansCustomLineItem]]
+            ),
+            subscription_params=subscription_params,
+            refund_last_payment=refund_last_payment,
+            carry_over_balances=utils.get_pydantic_model(
+                carry_over_balances, Optional[models.SetPlansCarryOverBalances]
+            ),
+            new_billing_subscription=new_billing_subscription,
+            processor_subscription_id=processor_subscription_id,
+            long_lived_checkout=long_lived_checkout,
+            recalculate_balances=utils.get_pydantic_model(
+                recalculate_balances, Optional[models.SetPlansRecalculateBalances]
+            ),
+            metadata=metadata,
+            tax=utils.get_pydantic_model(tax, Optional[models.SetPlansTax]),
+            billing_details=utils.get_pydantic_model(
+                billing_details, Optional[models.SetPlansBillingDetails]
+            ),
+            tax_rate_id=tax_rate_id,
+            carry_over_usages=utils.get_pydantic_model(
+                carry_over_usages, Optional[models.SetPlansCarryOverUsages]
+            ),
+        )
+
+        req = self._build_request(
+            method="POST",
+            path="/v1/billing.set_plans",
+            base_url=base_url,
+            url_variables=url_variables,
+            request=request,
+            request_body_required=True,
+            request_has_path_params=False,
+            request_has_query_params=True,
+            user_agent_header="user-agent",
+            accept_header_value="application/json",
+            http_headers=http_headers,
+            _globals=models.SetPlansGlobals(
+                x_api_version=self.sdk_configuration.globals.x_api_version,
+            ),
+            security=self.sdk_configuration.security,
+            get_serialized_body=lambda: utils.serialize_request_body(
+                request, False, False, "json", models.SetPlansParams
+            ),
+            allow_empty_value=None,
+            timeout_ms=timeout_ms,
+        )
+
+        if retries == UNSET:
+            if self.sdk_configuration.retry_config is not UNSET:
+                retries = self.sdk_configuration.retry_config
+
+        retry_config = None
+        if isinstance(retries, utils.RetryConfig):
+            retry_config = (retries, ["429", "500", "502", "503", "504"])
+
+        http_res = self.do_request(
+            hook_ctx=HookContext(
+                config=self.sdk_configuration,
+                base_url=base_url or "",
+                operation_id="setPlans",
+                oauth2_scopes=None,
+                security_source=self.sdk_configuration.security,
+            ),
+            request=req,
+            is_error_status_code=lambda c: utils.match_status_codes(["4XX", "5XX"], c),
+            retry_config=retry_config,
+        )
+
+        if utils.match_response(http_res, "200", "application/json"):
+            return unmarshal_json_response(models.SetPlansResponse, http_res)
+        if utils.match_response(http_res, "4XX", "*"):
+            http_res_text = utils.stream_to_text(http_res)
+            raise errors.AutumnDefaultError(
+                "API error occurred", http_res, http_res_text
+            )
+        if utils.match_response(http_res, "5XX", "*"):
+            http_res_text = utils.stream_to_text(http_res)
+            raise errors.AutumnDefaultError(
+                "API error occurred", http_res, http_res_text
+            )
+
+        raise errors.AutumnDefaultError("Unexpected response received", http_res)
+
+    async def set_plans_async(
+        self,
+        *,
+        customer_id: str,
+        phases: Union[
+            List[models.SetPlansPhaseUnion], List[models.SetPlansPhaseUnionTypedDict]
+        ],
+        entity_id: Optional[str] = None,
+        free_trial: OptionalNullable[
+            Union[
+                models.SetPlansFreeTrialParams, models.SetPlansFreeTrialParamsTypedDict
+            ]
+        ] = UNSET,
+        currency: Optional[str] = None,
+        invoice_mode: Optional[
+            Union[models.SetPlansInvoiceMode, models.SetPlansInvoiceModeTypedDict]
+        ] = None,
+        discounts: Optional[
+            Union[
+                List[models.SetPlansAttachDiscount],
+                List[models.SetPlansAttachDiscountTypedDict],
+            ]
+        ] = None,
+        success_url: Optional[str] = None,
+        checkout_session_params: Optional[Dict[str, Any]] = None,
+        redirect_mode: Optional[models.SetPlansRedirectMode] = "if_required",
+        no_billing_changes: Optional[bool] = None,
+        enable_plan_immediately: Optional[bool] = None,
+        preserve_add_ons: Optional[bool] = None,
+        unscheduled_plans: Optional[
+            Union[
+                List[models.SetPlansUnscheduledPlan],
+                List[models.SetPlansUnscheduledPlanTypedDict],
+            ]
+        ] = None,
+        enable_plan: Optional[models.SetPlansEnablePlan] = None,
+        stripe_subscription_id: Optional[str] = None,
+        members: Optional[List[str]] = None,
+        shared_features: Optional[List[str]] = None,
+        undeclared_plans: Optional[models.SetPlansUndeclaredPlans] = None,
+        bill_upfront: Optional[
+            Union[models.SetPlansBillUpfront, models.SetPlansBillUpfrontTypedDict]
+        ] = None,
+        invoice_schedules: Optional[
+            Union[
+                List[models.SetPlansInvoiceSchedule],
+                List[models.SetPlansInvoiceScheduleTypedDict],
+            ]
+        ] = None,
+        ends_at: Optional[int] = None,
+        remove_discounts: Optional[
+            Union[
+                List[models.SetPlansRemoveDiscount],
+                List[models.SetPlansRemoveDiscountTypedDict],
+            ]
+        ] = None,
+        remove_lines: Optional[
+            Union[
+                List[models.SetPlansRemoveLine],
+                List[models.SetPlansRemoveLineTypedDict],
+            ]
+        ] = None,
+        add_lines: Optional[
+            Union[List[models.SetPlansAddLine], List[models.SetPlansAddLineTypedDict]]
+        ] = None,
+        custom_line_items: Optional[
+            Union[
+                List[models.SetPlansCustomLineItem],
+                List[models.SetPlansCustomLineItemTypedDict],
+            ]
+        ] = None,
+        subscription_params: Optional[Dict[str, Any]] = None,
+        refund_last_payment: Optional[models.SetPlansRefundLastPayment] = None,
+        carry_over_balances: Optional[
+            Union[
+                models.SetPlansCarryOverBalances,
+                models.SetPlansCarryOverBalancesTypedDict,
+            ]
+        ] = None,
+        new_billing_subscription: Optional[bool] = None,
+        processor_subscription_id: Optional[str] = None,
+        long_lived_checkout: Optional[bool] = None,
+        recalculate_balances: Optional[
+            Union[
+                models.SetPlansRecalculateBalances,
+                models.SetPlansRecalculateBalancesTypedDict,
+            ]
+        ] = None,
+        metadata: Optional[Dict[str, str]] = None,
+        tax: Optional[Union[models.SetPlansTax, models.SetPlansTaxTypedDict]] = None,
+        billing_details: Optional[
+            Union[models.SetPlansBillingDetails, models.SetPlansBillingDetailsTypedDict]
+        ] = None,
+        tax_rate_id: Optional[str] = None,
+        carry_over_usages: Optional[
+            Union[
+                models.SetPlansCarryOverUsages, models.SetPlansCarryOverUsagesTypedDict
+            ]
+        ] = None,
+        retries: OptionalNullable[utils.RetryConfig] = UNSET,
+        server_url: Optional[str] = None,
+        timeout_ms: Optional[int] = None,
+        http_headers: Optional[Mapping[str, str]] = None,
+    ) -> models.SetPlansResponse:
+        r"""Sets a customer's plans, now and over time, as ordered phases. The first phase applies now (or at its starts_at), and each later phase starts automatically at its starts_at. Plans in scope that no phase lists end.
+
+        Use this endpoint to change a customer's plans, schedule future plan changes (e.g. a trial plan, then a paid plan on a date), or schedule a customer's own prices or credit rates to change on a date (a later phase with the plan customized).
+
+        :param customer_id: The ID of the customer to create the schedule for.
+        :param phases: Ordered phase definitions. Together with unscheduled_plans they are the full list of the customer's plans in the request's scope: a current plan none of them lists ends now (with credit per the first phase's proration_behavior), and a plan a later phase leaves out ends when that phase starts. A single phase with no plans ends every plan in scope now, exactly as cancel_immediately does. One-off purchases are never ended. The first phase may start at a future starts_at: the current plans in scope end now (with credit per the first phase's proration_behavior) and billing starts on that date, by invoice on invoice_mode.net_terms_days when invoice_mode is set.
+        :param entity_id: Optional entity ID for an entity-scoped schedule.
+        :param free_trial: Free trial configuration applied to every plan in the immediate phase.
+        :param currency: Three-letter Stripe-supported currency code used to bill the immediate phase (for example, 'usd').
+        :param invoice_mode: Invoice mode creates and sends an invoice instead of charging the customer's payment method immediately for the first phase.
+        :param discounts: List of discounts to apply to the immediate phase. Each discount can be an Autumn reward ID, Stripe coupon ID, or Stripe promotion code.
+        :param success_url: URL to redirect to after successful checkout.
+        :param checkout_session_params: Additional parameters to pass into the creation of the Stripe checkout session.
+        :param redirect_mode: Controls when to return a checkout URL for the immediate phase. 'always' forces a confirmation or checkout flow, 'if_required' only redirects when needed, and 'never' disables redirects.
+        :param no_billing_changes: If true, skips any billing changes for the schedule.
+        :param enable_plan_immediately: Deprecated: use enable_plan. If true, the first phase's plans are activated before payment: on a future first phase starts_at they are usable now and first billed on that date, in invoice mode once the invoice is finalized, and with Stripe checkout before the customer completes the hosted form. Ignored when enable_plan is set.
+        :param preserve_add_ons: Deprecated and ignored. Active plans the schedule does not list keep running until a listed plan in their group replaces them or the schedule ends.
+        :param unscheduled_plans: Plans billed with the immediate phase that the schedule never expires or replaces. No phase may declare a plan in the same group and scope.
+        :param enable_plan: When the plan turns on. 'on_payment' (default) waits until the invoice is paid or checkout completes. 'on_finalize' turns it on once the invoice is finalized, before payment, and needs invoice_mode. 'immediately' turns it on now, even while the invoice is still a draft; voiding or deleting the draft leaves the plan on. Takes precedence over the deprecated enable_plan_immediately flags.
+        :param stripe_subscription_id: The Stripe subscription to edit when the customer has several. Only plans billed on it, and free plans, are changed; new paid plans bill on it.
+        :param members: Billing groups: customers to bill through this request's customer (the payer). Each is linked to the payer's customer account, its current plans end now without billing usage to date, that usage carries onto the plans listed for it, and those bill on the payer's subscription. A listed member's current plans that no phase lists end.
+        :param shared_features: Billing groups: features whose one balance lives on the payer and serves every member. A member's track and check on a shared feature use the payer's balance. No member may hold its own balance for a shared feature, or for a feature priced in a shared credit system. Omit to keep the current setting; pass [] to stop sharing.
+        :param undeclared_plans: What happens to a current plan in the request's scope that no phase or unscheduled plan lists: 'end' (default) ends it now, 'retain' keeps it running until a listed plan claims its group.
+        :param bill_upfront: Charge today for billing periods of the first phase that haven't started yet. Only base prices are billed upfront, and the request must have a single phase.
+        :param invoice_schedules: Collect windows of a plan's bills in installments on chosen dates, while the subscription keeps the plan's real price.
+        :param ends_at: Unix timestamp in milliseconds for when the plans should end. The Stripe subscription is cancelled on that date.
+        :param remove_discounts: Discounts to remove from the subscription, by reward ID. Discounts not listed are left unchanged; when the subscription is recreated, the rest carry over.
+        :param remove_lines: Lines to remove from the invoice this request creates. Never changes the subscription or later invoices.
+        :param add_lines: One-off lines added to the invoice this request creates. Only use these for charges that don't match a plan or feature in your catalog.
+        :param custom_line_items: Custom line items that replace the invoice billed now for the first phase. Only valid when the first phase updates an existing subscription immediately.
+        :param subscription_params: Additional parameters to pass into the Stripe subscription update or cancel call. Fields Autumn manages itself are rejected with a 400; use invoice_mode to bill by invoice.
+        :param refund_last_payment: Refund the last payment of the one paid plan the first phase ends now, instead of crediting its unused time. 'prorated' refunds the unused portion, 'full' the whole last payment. Can't be combined with the first phase's proration_behavior.
+        :param carry_over_balances: Whether to carry over balances from the previous plan.
+        :param new_billing_subscription: Only applicable when the customer has an existing Stripe subscription. If true, creates a new separate subscription instead of merging into the existing one.
+        :param processor_subscription_id: The processor subscription ID to link. Use this to attach an existing Stripe subscription instead of creating a new one.
+        :param long_lived_checkout: If true, returns an Autumn-hosted checkout link that can create a fresh Stripe checkout session when opened.
+        :param recalculate_balances: Controls whether balances should be recalculated during the subscription update.
+        :param metadata: Key-value metadata to attach to the Stripe subscription, invoice, and checkout session this request creates or updates. Keys prefixed with 'autumn_' are reserved and will be stripped.
+        :param tax: Tax behavior for this request. Use automatic_tax to turn automatic tax on or off, or rate_id to apply a fixed tax rate. Without either, an existing subscription keeps its default tax rate.
+        :param billing_details: Billing address, tax IDs and tax exemption to save to the customer before billing. Lets an invoice-mode request supply the address automatic tax needs in the same call.
+        :param tax_rate_id: Stripe tax rate ID (txr_...) to apply as the default tax rate on the subscription, its schedule phases, invoices, and checkout session line items.
+        :param carry_over_usages: Carry the consumable usage of a plan the first phase replaces onto the plan replacing it, instead of billing it now. Ignored when no plan is replaced immediately; usage of features left out of feature_ids is billed now.
+        :param retries: Override the default retry configuration for this method
+        :param server_url: Override the default server URL for this method
+        :param timeout_ms: Override the default request timeout configuration for this method in milliseconds
+        :param http_headers: Additional headers to set or replace on requests.
+        """
+        base_url = None
+        url_variables = None
+        if timeout_ms is None:
+            timeout_ms = self.sdk_configuration.timeout_ms
+
+        if server_url is not None:
+            base_url = server_url
+        else:
+            base_url = self._get_url(base_url, url_variables)
+
+        request = models.SetPlansParams(
+            customer_id=customer_id,
+            entity_id=entity_id,
+            free_trial=utils.get_pydantic_model(
+                free_trial, OptionalNullable[models.SetPlansFreeTrialParams]
+            ),
+            currency=currency,
+            invoice_mode=utils.get_pydantic_model(
+                invoice_mode, Optional[models.SetPlansInvoiceMode]
+            ),
+            discounts=utils.get_pydantic_model(
+                discounts, Optional[List[models.SetPlansAttachDiscount]]
+            ),
+            success_url=success_url,
+            checkout_session_params=checkout_session_params,
+            redirect_mode=redirect_mode,
+            no_billing_changes=no_billing_changes,
+            enable_plan_immediately=enable_plan_immediately,
+            preserve_add_ons=preserve_add_ons,
+            unscheduled_plans=utils.get_pydantic_model(
+                unscheduled_plans, Optional[List[models.SetPlansUnscheduledPlan]]
+            ),
+            phases=utils.get_pydantic_model(phases, List[models.SetPlansPhaseUnion]),
+            enable_plan=enable_plan,
+            stripe_subscription_id=stripe_subscription_id,
+            members=members,
+            shared_features=shared_features,
+            undeclared_plans=undeclared_plans,
+            bill_upfront=utils.get_pydantic_model(
+                bill_upfront, Optional[models.SetPlansBillUpfront]
+            ),
+            invoice_schedules=utils.get_pydantic_model(
+                invoice_schedules, Optional[List[models.SetPlansInvoiceSchedule]]
+            ),
+            ends_at=ends_at,
+            remove_discounts=utils.get_pydantic_model(
+                remove_discounts, Optional[List[models.SetPlansRemoveDiscount]]
+            ),
+            remove_lines=utils.get_pydantic_model(
+                remove_lines, Optional[List[models.SetPlansRemoveLine]]
+            ),
+            add_lines=utils.get_pydantic_model(
+                add_lines, Optional[List[models.SetPlansAddLine]]
+            ),
+            custom_line_items=utils.get_pydantic_model(
+                custom_line_items, Optional[List[models.SetPlansCustomLineItem]]
+            ),
+            subscription_params=subscription_params,
+            refund_last_payment=refund_last_payment,
+            carry_over_balances=utils.get_pydantic_model(
+                carry_over_balances, Optional[models.SetPlansCarryOverBalances]
+            ),
+            new_billing_subscription=new_billing_subscription,
+            processor_subscription_id=processor_subscription_id,
+            long_lived_checkout=long_lived_checkout,
+            recalculate_balances=utils.get_pydantic_model(
+                recalculate_balances, Optional[models.SetPlansRecalculateBalances]
+            ),
+            metadata=metadata,
+            tax=utils.get_pydantic_model(tax, Optional[models.SetPlansTax]),
+            billing_details=utils.get_pydantic_model(
+                billing_details, Optional[models.SetPlansBillingDetails]
+            ),
+            tax_rate_id=tax_rate_id,
+            carry_over_usages=utils.get_pydantic_model(
+                carry_over_usages, Optional[models.SetPlansCarryOverUsages]
+            ),
+        )
+
+        req = self._build_request_async(
+            method="POST",
+            path="/v1/billing.set_plans",
+            base_url=base_url,
+            url_variables=url_variables,
+            request=request,
+            request_body_required=True,
+            request_has_path_params=False,
+            request_has_query_params=True,
+            user_agent_header="user-agent",
+            accept_header_value="application/json",
+            http_headers=http_headers,
+            _globals=models.SetPlansGlobals(
+                x_api_version=self.sdk_configuration.globals.x_api_version,
+            ),
+            security=self.sdk_configuration.security,
+            get_serialized_body=lambda: utils.serialize_request_body(
+                request, False, False, "json", models.SetPlansParams
+            ),
+            allow_empty_value=None,
+            timeout_ms=timeout_ms,
+        )
+
+        if retries == UNSET:
+            if self.sdk_configuration.retry_config is not UNSET:
+                retries = self.sdk_configuration.retry_config
+
+        retry_config = None
+        if isinstance(retries, utils.RetryConfig):
+            retry_config = (retries, ["429", "500", "502", "503", "504"])
+
+        http_res = await self.do_request_async(
+            hook_ctx=HookContext(
+                config=self.sdk_configuration,
+                base_url=base_url or "",
+                operation_id="setPlans",
+                oauth2_scopes=None,
+                security_source=self.sdk_configuration.security,
+            ),
+            request=req,
+            is_error_status_code=lambda c: utils.match_status_codes(["4XX", "5XX"], c),
+            retry_config=retry_config,
+        )
+
+        if utils.match_response(http_res, "200", "application/json"):
+            return unmarshal_json_response(models.SetPlansResponse, http_res)
+        if utils.match_response(http_res, "4XX", "*"):
+            http_res_text = await utils.stream_to_text_async(http_res)
+            raise errors.AutumnDefaultError(
+                "API error occurred", http_res, http_res_text
+            )
+        if utils.match_response(http_res, "5XX", "*"):
+            http_res_text = await utils.stream_to_text_async(http_res)
+            raise errors.AutumnDefaultError(
+                "API error occurred", http_res, http_res_text
+            )
+
+        raise errors.AutumnDefaultError("Unexpected response received", http_res)
+
+    def preview_set_plans(
+        self,
+        *,
+        customer_id: str,
+        phases: Union[
+            List[models.PreviewSetPlansPhaseUnion],
+            List[models.PreviewSetPlansPhaseUnionTypedDict],
+        ],
+        entity_id: Optional[str] = None,
+        free_trial: OptionalNullable[
+            Union[
+                models.PreviewSetPlansFreeTrialParamsRequestBody,
+                models.PreviewSetPlansFreeTrialParamsRequestBodyTypedDict,
+            ]
+        ] = UNSET,
+        currency: Optional[str] = None,
+        invoice_mode: Optional[
+            Union[
+                models.PreviewSetPlansInvoiceMode,
+                models.PreviewSetPlansInvoiceModeTypedDict,
+            ]
+        ] = None,
+        discounts: Optional[
+            Union[
+                List[models.PreviewSetPlansAttachDiscount],
+                List[models.PreviewSetPlansAttachDiscountTypedDict],
+            ]
+        ] = None,
+        success_url: Optional[str] = None,
+        checkout_session_params: Optional[Dict[str, Any]] = None,
+        redirect_mode: Optional[models.PreviewSetPlansRedirectMode] = "if_required",
+        no_billing_changes: Optional[bool] = None,
+        enable_plan_immediately: Optional[bool] = None,
+        preserve_add_ons: Optional[bool] = None,
+        unscheduled_plans: Optional[
+            Union[
+                List[models.PreviewSetPlansUnscheduledPlan],
+                List[models.PreviewSetPlansUnscheduledPlanTypedDict],
+            ]
+        ] = None,
+        enable_plan: Optional[models.PreviewSetPlansEnablePlan] = None,
+        stripe_subscription_id: Optional[str] = None,
+        members: Optional[List[str]] = None,
+        shared_features: Optional[List[str]] = None,
+        undeclared_plans: Optional[models.PreviewSetPlansUndeclaredPlans] = None,
+        bill_upfront: Optional[
+            Union[
+                models.PreviewSetPlansBillUpfront,
+                models.PreviewSetPlansBillUpfrontTypedDict,
+            ]
+        ] = None,
+        invoice_schedules: Optional[
+            Union[
+                List[models.PreviewSetPlansInvoiceSchedule],
+                List[models.PreviewSetPlansInvoiceScheduleTypedDict],
+            ]
+        ] = None,
+        ends_at: Optional[int] = None,
+        remove_discounts: Optional[
+            Union[
+                List[models.PreviewSetPlansRemoveDiscount],
+                List[models.PreviewSetPlansRemoveDiscountTypedDict],
+            ]
+        ] = None,
+        remove_lines: Optional[
+            Union[
+                List[models.PreviewSetPlansRemoveLine],
+                List[models.PreviewSetPlansRemoveLineTypedDict],
+            ]
+        ] = None,
+        add_lines: Optional[
+            Union[
+                List[models.PreviewSetPlansAddLine],
+                List[models.PreviewSetPlansAddLineTypedDict],
+            ]
+        ] = None,
+        custom_line_items: Optional[
+            Union[
+                List[models.PreviewSetPlansCustomLineItem],
+                List[models.PreviewSetPlansCustomLineItemTypedDict],
+            ]
+        ] = None,
+        subscription_params: Optional[Dict[str, Any]] = None,
+        refund_last_payment: Optional[models.PreviewSetPlansRefundLastPayment] = None,
+        carry_over_balances: Optional[
+            Union[
+                models.PreviewSetPlansCarryOverBalances,
+                models.PreviewSetPlansCarryOverBalancesTypedDict,
+            ]
+        ] = None,
+        new_billing_subscription: Optional[bool] = None,
+        processor_subscription_id: Optional[str] = None,
+        long_lived_checkout: Optional[bool] = None,
+        recalculate_balances: Optional[
+            Union[
+                models.PreviewSetPlansRecalculateBalances,
+                models.PreviewSetPlansRecalculateBalancesTypedDict,
+            ]
+        ] = None,
+        metadata: Optional[Dict[str, str]] = None,
+        tax: Optional[
+            Union[
+                models.PreviewSetPlansTaxRequest,
+                models.PreviewSetPlansTaxRequestTypedDict,
+            ]
+        ] = None,
+        billing_details: Optional[
+            Union[
+                models.PreviewSetPlansBillingDetails,
+                models.PreviewSetPlansBillingDetailsTypedDict,
+            ]
+        ] = None,
+        tax_rate_id: Optional[str] = None,
+        carry_over_usages: Optional[
+            Union[
+                models.PreviewSetPlansCarryOverUsages,
+                models.PreviewSetPlansCarryOverUsagesTypedDict,
+            ]
+        ] = None,
+        retries: OptionalNullable[utils.RetryConfig] = UNSET,
+        server_url: Optional[str] = None,
+        timeout_ms: Optional[int] = None,
+        http_headers: Optional[Mapping[str, str]] = None,
+    ) -> models.PreviewSetPlansResponse:
+        r"""Previews what billing.set_plans would charge and change, without making any changes.
+
+        Use this endpoint to show a customer what they will be charged before confirming a plan change or schedule.
+
+        :param customer_id: The ID of the customer to create the schedule for.
+        :param phases: Ordered phase definitions. Together with unscheduled_plans they are the full list of the customer's plans in the request's scope: a current plan none of them lists ends now (with credit per the first phase's proration_behavior), and a plan a later phase leaves out ends when that phase starts. A single phase with no plans ends every plan in scope now, exactly as cancel_immediately does. One-off purchases are never ended. The first phase may start at a future starts_at: the current plans in scope end now (with credit per the first phase's proration_behavior) and billing starts on that date, by invoice on invoice_mode.net_terms_days when invoice_mode is set.
+        :param entity_id: Optional entity ID for an entity-scoped schedule.
+        :param free_trial: Free trial configuration applied to every plan in the immediate phase.
+        :param currency: Three-letter Stripe-supported currency code used to bill the immediate phase (for example, 'usd').
+        :param invoice_mode: Invoice mode creates and sends an invoice instead of charging the customer's payment method immediately for the first phase.
+        :param discounts: List of discounts to apply to the immediate phase. Each discount can be an Autumn reward ID, Stripe coupon ID, or Stripe promotion code.
+        :param success_url: URL to redirect to after successful checkout.
+        :param checkout_session_params: Additional parameters to pass into the creation of the Stripe checkout session.
+        :param redirect_mode: Controls when to return a checkout URL for the immediate phase. 'always' forces a confirmation or checkout flow, 'if_required' only redirects when needed, and 'never' disables redirects.
+        :param no_billing_changes: If true, skips any billing changes for the schedule.
+        :param enable_plan_immediately: Deprecated: use enable_plan. If true, the first phase's plans are activated before payment: on a future first phase starts_at they are usable now and first billed on that date, in invoice mode once the invoice is finalized, and with Stripe checkout before the customer completes the hosted form. Ignored when enable_plan is set.
+        :param preserve_add_ons: Deprecated and ignored. Active plans the schedule does not list keep running until a listed plan in their group replaces them or the schedule ends.
+        :param unscheduled_plans: Plans billed with the immediate phase that the schedule never expires or replaces. No phase may declare a plan in the same group and scope.
+        :param enable_plan: When the plan turns on. 'on_payment' (default) waits until the invoice is paid or checkout completes. 'on_finalize' turns it on once the invoice is finalized, before payment, and needs invoice_mode. 'immediately' turns it on now, even while the invoice is still a draft; voiding or deleting the draft leaves the plan on. Takes precedence over the deprecated enable_plan_immediately flags.
+        :param stripe_subscription_id: The Stripe subscription to edit when the customer has several. Only plans billed on it, and free plans, are changed; new paid plans bill on it.
+        :param members: Billing groups: customers to bill through this request's customer (the payer). Each is linked to the payer's customer account, its current plans end now without billing usage to date, that usage carries onto the plans listed for it, and those bill on the payer's subscription. A listed member's current plans that no phase lists end.
+        :param shared_features: Billing groups: features whose one balance lives on the payer and serves every member. A member's track and check on a shared feature use the payer's balance. No member may hold its own balance for a shared feature, or for a feature priced in a shared credit system. Omit to keep the current setting; pass [] to stop sharing.
+        :param undeclared_plans: What happens to a current plan in the request's scope that no phase or unscheduled plan lists: 'end' (default) ends it now, 'retain' keeps it running until a listed plan claims its group.
+        :param bill_upfront: Charge today for billing periods of the first phase that haven't started yet. Only base prices are billed upfront, and the request must have a single phase.
+        :param invoice_schedules: Collect windows of a plan's bills in installments on chosen dates, while the subscription keeps the plan's real price.
+        :param ends_at: Unix timestamp in milliseconds for when the plans should end. The Stripe subscription is cancelled on that date.
+        :param remove_discounts: Discounts to remove from the subscription, by reward ID. Discounts not listed are left unchanged; when the subscription is recreated, the rest carry over.
+        :param remove_lines: Lines to remove from the invoice this request creates. Never changes the subscription or later invoices.
+        :param add_lines: One-off lines added to the invoice this request creates. Only use these for charges that don't match a plan or feature in your catalog.
+        :param custom_line_items: Custom line items that replace the invoice billed now for the first phase. Only valid when the first phase updates an existing subscription immediately.
+        :param subscription_params: Additional parameters to pass into the Stripe subscription update or cancel call. Fields Autumn manages itself are rejected with a 400; use invoice_mode to bill by invoice.
+        :param refund_last_payment: Refund the last payment of the one paid plan the first phase ends now, instead of crediting its unused time. 'prorated' refunds the unused portion, 'full' the whole last payment. Can't be combined with the first phase's proration_behavior.
+        :param carry_over_balances: Whether to carry over balances from the previous plan.
+        :param new_billing_subscription: Only applicable when the customer has an existing Stripe subscription. If true, creates a new separate subscription instead of merging into the existing one.
+        :param processor_subscription_id: The processor subscription ID to link. Use this to attach an existing Stripe subscription instead of creating a new one.
+        :param long_lived_checkout: If true, returns an Autumn-hosted checkout link that can create a fresh Stripe checkout session when opened.
+        :param recalculate_balances: Controls whether balances should be recalculated during the subscription update.
+        :param metadata: Key-value metadata to attach to the Stripe subscription, invoice, and checkout session this request creates or updates. Keys prefixed with 'autumn_' are reserved and will be stripped.
+        :param tax: Tax behavior for this request. Use automatic_tax to turn automatic tax on or off, or rate_id to apply a fixed tax rate. Without either, an existing subscription keeps its default tax rate.
+        :param billing_details: Billing address, tax IDs and tax exemption to save to the customer before billing. Lets an invoice-mode request supply the address automatic tax needs in the same call.
+        :param tax_rate_id: Stripe tax rate ID (txr_...) to apply as the default tax rate on the subscription, its schedule phases, invoices, and checkout session line items.
+        :param carry_over_usages: Carry the consumable usage of a plan the first phase replaces onto the plan replacing it, instead of billing it now. Ignored when no plan is replaced immediately; usage of features left out of feature_ids is billed now.
+        :param retries: Override the default retry configuration for this method
+        :param server_url: Override the default server URL for this method
+        :param timeout_ms: Override the default request timeout configuration for this method in milliseconds
+        :param http_headers: Additional headers to set or replace on requests.
+        """
+        base_url = None
+        url_variables = None
+        if timeout_ms is None:
+            timeout_ms = self.sdk_configuration.timeout_ms
+
+        if server_url is not None:
+            base_url = server_url
+        else:
+            base_url = self._get_url(base_url, url_variables)
+
+        request = models.PreviewSetPlansParams(
+            customer_id=customer_id,
+            entity_id=entity_id,
+            free_trial=utils.get_pydantic_model(
+                free_trial,
+                OptionalNullable[models.PreviewSetPlansFreeTrialParamsRequestBody],
+            ),
+            currency=currency,
+            invoice_mode=utils.get_pydantic_model(
+                invoice_mode, Optional[models.PreviewSetPlansInvoiceMode]
+            ),
+            discounts=utils.get_pydantic_model(
+                discounts, Optional[List[models.PreviewSetPlansAttachDiscount]]
+            ),
+            success_url=success_url,
+            checkout_session_params=checkout_session_params,
+            redirect_mode=redirect_mode,
+            no_billing_changes=no_billing_changes,
+            enable_plan_immediately=enable_plan_immediately,
+            preserve_add_ons=preserve_add_ons,
+            unscheduled_plans=utils.get_pydantic_model(
+                unscheduled_plans, Optional[List[models.PreviewSetPlansUnscheduledPlan]]
+            ),
+            phases=utils.get_pydantic_model(
+                phases, List[models.PreviewSetPlansPhaseUnion]
+            ),
+            enable_plan=enable_plan,
+            stripe_subscription_id=stripe_subscription_id,
+            members=members,
+            shared_features=shared_features,
+            undeclared_plans=undeclared_plans,
+            bill_upfront=utils.get_pydantic_model(
+                bill_upfront, Optional[models.PreviewSetPlansBillUpfront]
+            ),
+            invoice_schedules=utils.get_pydantic_model(
+                invoice_schedules, Optional[List[models.PreviewSetPlansInvoiceSchedule]]
+            ),
+            ends_at=ends_at,
+            remove_discounts=utils.get_pydantic_model(
+                remove_discounts, Optional[List[models.PreviewSetPlansRemoveDiscount]]
+            ),
+            remove_lines=utils.get_pydantic_model(
+                remove_lines, Optional[List[models.PreviewSetPlansRemoveLine]]
+            ),
+            add_lines=utils.get_pydantic_model(
+                add_lines, Optional[List[models.PreviewSetPlansAddLine]]
+            ),
+            custom_line_items=utils.get_pydantic_model(
+                custom_line_items, Optional[List[models.PreviewSetPlansCustomLineItem]]
+            ),
+            subscription_params=subscription_params,
+            refund_last_payment=refund_last_payment,
+            carry_over_balances=utils.get_pydantic_model(
+                carry_over_balances, Optional[models.PreviewSetPlansCarryOverBalances]
+            ),
+            new_billing_subscription=new_billing_subscription,
+            processor_subscription_id=processor_subscription_id,
+            long_lived_checkout=long_lived_checkout,
+            recalculate_balances=utils.get_pydantic_model(
+                recalculate_balances,
+                Optional[models.PreviewSetPlansRecalculateBalances],
+            ),
+            metadata=metadata,
+            tax=utils.get_pydantic_model(
+                tax, Optional[models.PreviewSetPlansTaxRequest]
+            ),
+            billing_details=utils.get_pydantic_model(
+                billing_details, Optional[models.PreviewSetPlansBillingDetails]
+            ),
+            tax_rate_id=tax_rate_id,
+            carry_over_usages=utils.get_pydantic_model(
+                carry_over_usages, Optional[models.PreviewSetPlansCarryOverUsages]
+            ),
+        )
+
+        req = self._build_request(
+            method="POST",
+            path="/v1/billing.preview_set_plans",
+            base_url=base_url,
+            url_variables=url_variables,
+            request=request,
+            request_body_required=True,
+            request_has_path_params=False,
+            request_has_query_params=True,
+            user_agent_header="user-agent",
+            accept_header_value="application/json",
+            http_headers=http_headers,
+            _globals=models.PreviewSetPlansGlobals(
+                x_api_version=self.sdk_configuration.globals.x_api_version,
+            ),
+            security=self.sdk_configuration.security,
+            get_serialized_body=lambda: utils.serialize_request_body(
+                request, False, False, "json", models.PreviewSetPlansParams
+            ),
+            allow_empty_value=None,
+            timeout_ms=timeout_ms,
+        )
+
+        if retries == UNSET:
+            if self.sdk_configuration.retry_config is not UNSET:
+                retries = self.sdk_configuration.retry_config
+
+        retry_config = None
+        if isinstance(retries, utils.RetryConfig):
+            retry_config = (retries, ["429", "500", "502", "503", "504"])
+
+        http_res = self.do_request(
+            hook_ctx=HookContext(
+                config=self.sdk_configuration,
+                base_url=base_url or "",
+                operation_id="previewSetPlans",
+                oauth2_scopes=None,
+                security_source=self.sdk_configuration.security,
+            ),
+            request=req,
+            is_error_status_code=lambda c: utils.match_status_codes(["4XX", "5XX"], c),
+            retry_config=retry_config,
+        )
+
+        if utils.match_response(http_res, "200", "application/json"):
+            return unmarshal_json_response(models.PreviewSetPlansResponse, http_res)
+        if utils.match_response(http_res, "4XX", "*"):
+            http_res_text = utils.stream_to_text(http_res)
+            raise errors.AutumnDefaultError(
+                "API error occurred", http_res, http_res_text
+            )
+        if utils.match_response(http_res, "5XX", "*"):
+            http_res_text = utils.stream_to_text(http_res)
+            raise errors.AutumnDefaultError(
+                "API error occurred", http_res, http_res_text
+            )
+
+        raise errors.AutumnDefaultError("Unexpected response received", http_res)
+
+    async def preview_set_plans_async(
+        self,
+        *,
+        customer_id: str,
+        phases: Union[
+            List[models.PreviewSetPlansPhaseUnion],
+            List[models.PreviewSetPlansPhaseUnionTypedDict],
+        ],
+        entity_id: Optional[str] = None,
+        free_trial: OptionalNullable[
+            Union[
+                models.PreviewSetPlansFreeTrialParamsRequestBody,
+                models.PreviewSetPlansFreeTrialParamsRequestBodyTypedDict,
+            ]
+        ] = UNSET,
+        currency: Optional[str] = None,
+        invoice_mode: Optional[
+            Union[
+                models.PreviewSetPlansInvoiceMode,
+                models.PreviewSetPlansInvoiceModeTypedDict,
+            ]
+        ] = None,
+        discounts: Optional[
+            Union[
+                List[models.PreviewSetPlansAttachDiscount],
+                List[models.PreviewSetPlansAttachDiscountTypedDict],
+            ]
+        ] = None,
+        success_url: Optional[str] = None,
+        checkout_session_params: Optional[Dict[str, Any]] = None,
+        redirect_mode: Optional[models.PreviewSetPlansRedirectMode] = "if_required",
+        no_billing_changes: Optional[bool] = None,
+        enable_plan_immediately: Optional[bool] = None,
+        preserve_add_ons: Optional[bool] = None,
+        unscheduled_plans: Optional[
+            Union[
+                List[models.PreviewSetPlansUnscheduledPlan],
+                List[models.PreviewSetPlansUnscheduledPlanTypedDict],
+            ]
+        ] = None,
+        enable_plan: Optional[models.PreviewSetPlansEnablePlan] = None,
+        stripe_subscription_id: Optional[str] = None,
+        members: Optional[List[str]] = None,
+        shared_features: Optional[List[str]] = None,
+        undeclared_plans: Optional[models.PreviewSetPlansUndeclaredPlans] = None,
+        bill_upfront: Optional[
+            Union[
+                models.PreviewSetPlansBillUpfront,
+                models.PreviewSetPlansBillUpfrontTypedDict,
+            ]
+        ] = None,
+        invoice_schedules: Optional[
+            Union[
+                List[models.PreviewSetPlansInvoiceSchedule],
+                List[models.PreviewSetPlansInvoiceScheduleTypedDict],
+            ]
+        ] = None,
+        ends_at: Optional[int] = None,
+        remove_discounts: Optional[
+            Union[
+                List[models.PreviewSetPlansRemoveDiscount],
+                List[models.PreviewSetPlansRemoveDiscountTypedDict],
+            ]
+        ] = None,
+        remove_lines: Optional[
+            Union[
+                List[models.PreviewSetPlansRemoveLine],
+                List[models.PreviewSetPlansRemoveLineTypedDict],
+            ]
+        ] = None,
+        add_lines: Optional[
+            Union[
+                List[models.PreviewSetPlansAddLine],
+                List[models.PreviewSetPlansAddLineTypedDict],
+            ]
+        ] = None,
+        custom_line_items: Optional[
+            Union[
+                List[models.PreviewSetPlansCustomLineItem],
+                List[models.PreviewSetPlansCustomLineItemTypedDict],
+            ]
+        ] = None,
+        subscription_params: Optional[Dict[str, Any]] = None,
+        refund_last_payment: Optional[models.PreviewSetPlansRefundLastPayment] = None,
+        carry_over_balances: Optional[
+            Union[
+                models.PreviewSetPlansCarryOverBalances,
+                models.PreviewSetPlansCarryOverBalancesTypedDict,
+            ]
+        ] = None,
+        new_billing_subscription: Optional[bool] = None,
+        processor_subscription_id: Optional[str] = None,
+        long_lived_checkout: Optional[bool] = None,
+        recalculate_balances: Optional[
+            Union[
+                models.PreviewSetPlansRecalculateBalances,
+                models.PreviewSetPlansRecalculateBalancesTypedDict,
+            ]
+        ] = None,
+        metadata: Optional[Dict[str, str]] = None,
+        tax: Optional[
+            Union[
+                models.PreviewSetPlansTaxRequest,
+                models.PreviewSetPlansTaxRequestTypedDict,
+            ]
+        ] = None,
+        billing_details: Optional[
+            Union[
+                models.PreviewSetPlansBillingDetails,
+                models.PreviewSetPlansBillingDetailsTypedDict,
+            ]
+        ] = None,
+        tax_rate_id: Optional[str] = None,
+        carry_over_usages: Optional[
+            Union[
+                models.PreviewSetPlansCarryOverUsages,
+                models.PreviewSetPlansCarryOverUsagesTypedDict,
+            ]
+        ] = None,
+        retries: OptionalNullable[utils.RetryConfig] = UNSET,
+        server_url: Optional[str] = None,
+        timeout_ms: Optional[int] = None,
+        http_headers: Optional[Mapping[str, str]] = None,
+    ) -> models.PreviewSetPlansResponse:
+        r"""Previews what billing.set_plans would charge and change, without making any changes.
+
+        Use this endpoint to show a customer what they will be charged before confirming a plan change or schedule.
+
+        :param customer_id: The ID of the customer to create the schedule for.
+        :param phases: Ordered phase definitions. Together with unscheduled_plans they are the full list of the customer's plans in the request's scope: a current plan none of them lists ends now (with credit per the first phase's proration_behavior), and a plan a later phase leaves out ends when that phase starts. A single phase with no plans ends every plan in scope now, exactly as cancel_immediately does. One-off purchases are never ended. The first phase may start at a future starts_at: the current plans in scope end now (with credit per the first phase's proration_behavior) and billing starts on that date, by invoice on invoice_mode.net_terms_days when invoice_mode is set.
+        :param entity_id: Optional entity ID for an entity-scoped schedule.
+        :param free_trial: Free trial configuration applied to every plan in the immediate phase.
+        :param currency: Three-letter Stripe-supported currency code used to bill the immediate phase (for example, 'usd').
+        :param invoice_mode: Invoice mode creates and sends an invoice instead of charging the customer's payment method immediately for the first phase.
+        :param discounts: List of discounts to apply to the immediate phase. Each discount can be an Autumn reward ID, Stripe coupon ID, or Stripe promotion code.
+        :param success_url: URL to redirect to after successful checkout.
+        :param checkout_session_params: Additional parameters to pass into the creation of the Stripe checkout session.
+        :param redirect_mode: Controls when to return a checkout URL for the immediate phase. 'always' forces a confirmation or checkout flow, 'if_required' only redirects when needed, and 'never' disables redirects.
+        :param no_billing_changes: If true, skips any billing changes for the schedule.
+        :param enable_plan_immediately: Deprecated: use enable_plan. If true, the first phase's plans are activated before payment: on a future first phase starts_at they are usable now and first billed on that date, in invoice mode once the invoice is finalized, and with Stripe checkout before the customer completes the hosted form. Ignored when enable_plan is set.
+        :param preserve_add_ons: Deprecated and ignored. Active plans the schedule does not list keep running until a listed plan in their group replaces them or the schedule ends.
+        :param unscheduled_plans: Plans billed with the immediate phase that the schedule never expires or replaces. No phase may declare a plan in the same group and scope.
+        :param enable_plan: When the plan turns on. 'on_payment' (default) waits until the invoice is paid or checkout completes. 'on_finalize' turns it on once the invoice is finalized, before payment, and needs invoice_mode. 'immediately' turns it on now, even while the invoice is still a draft; voiding or deleting the draft leaves the plan on. Takes precedence over the deprecated enable_plan_immediately flags.
+        :param stripe_subscription_id: The Stripe subscription to edit when the customer has several. Only plans billed on it, and free plans, are changed; new paid plans bill on it.
+        :param members: Billing groups: customers to bill through this request's customer (the payer). Each is linked to the payer's customer account, its current plans end now without billing usage to date, that usage carries onto the plans listed for it, and those bill on the payer's subscription. A listed member's current plans that no phase lists end.
+        :param shared_features: Billing groups: features whose one balance lives on the payer and serves every member. A member's track and check on a shared feature use the payer's balance. No member may hold its own balance for a shared feature, or for a feature priced in a shared credit system. Omit to keep the current setting; pass [] to stop sharing.
+        :param undeclared_plans: What happens to a current plan in the request's scope that no phase or unscheduled plan lists: 'end' (default) ends it now, 'retain' keeps it running until a listed plan claims its group.
+        :param bill_upfront: Charge today for billing periods of the first phase that haven't started yet. Only base prices are billed upfront, and the request must have a single phase.
+        :param invoice_schedules: Collect windows of a plan's bills in installments on chosen dates, while the subscription keeps the plan's real price.
+        :param ends_at: Unix timestamp in milliseconds for when the plans should end. The Stripe subscription is cancelled on that date.
+        :param remove_discounts: Discounts to remove from the subscription, by reward ID. Discounts not listed are left unchanged; when the subscription is recreated, the rest carry over.
+        :param remove_lines: Lines to remove from the invoice this request creates. Never changes the subscription or later invoices.
+        :param add_lines: One-off lines added to the invoice this request creates. Only use these for charges that don't match a plan or feature in your catalog.
+        :param custom_line_items: Custom line items that replace the invoice billed now for the first phase. Only valid when the first phase updates an existing subscription immediately.
+        :param subscription_params: Additional parameters to pass into the Stripe subscription update or cancel call. Fields Autumn manages itself are rejected with a 400; use invoice_mode to bill by invoice.
+        :param refund_last_payment: Refund the last payment of the one paid plan the first phase ends now, instead of crediting its unused time. 'prorated' refunds the unused portion, 'full' the whole last payment. Can't be combined with the first phase's proration_behavior.
+        :param carry_over_balances: Whether to carry over balances from the previous plan.
+        :param new_billing_subscription: Only applicable when the customer has an existing Stripe subscription. If true, creates a new separate subscription instead of merging into the existing one.
+        :param processor_subscription_id: The processor subscription ID to link. Use this to attach an existing Stripe subscription instead of creating a new one.
+        :param long_lived_checkout: If true, returns an Autumn-hosted checkout link that can create a fresh Stripe checkout session when opened.
+        :param recalculate_balances: Controls whether balances should be recalculated during the subscription update.
+        :param metadata: Key-value metadata to attach to the Stripe subscription, invoice, and checkout session this request creates or updates. Keys prefixed with 'autumn_' are reserved and will be stripped.
+        :param tax: Tax behavior for this request. Use automatic_tax to turn automatic tax on or off, or rate_id to apply a fixed tax rate. Without either, an existing subscription keeps its default tax rate.
+        :param billing_details: Billing address, tax IDs and tax exemption to save to the customer before billing. Lets an invoice-mode request supply the address automatic tax needs in the same call.
+        :param tax_rate_id: Stripe tax rate ID (txr_...) to apply as the default tax rate on the subscription, its schedule phases, invoices, and checkout session line items.
+        :param carry_over_usages: Carry the consumable usage of a plan the first phase replaces onto the plan replacing it, instead of billing it now. Ignored when no plan is replaced immediately; usage of features left out of feature_ids is billed now.
+        :param retries: Override the default retry configuration for this method
+        :param server_url: Override the default server URL for this method
+        :param timeout_ms: Override the default request timeout configuration for this method in milliseconds
+        :param http_headers: Additional headers to set or replace on requests.
+        """
+        base_url = None
+        url_variables = None
+        if timeout_ms is None:
+            timeout_ms = self.sdk_configuration.timeout_ms
+
+        if server_url is not None:
+            base_url = server_url
+        else:
+            base_url = self._get_url(base_url, url_variables)
+
+        request = models.PreviewSetPlansParams(
+            customer_id=customer_id,
+            entity_id=entity_id,
+            free_trial=utils.get_pydantic_model(
+                free_trial,
+                OptionalNullable[models.PreviewSetPlansFreeTrialParamsRequestBody],
+            ),
+            currency=currency,
+            invoice_mode=utils.get_pydantic_model(
+                invoice_mode, Optional[models.PreviewSetPlansInvoiceMode]
+            ),
+            discounts=utils.get_pydantic_model(
+                discounts, Optional[List[models.PreviewSetPlansAttachDiscount]]
+            ),
+            success_url=success_url,
+            checkout_session_params=checkout_session_params,
+            redirect_mode=redirect_mode,
+            no_billing_changes=no_billing_changes,
+            enable_plan_immediately=enable_plan_immediately,
+            preserve_add_ons=preserve_add_ons,
+            unscheduled_plans=utils.get_pydantic_model(
+                unscheduled_plans, Optional[List[models.PreviewSetPlansUnscheduledPlan]]
+            ),
+            phases=utils.get_pydantic_model(
+                phases, List[models.PreviewSetPlansPhaseUnion]
+            ),
+            enable_plan=enable_plan,
+            stripe_subscription_id=stripe_subscription_id,
+            members=members,
+            shared_features=shared_features,
+            undeclared_plans=undeclared_plans,
+            bill_upfront=utils.get_pydantic_model(
+                bill_upfront, Optional[models.PreviewSetPlansBillUpfront]
+            ),
+            invoice_schedules=utils.get_pydantic_model(
+                invoice_schedules, Optional[List[models.PreviewSetPlansInvoiceSchedule]]
+            ),
+            ends_at=ends_at,
+            remove_discounts=utils.get_pydantic_model(
+                remove_discounts, Optional[List[models.PreviewSetPlansRemoveDiscount]]
+            ),
+            remove_lines=utils.get_pydantic_model(
+                remove_lines, Optional[List[models.PreviewSetPlansRemoveLine]]
+            ),
+            add_lines=utils.get_pydantic_model(
+                add_lines, Optional[List[models.PreviewSetPlansAddLine]]
+            ),
+            custom_line_items=utils.get_pydantic_model(
+                custom_line_items, Optional[List[models.PreviewSetPlansCustomLineItem]]
+            ),
+            subscription_params=subscription_params,
+            refund_last_payment=refund_last_payment,
+            carry_over_balances=utils.get_pydantic_model(
+                carry_over_balances, Optional[models.PreviewSetPlansCarryOverBalances]
+            ),
+            new_billing_subscription=new_billing_subscription,
+            processor_subscription_id=processor_subscription_id,
+            long_lived_checkout=long_lived_checkout,
+            recalculate_balances=utils.get_pydantic_model(
+                recalculate_balances,
+                Optional[models.PreviewSetPlansRecalculateBalances],
+            ),
+            metadata=metadata,
+            tax=utils.get_pydantic_model(
+                tax, Optional[models.PreviewSetPlansTaxRequest]
+            ),
+            billing_details=utils.get_pydantic_model(
+                billing_details, Optional[models.PreviewSetPlansBillingDetails]
+            ),
+            tax_rate_id=tax_rate_id,
+            carry_over_usages=utils.get_pydantic_model(
+                carry_over_usages, Optional[models.PreviewSetPlansCarryOverUsages]
+            ),
+        )
+
+        req = self._build_request_async(
+            method="POST",
+            path="/v1/billing.preview_set_plans",
+            base_url=base_url,
+            url_variables=url_variables,
+            request=request,
+            request_body_required=True,
+            request_has_path_params=False,
+            request_has_query_params=True,
+            user_agent_header="user-agent",
+            accept_header_value="application/json",
+            http_headers=http_headers,
+            _globals=models.PreviewSetPlansGlobals(
+                x_api_version=self.sdk_configuration.globals.x_api_version,
+            ),
+            security=self.sdk_configuration.security,
+            get_serialized_body=lambda: utils.serialize_request_body(
+                request, False, False, "json", models.PreviewSetPlansParams
+            ),
+            allow_empty_value=None,
+            timeout_ms=timeout_ms,
+        )
+
+        if retries == UNSET:
+            if self.sdk_configuration.retry_config is not UNSET:
+                retries = self.sdk_configuration.retry_config
+
+        retry_config = None
+        if isinstance(retries, utils.RetryConfig):
+            retry_config = (retries, ["429", "500", "502", "503", "504"])
+
+        http_res = await self.do_request_async(
+            hook_ctx=HookContext(
+                config=self.sdk_configuration,
+                base_url=base_url or "",
+                operation_id="previewSetPlans",
+                oauth2_scopes=None,
+                security_source=self.sdk_configuration.security,
+            ),
+            request=req,
+            is_error_status_code=lambda c: utils.match_status_codes(["4XX", "5XX"], c),
+            retry_config=retry_config,
+        )
+
+        if utils.match_response(http_res, "200", "application/json"):
+            return unmarshal_json_response(models.PreviewSetPlansResponse, http_res)
         if utils.match_response(http_res, "4XX", "*"):
             http_res_text = await utils.stream_to_text_async(http_res)
             raise errors.AutumnDefaultError(

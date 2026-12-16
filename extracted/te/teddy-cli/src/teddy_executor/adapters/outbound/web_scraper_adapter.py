@@ -1,7 +1,22 @@
+from dataclasses import dataclass
+from enum import Enum
+from urllib.parse import urlsplit
+
 from teddy_executor.adapters.outbound.suppressed_logging import suppressed_logging
-from teddy_executor.core.ports.outbound.web_scraper import WebScraper
+from teddy_executor.core.domain.models import CachedWebContent
+from teddy_executor.core.domain.models.exceptions import (
+    ImageFormatError,
+    WebContentFetchError,
+)
 from teddy_executor.core.ports.outbound.config_service import IConfigService
 from teddy_executor.core.ports.outbound.pdf_extractor import IPdfExtractor
+from teddy_executor.core.ports.outbound.web_scraper import WebScraper
+from teddy_executor.core.utils.images import (
+    build_image_attachment,
+    image_reference_line,
+    is_animated_gif,
+    sniff_media_type,
+)
 from teddy_executor.core.utils.pdf import is_pdf_source
 
 
@@ -11,6 +26,65 @@ HTTP_FORBIDDEN = 403
 HTTP_NOT_ACCEPTABLE = 406
 HTTP_TOO_MANY_REQUESTS = 429
 HTTP_INTERNAL_SERVER_ERROR = 500
+
+
+class _FetchCause(Enum):
+    """Why one fetch attempt left its URL unanswered."""
+
+    ORIGIN_STATUS = "origin status"
+    PROXY_REFUSAL = "proxy refusal"
+    TIMEOUT = "timeout"
+    CONNECTION_FAILURE = "connection failure"
+    REQUEST_REJECTED = "request rejected"
+
+
+# When attempts disagree, the reason prefers the most informative cause: a
+# recorded origin status proves the request left the process, a proxy refusal
+# names the operator's own egress layer, a timeout distinguishes a slow origin
+# from a blocked route, a bare connection failure is the least specific, and a
+# request rejected before it connected is the least informative of all.
+_CAUSE_INFORMATIVENESS = {
+    _FetchCause.ORIGIN_STATUS: 4,
+    _FetchCause.PROXY_REFUSAL: 3,
+    _FetchCause.TIMEOUT: 2,
+    _FetchCause.CONNECTION_FAILURE: 1,
+    _FetchCause.REQUEST_REJECTED: 0,
+}
+
+
+@dataclass(frozen=True)
+class _Answered:
+    """A response the origin answered; the body may be empty.
+
+    ``raw`` holds the bytes the origin returned, so the fetch edge can classify
+    an image response by its magic bytes before any text extraction.
+    """
+
+    body: str
+    raw: bytes = b""
+
+
+@dataclass(frozen=True)
+class _Unanswered:
+    """A fetch that left its URL unanswered, naming the cause it recorded."""
+
+    cause: _FetchCause
+    status: int | None = None
+    exception: Exception | None = None
+
+
+_FetchOutcome = _Answered | _Unanswered
+
+
+def _more_informative(
+    current: _Unanswered | None, candidate: _Unanswered
+) -> _Unanswered:
+    """Keep the unanswered outcome whose cause carries more information."""
+    if current is None:
+        return candidate
+    if _CAUSE_INFORMATIVENESS[candidate.cause] > _CAUSE_INFORMATIVENESS[current.cause]:
+        return candidate
+    return current
 
 
 class WebScraperAdapter(WebScraper):
@@ -156,8 +230,16 @@ class WebScraperAdapter(WebScraper):
             or status_code == HTTP_TOO_MANY_REQUESTS
         )
 
-    def _fetch_with_ua(self, url: str, ua: str, max_retries: int) -> str | None:
-        """Internal helper to attempt fetch with a specific User-Agent and retries."""
+    def _fetch_with_ua(self, url: str, ua: str, max_retries: int) -> _FetchOutcome:
+        """Attempt one User-Agent fetch, retrying transient failures.
+
+        Returns ``_Answered`` for any response the origin answered, including an
+        empty body, or ``_Unanswered`` naming why the URL stayed unanswered. A
+        403/406 answer records an origin status the rotation lets the trafilatura
+        fallback recover; any other HTTP status is an origin status that
+        suppresses it. Connection-layer causes keep the same retry-and-backoff
+        budget they had before the reason was surfaced.
+        """
         import requests
         import time
 
@@ -179,29 +261,62 @@ class WebScraperAdapter(WebScraper):
             try:
                 response = requests.get(url, headers=headers, timeout=5)
                 response.raise_for_status()
-                return response.text
-            except requests.exceptions.HTTPError as e:
-                status_code = getattr(e.response, "status_code", None)
-
-                # 403/406 signal a need for UA rotation, not same-UA retry
-                if status_code in [HTTP_FORBIDDEN, HTTP_NOT_ACCEPTABLE]:
-                    return None
-
-                if self._is_retryable_error(status_code) and attempt < max_retries - 1:
+                return _Answered(response.text, response.content)
+            except requests.exceptions.HTTPError as error:
+                status_code = getattr(error.response, "status_code", None)
+                # 403/406 signal a need for UA rotation, not same-UA retry.
+                if (
+                    status_code not in [HTTP_FORBIDDEN, HTTP_NOT_ACCEPTABLE]
+                    and self._is_retryable_error(status_code)
+                    and attempt < max_retries - 1
+                ):
                     time.sleep(2**attempt)
                     continue
-                raise
-            except (requests.exceptions.ConnectionError, requests.exceptions.Timeout):
+                return _Unanswered(
+                    _FetchCause.ORIGIN_STATUS, status=status_code, exception=error
+                )
+            except (
+                requests.exceptions.ConnectionError,
+                requests.exceptions.Timeout,
+            ) as error:
                 if attempt < max_retries - 1:
                     time.sleep(2**attempt)
                     continue
-                return None
-            except Exception:
-                return None
-        return None
+                return _Unanswered(
+                    self._classify_transport_failure(error), exception=error
+                )
+            except Exception as error:
+                # Anything else failed before a response arrived: a malformed
+                # URL, an unsupported scheme, or an unexpected fault. Name it
+                # rather than claim a network refusal the operator cannot act on.
+                return _Unanswered(_FetchCause.REQUEST_REJECTED, exception=error)
+        return _Unanswered(_FetchCause.CONNECTION_FAILURE)
 
-    def _fetch_with_rotation(self, url: str) -> str | None:
-        """Attempts to fetch HTML content using a rotating pool of User-Agents and retries."""
+    @staticmethod
+    def _classify_transport_failure(error: Exception) -> _FetchCause:
+        """Map a connection-layer exception to the cause it reports."""
+        import requests
+
+        if isinstance(error, requests.exceptions.ProxyError):
+            return _FetchCause.PROXY_REFUSAL
+        if isinstance(error, requests.exceptions.Timeout):
+            return _FetchCause.TIMEOUT
+        return _FetchCause.CONNECTION_FAILURE
+
+    def _fetch_with_rotation(self, url: str) -> tuple[str, bytes]:
+        """Fetch a page's decoded body and raw bytes through the UA rotation.
+
+        The body drives text extraction and ``raw`` carries the origin's bytes so
+        an image response is classified before extraction; the trafilatura
+        fallback yields text alone and leaves ``raw`` empty. An answered response
+        stops the rotation at once, even when its body is empty, because the
+        origin answered and an empty body is an extraction outcome rather than a
+        failure. When no User-Agent is answered, the trafilatura fallback is
+        tried unless the recorded cause is an origin status the rotation already
+        treated as terminal (anything but 403/406). If nothing answers, the most
+        informative recorded cause is raised as a host-prefixed
+        ``WebContentFetchError``.
+        """
         user_agents = [
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, Gecko) Chrome/124.0.0.0 Safari/537.36",
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, Gecko) Chrome/121.0.0.0 Safari/537.36",
@@ -211,26 +326,97 @@ class WebScraperAdapter(WebScraper):
 
         max_retries = self._max_scraper_retries()
 
-        last_error: Exception | None = None
-
+        unanswered: _Unanswered | None = None
         for ua in user_agents:
-            try:
-                html_content = self._fetch_with_ua(url, ua, max_retries)
-                if html_content:
-                    return html_content
-            except Exception as e:
-                last_error = e
-                continue
+            outcome = self._fetch_with_ua(url, ua, max_retries)
+            if isinstance(outcome, _Answered):
+                return outcome.body, outcome.raw
+            unanswered = _more_informative(unanswered, outcome)
 
-        # FIX: Skip trafilatura fetch_url if we already have a last_error.
-        # Calling trafilatura.fetch_url on a URL that already failed will
-        # log "not a 200 response" to stderr, which we want to prevent.
-        if last_error is not None:
-            raise last_error
+        assert unanswered is not None, (
+            "the User-Agent rotation always attempts at least one agent"
+        )
 
-        # Final Resort: Trafilatura's internal fetcher
-        html_content = self._get_trafilatura().fetch_url(url)
-        return html_content
+        if not self._suppresses_fallback(unanswered):
+            fallback = self._get_trafilatura().fetch_url(url)
+            if fallback:
+                return fallback, b""
+
+        raise WebContentFetchError(self._unanswered_reason(url, unanswered), url=url)
+
+    @staticmethod
+    def _suppresses_fallback(unanswered: _Unanswered) -> bool:
+        """Whether the recorded cause forbids the trafilatura fallback.
+
+        A 403/406 origin answer is the rotation trigger the fallback exists to
+        recover, so it permits the fallback; any other origin status is terminal
+        and suppresses it. A request rejected before it connected (a malformed
+        URL, an unsupported scheme) cannot be recovered by re-fetching it, so it
+        also suppresses the fallback. Every connection-layer cause (proxy,
+        timeout, connection) permits it, because trafilatura may still reach the
+        origin.
+        """
+        if unanswered.cause is _FetchCause.ORIGIN_STATUS:
+            return unanswered.status not in (HTTP_FORBIDDEN, HTTP_NOT_ACCEPTABLE)
+        return unanswered.cause is _FetchCause.REQUEST_REJECTED
+
+    def _unanswered_reason(self, url: str, unanswered: _Unanswered) -> str:
+        """Build a host-prefixed, single-line reason naming the fetch cause.
+
+        The host comes from ``urlsplit`` so userinfo and query strings never
+        reach the reason's prefix, and the detail is scrubbed of those same
+        secrets, so a failure marker never echoes a credential into the payload.
+        """
+        host = urlsplit(url).hostname or url
+        if unanswered.cause is _FetchCause.ORIGIN_STATUS:
+            if unanswered.status:
+                return f"{host}: HTTP {unanswered.status}"
+            return f"{host}: an HTTP error"
+        detail = self._sanitized_detail(url, unanswered.exception)
+        if unanswered.cause is _FetchCause.PROXY_REFUSAL:
+            return f"{host}: the proxy refused the request ({detail})"
+        if unanswered.cause is _FetchCause.TIMEOUT:
+            return f"{host}: the request timed out ({detail})"
+        if unanswered.cause is _FetchCause.REQUEST_REJECTED:
+            type_name = (
+                type(unanswered.exception).__name__
+                if unanswered.exception is not None
+                else "Error"
+            )
+            return f"{host}: {type_name}: {detail}"
+        return f"{host}: the connection failed ({detail})"
+
+    @classmethod
+    def _sanitized_detail(cls, url: str, exception: Exception | None) -> str:
+        """Describe an exception without echoing the URL's credentials.
+
+        A ``requests`` exception often repeats the request URL, query string
+        included, so its text is scrubbed of the URL's userinfo and query before
+        it reaches a failure marker. An exception whose message states nothing
+        falls back to its type name, because a marker naming no cause states
+        nothing either.
+        """
+        if exception is None:
+            return "no detail recorded"
+        detail = str(exception).strip() or type(exception).__name__
+        return cls._strip_url_secrets(url, detail)
+
+    @staticmethod
+    def _strip_url_secrets(url: str, detail: str) -> str:
+        """Redact the URL's userinfo and query string from ``detail``."""
+        parts = urlsplit(url)
+        redactions: list[str] = []
+        if parts.username or parts.password:
+            userinfo = parts.username or ""
+            if parts.password:
+                userinfo = f"{userinfo}:{parts.password}"
+            redactions.append(f"{userinfo}@")
+        if parts.query:
+            redactions.append(parts.query)
+        for secret in redactions:
+            if secret:
+                detail = detail.replace(secret, "[redacted]")
+        return detail
 
     def _handle_github_raw(self, url: str) -> str | None:
         """Handles specialized fetching for GitHub raw content with retries."""
@@ -344,35 +530,77 @@ class WebScraperAdapter(WebScraper):
             **_kwargs: Optional extraction hints.
 
         Returns:
-            The extracted text content, verbatim.
+            The extracted text content, verbatim, or the one-line reference for a
+            fetched image. A fetch failure still raises, so both ``str`` consumers
+            (a web READ and the reviewer preview) read text either way.
         """
-        # Suppress logging below CRITICAL to prevent trafilatura's internal
-        # LOGGER messages from reaching the terminal. A counted, thread-safe
-        # scope is required: get_content() runs concurrently (WebContentService
-        # fetches a batch of URLs via a ThreadPoolExecutor), and a bare
-        # logging.disable() enter/restore toggle is racy — the first caller
-        # to exit re-opens the process-global threshold while siblings are
-        # still inside trafilatura.extract(), letting their WARNINGs escape.
-        with suppressed_logging():
-            return self._get_content_impl(url, **_kwargs)
+        outcome = self.fetch_outcome(url, **_kwargs)
+        if outcome.is_image:
+            return image_reference_line(
+                build_image_attachment(url, outcome.image_payload)
+            )
+        return outcome.body
 
-    def _get_content_impl(self, url: str, **_kwargs) -> str:
-        """Internal implementation of get_content (extracted for logging suppression wrapper)."""
+    def fetch_outcome(self, url: str, **_kwargs) -> CachedWebContent:
+        """Fetches ``url`` and returns its structured outcome.
+
+        The origin's raw bytes are sniffed before extraction, so an image
+        response is classified by its magic bytes even when the URL hides its
+        format; a text response is extracted to its Markdown body. A fetch
+        failure raises unchanged, so the coordinator records it.
+
+        Suppression wraps the whole fetch: trafilatura's LOGGER messages must not
+        reach the terminal. A counted, thread-safe scope is required because a
+        batch of URLs is fetched concurrently (WebContentService's
+        ThreadPoolExecutor); a bare enter/restore toggle is racy, since the first
+        caller to exit re-opens the process-global threshold while siblings are
+        still inside ``trafilatura.extract()``.
+        """
+        with suppressed_logging():
+            return self._fetch_outcome_impl(url, **_kwargs)
+
+    def _fetch_outcome_impl(self, url: str, **_kwargs) -> CachedWebContent:
+        """Fetch ``url`` and classify it as extracted text or image bytes."""
         if is_pdf_source(url):
-            return self._handle_pdf(url)
+            return CachedWebContent.of_body(self._handle_pdf(url))
 
         # 1. Specialized handling for GitHub raw content
         raw_github_content = self._handle_github_raw(url)
         if raw_github_content is not None:
-            return raw_github_content
+            return CachedWebContent.of_body(raw_github_content)
 
         # 2. Multi-stage Stealth Rotation for general URLs
-        html_content = self._fetch_with_rotation(url)
-        if not html_content:
-            return ""
+        body, raw = self._fetch_with_rotation(url)
+        image = self._sniff_image_outcome(url, raw)
+        if image is not None:
+            return image
+        if not body:
+            return CachedWebContent.of_body("")
 
         # 3. Rendering: GitHub conversations and trafilatura markdown extraction
-        return self._render_html_content(url, html_content)
+        return CachedWebContent.of_body(self._render_html_content(url, body))
+
+    @staticmethod
+    def _sniff_image_outcome(url: str, raw: bytes) -> CachedWebContent | None:
+        """Classify raw response bytes as an image outcome, or None for text.
+
+        The bytes are the only authority: a URL can hide its format in a query
+        string, so no suffix rule can decide. Bytes outside the supported
+        signatures are not an image, so they stay on the text extraction path
+        instead of smuggling an unsupported format to a provider. A multi-frame
+        GIF is refused asking for a still frame, matching the local read path.
+        """
+        if not raw:
+            return None
+        try:
+            media_type = sniff_media_type(raw)
+        except ImageFormatError:
+            return None
+        if media_type == "image/gif" and is_animated_gif(raw):
+            raise ImageFormatError(
+                f"the image at {url} is an animated GIF; supply a still frame"
+            )
+        return CachedWebContent.of_image(media_type, raw)
 
     def _render_html_content(self, url: str, html_content: str) -> str:
         """Converts fetched HTML to markdown, routing GitHub conversations specially."""
@@ -384,19 +612,38 @@ class WebScraperAdapter(WebScraper):
             if github_content:
                 return github_content
 
+        return self._extract_markdown(url, html_content) or ""
+
+    def _extract_markdown(self, url: str, html_content: str) -> str | None:
+        """Extracts markdown, retrying once with recall when the strict pass is empty.
+
+        trafilatura's strict heuristics occasionally reject a page that is
+        perfectly extractable, yielding nothing. A single ``favor_recall=True``
+        pass recovers those pages at the cost of one extra extraction; a page
+        still empty after both passes is genuinely unextractable.
+        """
         trafilatura = self._get_trafilatura()
-        markdown_content = trafilatura.extract(
+        content = self._run_trafilatura_extract(
+            trafilatura, url, html_content, favor_recall=False
+        )
+        if content:
+            return content
+        return self._run_trafilatura_extract(
+            trafilatura, url, html_content, favor_recall=True
+        )
+
+    @staticmethod
+    def _run_trafilatura_extract(
+        trafilatura, url: str, html_content: str, *, favor_recall: bool
+    ) -> str | None:
+        """Runs one trafilatura markdown extraction pass with the shared options."""
+        return trafilatura.extract(
             html_content,
             url=url,
             output_format="markdown",
             include_links=True,
             include_formatting=True,
-            favor_recall=False,
-            include_comments=False,
+            favor_recall=favor_recall,
+            include_comments=True,
             include_tables=True,
         )
-
-        if not markdown_content:
-            return ""
-
-        return markdown_content

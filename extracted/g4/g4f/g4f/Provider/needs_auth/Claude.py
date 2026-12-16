@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import os
 
-from ...typing import Messages, AsyncResult
+from ...typing import Messages, AsyncResult, Cookies
 from ...errors import MissingAuthError
 from ...cookies import get_cookies, get_cookies_async
 from ..template import OpenaiTemplate
+from typing import Any, Optional
 
 
 class Claude(OpenaiTemplate):
@@ -23,11 +24,12 @@ class Claude(OpenaiTemplate):
         cls,
         model: str,
         messages: Messages,
-        api_key: str = None,
-        cookies: list = None,
-        base_url: str = base_url,
-        **kwargs,
+        api_key: Optional[str] = None,
+        cookies: Optional[Cookies] = None,
+        base_url: Optional[str] = None,
+        **kwargs: Any,
     ) -> AsyncResult:
+        base_url = base_url or cls.base_url
         api_key = os.environ.get("CLAUDE_COOKIE", api_key)
         cookies = cookies or await get_cookies_async(cls.cookie_domain)
         if not api_key:

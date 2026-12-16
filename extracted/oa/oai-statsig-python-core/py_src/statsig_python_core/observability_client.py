@@ -32,4 +32,3 @@ class ObservabilityClient(ObservabilityClientBase):
 
     def should_enable_high_cardinality_for_this_tag(self, tag: str):
         pass
-    

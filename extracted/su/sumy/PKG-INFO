@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: sumy
-Version: 0.14.0
+Version: 0.15.0
 Summary: Module for automatic summarization of text documents and HTML pages.
 Project-URL: Homepage, https://github.com/miso-belica/sumy
 Project-URL: Repository, https://github.com/miso-belica/sumy
@@ -51,7 +51,6 @@ Classifier: Topic :: Text Processing :: Markup :: HTML
 Requires-Python: >=3.8
 Requires-Dist: breadability>=0.1.21
 Requires-Dist: docopt-ng>=0.6.3
-Requires-Dist: lxml-html-clean>=0.1.0
 Requires-Dist: nltk!=3.10.1,>=3.9.1
 Requires-Dist: pycountry>=18.2.23
 Requires-Dist: requests>=2.32.4
@@ -159,11 +158,6 @@ $ docker run --rm misobelica/sumy lex-rank --length=10 --url=https://en.wikipedi
 Or you can use sumy like a library in your project. Create file `sumy_example.py` ([don't name it `sumy.py`](https://stackoverflow.com/questions/41334622/python-sumy-no-module-named-sumy-parsers-html)) with the code below to test it.
 
 ```python
-# -*- coding: utf-8 -*-
-
-from __future__ import absolute_import
-from __future__ import division, print_function, unicode_literals
-
 from sumy.parsers.html import HtmlParser
 from sumy.parsers.plaintext import PlaintextParser
 from sumy.nlp.tokenizers import Tokenizer

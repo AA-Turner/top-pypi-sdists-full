@@ -15,6 +15,7 @@ from ..output.table import (
     summarize,
 )
 
+from ..model_helpers.patch import NO_CHANGE, diff_model
 from .oauth2 import get_oauth2_auth
 
 
@@ -67,7 +68,7 @@ def replace_object_credentials(ctx, object_credential_id, **kwargs):
     credential = apiclient.credentials_api.get_object_credential(
         object_credential_id, org_id=org_id
     )
-    kwargs = strip_none(kwargs)
+    before = credential.to_dict()
     oauth2 = get_oauth2_auth(credential.spec.oauth2 or {}, kwargs, pop=True)
     credential.spec = build_updated_model_from_dict(
         agilicus.ObjectCredentialSpec, credential.spec, kwargs
@@ -75,8 +76,16 @@ def replace_object_credentials(ctx, object_credential_id, **kwargs):
     if oauth2:
         credential.spec.oauth2 = oauth2
 
-    return apiclient.credentials_api.replace_object_credential(
-        object_credential_id, object_credential=credential
+    patch = diff_model(before, credential.to_dict())
+    if patch is NO_CHANGE:
+        return before
+    effective_org_id = (
+        org_id
+        if org_id is not None
+        else getattr(getattr(credential, "spec", None), "org_id", None)
+    )
+    return apiclient.credentials_api.patch_object_credential_merge(
+        object_credential_id, effective_org_id, patch
     ).to_dict()
 
 

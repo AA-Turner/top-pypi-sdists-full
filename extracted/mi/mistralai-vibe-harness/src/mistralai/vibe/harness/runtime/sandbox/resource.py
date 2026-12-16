@@ -9,9 +9,10 @@ from typing import Protocol, cast, runtime_checkable
 from ...app_server.session import SandboxConfig
 from ...core import protocol as core_protocol
 from ..agents.models import RootSandboxReference
+from ..errors import HarnessTurnFailedError
 from ..logging import get_logger
 from ..process_transport import TransportBackgroundProcessGateway
-from ..sandbox_loss import is_sandbox_lost_error
+from ..sandbox_loss import is_sandbox_cannot_start_commands_error, is_sandbox_lost_error
 from ..session.configuration import (
     BashMaxTimeoutRefusedError,
     DeclaredBashMaxTimeout,
@@ -32,6 +33,8 @@ from .definitions import (
     CommandCeiling,
     CustomSandboxDefinition,
     JsonObject,
+    LocalDockerContainerOptions,
+    LocalDockerMountDefinition,
     LocalDockerSandboxDefinition,
     LocalHostSandboxDefinition,
     NoSandboxDefinition,
@@ -858,7 +861,9 @@ class SandboxResource:
             except BaseException as error:
                 # Temporal's wrapped cancellations count too: ``_run_provisioning`` re-raises
                 # them as is.
-                if observer is not None and is_cancelled_exception(error):
+                if observer is not None and (
+                    is_cancelled_exception(error) or isinstance(error, HarnessTurnFailedError)
+                ):
                     await _tell_observer(observer.provisioning_cancelled())
                 raise
             if observer is not None:
@@ -950,7 +955,7 @@ class SandboxResource:
         except BaseException as error:
             await self._discard_candidate(error)
             # The budget's own expiry arrives here as a cancellation; ``_provision`` reports it.
-            if is_cancelled_exception(error):
+            if is_cancelled_exception(error) or isinstance(error, HarnessTurnFailedError):
                 raise
             raise SandboxProvisioningError(
                 f"Sandbox provisioning failed during {stage}",
@@ -1120,7 +1125,7 @@ class SandboxResource:
             with counted:
                 return await self._driver.execute(request)
         except BaseException as error:
-            self._mark_confirmed_loss(error, observed_generation)
+            await self.answer_loss(error, observed_generation)
             raise
 
     def build_background_process_handler(self) -> BackgroundProcessToolHandler | None:
@@ -1137,7 +1142,7 @@ class SandboxResource:
         try:
             return await self._driver.read_file(request)
         except BaseException as error:
-            self._mark_confirmed_loss(error, observed_generation)
+            await self.answer_loss(error, observed_generation)
             raise
 
     async def write_files(self, request: SandboxWriteFilesRequest) -> SandboxWriteFilesResult:
@@ -1147,16 +1152,31 @@ class SandboxResource:
             with self.writing():
                 return await self._driver.write_files(request)
         except BaseException as error:
-            self._mark_confirmed_loss(error, observed_generation)
+            await self.answer_loss(error, observed_generation)
             raise
 
-    def _mark_confirmed_loss(
-        self,
-        error: BaseException,
-        observed_generation: int | None,
-    ) -> None:
-        if observed_generation is not None and is_sandbox_lost_error(error):
-            self.mark_lost(observed_generation)
+    async def answer_loss(self, error: BaseException, observed_generation: int | None) -> None:
+        """Move past the generation a failed call observed, when its error is a loss: what every
+        caller of the sandbox does, also one that reached it from its own activity.
+
+        A sandbox confirmed gone is forgotten. A sandbox that still exists but can start no command
+        is forgotten too and deleted in the background, destroy hooks first (``replace_unhealthy``):
+        otherwise it would keep running until its provider's lease ends, and the call would wait
+        for hooks that cannot start either. Only the owner does either, and only for the observed
+        generation: a borrower leaves its owner's sandbox alone, and a replacement another caller
+        already made stays. The call still fails with its own error; a failed delete is left to the
+        lease.
+        """
+
+        if observed_generation is None:
+            return
+        if not is_sandbox_cannot_start_commands_error(error):
+            if is_sandbox_lost_error(error):
+                self.mark_lost(observed_generation)
+            return
+        if self.current_generation != observed_generation:
+            return
+        await self.replace_unhealthy()
 
     async def close(self) -> None:
         if self._closing is None:
@@ -1286,6 +1306,8 @@ __all__ = [
     "BashkitSandboxDefinition",
     "CommandCeiling",
     "CustomSandboxDefinition",
+    "LocalDockerContainerOptions",
+    "LocalDockerMountDefinition",
     "LocalDockerSandboxDefinition",
     "LocalHostSandboxDefinition",
     "NoSandboxDefinition",

@@ -11,7 +11,6 @@ fn private_id_list_format_serializes_only_when_set() {
             serialized.get("enable_id_list_elias_fano").cloned(),
             flag.map(Into::into)
         );
-        assert!(serialized.get("enable_id_lists").is_none());
     }
 }
 

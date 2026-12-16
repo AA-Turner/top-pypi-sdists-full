@@ -196,12 +196,23 @@ def _find_output_keys(data: bytes, deadline: float) -> str | bool:
     return _PARTIAL if cut_short or _snapshot._UNREADABLE_ARCHIVE in rules else False
 
 
+def _get_logs_dir_or_none() -> str | None:
+    """The console logs' folder (outside `state_dir` beside a network home), never made here (an uninstall's state
+    stays gone), or None when it cannot be found."""
+    from ..logs import early
+
+    try:
+        return str(early.get_logs_path())
+    except OSError:
+        return None
+
+
 class OutputSweepMixin:
     """Part of OutputCapture: its methods run with `self` the OutputCapture; compose() folds them into OutputCapture."""
 
     def _excluded_dirs(self) -> set[str]:
         excluded = set()
-        for path in (getattr(self.journal, "dir", None), state_dir()):
+        for path in (getattr(self.journal, "dir", None), state_dir(), _get_logs_dir_or_none()):
             if path is not None:
                 try:
                     excluded.add(os.path.realpath(path))

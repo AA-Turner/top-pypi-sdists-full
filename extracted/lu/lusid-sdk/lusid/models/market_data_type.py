@@ -46,6 +46,8 @@ class MarketDataType(str, Enum):
     EQUITYCURVEBYPRICESDATA = 'EquityCurveByPricesData'
     CONSTANTVOLATILITYSURFACE = 'ConstantVolatilitySurface'
     INFLATIONCURVEDATA = 'InflationCurveData'
+    SPREADCURVEDATA = 'SpreadCurveData'
+    BONDCURVEDATA = 'BondCurveData'
 
     @classmethod
     def from_json(cls, json_str: str) -> MarketDataType:

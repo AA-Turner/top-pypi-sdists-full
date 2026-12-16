@@ -18,7 +18,7 @@ fn country_specs() -> Value {
     specs
 }
 
-async fn setup(specs: Value, lazy: bool) -> (Statsig, StatsigUser) {
+async fn setup(specs: Value, lazy: bool, flag: Option<&str>) -> (Statsig, StatsigUser) {
     let sdk = Statsig::new(
         "secret-parser-readiness",
         Some(Arc::new(StatsigOptions {
@@ -26,6 +26,7 @@ async fn setup(specs: Value, lazy: bool) -> (Statsig, StatsigUser) {
                 specs.to_string(),
             ))),
             disable_country_lookup: Some(true),
+            experimental_flags: flag.map(|f| [f.to_owned()].into()),
             disable_network: Some(true),
             lazy_load_id_lists: Some(lazy),
             ..Default::default()
@@ -62,7 +63,7 @@ async fn a_missing_list_does_not_mask_an_unavailable_country_lookup() {
     specs["overrides"]["alias"] =
         json!([{"new_config_name":"deleted","rules":[{"rule_name":"country"}]}]);
 
-    let (sdk, user) = setup(specs, false).await;
+    let (sdk, user) = setup(specs, false, None).await;
     let internal = StatsigUserInternal::new(&user, Some(&sdk));
     for config in ["membership", "mapped"] {
         sdk.use_typed_config(&internal, config, Default::default(), |raw, source, _| {
@@ -106,16 +107,37 @@ async fn a_ruled_out_list_preserves_a_later_country_lookup_failure() {
         rule["id"] = json!(id);
         rules.push(rule);
     }
-    let (sdk, user) = setup(specs, true).await;
-    let config = sdk.get_dynamic_config(&user, "membership");
-    assert_eq!(config.rule_id, "public");
-    assert_eq!(config.get_opt::<bool>("member"), Some(true));
-    assert_eq!(config.details.reason, "CountryLookupNotLoaded:Recognized");
-    sdk.use_typed_config(
-        &StatsigUserInternal::new(&user, Some(&sdk)),
-        "membership",
-        Default::default(),
-        |raw, source, _| assert!(!raw.is_usable_for_typed_config(source)),
-    );
-    sdk.shutdown().await.unwrap();
+    // The second config checks country only in the already-failed first rule.
+    let mut dead = specs["dynamic_configs"]["membership"].clone();
+    dead["name"] = json!("dead");
+    dead["rules"][0]["conditions"] = json!(["member", "bob", "country"]);
+    dead["rules"].as_array_mut().unwrap().remove(1);
+    specs["dynamic_configs"]["dead"] = dead;
+
+    for flag in [
+        None,
+        Some("skip_pure_failed_rule_conditions"),
+        Some("stop_after_rule_failure"),
+    ] {
+        let (sdk, user) = setup(specs.clone(), true, flag).await;
+        for name in ["membership", "dead"] {
+            let skipped = name == "dead" && flag.is_some();
+            let config = sdk.get_dynamic_config(&user, name);
+            assert_eq!(config.rule_id, "public");
+            assert_eq!(config.get_opt::<bool>("member"), Some(true));
+            if skipped {
+                assert!(config.details.reason.ends_with(":Recognized"));
+                assert!(!config.details.reason.contains("CountryLookupNotLoaded"));
+            } else {
+                assert_eq!(config.details.reason, "CountryLookupNotLoaded:Recognized");
+            }
+            sdk.use_typed_config(
+                &StatsigUserInternal::new(&user, Some(&sdk)),
+                name,
+                Default::default(),
+                |raw, source, _| assert_eq!(raw.is_usable_for_typed_config(source), skipped),
+            );
+        }
+        sdk.shutdown().await.unwrap();
+    }
 }

@@ -179,8 +179,8 @@ def by_email(store, rid: int, actor: str = 'owner') -> dict:
     try: d = json.loads(rv.get('Deliver') or '{}') or {}
     except (TypeError, ValueError): d = {}
     keep = {k: v for k, v in (d if isinstance(d, dict) else {}).items() if k in ('attachments', 'mailbox')}
-    store.review_answers(int(rid), mail['MessageId'])
-    store.set_review_deliver(int(rid), json.dumps({**(reply_envelope(store, mail) or {}), **keep}))
+    if not store.review_answers(rv, mail['MessageId'], json.dumps({**(reply_envelope(store, mail) or {}), **keep})):
+        return {'ok': False, 'why': 'The reply changed or delivery is unresolved. Check the card before switching to email.'}
     store.audit('review', int(rid), 'by_email', actor, detail={'from': m.get('MessageId'), 'to': mail['MessageId']})
     return {'ok': True, 'review_id': int(rid), 'message_id': mail['MessageId']}
 
@@ -1094,8 +1094,7 @@ def _wrap_session(store, tid, task, close, actor, sid, final_message, no_reply, 
         raise ValueError(f'the result could not be saved ({str(e)[:160]}) - the session was left open; try again')
     # NO BOX IS TICKED FROM PROSE (2026-10-11, "everything should be ai"): a `- [x] ...` line anywhere in the transcript
     # ticked whichever item's words it contained or was contained by - "- [x] Fix it" ticked "Fix it" and also "Fix it
-    # tomorrow after the review". Nothing in the brief gives the agent an item id to report, so there is no honest match;
-    # a close ticks every box (store.update_task, done-ticks-every-box) and a wrap that leaves the task open leaves them.
+    # tomorrow after the review". Closing a task leaves each checklist item in its recorded state.
     # ...and the task card shows the LAST MESSAGE over the summary when there is one, so the question leads that too
     store.add_comment(tid, agent, 'agent', f'{REPORT}\n{report}')
     if found: term.close(found)              # done means done - the pty and its shells go too, once the result is safe

@@ -72,9 +72,11 @@ class ToolCall(TypedDict, total=False):
 
 class Message(TypedDict, total=False):
     role: str
+    name: str
     content: Optional[Union[str, List[ContentPart]]]
     tool_calls: Optional[List[ToolCall]]
     tool_call_id: str  # present on "tool" role messages
+    reasoning_content: Optional[str]  # thinking-mode providers require it echoed back
 
 
 Messages = List[Message]
@@ -82,7 +84,7 @@ Messages = List[Message]
 # ---- Media inputs ------------------------------------------------------------
 
 # Paths, raw bytes, file-like objects, or PIL Image objects are accepted.
-ImageType = Union[str, bytes, IO[bytes], PILImage, os.PathLike]
+ImageType = Union[str, bytes, IO[bytes], PILImage, os.PathLike[str]]
 MediaListType = List[Tuple[ImageType, Optional[str]]]
 
 __all__ = [

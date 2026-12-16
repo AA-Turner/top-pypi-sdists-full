@@ -72,24 +72,3 @@ class TestCliCreate:
 
         assert result == ANSWER
         assert capsys.readouterr().out == ""
-
-    @pytest.mark.parametrize(
-        ("argv", "source"),
-        [
-            (["programs", "create"], "`cmpnd programs create` without a program name"),
-            (["programs", "create", "--name", "triage"], "`cmpnd programs create --name`"),
-            (["programs", "create", "triage", "--name", "older"], "`cmpnd programs create --name`"),
-        ],
-    )
-    def test_only_the_program_name_form_is_accepted(self, argv, source):
-        args = self._parse(argv)
-        client = api_client.ApiClient("ck_test", "http://serve.test")
-        with (
-            _over_the_wire(httpx.Response(201, json=ANSWER)) as sent,
-            pytest.raises(api_client.CliError) as refused,
-        ):
-            args.func(client, args)
-
-        assert str(refused.value).startswith(f"{source} is deprecated and no longer accepted")
-        assert "`cmpnd programs create capital-qa`" in str(refused.value)
-        assert sent == []

@@ -53,6 +53,7 @@ from .literals import (
     TelemetryStateType,
     TelemetryTypeType,
     ThirdPartyTelemetryEnrichmentStatusType,
+    VPCFlowLogTagFieldResourceTypeType,
 )
 
 if sys.version_info >= (3, 12):
@@ -279,7 +280,10 @@ __all__ = (
     "UpdateTelemetryRuleForOrganizationOutputTypeDef",
     "UpdateTelemetryRuleInputTypeDef",
     "UpdateTelemetryRuleOutputTypeDef",
+    "VPCFlowLogParametersOutputTypeDef",
     "VPCFlowLogParametersTypeDef",
+    "VPCFlowLogTagFieldSpecificationOutputTypeDef",
+    "VPCFlowLogTagFieldSpecificationTypeDef",
     "ValidateTelemetryPipelineConfigurationInputTypeDef",
     "ValidateTelemetryPipelineConfigurationOutputTypeDef",
     "ValidationErrorTypeDef",
@@ -696,11 +700,6 @@ class TagResourceInputTypeDef(TypedDict):
     ResourceARN: str
     Tags: Mapping[str, str]
 
-class VPCFlowLogParametersTypeDef(TypedDict):
-    LogFormat: NotRequired[str]
-    TrafficType: NotRequired[str]
-    MaxAggregationInterval: NotRequired[int]
-
 class TelemetryPipelineStatusReasonTypeDef(TypedDict):
     Description: NotRequired[str]
 
@@ -711,6 +710,14 @@ class UntagResourceInputTypeDef(TypedDict):
 class UpdateDatasetIntegrationInputTypeDef(TypedDict):
     Arn: str
     RoleArn: str
+
+class VPCFlowLogTagFieldSpecificationOutputTypeDef(TypedDict):
+    ResourceType: VPCFlowLogTagFieldResourceTypeType
+    TagKeys: list[str]
+
+class VPCFlowLogTagFieldSpecificationTypeDef(TypedDict):
+    ResourceType: VPCFlowLogTagFieldResourceTypeType
+    TagKeys: Sequence[str]
 
 class ValidationErrorTypeDef(TypedDict):
     Message: NotRequired[str]
@@ -1055,6 +1062,18 @@ class TestTelemetryPipelineInputTypeDef(TypedDict):
     Configuration: TelemetryPipelineConfigurationTypeDef
     SignalType: NotRequired[SignalTypeType]
 
+class VPCFlowLogParametersOutputTypeDef(TypedDict):
+    LogFormat: NotRequired[str]
+    TrafficType: NotRequired[str]
+    MaxAggregationInterval: NotRequired[int]
+    TagFieldSpecifications: NotRequired[list[VPCFlowLogTagFieldSpecificationOutputTypeDef]]
+
+class VPCFlowLogParametersTypeDef(TypedDict):
+    LogFormat: NotRequired[str]
+    TrafficType: NotRequired[str]
+    MaxAggregationInterval: NotRequired[int]
+    TagFieldSpecifications: NotRequired[Sequence[VPCFlowLogTagFieldSpecificationTypeDef]]
+
 class ValidateTelemetryPipelineConfigurationOutputTypeDef(TypedDict):
     Errors: list[ValidationErrorTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
@@ -1287,7 +1306,7 @@ class TelemetryDestinationConfigurationOutputTypeDef(TypedDict):
     DestinationType: NotRequired[Literal["cloud-watch-logs"]]
     DestinationPattern: NotRequired[str]
     RetentionInDays: NotRequired[int]
-    VPCFlowLogParameters: NotRequired[VPCFlowLogParametersTypeDef]
+    VPCFlowLogParameters: NotRequired[VPCFlowLogParametersOutputTypeDef]
     CloudtrailParameters: NotRequired[CloudtrailParametersOutputTypeDef]
     ELBLoadBalancerLoggingParameters: NotRequired[ELBLoadBalancerLoggingParametersTypeDef]
     WAFLoggingParameters: NotRequired[WAFLoggingParametersOutputTypeDef]

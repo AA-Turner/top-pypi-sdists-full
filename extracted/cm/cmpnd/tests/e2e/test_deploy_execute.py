@@ -15,7 +15,8 @@ import pytest
 import yaml
 
 import cmpnd
-from tests.e2e.conftest import E2E_ENDPOINT, spans_ready
+from cmpnd_ingest.endpoints import Endpoints
+from tests.e2e.conftest import CMPND_E2E_API_KEY, E2E_ENDPOINT, spans_ready
 from tests.e2e.helpers import named_program, platform_client, poll_until, program_id_for
 from tests.e2e.target_capabilities import needs_a_real_lm
 
@@ -152,10 +153,13 @@ class TestOpenAPISpec:
         assert isinstance(openapi_spec, dict)
         assert openapi_spec.get("openapi") == "3.1.0"
 
-    def test_openapi_server_points_at_rails(self, openapi_spec):
+    def test_openapi_server_is_the_platforms_api_address(self, openapi_spec):
+        """A deployment's spec names the address the platform states for its API, which
+        is the configured endpoint only where one address serves every role."""
         servers = openapi_spec.get("servers", [])
         assert len(servers) >= 1
-        assert E2E_ENDPOINT in servers[0]["url"]
+        api = Endpoints(E2E_ENDPOINT, CMPND_E2E_API_KEY).addresses().api
+        assert servers[0]["url"].startswith(api)
 
     def test_openapi_has_post_path(self, openapi_spec):
         paths = openapi_spec.get("paths", {})

@@ -3,7 +3,7 @@ from __future__ import annotations
 import base64
 import json
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 
 try:
@@ -22,12 +22,12 @@ DEEPSEEK_POW_ALGORITHM = "DeepSeekHashV1"
 class DeepSeekHash:
     """Custom SHA3 hash solver using WebAssembly."""
 
-    def __init__(self):
-        self.instance = None
-        self.memory = None
-        self.store = None
+    def __init__(self) -> None:
+        self.instance: Any = None
+        self.memory: Any = None
+        self.store: Any = None
 
-    def init(self, wasm_path: str):
+    def init(self, wasm_path: str) -> "DeepSeekHash":
         if not has_wasmtime_and_numpy:
             raise ImportError("wasmtime and numpy are required for PoW solving")
 
@@ -107,10 +107,10 @@ class DeepSeekHash:
 class DeepSeekPOW:
     """Proof-of-work solver for DeepSeek challenges."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.hasher = DeepSeekHash().init(WASM_PATH)
 
-    def solve_challenge(self, config: dict) -> str:
+    def solve_challenge(self, config: dict[str, Any]) -> str:
         answer = self.hasher.calculate_hash(
             config["algorithm"],
             config["challenge"],

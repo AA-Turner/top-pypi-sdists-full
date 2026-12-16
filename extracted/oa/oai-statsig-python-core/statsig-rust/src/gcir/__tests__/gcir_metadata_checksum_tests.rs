@@ -81,3 +81,35 @@ fn server_only_sdk_metadata_does_not_invalidate_checksum() {
         false
     );
 }
+
+#[test]
+fn v1_checksum_can_ignore_gate_versions_without_hiding_answer_changes() {
+    let checksum = |omit, version: u32, id_type: &str, rule: &str, value: bool| {
+        let options = ClientInitResponseOptions {
+            previous_response_hash: Some(String::new()),
+            omit_gate_versions_from_checksum: omit,
+            ..Default::default()
+        };
+        let gates = json!({"gate": {
+            "type": "feature_gate", "entity": "feature_gate", "salt": "gate",
+            "enabled": true, "defaultValue": false, "idType": id_type, "version": version,
+            "rules": [{"name": "rollout", "id": rule, "conditions": [], "idType": "userID",
+                       "passPercentage": 100, "returnValue": value}]
+        }});
+        let (ordinary, planned) =
+            planned_and_unplanned_response_values_with_specs(&options, None, |specs| {
+                specs.feature_gates = serde_json::from_value(gates).unwrap();
+            });
+        assert_eq!(ordinary, planned);
+        let wire = &planned["feature_gates"][crate::hashing::djb2("gate")];
+        assert_eq!(wire["version"], version);
+        planned["full_checksum"].as_str().unwrap().to_owned()
+    };
+    let legacy = checksum(false, 1, "userID", "rule:1", true);
+    let compact = checksum(true, 1, "userID", "rule:1", true);
+    assert_ne!(legacy, checksum(false, 2, "userID", "rule:1", true));
+    assert_eq!(compact, checksum(true, 2, "userID", "rule:1", true));
+    assert_ne!(compact, checksum(true, 2, "userID", "rule:1", false));
+    assert_ne!(compact, checksum(true, 2, "stableID", "rule:1", true));
+    assert_ne!(compact, checksum(true, 2, "userID", "rule:2", true));
+}

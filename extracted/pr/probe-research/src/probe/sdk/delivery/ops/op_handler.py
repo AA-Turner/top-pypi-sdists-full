@@ -25,7 +25,7 @@ from ....foundation.idempotency import idempotency as idempotency_routes
 from ...answer_records import to_answer
 from ...artifact.kept_coordinates import note_kept_coordinates
 from .ignored_points import record_ignored
-from .ops import AFTER_KEY, CHILD_CREATE_KIND, CREATES_KEY
+from .ops import AFTER_KEY, CREATES_KEY, RUN_CREATE_KINDS
 
 if TYPE_CHECKING:
     from probe.sdk.delivery.journal.journal import Journal
@@ -146,11 +146,12 @@ def _execute(
     _refuse_unsafe_body(op)
     _refuse_expired_key(op)
     run_ids = {} if run_ids is None else run_ids
-    if op.get("kind") in ("create_run", CHILD_CREATE_KIND):
+    if op.get("kind") in RUN_CREATE_KINDS:
         # A `local:` run's create: an offline run's (plan 2.12, `probe sync`), or a run opened while Probe was
         # unreachable (T9.8, the outbox itself). An older worker (0.192.0+) delivers a plain one too, with its own
         # `deliver_create`: the creation key keeps it single (E20). A deferred child's names its parent in fields
-        # an older `deliver_create` does not read, so it has its own kind, which an older worker holds.
+        # an older `deliver_create` does not read, so it has its own kind, which an older worker holds; so does a run
+        # waiting for its chat's project (`create_waiting_run`, daemon-files-runs D18).
         return op_handler("create_run")(journal, client, op, op_path)
     if str(op.get("run_ref") or "").startswith("local:"):
         # ...and every later op of that run: `local:<key>` becomes the create's id (asked of the server once

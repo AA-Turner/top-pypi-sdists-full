@@ -19,21 +19,27 @@ trace that needs serve is covered by the e2e suite, not here.
 from __future__ import annotations
 
 import inspect
+import json
 import threading
 from typing import Any
 from unittest import mock
 from uuid import uuid4
 
 import dspy
+import httpx
 import litellm
 import pytest
 
 import cmpnd
 from cmpnd import configuration, context
+from cmpnd_ingest.endpoints import Endpoints
 from tests._lifecycle import module_class, projects
 from tests.e2e import fake_lm
 
 pytest.importorskip("dspy")
+
+# The addresses of a client made with endpoint="http://x", which the client passes on.
+_X = Endpoints("http://x")
 
 
 class CapitalQA(dspy.Signature):
@@ -806,7 +812,7 @@ class TestClientDataSurface:
         out = self._client(monkeypatch).create_assessment("t-1", conclusion="down", body="x")
         assert out == {"id": "as_1"}
         assert seen["trace_id"] == "t-1" and seen["conclusion"] == "down"
-        assert seen["api_key"] == "k" and seen["endpoint"] == "http://x"
+        assert seen["api_key"] == "k" and seen["endpoint"] == _X
 
     @pytest.mark.parametrize(
         ("method", "module", "function", "ref"),
@@ -821,7 +827,7 @@ class TestClientDataSurface:
         monkeypatch.setattr(getattr(cmpnd, module), function, fake)
 
         assert getattr(self._client(monkeypatch), method)(ref) == {"id": ref}
-        fake.assert_called_once_with(ref, api_key="k", endpoint="http://x")
+        fake.assert_called_once_with(ref, api_key="k", endpoint=_X)
 
     def test_get_deployment_signature_delegates_with_client_creds(self, monkeypatch):
         seen: dict = {}
@@ -834,28 +840,73 @@ class TestClientDataSurface:
         monkeypatch.setattr(cmpnd._deployments, "get_signature", fake)
 
         assert self._client(monkeypatch).get_deployment_signature("d_1") is answer
-        assert seen == {"deployment_id": "d_1", "api_key": "k", "endpoint": "http://x"}
+        assert seen == {"deployment_id": "d_1", "api_key": "k", "endpoint": _X}
 
     def test_list_deployments_returns_list_not_envelope(self, monkeypatch):
         seen: dict = {}
 
         def fake(**kw):
             seen.update(kw)
-            return {"deployments": [{"deployment_id": "d_1"}], "has_more": False}
+            return {"deployments": [{"deployment_id": "d_1"}], "has_more": True, "next_cursor": "after-d_1"}
 
         monkeypatch.setattr(cmpnd._deployments, "list_deployments", fake)
 
-        assert self._client(monkeypatch).list_deployments(status="ready", limit=10, offset=20) == [
-            {"deployment_id": "d_1"}
-        ]
+        page = self._client(monkeypatch).list_deployments(status="ready", limit=10, cursor="c")
+        assert page == [{"deployment_id": "d_1"}]
+        assert page.next_cursor == "after-d_1"
         assert seen == {
             "status": "ready",
             "since": None,
             "limit": 10,
-            "offset": 20,
+            "offset": 0,
+            "cursor": "c",
             "api_key": "k",
-            "endpoint": "http://x",
+            "endpoint": _X,
         }
+
+    def test_list_deployments_offset_is_deprecated_toward_the_cursor(self, monkeypatch):
+        with pytest.warns(DeprecationWarning, match="offset is deprecated") as caught:
+            with pytest.raises(cmpnd._http.ApiError):
+                self._client(monkeypatch).list_deployments(limit=10, offset=15)
+        # The warning names the caller's line, not the SDK's.
+        assert caught[0].filename == __file__
+
+    def test_iter_deployments_follows_each_next_cursor_to_the_last_page(self, monkeypatch):
+        answers = iter(
+            [
+                {"deployments": [{"deployment_id": "d_1"}, {"deployment_id": "d_2"}], "next_cursor": "after-d_2"},
+                {"deployments": [{"deployment_id": "d_3"}], "next_cursor": None},
+            ]
+        )
+        sent: list[httpx.Request] = []
+
+        def answer(request: httpx.Request) -> httpx.Response:
+            sent.append(request)
+            return httpx.Response(200, json=next(answers))
+
+        real_new_client = cmpnd._http.new_client
+        monkeypatch.setattr(
+            cmpnd._http,
+            "new_client",
+            lambda **kwargs: real_new_client(**{**kwargs, "transport": httpx.MockTransport(answer)}),
+        )
+        walked = self._client(monkeypatch).iter_deployments(status="ready", page_size=2)
+        assert [d["deployment_id"] for d in walked] == ["d_1", "d_2", "d_3"]
+        assert [(r.method, r.url.path) for r in sent] == [("GET", "/api/v1/deployments")] * 2
+        assert [dict(r.url.params) for r in sent] == [
+            {"per_page": "2", "status": "ready"},
+            {"per_page": "2", "cursor": "after-d_2", "status": "ready"},
+        ]
+
+    def test_iter_deployments_takes_every_filter_list_deployments_takes(self):
+        walk = set(inspect.signature(cmpnd.Client.iter_deployments).parameters) - {"self", "page_size"}
+        listed = set(inspect.signature(cmpnd.Client.list_deployments).parameters) - {
+            "self",
+            "limit",
+            "offset",
+            "cursor",
+        }
+        assert walk == listed
 
     def test_get_deployment_delegates_with_client_creds(self, monkeypatch):
         seen: dict = {}
@@ -867,7 +918,7 @@ class TestClientDataSurface:
         monkeypatch.setattr(cmpnd._deployments, "get_deployment", fake)
 
         assert self._client(monkeypatch).get_deployment("d_1") == {"deployment_id": "d_1", "status": "ready"}
-        assert seen == {"deployment_id": "d_1", "api_key": "k", "endpoint": "http://x"}
+        assert seen == {"deployment_id": "d_1", "api_key": "k", "endpoint": _X}
 
     def test_get_deployment_source_delegates_with_client_creds(self, monkeypatch):
         seen: dict = {}
@@ -880,7 +931,7 @@ class TestClientDataSurface:
 
         sdk = self._client(monkeypatch)
         assert sdk.get_deployment_source("d_1") == "import dspy\n"
-        assert seen == {"deployment_id": "d_1", "path": None, "api_key": "k", "endpoint": "http://x"}
+        assert seen == {"deployment_id": "d_1", "path": None, "api_key": "k", "endpoint": _X}
         sdk.get_deployment_source("d_1", path="lib/helper.py")
         assert seen["path"] == "lib/helper.py"
 
@@ -895,7 +946,7 @@ class TestClientDataSurface:
         monkeypatch.setattr(cmpnd._deployments, "get_lineage", fake)
 
         assert self._client(monkeypatch).get_deployment_lineage("d_1") is answer
-        assert seen == {"deployment_id": "d_1", "api_key": "k", "endpoint": "http://x"}
+        assert seen == {"deployment_id": "d_1", "api_key": "k", "endpoint": _X}
 
     def test_deployment_reads_refuse_a_closed_client(self, monkeypatch):
         sdk = self._client(monkeypatch)
@@ -919,14 +970,172 @@ class TestClientDataSurface:
         monkeypatch.setattr(cmpnd._traces, "list", lambda **kw: {"traces": [{"trace_id": "t1"}], "total": 1})
         assert self._client(monkeypatch).list_traces(status="error") == [{"trace_id": "t1"}]
 
+    def test_list_traces_carries_the_next_pages_cursor(self, monkeypatch):
+        monkeypatch.setattr(
+            cmpnd._traces, "list", lambda **kw: {"traces": [{"trace_id": "t1"}], "next_cursor": "after-t1"}
+        )
+        page = self._client(monkeypatch).list_traces()
+        assert page == [{"trace_id": "t1"}]
+        assert page.next_cursor == "after-t1"
+
+    def test_list_traces_offset_is_deprecated_toward_the_cursor(self, monkeypatch):
+        bodies: list[dict] = []
+        monkeypatch.setattr(cmpnd._traces, "search", lambda client, body: bodies.append(body) or {"traces": []})
+        with pytest.warns(DeprecationWarning, match="offset is deprecated") as caught:
+            self._client(monkeypatch).list_traces(limit=10, offset=20)
+        # The warning names the caller's line, not the SDK's.
+        assert caught[0].filename == __file__
+        assert bodies == [{"page": 3, "page_size": 10}]
+
+    def test_iter_traces_follows_each_next_cursor_to_the_last_page(self, monkeypatch):
+        answers = iter(
+            [
+                {"traces": [{"trace_id": "t1"}, {"trace_id": "t2"}], "next_cursor": "after-t2"},
+                {"traces": [{"trace_id": "t3"}], "next_cursor": None},
+            ]
+        )
+        sent: list[httpx.Request] = []
+
+        def answer(request: httpx.Request) -> httpx.Response:
+            sent.append(request)
+            return httpx.Response(200, json=next(answers))
+
+        real_new_client = cmpnd._http.new_client
+        monkeypatch.setattr(
+            cmpnd._http,
+            "new_client",
+            lambda **kwargs: real_new_client(**{**kwargs, "transport": httpx.MockTransport(answer)}),
+        )
+        traces = self._client(monkeypatch).iter_traces(labels={"env": "prod"}, page_size=2)
+        assert [t["trace_id"] for t in traces] == ["t1", "t2", "t3"]
+        assert [(r.method, r.url.path) for r in sent] == [("POST", "/api/v1/traces/search")] * 2
+        assert [json.loads(r.content) for r in sent] == [
+            {"page_size": 2, "labels": {"env": "prod"}},
+            {"page_size": 2, "cursor": "after-t2", "labels": {"env": "prod"}},
+        ]
+
+    def _walk(self, monkeypatch, answers, **filters):
+        """Walk iter_traces over a MockTransport that answers each search in turn,
+        and return the search bodies it sent."""
+        answers = iter(answers)
+        sent: list[dict] = []
+
+        def answer(request: httpx.Request) -> httpx.Response:
+            sent.append(json.loads(request.content))
+            return httpx.Response(200, json=next(answers))
+
+        real_new_client = cmpnd._http.new_client
+        monkeypatch.setattr(
+            cmpnd._http,
+            "new_client",
+            lambda **kwargs: real_new_client(**{**kwargs, "transport": httpx.MockTransport(answer)}),
+        )
+        list(self._client(monkeypatch).iter_traces(**filters))
+        return sent
+
+    def test_iter_traces_keeps_the_window_the_first_page_read(self, monkeypatch):
+        # Serve picks a default window relative to now, and the SDK resolves a
+        # relative since relative to now. A walk that read them again on each page
+        # would move its lower bound and drop older traces that matched at the start.
+        sent = self._walk(
+            monkeypatch,
+            [
+                {
+                    "traces": [{"trace_id": "t1"}],
+                    "next_cursor": "after-t1",
+                    "start_time_from": "2026-12-08T00:00:00Z",
+                    "default_window_applied": True,
+                },
+                {"traces": [{"trace_id": "t2"}], "next_cursor": None, "start_time_from": "2026-12-08T00:05:00Z"},
+            ],
+            page_size=1,
+        )
+        assert sent == [
+            {"page_size": 1},
+            {"page_size": 1, "cursor": "after-t1", "start_time_from": "2026-12-08T00:00:00Z"},
+        ]
+
+    def test_iter_traces_resolves_a_relative_window_once(self, monkeypatch):
+        # The walk resolves since and until once, before its first page, and sends
+        # the same bounds on every page.
+        resolved: list[str] = []
+        stamps = {"2d": "2026-12-13T00:00:00.123456Z", "1d": "2026-12-14T23:59:59.900000Z"}
+
+        def resolve(value: str, end_of_day: bool = False) -> str:
+            # A resolved bound passes through, as the real function passes it.
+            if value in stamps:
+                resolved.append(value)
+            return stamps.get(value, value)
+
+        monkeypatch.setattr(cmpnd._timespec, "resolve_search_time", resolve)
+        sent = self._walk(
+            monkeypatch,
+            [
+                {"traces": [{"trace_id": "t1"}], "next_cursor": "after-t1", "start_time_from": "2026-12-13T00:00:00Z"},
+                {"traces": [], "next_cursor": None},
+            ],
+            since="2d",
+            until="1d",
+            page_size=1,
+        )
+        bounds = {"start_time_from": "2026-12-13T00:00:00.123456Z", "start_time_to": "2026-12-14T23:59:59.900000Z"}
+        assert sent == [
+            {"page_size": 1, **bounds},
+            {"page_size": 1, "cursor": "after-t1", **bounds},
+        ]
+        assert resolved == ["2d", "1d"]
+
+    def test_iter_traces_keeps_a_precise_bound_the_answer_rounds(self, monkeypatch):
+        # Serve echoes its window in whole seconds. A caller's own bound keeps its
+        # fraction, so a page that ends inside that second drops no trace.
+        sent = self._walk(
+            monkeypatch,
+            [
+                {
+                    "traces": [{"trace_id": "t1"}],
+                    "next_cursor": "after-t1",
+                    "start_time_from": "2026-12-14T11:00:00Z",
+                    "start_time_to": "2026-12-14T12:00:00Z",
+                },
+                {"traces": [], "next_cursor": None},
+            ],
+            since="2026-12-14T11:00:00.250Z",
+            until="2026-12-14T12:00:00.900Z",
+            page_size=1,
+        )
+        assert sent[1]["start_time_from"] == "2026-12-14T11:00:00.250Z"
+        assert sent[1]["start_time_to"] == "2026-12-14T12:00:00.900Z"
+
+    def test_iter_traces_over_all_history_keeps_the_widest_window(self, monkeypatch):
+        # Serve refuses explicit bounds beside max_window, so an all-history walk
+        # asks for the widest window on every page.
+        sent = self._walk(
+            monkeypatch,
+            [
+                {"traces": [{"trace_id": "t1"}], "next_cursor": "after-t1", "start_time_from": "2025-12-15T00:00:00Z"},
+                {"traces": [], "next_cursor": None},
+            ],
+            all_history=True,
+            page_size=1,
+        )
+        assert sent == [
+            {"page_size": 1, "max_window": True},
+            {"page_size": 1, "cursor": "after-t1", "max_window": True},
+        ]
+
+    def test_iter_traces_takes_every_filter_list_traces_takes(self):
+        walk = set(inspect.signature(cmpnd.Client.iter_traces).parameters) - {"self", "page_size"}
+        listed = set(inspect.signature(cmpnd.Client.list_traces).parameters) - {"self", "limit", "offset", "cursor"}
+        assert walk == listed
+
     def test_list_traces_forwards_every_filter(self, monkeypatch):
         seen: dict = {}
         filters = set(inspect.signature(cmpnd._traces.list).parameters) - {"api_key", "endpoint"}
         monkeypatch.setattr(cmpnd._traces, "list", lambda **kw: seen.update(kw) or {"traces": []})
-        self._client(monkeypatch).list_traces(labels={"env": "prod"}, program="p_1", since="1d", limit=10, offset=20)
+        self._client(monkeypatch).list_traces(labels={"env": "prod"}, program="p_1", since="1d", limit=10, cursor="c")
         assert seen["labels"] == {"env": "prod"}
-        assert (seen["program"], seen["since"], seen["limit"], seen["offset"]) == ("p_1", "1d", 10, 20)
-        assert seen["api_key"] == "k" and seen["endpoint"] == "http://x"
+        assert (seen["program"], seen["since"], seen["limit"], seen["cursor"]) == ("p_1", "1d", 10, "c")
+        assert seen["api_key"] == "k" and seen["endpoint"] == _X
         # Every filter _traces.list takes is a parameter of the public method.
         public = set(inspect.signature(cmpnd.Client.list_traces).parameters) - {"self"}
         assert public == filters
@@ -954,7 +1163,7 @@ class TestClientDataSurface:
         monkeypatch.setattr(cmpnd._valsets, "create_entry", fake)
         self._client(monkeypatch).create_valset_entry("vs_1", expected_outputs={"a": 1}, from_assessment="as_1")
         assert seen["valset_id"] == "vs_1" and seen["from_assessment"] == "as_1"
-        assert seen["api_key"] == "k" and seen["endpoint"] == "http://x"
+        assert seen["api_key"] == "k" and seen["endpoint"] == _X
 
     def test_list_methods_pass_limit_and_offset(self, monkeypatch):
         seen: dict = {}
@@ -998,4 +1207,4 @@ class TestClientDataSurface:
         monkeypatch.setattr(cmpnd._assessments, "delete", fake)
         assert self._client(monkeypatch).delete_assessment("as_9") is None
         assert seen["assessment_id"] == "as_9"
-        assert seen["api_key"] == "k" and seen["endpoint"] == "http://x"
+        assert seen["api_key"] == "k" and seen["endpoint"] == _X

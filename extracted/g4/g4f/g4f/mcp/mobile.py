@@ -55,7 +55,7 @@ class MobileActionTool:
     """Proxy for one action implemented by the Android app."""
 
     def __init__(self, name: str, description: str, input_schema: Dict[str, Any],
-                 parameters: tuple[str, ...]):
+                 parameters: tuple[str, ...]) -> None:
         self._name = name
         self._description = description
         self._input_schema = input_schema
@@ -96,7 +96,8 @@ class MobileActionTool:
             # Loopback must never be routed through an HTTP proxy.
             opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
             with opener.open(request, timeout=15) as response:
-                return json.loads(response.read().decode("utf-8"))
+                result: Dict[str, Any] = json.loads(response.read().decode("utf-8"))
+                return result
 
         try:
             loop = asyncio.get_running_loop()

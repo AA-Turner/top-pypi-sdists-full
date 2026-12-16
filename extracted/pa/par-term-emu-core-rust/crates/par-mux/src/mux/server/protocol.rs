@@ -80,7 +80,7 @@ pub(super) enum ControlLine {
     Oversize,
     /// A line that is not UTF-8, read through its newline so framing
     /// survives; carries its byte length.
-    Undecodable(usize),
+    Undecodable(usize, Option<u8>),
     /// EOF with nothing pending, a read fault, or eviction: stop serving.
     Closed,
 }
@@ -92,16 +92,30 @@ pub(super) enum ControlLine {
 /// chunk, so an unterminated stream trips it without a newline; UTF-8 is
 /// decoded once, after the line is complete. An unterminated final line is
 /// returned before EOF, matching `Lines`' last-item behavior.
+/// [`read_control_line_waking`] runs `on_wake` at each recv-timeout wake: a
+/// poll wake that finds a partly received line unchanged for `stall` ends
+/// the connection, and a wake that finds new bytes restarts the clock.
+#[cfg(test)]
 pub(super) fn read_control_line<R: BufRead>(reader: &mut R, evicted: &AtomicBool) -> ControlLine {
-    read_control_line_within(reader, evicted, PARTIAL_LINE_STALL)
+    read_control_line_waking(reader, evicted, PARTIAL_LINE_STALL, || {})
 }
 
-/// [`read_control_line`] with the partial-line stall bound injected, and
-/// `on_wake` run at each recv-timeout wake: a poll wake that finds a partly
-/// received line unchanged for `stall` ends the connection
-/// ([`PARTIAL_LINE_STALL`]), and a wake that finds new bytes restarts the
-/// clock. The wake already exists for eviction and the stall bound; a raw
-/// pane stream's watch rides it instead of a thread of its own.
+/// [`read_control_line`] with the partial-line stall bound injected.
+#[cfg(test)]
+pub(super) fn read_control_line_within<R: BufRead>(
+    reader: &mut R,
+    evicted: &AtomicBool,
+    stall: Duration,
+) -> ControlLine {
+    read_control_line_waking(reader, evicted, stall, || {})
+}
+
+/// The shared reader behind the wrappers: `on_wake` runs at each
+/// recv-timeout wake — a wake that finds a partly received line unchanged
+/// for `stall` ends the connection ([`PARTIAL_LINE_STALL`]), and a wake
+/// that finds new bytes restarts the clock. The wake already exists for
+/// eviction and the stall bound; a raw pane stream's watch rides it
+/// instead of a thread of its own.
 pub(super) fn read_control_line_waking<R: BufRead>(
     reader: &mut R,
     evicted: &AtomicBool,
@@ -138,15 +152,6 @@ pub(super) fn read_control_line_waking<R: BufRead>(
         }
     }
     decode(buf)
-}
-
-/// [`read_control_line`] with the partial-line stall bound injected.
-pub(super) fn read_control_line_within<R: BufRead>(
-    reader: &mut R,
-    evicted: &AtomicBool,
-    stall: Duration,
-) -> ControlLine {
-    read_control_line_waking(reader, evicted, stall, || {})
 }
 
 /// How a polled reader's wait ended.
@@ -285,9 +290,12 @@ impl PolledLines {
 }
 
 fn decode(buf: Vec<u8>) -> ControlLine {
+    // PM-021: whether the frame looked like JSON ({ ... }) — a hook
+    // reporter's first frame — so the refusal speaks JSON.
+    let first = buf.first().copied();
     match String::from_utf8(buf) {
         Ok(line) => ControlLine::Line(line),
-        Err(err) => ControlLine::Undecodable(err.as_bytes().len()),
+        Err(err) => ControlLine::Undecodable(err.as_bytes().len(), first),
     }
 }
 

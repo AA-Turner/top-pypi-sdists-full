@@ -51,14 +51,8 @@ def _context_tenant(current_ctx) -> Optional[str]:
     """Tenant of the running code: OTel baggage, else the Temporal interceptor's X_TENANT_ID (set in activities and
     workflows, where baggage is usually absent). Without the fallback, calls made from activities carried no
     X-Tenant-ID and tenant-scoped services (vector-db) filed them under their default tenant."""
-    t = baggage.get_baggage("tenant_id", current_ctx)
-    if t:
-        return str(t)
-    try:
-        from guardianhub.agents.workflows.temporal_interceptors import X_TENANT_ID  # needs temporalio
-        return X_TENANT_ID.get() or None
-    except Exception:
-        return None
+    from guardianhub.tenancy import current_tenant
+    return current_tenant(baggage.get_baggage("tenant_id", current_ctx))
 
 
 class SovereignBaseClient:

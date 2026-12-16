@@ -287,8 +287,33 @@ def run():
     c.addPrivateAssignOp()
     c.addPrivateDefaultCtor()
     c.instanceCode = """\
-        wxGridActivationResult result = wxGridActivationResult::DoNothing();
+        static wxGridActivationResult result = wxGridActivationResult::DoNothing();
         sipCpp = &result;
+        """
+
+    # wxGridActivationResult has const members, so SIP's usual virtual handler
+    # can't assign the Python result to sipRes. Copy-construct it and return
+    # early instead, doing the cleanup that the generated code would do.
+    tryActivateCatcherCode = """\
+        PyObject *resObj = sipCallMethod(&sipIsErr, sipMethod, "iiDN", row, col,
+                                         grid, sipType_wxGrid, SIP_NULLPTR,
+                                         new wxGridActivationSource(actSource),
+                                         sipType_wxGridActivationSource, SIP_NULLPTR);
+        if (resObj) {
+            int state = 0;
+            wxGridActivationResult *res = reinterpret_cast<wxGridActivationResult *>(
+                sipForceConvertToType(resObj, sipType_wxGridActivationResult, SIP_NULLPTR,
+                                      SIP_NOT_NONE, &state, &sipIsErr));
+            if (!sipIsErr) {
+                wxGridActivationResult rv(*res);
+                sipReleaseType(res, sipType_wxGridActivationResult, state);
+                Py_DECREF(resObj);
+                Py_DECREF(sipMethod);
+                SIP_RELEASE_GIL(sipGILState)
+                return rv;
+            }
+            Py_DECREF(resObj);
+        }
         """
 
 
@@ -324,11 +349,32 @@ def run():
             klass.find('EndEdit').ignore()
             pureVirtual = True
 
+        # Like SIP's generated code for virtuals, make a non-virtual call when
+        # self is an instance of a Python subclass. Otherwise calling the base
+        # class EndEdit from an overridden EndEdit calls the override again.
+        derivedBody = f"""\
+            wxString newval;
+            bool rv = sipSelfWasArg
+                ? sipCpp->::{name}::EndEdit(row, col, grid, *oldval, &newval)
+                : sipCpp->EndEdit(row, col, grid, *oldval, &newval);
+            {{
+                wxPyThreadBlocker blocker;
+                if (rv) {{
+                    sipRes = wx2PyString(newval);
+                }}
+                else {{
+                    Py_INCREF(Py_None);
+                    sipRes = Py_None;
+                }}
+            }}
+            """
+
         # The Python version of EndEdit has a different signature than the
         # C++ version, so we need to take care of mapping between them so the
         # C++ compiler still recognizes this as a match for the virtual
         # method in the base class.
-        klass.addCppMethod('PyObject*', 'EndEdit', '(int row, int col, const wxGrid* grid, const wxString& oldval)',
+        addCppMethod = klass.addCppMethod if pureVirtual else klass.addCppMethod_sip
+        addCppMethod('PyObject*', 'EndEdit', '(int row, int col, const wxGrid* grid, const wxString& oldval)',
             cppSignature='bool (int row, int col, const wxGrid* grid, const wxString& oldval, wxString* newval)',
             pyArgsString='(row, col, grid, oldval)',
             isVirtual=True,
@@ -359,7 +405,7 @@ def run():
                     Py_INCREF(Py_None);
                     return Py_None;
                 }
-                """,
+                """ if pureVirtual else derivedBody,
 
             # Code for C++ --> Python calls. This is used when a C++ method
             # call needs to be reflected to a call to the overridden Python
@@ -392,10 +438,12 @@ def run():
     c.addPrivateCopyCtor()
     c.find('~wxGridCellEditor').ignore(False)
     c.find('Clone').factory = True
+    c.find('TryActivate').virtualCatcherCode = tryActivateCatcherCode
     tools.fixRefCountedClass(c)
 
 
     c = module.find('wxGridCellActivatableEditor')
+    c.find('TryActivate').virtualCatcherCode = tryActivateCatcherCode
 
 
     c = module.find('wxGridCellChoiceEditor')
@@ -465,6 +513,7 @@ def run():
     c.find('SetAttr.attr').transfer = True
     c.find('SetRowAttr.attr').transfer = True
     c.find('SetColAttr.attr').transfer = True
+    c.find('SetAttrProvider.attrProvider').transfer = True
 
     module.addPyCode("PyGridTableBase = wx.deprecated(GridTableBase, 'Use GridTableBase instead.')")
 
@@ -603,8 +652,21 @@ def run():
         body="""\
             val = self._SetTable(table, takeOwnership, selmode)
             if takeOwnership:
-                import wx.siplib
-                wx.siplib.transferto(table, self)
+                import wx.siplib as siplib
+                siplib.transferto(table, self)
+            # The grid uses a table that it doesn't own until it's destroyed,
+            # which can be after its Python wrapper and the application's last
+            # reference to the table are gone. A handler bound to the grid
+            # keeps the table alive until then.
+            keeper = getattr(self, '_tableKeeper', None)
+            if keeper is not None:
+                self.Unbind(wx.EVT_WINDOW_DESTROY, self, handler=keeper)
+                self._tableKeeper = None
+            if val and not takeOwnership and table is not None:
+                def keeper(evt, table=table):
+                    evt.Skip()
+                self.Bind(wx.EVT_WINDOW_DESTROY, keeper, self)
+                self._tableKeeper = keeper
             return val
         """)
 
@@ -662,9 +724,7 @@ def run():
     c = module.find('wxGridUpdateLocker')
     c.addPrivateCopyCtor()
 
-    # context manager methods
-    c.addPyMethod('__enter__', '(self)', 'return self')
-    c.addPyMethod('__exit__', '(self, exc_type, exc_val, exc_tb)', 'return False')
+    tools.addContextManagerMethods(c)
 
 
     #-----------------------------------------------------------------
@@ -740,6 +800,9 @@ def run():
     #-----------------------------------------------------------------
     #-----------------------------------------------------------------
     tools.doCommonTweaks(module)
+    # GetNonDefaultAlignment's result depends on the values passed in to it,
+    # which Python code can't pass, so don't make it a property
+    module.find('wxGridCellAttr').find('NonDefaultAlignment').ignore()
     tools.runGenerators(module)
 
 

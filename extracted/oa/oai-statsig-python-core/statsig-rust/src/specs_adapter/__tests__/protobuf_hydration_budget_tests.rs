@@ -1,3 +1,5 @@
+use crate::interned_string::InternedString;
+
 use super::super::metadata::{ReferenceTotals, insert_reference};
 use super::*;
 
@@ -39,7 +41,7 @@ async fn download_deadline_defers_only_unresolved_full_and_delta_values() {
     let hydrator = lookup_test_hydrator("partial-delta-deadline");
     let verified = verified_previous_values(&hydrator, &[b"{}"]);
     let (ready, ready_sha) = remote_spec(b"{}");
-    let name = crate::interned_string::InternedString::from_str_ref("pending");
+    let name = InternedString::from_str_ref("pending");
     let (missing, _) = remote_spec(b"[]");
     // Occupy the response budget so admission deterministically expires without network I/O.
     let _held = hydrator
@@ -258,12 +260,19 @@ async fn only_registered_reused_values_bypass_response_budget_with_duplicate_ref
     assert_eq!(previous.len(), 3);
 
     let occupied = budget.reserve(capacity as u64).await.unwrap();
+    let original = InternedString::from_str_ref("original");
+    let renamed = InternedString::from_str_ref("renamed");
+    let configs = HashMap::from([(original.clone(), Arc::new(previous))]);
     let mut refresh = hydrator.begin_protobuf_hydration(SOURCE_URL);
-    refresh.set_previous_values(previous);
-    for body in &bodies[..2] {
+    refresh.set_previous_configs(&configs);
+    for (name, body) in [(&original, bodies[0]), (&renamed, bodies[1])] {
         let (spec, _) = remote_spec(body);
         for _ in 0..3 {
-            assert!(refresh.register_spec_references(&spec).unwrap());
+            assert!(
+                refresh
+                    .register_config_references(name, &spec, None)
+                    .unwrap()
+            );
             timeout(Duration::from_millis(25), async {
                 refresh.advance_download_window().await?;
                 refresh.download_registered_references().await

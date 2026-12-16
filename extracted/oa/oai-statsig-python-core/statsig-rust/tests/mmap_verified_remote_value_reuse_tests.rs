@@ -280,6 +280,31 @@ fn response(
 
 rusty_fork_test! {
     #[test]
+    fn direct_archive_first_full_json_refresh_reuses_only_matching_verified_blobs() {
+        run_direct_refresh(Format::Json, 2, true);
+    }
+
+    #[test]
+    fn direct_archive_json_refresh_keeps_an_unchanged_remote_config_mapped() {
+        run_direct_refresh(Format::Json, 1, true);
+    }
+
+    #[test]
+    fn regular_v3_preload_shares_matching_json_after_custom_adapter_fetch() {
+        run_direct_refresh(Format::Json, 1, false);
+    }
+
+    #[test]
+    fn regular_v3_preload_shares_matching_protobuf_after_custom_adapter_fetch() {
+        run_direct_refresh(Format::Protobuf, 1, false);
+    }
+
+    #[test]
+    fn direct_archive_first_full_proto_refresh_reuses_only_matching_verified_blobs() {
+        run_direct_refresh(Format::Protobuf, 2, true);
+    }
+
+    #[test]
     fn protobuf_mmap_proofs_avoid_downloads_for_noncanonical_blob_bytes() {
         run(Format::Protobuf, Change::None);
     }
@@ -376,12 +401,131 @@ fn hex_sha256(bytes: &[u8]) -> String {
 fn run(format: Format, change: Change) {
     // The reader installs immutable process-global mmap state. Each test runs
     // in its own child process.
+    std::env::remove_var("STATSIG_ENABLE_MMAP_V3_WRITE");
+    std::env::remove_var("STATSIG_DISABLE_MMAP_V2_WRITE");
     tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
         .build()
         .unwrap()
         .block_on(run_case(format, change));
+}
+
+fn run_direct_refresh(format: Format, normal_generation: u64, bootstrap: bool) {
+    // This test runs in an isolated child. Set controls before spawning runtime threads.
+    let temp = tempfile::tempdir().unwrap();
+    std::env::set_var("TMPDIR", temp.path());
+    std::env::set_var("STATSIG_RUNNING_TESTS", "true");
+    std::env::remove_var("STATSIG_DISABLE_MMAP_V2_WRITE");
+    std::env::set_var("STATSIG_ENABLE_MMAP_V3_WRITE", "1");
+    std::env::set_var("STATSIG_ENABLE_MMAP_SPECS", "1");
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(direct_refresh(format, normal_generation, bootstrap));
+}
+
+async fn direct_refresh(format: Format, normal_generation: u64, bootstrap: bool) {
+    let key = "secret-direct-remote-refresh";
+    let server = MockServer::start().await;
+    let url = format!("{}{DCS_PATH}", server.uri());
+    let originals = [RemoteValue::new(0, false), RemoteValue::new(2, false)];
+    for remote in &originals {
+        mount_blob(&server, remote).await;
+    }
+    Mock::given(method("GET"))
+        .and(path(DCS_PATH))
+        .respond_with(response(format, &originals, 1, 1, false))
+        .mount(&server)
+        .await;
+    InternedStore::fetch_and_write_mmap_with_specs_url(key, &url)
+        .await
+        .unwrap();
+    assert_eq!(count(&server, &originals[0].path()).await, 1);
+    assert_eq!(count(&server, &originals[1].path()).await, 1);
+    server.reset().await;
+    let incoming = [RemoteValue::new(0, false), RemoteValue::new(2, true)];
+    let blobs = MockServer::start().await;
+    mount_blob(&blobs, &incoming[1]).await;
+    Mock::given(method("GET"))
+        .and(path(DCS_PATH))
+        .respond_with(response(format, &incoming, 2, normal_generation, false))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    let options = StatsigOptions {
+        specs_url: Some(url),
+        remote_config_value_source_url: Some(blobs.uri()),
+        specs_sync_interval_ms: Some(1000),
+        id_lists_url: Some(format!("{}/v1/get_id_lists", server.uri())),
+        disable_country_lookup: Some(true),
+        fallback_to_statsig_api: Some(false),
+        event_logging_adapter: Some(Arc::new(
+            MockEventLoggingAdapter::new_with_background_flush(false),
+        )),
+        disable_all_logging: Some(true),
+        ..StatsigOptions::new()
+    };
+    let sdk = if bootstrap {
+        let sdk = Statsig::new_from_mmap(key, Some(Arc::new(options)));
+        assert!(sdk.is_config_spec_ready());
+        assert_eq!(sdk.specs_snapshot().time, 1);
+        for remote in &originals {
+            assert_semantic_json_eq(&evaluate(&sdk, "remote-user", &remote.name), &remote.value);
+        }
+        sdk
+    } else {
+        let report = InternedStore::preload_mmap(&[key], &[], &Default::default()).unwrap();
+        assert_eq!(
+            report.required_formats,
+            [statsig_rust::interned_values::MmapPreloadFormat::V3]
+        );
+        let adapter = statsig_rust::StatsigHttpSpecsAdapter::new(key, Some(&options), None);
+        let sdk = Statsig::new(
+            key,
+            Some(Arc::new(StatsigOptions {
+                specs_adapter: Some(Arc::new(adapter)),
+                disable_network: Some(true),
+                ..options
+            })),
+        );
+        assert!(!sdk.is_config_spec_ready());
+        sdk
+    };
+    sdk.initialize().await.unwrap();
+    if !bootstrap {
+        let requests = server.received_requests().await.unwrap();
+        let request = requests.iter().find(|r| r.url.path() == DCS_PATH).unwrap();
+        assert!(
+            !request
+                .url
+                .query_pairs()
+                .any(|(k, _)| k == "sinceTime" || k == "checksum")
+        );
+    }
+    assert_eq!(sdk.specs_snapshot().time, 2);
+    assert_eq!(count(&blobs, &incoming[0].path()).await, 0);
+    assert_eq!(count(&blobs, &incoming[1].path()).await, 1);
+    // Only the first config can keep both its inline rule and its remote value.
+    #[cfg(feature = "testing")]
+    assert_eq!(
+        sdk.get_context()
+            .spec_store
+            .get_spec_storage_counts_for_testing(),
+        (2, usize::from(normal_generation == 1))
+    );
+    for remote in &incoming {
+        for user in ["default-user", "remote-user"] {
+            assert_semantic_json_eq(&evaluate(&sdk, user, &remote.name), &remote.value);
+        }
+        assert_eq!(
+            evaluate(&sdk, "normal-user", &remote.name),
+            json!({"generation": normal_generation})
+        );
+    }
+    sdk.shutdown().await.unwrap();
 }
 
 async fn run_case(format: Format, change: Change) {
@@ -485,12 +629,12 @@ async fn run_case(format: Format, change: Change) {
         Some(Arc::new(StatsigOptions {
             data_store: Some(store.clone()),
             specs_url: Some(format!("{}{DCS_PATH}", server.uri())),
+            id_lists_url: Some(format!("{}/v1/get_id_lists", server.uri())),
             remote_config_value_source_url: Some(server.uri()),
             event_logging_adapter: Some(Arc::new(
                 MockEventLoggingAdapter::new_with_background_flush(false),
             )),
             specs_sync_interval_ms: Some(60_000),
-            enable_id_lists: Some(false),
             disable_country_lookup: Some(true),
             fallback_to_statsig_api: Some(false),
             disable_all_logging: Some(true),
@@ -655,7 +799,6 @@ async fn assert_offline_follower(
                 domain_name: None,
             }]),
             remote_config_value_source_url: Some(server.uri()),
-            enable_id_lists: Some(false),
             disable_country_lookup: Some(true),
             fallback_to_statsig_api: Some(false),
             disable_all_logging: Some(true),

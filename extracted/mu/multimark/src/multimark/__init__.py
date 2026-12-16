@@ -19,6 +19,11 @@ from multimark._cmark import (
 from multimark._parser import Parser
 from multimark._batch import markdown_to_html_batch
 from multimark._node import Node, NodeType, ListType, DelimType, parse
+from multimark._mdast import markdown_to_json
+from multimark._heal import heal
+from multimark._extract import CodeBlock, extract_code
+from multimark._chunk import Chunk, chunk_markdown
+from multimark._tables import Table, extract_tables
 from multimark._binding import lib
 
 
@@ -89,6 +94,7 @@ __all__ = [
     "markdown_to_commonmark",
     "markdown_to_xml",
     "markdown_to_plaintext",
+    "markdown_to_json",
     "markdown_to_html_batch",
     "cmark_version",
     "Options",
@@ -98,6 +104,13 @@ __all__ = [
     "NodeType",
     "ListType",
     "DelimType",
+    "heal",
+    "extract_code",
+    "CodeBlock",
+    "chunk_markdown",
+    "Chunk",
+    "extract_tables",
+    "Table",
     "VALID_EXTENSIONS",
     "__version__",
 ]

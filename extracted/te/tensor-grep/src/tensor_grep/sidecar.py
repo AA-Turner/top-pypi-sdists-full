@@ -1,17 +1,20 @@
 from __future__ import annotations
 
 import contextlib
+import gzip
 import io
 import json
 import os
 import re
 import sys
 import traceback
+import zlib
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 from tensor_grep.cli.formatters.json_fmt import JSON_OUTPUT_VERSION
+from tensor_grep.io.reader_fallback import DEFAULT_MAX_DECOMPRESSED_BYTES, FallbackReader
 
 _CLASSIFY_PROVIDER_ENV = "TENSOR_GREP_CLASSIFY_PROVIDER"
 _CYBERT_CLASSIFY_PROVIDERS = {"cybert", "triton"}
@@ -166,17 +169,10 @@ def _classify_lines_with_metadata(
         )
 
 
-def _classify_line_budget(total_lines: int, max_lines: int | None) -> dict[str, Any]:
-    effective_max = None if max_lines is None or max_lines <= 0 else max_lines
-    emitted_lines = total_lines if effective_max is None else min(total_lines, effective_max)
-    omitted_lines = max(0, total_lines - emitted_lines)
-    return {
-        "max_lines": effective_max,
-        "total_lines": total_lines,
-        "emitted_lines": emitted_lines,
-        "omitted_lines": omitted_lines,
-        "truncated": omitted_lines > 0,
-    }
+def _classify_line_budget(
+    total_lines: int, max_lines: int | None, *, stopped_before_eof: bool = False
+) -> dict[str, Any]:
+    return _classify_line_budget_impl(total_lines, max_lines, stopped_before_eof=stopped_before_eof)
 
 
 def _apply_classify_line_budget(
@@ -190,10 +186,11 @@ def _apply_classify_line_budget(
 def _resolved_source_path(source_path: str | None) -> str | None:
     if not source_path:
         return None
+    expanded = Path(source_path).expanduser()
     try:
-        return str(Path(source_path).resolve())
+        return str(expanded.resolve())
     except OSError:
-        return str(Path(source_path))
+        return str(expanded)
 
 
 def _enrich_classifications(
@@ -203,25 +200,12 @@ def _enrich_classifications(
     source_path: str | None = None,
     typicality_report: Any = None,
 ) -> list[dict[str, Any]]:
-    resolved_path = _resolved_source_path(source_path)
-    if typicality_report is None:
-        from tensor_grep.cli.log_typicality import score_log_typicality
-
-        typicality_report = score_log_typicality(lines)
-    scores = typicality_report.scores if typicality_report is not None else ()
-    enriched: list[dict[str, Any]] = []
-    for index, result in enumerate(results):
-        snippet = lines[index] if index < len(lines) else ""
-        item = dict(result)
-        item["file"] = resolved_path
-        item["path"] = resolved_path
-        item["line"] = index + 1
-        item["snippet"] = snippet.rstrip("\r\n")
-        if index < len(scores):
-            item["anomaly_score"] = scores[index].anomaly_score
-            item["typicality"] = scores[index].typicality
-        enriched.append(item)
-    return enriched
+    return _enrich_classifications_impl(
+        results,
+        lines,
+        source_path=source_path,
+        typicality_report=typicality_report,
+    )
 
 
 def _classify_payload(args: Sequence[str], payload: dict[str, Any] | None) -> tuple[str, str, int]:
@@ -269,25 +253,39 @@ def _classify_payload(args: Sequence[str], payload: dict[str, Any] | None) -> tu
         if isinstance(raw_source_path, str):
             source_path = raw_source_path
 
-    if not isinstance(content, str):
+    if isinstance(content, str):
+        raw_lines = content.splitlines(keepends=True)
+        if content and not raw_lines:
+            raw_lines = [content]
+        if not raw_lines:
+            # Audit MED: this branch (empty content, e.g. a zero-byte file) previously returned
+            # exit 1 with NO stdout AND no stderr — a silent failure, unlike every other
+            # early-return in this function. Populate stderr with an explanatory message.
+            return "", "no content to classify (input is empty)\n", 1
+        budgeted_lines, line_budget = _apply_classify_line_budget(raw_lines, max_lines)
+    else:
         if len(positional_args) != 1:
             return _dispatch_cli("classify", list(args))
         source_path = positional_args[0]
+        target_path = Path(source_path).expanduser()
         try:
-            content = Path(source_path).read_text(encoding="utf-8", errors="replace")
-        except OSError as exc:
+            if not target_path.exists():
+                raise FileNotFoundError(f"No such file or directory: '{source_path}'")
+            if target_path.is_dir():
+                raise IsADirectoryError(f"Is a directory: '{source_path}'")
+            if not target_path.is_file():
+                raise OSError(f"Not a regular file: '{source_path}'")
+            is_gzip = str(target_path).lower().endswith(".gz")
+            reader = FallbackReader(max_bytes=_CLASSIFY_MAX_DECOMPRESSED_BYTES if is_gzip else None)
+            budgeted_lines, line_budget = _read_budgeted_classify_lines(
+                reader.read_lines(str(target_path)),
+                max_lines,
+                is_gzip=is_gzip,
+            )
+        except (gzip.BadGzipFile, zlib.error, EOFError, OSError) as exc:
             return "", f"failed to read classify input: {exc}\n", 1
-
-    lines = content.splitlines(keepends=True)
-    if content and not lines:
-        lines = [content]
-    if not lines:
-        # Audit MED: this branch (empty content, e.g. a zero-byte file) previously returned
-        # exit 1 with NO stdout AND no stderr — a silent failure, unlike every other
-        # early-return in this function. Populate stderr with an explanatory message.
-        return "", "no content to classify (input is empty)\n", 1
-
-    budgeted_lines, line_budget = _apply_classify_line_budget(lines, max_lines)
+        if not budgeted_lines:
+            return "", "no content to classify (input is empty)\n", 1
     results, classification_backend = _classify_lines_with_metadata(budgeted_lines)
     from tensor_grep.cli.log_typicality import score_log_typicality
 
@@ -394,11 +392,297 @@ def _gpu_runtime_error(requested_ids: Sequence[int], exc: Exception) -> str:
     return f"GPU search failed for requested GPU device IDs {requested_text}: {exc}\n"
 
 
+def _extract_only_matching_spans(match: Any, pattern: str, config: Any) -> list[Any]:
+    from dataclasses import replace
+
+    from tensor_grep.cli import rg_replacement as _rg_replacement
+    from tensor_grep.cli.rg_post_process import _regex
+
+    compiled = _regex(pattern, config)
+    extracted: list[Any] = []
+    for found in compiled.finditer(match.text):
+        raw_span = found.group(0)
+        if not raw_span:
+            continue
+        if config.replace_str is not None:
+            if config.fixed_strings and "$" not in config.replace_str:
+                span_text = config.replace_str
+            else:
+                span_text = _rg_replacement.expand_ripgrep_replacement(config.replace_str, found)
+        else:
+            span_text = raw_span
+        extracted.append(replace(match, text=span_text))
+    return extracted
+
+
+def _is_context_match(match: Any) -> bool:
+    return (
+        getattr(match, "citation_matched", None) is False
+        or getattr(match, "rg_kind", None) == "context"
+    )
+
+
+def _context_window_bounds(config: Any) -> tuple[int, int]:
+    before_lines = getattr(config, "before_context", 0) or 0
+    after_lines = getattr(config, "after_context", 0) or 0
+    if getattr(config, "context", None):
+        before_lines = config.context
+        after_lines = config.context
+    return max(int(before_lines), 0), max(int(after_lines), 0)
+
+
+def _post_process_gpu_matches(
+    matches: list[Any],
+    search_patterns: list[str],
+    config: Any,
+    pattern_attribution: list[tuple[int | None, str | None]] | None = None,
+) -> list[tuple[Any, int | None, str | None]]:
+    from tensor_grep.cli.error_handling import _combine_multi_patterns
+    from tensor_grep.cli.rg_post_process import _regex, post_process_matches
+
+    if not matches:
+        return []
+    # For -v -o (or -v -r), ripgrep emits the full inverted lines without span extraction.
+    if config.invert_match or not (config.only_matching or config.replace_str is not None):
+        if pattern_attribution is None:
+            return [(m, None, None) for m in matches]
+        return [
+            (m, None, None) if _is_context_match(m) else (m, pid, ptext)
+            for m, (pid, ptext) in zip(matches, pattern_attribution, strict=True)
+        ]
+
+    if len(search_patterns) == 1:
+        out_single: list[tuple[Any, int | None, str | None]] = []
+        for match in matches:
+            if _is_context_match(match):
+                out_single.append((match, None, None))
+            elif config.only_matching:
+                for pm in _extract_only_matching_spans(match, search_patterns[0], config):
+                    out_single.append((pm, None, None))
+            else:
+                for pm in post_process_matches([match], search_patterns[0], config, False):
+                    out_single.append((pm, None, None))
+        return out_single
+
+    import dataclasses
+
+    combined = _combine_multi_patterns(search_patterns, fixed_strings=config.fixed_strings)
+    post_cfg = dataclasses.replace(config, fixed_strings=False)
+    compiled_patterns = (
+        [_regex(p, config) for p in search_patterns] if config.only_matching else None
+    )
+    out: list[tuple[Any, int | None, str | None]] = []
+    for idx, match in enumerate(matches):
+        if _is_context_match(match):
+            out.append((match, None, None))
+            continue
+        pid, ptext = pattern_attribution[idx] if pattern_attribution is not None else (None, None)
+        if config.only_matching:
+            processed = _extract_only_matching_spans(match, combined, post_cfg)
+        else:
+            processed = post_process_matches([match], combined, post_cfg, False)
+        for pm in processed:
+            out_pid, out_ptext = pid, ptext
+            if compiled_patterns is not None and pid is not None and config.replace_str is None:
+                for cand_idx, cand_re in enumerate(compiled_patterns):
+                    if cand_re.fullmatch(pm.text):
+                        out_pid = cand_idx
+                        out_ptext = search_patterns[cand_idx]
+                        break
+            out.append((pm, out_pid, out_ptext))
+    return out
+
+
+def _record_unreadable_candidate(scanner: Any, current_file: str, exc: OSError) -> None:
+    if getattr(exc, "filename", None) is None:
+        exc = OSError(getattr(exc, "errno", None), str(exc), current_file)
+    scanner._on_walk_error(exc)
+
+
+def _candidate_within_max_filesize(
+    scanner: Any, current_file: str, max_filesize_bytes: int
+) -> bool:
+    try:
+        return Path(current_file).stat().st_size <= max_filesize_bytes
+    except OSError as exc:
+        _record_unreadable_candidate(scanner, current_file, exc)
+        return False
+
+
+def _candidate_is_searchable_text(scanner: Any, current_file: str, config: Any) -> bool:
+    if config.text or config.binary:
+        return True
+    try:
+        return not _is_binary_candidate_file(current_file)
+    except OSError as exc:
+        _record_unreadable_candidate(scanner, current_file, exc)
+        return False
+
+
+def _is_binary_candidate_file(file_path: str) -> bool:
+    from tensor_grep.backends import cpu_backend
+
+    if (
+        sys.platform != "win32"
+        or getattr(cpu_backend, "_native_open_search_file_handle", None) is not None
+    ):
+        with cpu_backend._open_search_file(Path(file_path)) as handle:
+            return b"\x00" in handle.read(8192)
+    with open(file_path, "rb") as handle:
+        return b"\x00" in handle.read(8192)
+
+
+def _collect_gpu_file_entries(
+    backend: Any,
+    current_file: str,
+    search_patterns: list[str],
+    config: Any,
+    all_results: Any,
+) -> tuple[list[tuple[Any, int | None, str | None]], int]:
+    import dataclasses
+
+    from tensor_grep.core.result import MatchLine, merge_runtime_routing, split_source_lines
+
+    if len(search_patterns) == 1:
+        result = backend.search(current_file, search_patterns[0], config=config)
+        merge_runtime_routing(all_results, result)
+        if config.max_count is not None and config.max_count <= 0:
+            return [], 0
+        kept = list(result.matches)
+        line_match_count = sum(1 for m in kept if not _is_context_match(m))
+        return _post_process_gpu_matches(kept, search_patterns, config), line_match_count
+
+    if config.invert_match:
+        excluded_lines: set[int] = set()
+        sub_base = dataclasses.replace(
+            config,
+            invert_match=False,
+            max_count=None,
+            context=None,
+            before_context=None,
+            after_context=None,
+        )
+        for current_pattern in search_patterns:
+            sub_cfg = dataclasses.replace(sub_base, query_pattern=current_pattern)
+            result = backend.search(current_file, current_pattern, config=sub_cfg)
+            merge_runtime_routing(all_results, result)
+            for match in result.matches:
+                if not _is_context_match(match):
+                    excluded_lines.add(match.line_number)
+
+        if config.max_count is not None and config.max_count <= 0:
+            return [], 0
+        with open(current_file, encoding="utf-8", errors="replace", newline="") as handle:
+            file_lines = split_source_lines(handle.read())
+        kept_lines: list[MatchLine] = []
+        limit = config.max_count if config.max_count is not None else None
+        for line_no, line_text in enumerate(file_lines, 1):
+            if line_no in excluded_lines:
+                continue
+            kept_lines.append(
+                MatchLine(
+                    line_number=line_no,
+                    text=line_text,
+                    file=current_file,
+                    citation_matched=True,
+                )
+            )
+            if limit is not None and len(kept_lines) >= limit:
+                break
+        line_match_count = len(kept_lines)
+        before_lines, after_lines = _context_window_bounds(config)
+        if not (before_lines or after_lines) or not kept_lines:
+            return [(m, None, None) for m in kept_lines], line_match_count
+        kept_map = {m.line_number: m for m in kept_lines}
+        allowed_context: set[int] = set()
+        for m_ln in kept_map:
+            start_ln = max(1, m_ln - before_lines)
+            end_ln = min(len(file_lines), m_ln + after_lines)
+            for c_ln in range(start_ln, end_ln + 1):
+                if c_ln not in kept_map:
+                    allowed_context.add(c_ln)
+        ordered_invert: list[tuple[Any, int | None, str | None]] = []
+        for ln in sorted(kept_map.keys() | allowed_context):
+            if ln in kept_map:
+                ordered_invert.append((kept_map[ln], None, None))
+            else:
+                ordered_invert.append((
+                    MatchLine(
+                        line_number=ln,
+                        text=file_lines[ln - 1],
+                        file=current_file,
+                        citation_matched=False,
+                    ),
+                    None,
+                    None,
+                ))
+        return ordered_invert, line_match_count
+
+    sub_base = dataclasses.replace(config, max_count=None)
+    match_winners: dict[int, tuple[MatchLine, int, str]] = {}
+    context_rows: dict[int, MatchLine] = {}
+    for pattern_id, current_pattern in enumerate(search_patterns):
+        sub_cfg = dataclasses.replace(sub_base, query_pattern=current_pattern)
+        result = backend.search(current_file, current_pattern, config=sub_cfg)
+        merge_runtime_routing(all_results, result)
+        for match in result.matches:
+            if _is_context_match(match):
+                if match.line_number not in context_rows:
+                    context_rows[match.line_number] = match
+            else:
+                if match.line_number not in match_winners:
+                    match_winners[match.line_number] = (match, pattern_id, current_pattern)
+                if match.line_number not in context_rows:
+                    context_rows[match.line_number] = dataclasses.replace(
+                        match, citation_matched=False
+                    )
+
+    if config.max_count is not None and config.max_count <= 0:
+        return [], 0
+    ordered_matches = [match_winners[line_no] for line_no in sorted(match_winners)]
+    if config.max_count is not None:
+        ordered_matches = ordered_matches[: config.max_count]
+    line_match_count = len(ordered_matches)
+    if not ordered_matches:
+        return [], 0
+
+    kept_match_map = {entry[0].line_number: entry for entry in ordered_matches}
+    before_lines, after_lines = _context_window_bounds(config)
+    allowed_context_lines: set[int] = set()
+    if before_lines or after_lines:
+        for m_ln in kept_match_map:
+            start_ln = max(1, m_ln - before_lines)
+            end_ln = m_ln + after_lines
+            for c_ln in range(start_ln, end_ln + 1):
+                if c_ln not in kept_match_map:
+                    allowed_context_lines.add(c_ln)
+
+    ordered: list[tuple[MatchLine, int | None, str | None]] = []
+    for line_no in sorted(kept_match_map.keys() | (allowed_context_lines & context_rows.keys())):
+        if line_no in kept_match_map:
+            ordered.append(kept_match_map[line_no])
+        else:
+            ordered.append((context_rows[line_no], None, None))
+    matches = [entry[0] for entry in ordered]
+    attribution: list[tuple[int | None, str | None]] = [(entry[1], entry[2]) for entry in ordered]
+    return (
+        _post_process_gpu_matches(matches, search_patterns, config, attribution),
+        line_match_count,
+    )
+
+
 def _gpu_search(payload: dict[str, Any]) -> tuple[str, str, int]:
+    import dataclasses
+
+    from tensor_grep.backends.rust_backend import RustCoreBackend
+    from tensor_grep.core.case_semantics import effective_ignore_case, smart_case_is_exact
     from tensor_grep.core.config import SearchConfig
     from tensor_grep.core.pipeline import ConfigurationError, Pipeline
-    from tensor_grep.core.result import SearchResult, merge_runtime_routing
-    from tensor_grep.io.directory_scanner import DirectoryScanner
+    from tensor_grep.core.result import SearchResult
+    from tensor_grep.io.directory_scanner import (
+        DirectoryScanner,
+        format_scanner_incompleteness,
+    )
 
     pattern = payload.get("pattern", "")
     raw_patterns = payload.get("patterns")
@@ -409,27 +693,33 @@ def _gpu_search(payload: dict[str, Any]) -> tuple[str, str, int]:
     else:
         search_patterns = []
     if not search_patterns:
-        return "", "gpu_search requires at least one non-empty pattern\n", 1
+        return "", "gpu_search requires at least one non-empty pattern\n", 2
     path = payload.get("path", ".")
     gpu_device_ids = payload.get("gpu_device_ids")
     if not isinstance(gpu_device_ids, list) or not gpu_device_ids:
-        return "", "gpu_search requires non-empty gpu_device_ids list\n", 1
+        return "", "gpu_search requires non-empty gpu_device_ids list\n", 2
 
     requested_gpu_device_ids: list[int] = []
     for raw_device_id in gpu_device_ids:
+        if isinstance(raw_device_id, (bool, float)):
+            return (
+                "",
+                f"gpu_search received invalid GPU device ID {raw_device_id!r}; expected integers.\n",
+                2,
+            )
         try:
             device_id = int(raw_device_id)
         except (TypeError, ValueError):
             return (
                 "",
                 f"gpu_search received invalid GPU device ID {raw_device_id!r}; expected integers.\n",
-                1,
+                2,
             )
         if device_id < 0:
             return (
                 "",
                 f"gpu_search received invalid GPU device ID {raw_device_id!r}; device IDs must be non-negative.\n",
-                1,
+                2,
             )
         requested_gpu_device_ids.append(device_id)
 
@@ -440,7 +730,7 @@ def _gpu_search(payload: dict[str, Any]) -> tuple[str, str, int]:
                 requested_ids=requested_gpu_device_ids,
                 available_ids=[],
             ),
-            1,
+            2,
         )
 
     available_gpu_device_ids = _detect_available_gpu_device_ids()
@@ -453,13 +743,20 @@ def _gpu_search(payload: dict[str, Any]) -> tuple[str, str, int]:
                 requested_ids=requested_gpu_device_ids,
                 available_ids=available_gpu_device_ids,
             ),
-            1,
+            2,
         )
 
     raw_globs = payload.get("globs")
     if raw_globs is None:
         raw_globs = payload.get("glob")
     glob_values = [str(item) for item in raw_globs] if isinstance(raw_globs, list) else None
+
+    raw_replace = payload.get("replace")
+    replace_str = str(raw_replace) if raw_replace is not None else None
+    raw_max_filesize = payload.get("max_filesize")
+    max_filesize = str(raw_max_filesize) if raw_max_filesize is not None else None
+    raw_color = payload.get("color")
+    color = str(raw_color) if raw_color is not None else "auto"
 
     config = SearchConfig(
         ignore_case=bool(payload.get("ignore_case", False)),
@@ -471,23 +768,51 @@ def _gpu_search(payload: dict[str, Any]) -> tuple[str, str, int]:
         max_count=payload.get("max_count"),
         word_regexp=bool(payload.get("word_regexp", False)),
         no_ignore=bool(payload.get("no_ignore", False)),
+        no_ignore_vcs=bool(payload.get("no_ignore_vcs", False)),
         hidden=bool(payload.get("hidden", False)),
         max_depth=payload.get("max_depth"),
+        max_filesize=max_filesize,
         text=bool(payload.get("text", False)),
         glob=glob_values,
+        line_number=bool(payload.get("line_number", True)),
+        only_matching=bool(payload.get("only_matching", False)),
+        replace_str=replace_str,
+        color=color,
         gpu_device_ids=requested_gpu_device_ids,
         query_pattern=search_patterns[0],
+        regexp=search_patterns if len(search_patterns) > 1 else None,
     )
+    if (
+        len(search_patterns) > 1
+        and all(smart_case_is_exact(config, pat) for pat in search_patterns)
+        and any(not effective_ignore_case(config, pat) for pat in search_patterns)
+    ):
+        config = dataclasses.replace(config, ignore_case=False, smart_case=False)
 
     try:
+        if color not in ("auto", "never"):
+            raise ConfigurationError(f"--color={color!r} is not supported by the GPU sidecar.")
+        max_filesize_bytes: int | None = None
+        if max_filesize is not None:
+            if not re.fullmatch(r"\d+[KMG]?", max_filesize):
+                raise ConfigurationError(
+                    f"Invalid --max-filesize value {max_filesize!r} for GPU sidecar."
+                )
+            max_filesize_bytes = RustCoreBackend._parse_max_filesize_bytes(max_filesize)
         pipeline = Pipeline(config=config)
         backend = pipeline.get_backend()
     except ConfigurationError as exc:
-        return "", f"{exc}\n", 1
+        return "", f"{exc}\n", 2
 
     try:
         scanner = DirectoryScanner(config)
         candidate_files = list(scanner.walk(path))
+        if max_filesize_bytes is not None:
+            candidate_files = [
+                current_file
+                for current_file in candidate_files
+                if _candidate_within_max_filesize(scanner, current_file, max_filesize_bytes)
+            ]
 
         all_results = SearchResult(matches=[], total_files=0, total_matches=0)
         all_results.sidecar_used = True
@@ -499,36 +824,62 @@ def _gpu_search(payload: dict[str, Any]) -> tuple[str, str, int]:
         all_results.routing_gpu_device_ids = list(
             getattr(pipeline, "selected_gpu_device_ids", []) or []
         )
-        include_pattern_metadata = len(search_patterns) > 1
+        pipeline_fallback = getattr(pipeline, "fallback_reason", None)
+        if isinstance(pipeline_fallback, str) and pipeline_fallback:
+            all_results.fallback_reason = pipeline_fallback
         serialized_matches: list[dict[str, Any]] = []
         matched_files: set[str] = set()
 
         for current_file in candidate_files:
-            for pattern_id, current_pattern in enumerate(search_patterns):
-                result = backend.search(current_file, current_pattern, config=config)
-                merge_runtime_routing(all_results, result)
-                all_results.matches.extend(result.matches)
-                all_results.total_matches += result.total_matches
-                for fp, count in result.match_counts_by_file.items():
-                    all_results.match_counts_by_file[fp] = (
-                        all_results.match_counts_by_file.get(fp, 0) + count
-                    )
-                for match in result.matches:
-                    matched_files.add(match.file)
-                    serialized: dict[str, Any] = {
-                        "file": match.file,
-                        "line_number": match.line_number,
-                        "text": match.text,
-                    }
-                    if include_pattern_metadata:
-                        serialized["pattern_id"] = pattern_id
-                        serialized["pattern_text"] = current_pattern
-                    serialized_matches.append(serialized)
+            if not _candidate_is_searchable_text(scanner, current_file, config):
+                continue
+
+            file_entries, line_match_count = _collect_gpu_file_entries(
+                backend,
+                current_file,
+                search_patterns,
+                config,
+                all_results,
+            )
+            if line_match_count > 0:
+                all_results.match_counts_by_file[current_file] = line_match_count
+                matched_files.add(current_file)
+            all_results.total_matches += line_match_count
+            if config.count:
+                continue
+
+            for match, pid, ptext in file_entries:
+                all_results.matches.append(match)
+                matched_files.add(match.file)
+                serialized: dict[str, Any] = {
+                    "file": match.file,
+                    "line_number": match.line_number,
+                    "text": match.text,
+                }
+                if pid is not None and ptext is not None:
+                    serialized["pattern_id"] = pid
+                    serialized["pattern_text"] = ptext
+                serialized_matches.append(serialized)
         all_results.total_files = len(matched_files)
     except ImportError as exc:
-        return "", _gpu_import_error(requested_gpu_device_ids, exc), 1
+        return "", _gpu_import_error(requested_gpu_device_ids, exc), 2
+    except ConfigurationError as exc:
+        return "", f"{exc}\n", 2
+    except re.error as exc:
+        return "", f"invalid regex pattern: {exc}\n", 2
     except Exception as exc:
-        return "", _gpu_runtime_error(requested_gpu_device_ids, exc), 1
+        return "", _gpu_runtime_error(requested_gpu_device_ids, exc), 2
+
+    disclosure = format_scanner_incompleteness(scanner)
+    if disclosure is not None and not all_results.result_incomplete:
+        all_results.incomplete_reason_class, all_results.incomplete_reason = disclosure
+        all_results.result_incomplete = True
+    stderr_msg = (
+        f"tg: {all_results.incomplete_reason or 'search results are incomplete'}\n"
+        if all_results.result_incomplete
+        else ""
+    )
+    exit_code = 2 if all_results.result_incomplete else (0 if all_results.total_matches > 0 else 1)
 
     if payload.get("json"):
         import json as json_mod
@@ -545,25 +896,21 @@ def _gpu_search(payload: dict[str, Any]) -> tuple[str, str, int]:
             "total_files": all_results.total_files,
             "matches": serialized_matches,
         }
-        return json_mod.dumps(response) + "\n", "", 0
+        return json_mod.dumps(response) + "\n", stderr_msg, exit_code
 
     lines: list[str] = []
     if config.count:
         for file_path, count in all_results.match_counts_by_file.items():
             lines.append(f"{file_path}:{count}")
     else:
-        seen_lines: set[tuple[str, int, str]] = set()
         for serialized_match in serialized_matches:
-            key = (
-                str(serialized_match["file"]),
-                int(serialized_match["line_number"]),
-                str(serialized_match["text"]),
-            )
-            if key in seen_lines:
-                continue
-            seen_lines.add(key)
-            lines.append(f"{key[0]}:{key[1]}:{key[2]}")
-    return "\n".join(lines) + "\n" if lines else "", "", 0
+            file_name = str(serialized_match["file"])
+            text = str(serialized_match["text"])
+            if config.line_number:
+                lines.append(f"{file_name}:{int(serialized_match['line_number'])}:{text}")
+            else:
+                lines.append(f"{file_name}:{text}")
+    return "\n".join(lines) + "\n" if lines else "", stderr_msg, exit_code
 
 
 def _dispatch_request(request: dict[str, Any]) -> tuple[str, str, int]:
@@ -572,7 +919,7 @@ def _dispatch_request(request: dict[str, Any]) -> tuple[str, str, int]:
     payload = request.get("payload")
 
     if not isinstance(command, str) or not isinstance(args, list):
-        return "", "Invalid sidecar request: expected string command and list args\n", 1
+        return "", "Invalid sidecar request: expected string command and list args\n", 2
 
     if command == "classify":
         payload_dict = payload if isinstance(payload, dict) else None
@@ -580,7 +927,7 @@ def _dispatch_request(request: dict[str, Any]) -> tuple[str, str, int]:
 
     if command == "gpu_search":
         if not isinstance(payload, dict):
-            return "", "gpu_search requires a JSON payload\n", 1
+            return "", "gpu_search requires a JSON payload\n", 2
         return _gpu_search(payload)
 
     if command in {"run", "scan", "test", "new"}:
@@ -601,7 +948,7 @@ def main() -> int:
     except Exception:
         stdout_text = ""
         stderr_text = traceback.format_exc()
-        exit_code = 1
+        exit_code = 2
 
     response = {
         "stdout": _console_text(stdout_text),
@@ -612,6 +959,112 @@ def main() -> int:
     sys.stdout.write(json.dumps(response))
     sys.stdout.flush()
     return 0
+
+
+def _enrich_classifications_impl(
+    results: list[dict[str, Any]],
+    lines: list[str],
+    *,
+    source_path: str | None = None,
+    typicality_report: Any = None,
+) -> list[dict[str, Any]]:
+    has_indexed = any("line_index" in result for result in results)
+    if has_indexed and not all("line_index" in result for result in results):
+        raise ValueError("Classification entries must either all include line_index or all omit it")
+    if results and not has_indexed and len(results) != len(lines):
+        raise ValueError(
+            f"Classification result count ({len(results)}) does not match "
+            f"input line count ({len(lines)})"
+        )
+    resolved_path = _resolved_source_path(source_path)
+    if typicality_report is None:
+        from tensor_grep.cli.log_typicality import score_log_typicality
+
+        typicality_report = score_log_typicality(lines)
+    scores = typicality_report.scores if typicality_report is not None else ()
+    enriched: list[dict[str, Any]] = []
+    seen_indices: set[int] = set()
+    for fallback_idx, result in enumerate(results):
+        item = dict(result)
+        raw_idx = item.pop("line_index", fallback_idx)
+        if (
+            isinstance(raw_idx, bool)
+            or not isinstance(raw_idx, int)
+            or not (0 <= raw_idx < len(lines))
+        ):
+            raise ValueError(
+                f"Classification line_index {raw_idx!r} out of range for {len(lines)} lines"
+            )
+        if raw_idx in seen_indices:
+            raise ValueError(f"Classification contains duplicate line_index {raw_idx}")
+        seen_indices.add(raw_idx)
+        snippet = lines[raw_idx]
+        item["file"] = resolved_path
+        item["path"] = resolved_path
+        item["line"] = raw_idx + 1
+        item["snippet"] = snippet.rstrip("\r\n")
+        if raw_idx < len(scores):
+            item["anomaly_score"] = scores[raw_idx].anomaly_score
+            item["typicality"] = scores[raw_idx].typicality
+        enriched.append(item)
+    return enriched
+
+
+_CLASSIFY_MAX_DECOMPRESSED_BYTES = DEFAULT_MAX_DECOMPRESSED_BYTES
+_CLASSIFY_PLAIN_OMITTED_COUNT_CAP = 1000
+
+
+def _classify_line_budget_impl(
+    total_lines: int, max_lines: int | None, *, stopped_before_eof: bool = False
+) -> dict[str, Any]:
+    effective_max = None if max_lines is None or max_lines <= 0 else max_lines
+    emitted_lines = total_lines if effective_max is None else min(total_lines, effective_max)
+    omitted_lines = max(0, total_lines - emitted_lines)
+    base: dict[str, Any] = {
+        "max_lines": effective_max,
+        "total_lines": None if stopped_before_eof else total_lines,
+        "emitted_lines": emitted_lines,
+        "omitted_lines": None if stopped_before_eof else omitted_lines,
+        "truncated": True if stopped_before_eof else omitted_lines > 0,
+    }
+    if stopped_before_eof:
+        base.update({
+            "total_lines_exact": False,
+            "min_total_lines": total_lines,
+            "min_omitted_lines": omitted_lines,
+        })
+    return base
+
+
+def _read_budgeted_classify_lines(
+    line_iter: Any,
+    max_lines: int | None = DEFAULT_CLASSIFY_MAX_LINES,
+    *,
+    is_gzip: bool = False,
+) -> tuple[list[str], dict[str, Any]]:
+    """Stream classify lines without materializing unbounded input beyond *max_lines*."""
+    effective_max = None if max_lines is None or max_lines <= 0 else max_lines
+    kept: list[str] = []
+    total_lines = 0
+    streamed_bytes = 0
+    omitted_cap = 1 if is_gzip else _CLASSIFY_PLAIN_OMITTED_COUNT_CAP
+    stopped_before_eof = False
+    for line in line_iter:
+        if is_gzip:
+            streamed_bytes += len(line.encode("utf-8", errors="replace"))
+            if streamed_bytes > _CLASSIFY_MAX_DECOMPRESSED_BYTES:
+                raise OSError(
+                    f"decompressed input exceeds {_CLASSIFY_MAX_DECOMPRESSED_BYTES} bytes"
+                )
+        total_lines += 1
+        if effective_max is None or len(kept) < effective_max:
+            kept.append(line)
+        if effective_max is not None and total_lines >= effective_max + omitted_cap:
+            stopped_before_eof = True
+            break
+    return kept, _classify_line_budget(
+        total_lines, max_lines, stopped_before_eof=stopped_before_eof
+    )
 
 
 if __name__ == "__main__":

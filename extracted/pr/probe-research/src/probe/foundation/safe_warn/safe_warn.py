@@ -163,7 +163,7 @@ def join(values: object, *, separator: str = ", ") -> str:
 class _Trouble:
     """One kind of delivery trouble, as `DeliveryNotices` tracks it."""
 
-    __slots__ = ("total", "printed", "printed_at", "detail", "what", "prints")
+    __slots__ = ("total", "printed", "printed_at", "detail", "what", "prints", "causes", "next_steps")
 
     def __init__(self, what: str) -> None:
         self.prints = 0
@@ -172,6 +172,9 @@ class _Trouble:
         self.printed_at: float | None = None
         self.detail: str | None = None
         self.what = what
+        #: How many of `total` each cause (plain words) explains, first seen first, and each one's next step.
+        self.causes: dict[str, int] = {}
+        self.next_steps: dict[str, str] = {}
 
 
 class DeliveryNotices:
@@ -198,7 +201,6 @@ class DeliveryNotices:
     _FIX = {
         DEAD_LETTER: "see `probe outbox status --failed`, fix the cause, then `probe outbox retry` (a big file: add it "
                      "again)",
-        DROP: "free disk space next to the outbox, or see `probe outbox status`",
         STALLED: "they stay on disk; see `probe outbox status`",
         REFUSED: "a per-run token writes only its own run, so send another run's writes with its own token",
         SET_ASIDE: "check each is not there, then `probe outbox retry <op id>` sends it (`probe outbox status` "
@@ -218,25 +220,30 @@ class DeliveryNotices:
         self._off = os.environ.get("PROBE_OUTBOX_WORKER") == "1"
         self._kinds: dict[str, _Trouble] = {}
 
-    def note(self, kind: str, what: str, *, count: int = 1, detail: str | None = None) -> None:
+    def note(self, kind: str, what: str, *, count: int = 1, detail: str | None = None, cause: str | None = None,
+             next_step: str = "") -> None:
         """Record ``count`` more of ``kind``. ``what`` describes them, with
-        ``{n}`` for the running total ("{n} write(s) dropped")."""
+        ``{n}`` for the running total ("{n} write(s) dropped"). ``cause``: why, in plain words, said with its own
+        ``next_step`` (none: "") in place of the kind's fix, each cause on its own (D5)."""
         if self._off:
             return
         try:
             with self._lock:
-                self._note(kind, what, count, detail)
+                self._note(kind, what, count, detail, cause, next_step)
         except Exception:  # noqa: BLE001 -- a notice may never be fatal
             # Not BaseException: a Ctrl-C or worker death signal mid-notice must still stop it.
             pass
 
-    def _note(self, kind: str, what: str, count: int, detail: str | None) -> None:
+    def _note(self, kind: str, what: str, count: int, detail: str | None, cause: str | None, next_step: str) -> None:
         now = self.clock()
         trouble = self._kinds.setdefault(kind, _Trouble(what))
         trouble.total += count
         trouble.what = what
         if detail is not None:
             trouble.detail = detail
+        if cause is not None:
+            trouble.causes[cause] = trouble.causes.get(cause, 0) + count
+            trouble.next_steps[cause] = next_step
         if trouble.printed_at is None or now - trouble.printed_at >= self.INTERVAL:
             self._print(kind, trouble, now)
 
@@ -262,7 +269,7 @@ class DeliveryNotices:
         line = f"{self.prefix}: {trouble.what.format(n=trouble.total)}"
         if trouble.detail:
             line += f" ({trouble.detail})"
-        line += f"; {self._fix(kind)}."
+        line += f": {_get_cause_words(trouble)}." if trouble.causes else f"; {self._fix(kind)}."
         if closing:
             line += " (at close)"
         trouble.prints += 1
@@ -271,3 +278,17 @@ class DeliveryNotices:
             # must never repeat an earlier one's exact text (review of #2055).
             line = f"{line} (reminder {trouble.prints})"
         warn(line, stacklevel=5)
+
+
+def _get_cause_words(trouble: _Trouble) -> str:
+    """Each cause with its next step: `the disk was full; free disk space…` alone, else
+    `2 because the disk was full — free disk space…; 1 because …`, the most frequent first."""
+    if len(trouble.causes) == 1:
+        (cause,) = trouble.causes
+        step = trouble.next_steps[cause]
+        return f"{cause}; {step}" if step else cause
+    ranked = sorted(trouble.causes.items(), key=lambda item: -item[1])  # stable: ties keep first-seen order
+    return "; ".join(
+        f"{count:,} because {cause}" + (f" — {trouble.next_steps[cause]}" if trouble.next_steps[cause] else "")
+        for cause, count in ranked
+    )

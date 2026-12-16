@@ -35,6 +35,10 @@ _BASE_PASSTHROUGH_MODULES = (
     # duplicated classes no longer match the polymorphic registry built in the host interpreter.
     "mistralai.vibe_agents",
     "mistralai.agents",
+    # The trigger event models, which the triggers plugin re-exports. Workflow code that imports them as
+    # `mistralai.webhook_events` would otherwise get a copy of every class inside the sandbox: `Subscriber` refuses
+    # those copies, and they fail an `isinstance` against the plugin's classes.
+    "mistralai.webhook_events",
     # structlog runs host-side so workflow code (e.g. the webhook router internals, which log
     # from inside the workflow method) can call `structlog.get_logger(...).info(...)` without
     # tripping the sandbox's import restrictions on structlog's own dependencies.

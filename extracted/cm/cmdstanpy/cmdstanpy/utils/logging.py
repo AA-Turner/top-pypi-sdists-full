@@ -2,11 +2,13 @@
 CmdStanPy logging
 """
 
+from __future__ import annotations
+
 import functools
 import logging
 import types
 from contextlib import AbstractContextManager
-from typing import Optional, Type
+from typing import Type
 
 
 @functools.lru_cache(maxsize=None)
@@ -14,11 +16,12 @@ def get_logger() -> logging.Logger:
     """cmdstanpy logger"""
     logger = logging.getLogger("cmdstanpy")
     if not logger.hasHandlers():
-        # send all messages to handlers
-        logger.setLevel(logging.DEBUG)
-        # add a default handler to the logger to INFO and higher
+        # Send all messages to handlers unless the user selected a level.
+        if logger.level == logging.NOTSET:
+            logger.setLevel(logging.DEBUG)
+        # add a default handler to the logger to WARNING and higher
         handler = logging.StreamHandler()
-        handler.setLevel(logging.INFO)
+        handler.setLevel(logging.WARNING)
         handler.setFormatter(
             logging.Formatter(
                 "%(asctime)s - %(name)s - %(levelname)s - %(message)s",
@@ -39,15 +42,15 @@ class ToggleLogging(AbstractContextManager):
     def __repr__(self) -> str:
         return ""
 
-    def __enter__(self) -> "ToggleLogging":
+    def __enter__(self) -> ToggleLogging:
         self.logger.disabled = self.disable
         return self
 
     def __exit__(
         self,
-        exc_type: Optional[Type[BaseException]],
-        exc_value: Optional[BaseException],
-        traceback: Optional[types.TracebackType],
+        exc_type: Type[BaseException] | None,
+        exc_value: BaseException | None,
+        traceback: types.TracebackType | None,
     ) -> None:
         self.logger.disabled = self.prev_state
 

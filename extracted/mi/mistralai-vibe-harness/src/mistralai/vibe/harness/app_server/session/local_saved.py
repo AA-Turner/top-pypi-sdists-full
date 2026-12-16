@@ -40,6 +40,7 @@ from .local_store import (
     LocalSessionSnapshot,
     SnapshotVersion,
     load_fresh_summary,
+    load_saved_session,
     load_saved_snapshot,
     load_snapshot,
     read_delete_plan,
@@ -109,10 +110,14 @@ class SavedSessions(SessionStorage):
     serves_saved_sessions = True
 
     def __init__(
-        self, journal_factory: Callable[[str], SessionJournal], policy: SavedSessionsPolicy
+        self,
+        journal_factory: Callable[[str], SessionJournal],
+        policy: SavedSessionsPolicy,
+        resident_history_bytes: int | None = None,
     ) -> None:
         self._journal_factory = journal_factory
         self._policy = policy
+        self._resident_history_bytes = resident_history_bytes
         # Each listed catalog entry with the read model version it was read from, so a listing
         # parses only the read models saved since the last one.
         self._entries: dict[str, tuple[SnapshotVersion, Session]] = {}
@@ -210,7 +215,10 @@ class SavedSessions(SessionStorage):
     ) -> Session | None:
         """The catalog entry of one saved Session, parsed again only when its read model changed."""
         entry, next_cached = read_session_summary(
-            journal_path, session_id, self._entries.get(session_id)
+            journal_path,
+            session_id,
+            self._entries.get(session_id),
+            resident_history_bytes=self._resident_history_bytes,
         )
         if next_cached is not None:
             cache[session_id] = next_cached
@@ -221,10 +229,14 @@ def read_session_summary(
     journal_path: Path,
     session_id: str,
     cached: tuple[SnapshotVersion, Session] | None = None,
+    *,
+    resident_history_bytes: int | None = None,
 ) -> tuple[Session | None, tuple[SnapshotVersion, Session] | None]:
     """Read one saved Session's catalog entry from its summary sidecar or snapshot fallback.
 
-    Reuses ``cached`` when the read model's stat version matches. Blocking.
+    Reuses ``cached`` when the read model's stat version matches. The fallback reads a read
+    model larger than ``resident_history_bytes`` without its history (see ``load_saved_session``).
+    Blocking.
     """
     snapshot_stat = saved_snapshot_stat(journal_path)
     if snapshot_stat is None:
@@ -233,11 +245,13 @@ def read_session_summary(
     if version is not None and cached is not None and cached[0] == version:
         return cached[1], cached
     summary = load_fresh_summary(journal_path, session_id, snapshot_stat)
-    if summary is not None:
-        entry = summary.session
-    else:
-        snapshot = load_snapshot(journal_path, session_id)
-        entry = snapshot.state.session if snapshot is not None else None
+    entry = (
+        summary.session
+        if summary is not None
+        else load_saved_session(
+            journal_path, session_id, resident_history_bytes=resident_history_bytes
+        )
+    )
     next_cached = (version, entry) if version is not None and entry is not None else None
     return entry, next_cached
 
@@ -259,6 +273,7 @@ class InspectedUnloadedChild:
 def inspect_unloaded_children(
     journal_factory: Callable[[str], SessionJournal],
     children: Sequence[IdleChild | FailedChild],
+    resident_history_bytes: int | None = None,
 ) -> dict[str, InspectedUnloadedChild]:
     """Read lightweight summaries for deferred children and detect the subtrees that run a Turn.
 
@@ -267,11 +282,14 @@ def inspect_unloaded_children(
 
     Reads ``<stem>.summary.json`` (falling back to ``<stem>.record.json``) without acquiring
     locks or restoring Core. Reads ``session.json`` only when ``has_children`` is not ``False``.
-    Blocking: call from a worker thread.
+    A record larger than ``resident_history_bytes`` is read without its history (see
+    ``load_saved_session``). Blocking: call from a worker thread.
     """
     seen: set[str] = set()
     return {
-        str(child.session_id): _inspect_unloaded_child(journal_factory, child, seen)
+        str(child.session_id): _inspect_unloaded_child(
+            journal_factory, child, seen, resident_history_bytes
+        )
         for child in children
     }
 
@@ -280,12 +298,15 @@ def _inspect_unloaded_child(
     journal_factory: Callable[[str], SessionJournal],
     child: IdleChild | FailedChild,
     seen: set[str],
+    resident_history_bytes: int | None,
 ) -> InspectedUnloadedChild:
     child_id = str(child.session_id)
     if child_id in seen:
         return InspectedUnloadedChild(child=child, session=None, subtree_running=False)
     seen.add(child_id)
-    session, has_children = _read_summary_and_children_hint(journal_factory, child_id)
+    session, _, has_children = _read_saved_status(
+        journal_factory, child_id, resident_history_bytes=resident_history_bytes
+    )
     # A child can run a Turn while its parent still holds it as idle or failed: work it
     # started woke it (builtins.wake_idle_on_commands). A stale summary falls back to the
     # snapshot, so only a stop after the journal commit that starts the Turn and before the
@@ -298,7 +319,7 @@ def _inspect_unloaded_child(
     if any(isinstance(entry, RunningChild) for entry in saved):
         return InspectedUnloadedChild(child=child, session=session, subtree_running=True)
     descendants = tuple(
-        _inspect_unloaded_child(journal_factory, entry, seen)
+        _inspect_unloaded_child(journal_factory, entry, seen, resident_history_bytes)
         for entry in saved
         if isinstance(entry, IdleChild | FailedChild)
     )
@@ -310,24 +331,85 @@ def _inspect_unloaded_child(
     )
 
 
-def _read_summary_and_children_hint(
+def saved_running_turn_id(
     journal_factory: Callable[[str], SessionJournal], session_id: str
-) -> tuple[Session | None, bool | None]:
+) -> str | None:
+    """Return the root or shallowest minimum running subagent Turn ID on disk, lock-free."""
+    session, turn_id, has_children = _read_saved_status(
+        journal_factory, session_id, need_turn_id=True
+    )
+    if session is not None and session.status == "terminated":
+        return None
+    if turn_id is not None or has_children is False:
+        return turn_id
+    seen = {session_id}
+    children = read_saved_children(journal_factory, session_id)
+    level: list[Sequence[RunningChild | IdleChild | FailedChild]] = [children] if children else []
+    while level:
+        running_turns: list[str] = []
+        next_parents: list[str] = []
+        for child in (c for batch in level for c in batch):
+            if (cid := str(child.session_id)) in seen:
+                continue
+            seen.add(cid)
+            if isinstance(child, RunningChild):
+                running_turns.append(str(child.turn_id))
+                continue
+            session, turn_id, has_children = _read_saved_status(
+                journal_factory, cid, need_turn_id=True
+            )
+            if session is not None and session.status == "terminated":
+                continue
+            if turn_id is not None:
+                running_turns.append(turn_id)
+            elif has_children is not False:
+                next_parents.append(cid)
+        if running_turns:
+            return min(running_turns)
+        level = [
+            batch for pid in next_parents if (batch := read_saved_children(journal_factory, pid))
+        ]
+    return None
+
+
+def _read_saved_status(
+    journal_factory: Callable[[str], SessionJournal],
+    session_id: str,
+    *,
+    need_turn_id: bool = False,
+    resident_history_bytes: int | None = None,
+) -> tuple[Session | None, str | None, bool | None]:
+    """The Session entry, the ID of its running Turn and whether it has children, lock-free.
+
+    The Turn ID is only filled when ``need_turn_id``, which reads the whole record when the summary
+    cannot serve it.
+    """
     journal = saved_journal(journal_factory, session_id)
     if journal is None:
-        return None, None
-    snapshot_stat = saved_snapshot_stat(journal.path)
-    if snapshot_stat is None:
-        return None, None
+        return None, None, False
+    if (snapshot_stat := saved_snapshot_stat(journal.path)) is None:
+        return None, None, None
     summary = load_fresh_summary(journal.path, session_id, snapshot_stat)
-    if summary is not None:
-        return summary.session, summary.has_children
+    if summary is not None and (not need_turn_id or summary.session.status != "running"):
+        return summary.session, None, summary.has_children
     try:
+        if not need_turn_id:
+            # Only the catalog entry is wanted, not the active Turn's ID.
+            entry = load_saved_session(
+                journal.path, session_id, resident_history_bytes=resident_history_bytes
+            )
+            return entry, None, None
         snapshot = load_snapshot(journal.path, session_id)
     except (OSError, SessionControlPlaneError) as error:
         logger.warning("local_session_entry_unreadable", session_id=session_id, error=str(error))
-        return None, None
-    return (snapshot.state.session if snapshot is not None else None), None
+        return None, None, None
+    if snapshot is None:
+        return None, None, None
+    return (
+        snapshot.state.session,
+        snapshot.state.active_turn_id,
+        summary.has_children if summary else None,
+    )
 
 
 class _SavedChildren(BaseModel):
@@ -554,7 +636,9 @@ def check_reopen(
         )
 
 
-def check_saved_root(journal_path: Path, session_id: str) -> None:
+def check_saved_root(
+    journal_path: Path, session_id: str, resident_history_bytes: int | None = None
+) -> None:
     """Refuse to reopen a saved subagent on its own, from its files read without its lock.
 
     Only the process holding its tree takes a subagent's lock, so another process's reopen of
@@ -563,7 +647,9 @@ def check_saved_root(journal_path: Path, session_id: str) -> None:
     # A newer build's read model may not parse here: refuse it before reading it, as the locked
     # read does.
     refuse_saved_by_newer_build(journal_path, session_id)
-    session, _ = read_session_summary(journal_path, session_id)
+    session, _ = read_session_summary(
+        journal_path, session_id, resident_history_bytes=resident_history_bytes
+    )
     if session is not None and session.parent_session_id is not None:
         raise child_reopen_refusal(session_id, session.root_session_id)
 
@@ -646,6 +732,7 @@ __all__ = [
     "read_saved_children",
     "read_session_summary",
     "saved_journal",
+    "saved_running_turn_id",
     "saved_tree",
     "with_committed_config",
 ]

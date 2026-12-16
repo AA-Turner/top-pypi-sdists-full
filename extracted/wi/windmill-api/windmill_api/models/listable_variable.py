@@ -28,7 +28,9 @@ class ListableVariable:
         is_oauth (Union[Unset, bool]):
         is_expired (Union[Unset, bool]):
         refresh_error (Union[Unset, str]):
-        is_linked (Union[Unset, bool]):
+        is_linked (Union[Unset, bool]): A resource owns this variable, at the variable's own path or as one of its
+            `<resource path>_<field>` secrets
+        linked_resource (Union[Unset, str]): Path of the resource that owns this variable, when is_linked
         is_refreshed (Union[Unset, bool]):
         expires_at (Union[Unset, datetime.datetime]):
         value_valid_until (Union[Unset, None, datetime.datetime]):
@@ -56,6 +58,7 @@ class ListableVariable:
     is_expired: Union[Unset, bool] = UNSET
     refresh_error: Union[Unset, str] = UNSET
     is_linked: Union[Unset, bool] = UNSET
+    linked_resource: Union[Unset, str] = UNSET
     is_refreshed: Union[Unset, bool] = UNSET
     expires_at: Union[Unset, datetime.datetime] = UNSET
     value_valid_until: Union[Unset, None, datetime.datetime] = UNSET
@@ -81,6 +84,7 @@ class ListableVariable:
         is_expired = self.is_expired
         refresh_error = self.refresh_error
         is_linked = self.is_linked
+        linked_resource = self.linked_resource
         is_refreshed = self.is_refreshed
         expires_at: Union[Unset, str] = UNSET
         if not isinstance(self.expires_at, Unset):
@@ -131,6 +135,8 @@ class ListableVariable:
             field_dict["refresh_error"] = refresh_error
         if is_linked is not UNSET:
             field_dict["is_linked"] = is_linked
+        if linked_resource is not UNSET:
+            field_dict["linked_resource"] = linked_resource
         if is_refreshed is not UNSET:
             field_dict["is_refreshed"] = is_refreshed
         if expires_at is not UNSET:
@@ -181,6 +187,8 @@ class ListableVariable:
 
         is_linked = d.pop("is_linked", UNSET)
 
+        linked_resource = d.pop("linked_resource", UNSET)
+
         is_refreshed = d.pop("is_refreshed", UNSET)
 
         _expires_at = d.pop("expires_at", UNSET)
@@ -230,6 +238,7 @@ class ListableVariable:
             is_expired=is_expired,
             refresh_error=refresh_error,
             is_linked=is_linked,
+            linked_resource=linked_resource,
             is_refreshed=is_refreshed,
             expires_at=expires_at,
             value_valid_until=value_valid_until,

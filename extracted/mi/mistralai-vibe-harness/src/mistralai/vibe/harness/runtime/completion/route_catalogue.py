@@ -211,34 +211,58 @@ class CompactionRoute:
         return self.catalogue.entry() if self.catalogue is not None else None
 
 
+type CatalogueSnapshotLookup = Callable[
+    [CompletionConfig], Awaitable[CompletionCatalogueSnapshot | None]
+]
+
+
 async def resolve_completion_catalogues(
     agent_completion: CompletionConfig,
     saved_catalogue: CompletionCatalogueSnapshot | None,
     compaction_completion: Mapping[str, object] | None,
-    catalogue_snapshot: Callable[
-        [CompletionConfig, CompletionCatalogueSnapshot | None],
-        Awaitable[CompletionCatalogueSnapshot | None],
-    ],
+    catalogue_snapshot: CatalogueSnapshotLookup,
 ) -> tuple[CompletionCatalogueSnapshot | None, CompactionRoute | None]:
     """The agent route's catalogue snapshot, and the separate compaction route, if any.
 
-    ``catalogue_snapshot`` is the Host's catalogue lookup; it reuses ``saved_catalogue``
-    when that answers for the agent's model. A compaction model the catalogue answers
+    ``catalogue_snapshot`` is the Host's catalogue lookup. ``saved_catalogue``, when it
+    answers for the agent's model, keeps its facts except the image limit, which the
+    lookup reads again (`_agent_catalogue`). A compaction model the catalogue answers
     the same way as the agent's takes the agent's snapshot. Another one is looked up at
     the same time as the agent's, so a Host whose lookup is an activity waits for one
     round trip, not two.
     """
     if compaction_completion is None:
-        return await catalogue_snapshot(agent_completion, saved_catalogue), None
+        return await _agent_catalogue(agent_completion, saved_catalogue, catalogue_snapshot), None
     compaction = parse_completion_config(compaction_completion)
+    agent = _agent_catalogue(agent_completion, saved_catalogue, catalogue_snapshot)
     if same_catalogue_answer(compaction, agent_completion):
-        catalogue = await catalogue_snapshot(agent_completion, saved_catalogue)
+        catalogue = await agent
         return catalogue, CompactionRoute(compaction, catalogue)
-    catalogue, compaction_catalogue = await asyncio.gather(
-        catalogue_snapshot(agent_completion, saved_catalogue),
-        catalogue_snapshot(compaction, None),
-    )
+    catalogue, compaction_catalogue = await asyncio.gather(agent, catalogue_snapshot(compaction))
     return catalogue, CompactionRoute(compaction, compaction_catalogue)
+
+
+async def _agent_catalogue(
+    config: CompletionConfig,
+    saved: CompletionCatalogueSnapshot | None,
+    catalogue_snapshot: CatalogueSnapshotLookup,
+) -> CompletionCatalogueSnapshot | None:
+    """The catalogue's answer now, or ``saved`` with the image limit of that answer.
+
+    A restored Session keeps the facts it opened with, so its requests do not change
+    shape. The image limit is asked for again: a limit the server lowered since would
+    refuse every turn. The process cache answers a model it already looked up, so a
+    long-lived process sees a new limit only after it restarts. With no answer now,
+    the limit falls to the next layer, as at an open.
+    """
+    current = await catalogue_snapshot(config)
+    reused = reusable_snapshot(config, saved)
+    if reused is None:
+        return current
+    max_images = None
+    if current is not None:
+        max_images = current.max_images
+    return reused.model_copy(update={"max_images": max_images})
 
 
 __all__ = [

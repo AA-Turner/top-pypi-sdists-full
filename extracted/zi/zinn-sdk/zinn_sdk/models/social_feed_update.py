@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any, TypeVar
+from typing import Any, TypeVar, cast
 from uuid import UUID
 
 from attrs import define as _attrs_define
@@ -21,12 +21,14 @@ class SocialFeedUpdate:
         connection_ids (list[UUID] | Unset):
         mode (SocialFeedMode | Unset):
         enabled (bool | Unset):
+        categories (list[str] | Unset):
     """
 
     name: str | Unset = UNSET
     connection_ids: list[UUID] | Unset = UNSET
     mode: SocialFeedMode | Unset = UNSET
     enabled: bool | Unset = UNSET
+    categories: list[str] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -45,6 +47,10 @@ class SocialFeedUpdate:
 
         enabled = self.enabled
 
+        categories: list[str] | Unset = UNSET
+        if not isinstance(self.categories, Unset):
+            categories = self.categories
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update({})
@@ -56,6 +62,8 @@ class SocialFeedUpdate:
             field_dict["mode"] = mode
         if enabled is not UNSET:
             field_dict["enabled"] = enabled
+        if categories is not UNSET:
+            field_dict["categories"] = categories
 
         return field_dict
 
@@ -82,11 +90,14 @@ class SocialFeedUpdate:
 
         enabled = d.pop("enabled", UNSET)
 
+        categories = cast(list[str], d.pop("categories", UNSET))
+
         social_feed_update = cls(
             name=name,
             connection_ids=connection_ids,
             mode=mode,
             enabled=enabled,
+            categories=categories,
         )
 
         social_feed_update.additional_properties = d

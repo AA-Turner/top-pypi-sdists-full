@@ -125,6 +125,8 @@ class _Platform:
         return json.loads(self.sent("POST")[0].content)
 
     def answer(self, method: str, path: str) -> tuple[int, Any]:
+        if path == "/api/v1/platform/addresses":
+            return 200, {"app": self.endpoint, "api": self.endpoint, "ingest": self.endpoint}
         if path == "/api/v1/org/tool-servers":
             return 200, {"tool_servers": self.servers, "total": len(self.servers)}
         if path.startswith("/api/v1/org/tool-servers/"):

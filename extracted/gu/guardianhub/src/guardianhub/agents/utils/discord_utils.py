@@ -32,13 +32,14 @@ class ProposalNotificationUtility:
             logger.info("[DISCORD UTILITY] Payload: {}".format(callback_payload))
             # Set explicit connect and read timeouts (e.g., 30s read, 10s connect)
             timeout_config = httpx.Timeout(30.0, connect=10.0)
+            from guardianhub.agents.auth import caller_auth_headers
             async with httpx.AsyncClient(timeout=timeout_config) as client:
                 logger.info(f"📡 [PROPOSAL_SYNC] Syncing state payload to Sutram at: {callback_url}")
                 if callback_url:
                     response = await client.post(
                                callback_url,
                                json=callback_payload,
-                               headers={"X-Tenant-ID": str(tenant_id)}
+                               headers={"X-Tenant-ID": str(tenant_id), **caller_auth_headers()}
                     )
                     response.raise_for_status()
                     logger.info("📞 [PROPOSAL_SYNC] Immutable compliance state securely synced back to Sutram.")

@@ -7,6 +7,7 @@ from uuid import UUID
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.partner_domain_item_destination import PartnerDomainItemDestination
 from ..models.partner_domain_item_kind import PartnerDomainItemKind
 from ..types import UNSET, Unset
 
@@ -26,16 +27,27 @@ class PartnerDomainItem:
 
         Attributes:
             fqdn (str):
-            kind (PartnerDomainItemKind | Unset): What the line buys. Absent means a registration. `local_presence_addon`
-                buys the registry's local presence (trustee) service for a name already ordered and HELD because the registry
-                wants an owner in its own country (`lines[].waiting_for_local_presence` on `getPartnerDomainOrder`): name that
-                line in `held_line_id`. Its years are the held line's; paying for it releases the held registration. Default:
+            kind (PartnerDomainItemKind | Unset): What the line buys. Absent means a registration. `aged_domain` buys a
+                domain from the aged-domain catalogue (`fqdn` must be its name; name it in `aged_domain_id` and choose
+                `destination`). Run `POST /v1/marketplace/aged-domains/{id}/check` first: a domain the supplier has not
+                confirmed in the last few minutes is refused (`422`, `details[0].code` `AGED_CHECK_REQUIRED`); `AGED_SOLD` /
+                `AGED_HELD` mean it is gone or held for another buyer. With `settlement: partner` it is owed on the partner's
+                internal statement as an `aged_domain` line, never charged to a card. `local_presence_addon` buys the registry's
+                local presence (trustee) service for a name already ordered and HELD because the registry wants an owner in its
+                own country (`lines[].waiting_for_local_presence` on `getPartnerDomainOrder`): name that line in `held_line_id`.
+                Its years are the held line's; paying for it releases the held registration. Default:
                 PartnerDomainItemKind.DOMAIN_REGISTER.
             local_presence (bool | Unset): On a registration or transfer: also buy the registry's local presence (trustee)
                 service for this domain, for the same years, so a customer outside the registry's country can own it
                 (`getTldRequirements` -> `local_presence_addon` gives the price, and whether it is for companies only). Refused
                 (`422`) when the customer's owner already qualifies or no service is sold. Promo codes never apply to it.
                 Default: False.
+            aged_domain_id (UUID | Unset): With `kind: aged_domain` only: the catalogue row (`GET /v1/marketplace/aged-
+                domains`). A row whose name is not `fqdn` is refused (`422`, `aged_domain_mismatch`).
+            destination (PartnerDomainItemDestination | Unset): With `kind: aged_domain` only (required). `zinn`: the domain
+                is transferred into the Zinn Digital® account of the customer LINKED to this `externalId` (it shows in their My
+                domains), and the order carries an `aged_domain_transfer` line at our standard transfer price for that ending.
+                `code`: the transfer code is sent, no fee. A TLD we hold no transfer price for is switched to `code`.
             held_line_id (UUID | Unset): With `kind: local_presence_addon` only: the `line_id` of this customer's held order
                 line.
             period_years (int | Unset): Years to register. A transfer must be `1`. Default: 1.
@@ -54,6 +66,8 @@ class PartnerDomainItem:
     fqdn: str
     kind: PartnerDomainItemKind | Unset = PartnerDomainItemKind.DOMAIN_REGISTER
     local_presence: bool | Unset = False
+    aged_domain_id: UUID | Unset = UNSET
+    destination: PartnerDomainItemDestination | Unset = UNSET
     held_line_id: UUID | Unset = UNSET
     period_years: int | Unset = 1
     privacy: bool | Unset = True
@@ -71,6 +85,14 @@ class PartnerDomainItem:
             kind = self.kind.value
 
         local_presence = self.local_presence
+
+        aged_domain_id: str | Unset = UNSET
+        if not isinstance(self.aged_domain_id, Unset):
+            aged_domain_id = str(self.aged_domain_id)
+
+        destination: str | Unset = UNSET
+        if not isinstance(self.destination, Unset):
+            destination = self.destination.value
 
         held_line_id: str | Unset = UNSET
         if not isinstance(self.held_line_id, Unset):
@@ -101,6 +123,10 @@ class PartnerDomainItem:
             field_dict["kind"] = kind
         if local_presence is not UNSET:
             field_dict["local_presence"] = local_presence
+        if aged_domain_id is not UNSET:
+            field_dict["aged_domain_id"] = aged_domain_id
+        if destination is not UNSET:
+            field_dict["destination"] = destination
         if held_line_id is not UNSET:
             field_dict["held_line_id"] = held_line_id
         if period_years is not UNSET:
@@ -134,6 +160,20 @@ class PartnerDomainItem:
 
         local_presence = d.pop("local_presence", UNSET)
 
+        _aged_domain_id = d.pop("aged_domain_id", UNSET)
+        aged_domain_id: UUID | Unset
+        if isinstance(_aged_domain_id, Unset):
+            aged_domain_id = UNSET
+        else:
+            aged_domain_id = UUID(_aged_domain_id)
+
+        _destination = d.pop("destination", UNSET)
+        destination: PartnerDomainItemDestination | Unset
+        if isinstance(_destination, Unset):
+            destination = UNSET
+        else:
+            destination = PartnerDomainItemDestination(_destination)
+
         _held_line_id = d.pop("held_line_id", UNSET)
         held_line_id: UUID | Unset
         if isinstance(_held_line_id, Unset):
@@ -162,6 +202,8 @@ class PartnerDomainItem:
             fqdn=fqdn,
             kind=kind,
             local_presence=local_presence,
+            aged_domain_id=aged_domain_id,
+            destination=destination,
             held_line_id=held_line_id,
             period_years=period_years,
             privacy=privacy,

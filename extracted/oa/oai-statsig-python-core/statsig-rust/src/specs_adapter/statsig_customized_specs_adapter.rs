@@ -1,3 +1,9 @@
+//! Try adapters in order at startup. The first adapter that can schedule
+//! background sync handles subsequent polls.
+//! Check mmap eligibility before attaching an archive. A store that writes
+//! specs needs the ordinary full response to populate its cache for readers.
+
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::{sync::Arc, time::Duration};
 
 use super::StatsigHttpSpecsAdapter;
@@ -18,16 +24,66 @@ use crate::log_e;
 
 const TAG: &str = stringify!(StatsigCustomizedSpecsAdapter);
 
+// HTTP needs the concrete store for refresh checksums. Register each listener
+// once so a concurrent poll cannot observe a temporary generic listener.
+trait ConfiguredAdapter: SpecsAdapter {
+    fn initialize_store(&self, store: Arc<SpecStore>) {
+        self.initialize(store);
+    }
+}
+
+impl ConfiguredAdapter for StatsigHttpSpecsAdapter {
+    fn initialize_store(&self, store: Arc<SpecStore>) {
+        self.initialize_spec_store(store);
+    }
+}
+
+impl ConfiguredAdapter for StatsigDataStoreSpecsAdapter {
+    fn initialize_store(&self, store: Arc<SpecStore>) {
+        if store.has_mmap_bootstrap() {
+            self.prepare_mmap_refresh();
+        }
+        self.initialize(store);
+    }
+}
+
+#[cfg(feature = "with_grpc")]
+impl ConfiguredAdapter for StatsigGrpcSpecsAdapter {}
+
 pub struct StatsigCustomizedSpecsAdapter {
-    adapters: Vec<Arc<dyn SpecsAdapter>>,
-    http_adapters: Vec<Arc<StatsigHttpSpecsAdapter>>,
+    adapters: Vec<Arc<dyn ConfiguredAdapter>>,
+    retries_failed_start: AtomicBool,
 }
 
 impl StatsigCustomizedSpecsAdapter {
+    pub(crate) fn check_mmap_bootstrap(options: &StatsigOptions) -> Result<(), &'static str> {
+        let Some(configs) = &options.spec_adapters_config else {
+            return Ok(());
+        };
+        let mut has_http = false;
+        for config in configs {
+            match config.adapter_type {
+                SpecsAdapterType::NetworkHttp => has_http = true,
+                SpecsAdapterType::DataStore => (),
+                SpecsAdapterType::NetworkGrpcWebsocket => return Err("grpc_adapter"),
+            }
+        }
+        if !has_http {
+            return Err("http_adapter_missing");
+        }
+        Ok(())
+    }
+
+    fn configured_http_specs_url(configs: &[SpecAdapterConfig]) -> Option<&str> {
+        configs.iter().find_map(|config| match config.adapter_type {
+            SpecsAdapterType::NetworkHttp => config.specs_url.as_deref(),
+            _ => None,
+        })
+    }
+
     pub(crate) fn initialize_spec_store(&self, store: Arc<SpecStore>) {
-        self.initialize(store.clone());
-        for adapter in &self.http_adapters {
-            adapter.initialize_spec_store(store.clone());
+        for adapter in &self.adapters {
+            adapter.initialize_store(store.clone());
         }
     }
 
@@ -37,16 +93,11 @@ impl StatsigCustomizedSpecsAdapter {
         configs: Vec<SpecAdapterConfig>,
         options: &StatsigOptions,
     ) -> Self {
-        let mut adapters: Vec<Arc<dyn SpecsAdapter>> = Vec::new();
-        let mut http_adapters = Vec::new();
+        let mut adapters: Vec<Arc<dyn ConfiguredAdapter>> = Vec::new();
         // DataStore can replay raw protobuf written by a configured HTTP
         // adapter. Prefer its own source, then the first configured HTTP
         // source, instead of silently falling back to global options.
-        let configured_http_specs_url =
-            configs.iter().find_map(|config| match config.adapter_type {
-                SpecsAdapterType::NetworkHttp => config.specs_url.as_deref(),
-                _ => None,
-            });
+        let configured_http_specs_url = Self::configured_http_specs_url(&configs);
         for config in &configs {
             match config.adapter_type {
                 SpecsAdapterType::NetworkGrpcWebsocket => {
@@ -55,35 +106,34 @@ impl StatsigCustomizedSpecsAdapter {
                     }
                 }
                 SpecsAdapterType::NetworkHttp => {
-                    // Since strategies is an order list, we will just use i
                     let adapter = Arc::new(StatsigHttpSpecsAdapter::new(
                         sdk_key,
                         Some(options),
                         config.specs_url.clone(),
                     ));
-                    adapters.push(adapter.clone());
-                    http_adapters.push(adapter);
+                    adapters.push(adapter);
                 }
                 SpecsAdapterType::DataStore => match options.data_store.clone() {
                     Some(data_store) => {
                         let hydration_specs_url =
                             config.specs_url.as_deref().or(configured_http_specs_url);
-                        adapters.push(Arc::new(StatsigDataStoreSpecsAdapter::new(
+                        let adapter = Arc::new(StatsigDataStoreSpecsAdapter::new(
                             sdk_key,
                             data_store_key,
                             data_store,
                             Some(options),
                             hydration_specs_url,
-                        )));
+                        ));
+                        adapters.push(adapter);
                     }
                     None => log_w!(TAG, "Datastore is not present for syncing spec"),
                 },
             }
         }
 
-        StatsigCustomizedSpecsAdapter {
+        Self {
             adapters,
-            http_adapters,
+            retries_failed_start: AtomicBool::new(false),
         }
     }
 
@@ -93,19 +143,17 @@ impl StatsigCustomizedSpecsAdapter {
         data_store: Arc<dyn DataStoreTrait>,
         options: &StatsigOptions,
     ) -> Self {
-        let data_store_spec_adapter = StatsigDataStoreSpecsAdapter::new(
+        let data_store_spec_adapter = Arc::new(StatsigDataStoreSpecsAdapter::new(
             sdk_key,
             data_store_key,
             data_store,
             Some(options),
             None,
-        );
+        ));
         let http_adapter = Arc::new(StatsigHttpSpecsAdapter::new(sdk_key, Some(options), None));
-        let adapters: Vec<Arc<dyn SpecsAdapter>> =
-            vec![Arc::new(data_store_spec_adapter), http_adapter.clone()];
-        StatsigCustomizedSpecsAdapter {
-            adapters,
-            http_adapters: vec![http_adapter],
+        Self {
+            adapters: vec![data_store_spec_adapter, http_adapter],
+            retries_failed_start: AtomicBool::new(false),
         }
     }
 
@@ -114,7 +162,7 @@ impl StatsigCustomizedSpecsAdapter {
         sdk_key: &str,
         config: &SpecAdapterConfig,
         options: &StatsigOptions,
-    ) -> Option<Arc<dyn SpecsAdapter>> {
+    ) -> Option<Arc<dyn ConfiguredAdapter>> {
         Some(Arc::new(StatsigGrpcSpecsAdapter::new(
             sdk_key,
             config,
@@ -127,7 +175,7 @@ impl StatsigCustomizedSpecsAdapter {
         _sdk_key: &str,
         _config: &SpecAdapterConfig,
         _options: &StatsigOptions,
-    ) -> Option<Arc<dyn SpecsAdapter>> {
+    ) -> Option<Arc<dyn ConfiguredAdapter>> {
         log_e!(
             TAG,
             "Trying to use grpc websocket adapter but with grpc feature is not enabled"
@@ -174,25 +222,28 @@ impl SpecsAdapter for StatsigCustomizedSpecsAdapter {
         self: Arc<Self>,
         statsig_runtime: &Arc<StatsigRuntime>,
     ) -> Result<(), StatsigErr> {
-        // TODO: we probably should have another option for config sync sources, but for now, we only have one
         for adapter in &self.adapters {
-            match adapter
-                .to_owned()
+            if adapter
+                .clone()
                 .schedule_background_sync(statsig_runtime)
                 .await
+                .is_ok()
             {
-                Ok(()) => return Ok(()),
-                Err(_) => {
-                    // Carry on and try  next adapter
-                    log_i!(
-                        TAG,
-                        "Skipping schedule bg sync for {}",
-                        adapter.get_type_name()
-                    );
-                }
+                self.retries_failed_start
+                    .store(adapter.retries_failed_start(), Ordering::Relaxed);
+                return Ok(());
             }
+            log_i!(
+                TAG,
+                "Skipping schedule bg sync for {}",
+                adapter.get_type_name()
+            );
         }
         Ok(())
+    }
+
+    fn retries_failed_start(&self) -> bool {
+        self.retries_failed_start.load(Ordering::Relaxed)
     }
 
     async fn shutdown(
@@ -207,6 +258,10 @@ impl SpecsAdapter for StatsigCustomizedSpecsAdapter {
             let _ = adapter.shutdown(timeout_for_each, statsig_runtime).await;
         }
         Ok(())
+    }
+
+    fn is_local_only(&self) -> bool {
+        self.adapters.iter().all(|adapter| adapter.is_local_only())
     }
 
     fn get_type_name(&self) -> String {

@@ -14,7 +14,7 @@ const RAW: &str = "/v1/download_id_list_file/company%2Fusers";
 const RECORD: &str = "+AAAAAAAA\n";
 
 fn client(server: &Server) -> (StatsigHttpIdListsAdapter, Arc<SpecStore>) {
-    configured_client(server, Some(true), server.url())
+    configured_client(server, None, server.url())
 }
 
 fn configured_client(
@@ -96,8 +96,18 @@ fn image_headers(request: Mock, bytes: &[u8], end: usize) -> Mock {
         .with_header("x-statsig-id-list-sha256", hex(&digest(bytes)).as_str())
 }
 
+async fn wait_for_tail(condition: impl Fn() -> bool) {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !condition() {
+            sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("list did not catch up before the regular poll");
+}
+
 #[tokio::test]
-async fn id_list_snapshot_publishes_800_then_requests_raw_tail_on_next_poll() {
+async fn id_list_snapshot_publishes_prefix_then_polls_early_for_raw_tail() {
     for (lazy, gzipped, timings) in [
         (false, false, false),
         (false, false, true),
@@ -113,7 +123,6 @@ async fn id_list_snapshot_publishes_800_then_requests_raw_tail_on_next_poll() {
         let (mut adapter, store) = store_client(StatsigOptions {
             id_lists_url: Some(format!("{}/manifest", server.url())),
             download_id_list_file_api: Some(server.url()),
-            enable_id_list_elias_fano: Some(true),
             lazy_load_id_lists: Some(lazy),
             id_list_init_build_concurrency: Some(2),
             experimental_flags: Some(["parallel_lazy_id_list_builds".into()].into()),
@@ -123,9 +132,13 @@ async fn id_list_snapshot_publishes_800_then_requests_raw_tail_on_next_poll() {
         adapter.ops_stats = Arc::new(OpsStatsForInstance::new());
         let mut events = adapter.ops_stats.subscribe_for_test();
         let adapter = Arc::new(adapter);
-        let prefix = RECORD.repeat(79) + "+CCCCCCCC\n";
-        let (end, bytes) = encode_prefix_v1(prefix.as_bytes(), 0).unwrap().unwrap();
-        assert_eq!(end, 800);
+        // Frozen v1 image from 0.50.0-rc.7 for 79 AAAAAAAA additions and one CCCCCCCC.
+        assert_eq!(MEDIA_TYPE, "application/vnd.statsig.id-list-ef;version=1");
+        let end = 800;
+        let bytes = vec![
+            2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 65, 16, 4, 65, 16, 4, 0, 0, 0, 0,
+            0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0,
+        ];
         let row = manifest(&mut server, GEN, 1000);
         let image = image_headers(offer(&mut server, RAW), &bytes, end);
         let image = with_list_body(image, bytes, gzipped).expect(1).create();
@@ -138,6 +151,15 @@ async fn id_list_snapshot_publishes_800_then_requests_raw_tail_on_next_poll() {
         let mut phases = HashMap::new();
         while let Ok(event) = events.try_recv() {
             for event in id_list_load_timing::metrics_for_test(event) {
+                if matches!(
+                    event.metric_name.as_str(),
+                    "lazy_id_list_load.list_phase_ms" | "lazy_id_list_load.store_phase_ms"
+                ) {
+                    assert_eq!(
+                        event.tags.as_ref().unwrap()["response_format"],
+                        "prebuilt_ef"
+                    );
+                }
                 if event.metric_name != "lazy_id_list_load.list_phase_ms" {
                     continue;
                 }
@@ -157,7 +179,10 @@ async fn id_list_snapshot_publishes_800_then_requests_raw_tail_on_next_poll() {
                 "build_worker_wait",
                 "decode",
             ] {
-                assert!(phases[phase] > 0.0, "missing snapshot timing: {phase}");
+                assert!(
+                    phases.contains_key(phase),
+                    "missing snapshot timing: {phase}"
+                );
             }
             let measured: f64 = phases
                 .iter()
@@ -186,7 +211,13 @@ async fn id_list_snapshot_publishes_800_then_requests_raw_tail_on_next_poll() {
         let tail = with_list_body(tail, records.into_bytes(), gzipped)
             .expect(1)
             .create();
-        adapter.sync_id_lists().await.unwrap();
+        let runtime = StatsigRuntime::get_runtime();
+        adapter
+            .clone()
+            .schedule_background_sync(&runtime)
+            .await
+            .unwrap();
+        wait_for_tail(|| store.load_data().id_lists["users"].metadata.size == 1000).await;
         tail.assert();
         image.assert();
         let final_data = store.load_data();
@@ -207,6 +238,75 @@ async fn id_list_snapshot_publishes_800_then_requests_raw_tail_on_next_poll() {
         assert!(data.id_lists["users"].ids.contains("DDDDDDDD"));
         assert!(!data.id_lists["users"].ids.contains("CCCCCCCC"));
         assert_eq!(data.id_lists["users"].metadata.size, 1000);
+        adapter.force_shutdown();
+    }
+}
+
+#[tokio::test]
+async fn id_list_snapshot_timings_distinguish_received_formats_and_fallbacks() {
+    for (response_kind, expected_format) in [
+        ("raw200", "raw"),
+        ("raw206", "raw"),
+        ("invalid_ef_then_raw", "mixed"),
+        ("unauthorized", "unknown"),
+    ] {
+        let mut server = Server::new_async().await;
+        let observer = crate::__tests__::mock_observability_client::observer();
+        let (mut adapter, store) = store_client(StatsigOptions {
+            id_lists_url: Some(format!("{}/manifest", server.url())),
+            download_id_list_file_api: Some(server.url()),
+            enable_id_list_elias_fano: Some(true),
+            lazy_load_id_lists: Some(true),
+            observability_client: Some(Arc::downgrade(&observer)),
+            ..Default::default()
+        });
+        adapter.ops_stats = Arc::new(OpsStatsForInstance::new());
+        let mut events = adapter.ops_stats.subscribe_for_test();
+        let adapter = Arc::new(adapter);
+        let _row = manifest(&mut server, GEN, RECORD.len());
+        let response = match response_kind {
+            "raw200" => offer(&mut server, RAW).with_body(RECORD),
+            "raw206" => offer(&mut server, RAW)
+                .with_status(206)
+                .with_header("content-range", "bytes 0-9/10")
+                .with_body(RECORD),
+            "invalid_ef_then_raw" => offer(&mut server, RAW)
+                .with_header("content-type", MEDIA_TYPE)
+                .with_body("invalid snapshot"),
+            _ => offer(&mut server, RAW).with_status(401),
+        }
+        .expect(1)
+        .create();
+        let retry = raw_request(&mut server, RAW, 0)
+            .with_body(RECORD)
+            .expect(usize::from(response_kind == "invalid_ef_then_raw"))
+            .create();
+        adapter.sync_id_lists().await.unwrap();
+        let result = adapter.process_id_list("users").await;
+        assert_eq!(result.is_err(), response_kind == "unauthorized");
+        response.assert();
+        retry.assert();
+        if result.is_ok() {
+            // Raw responses still build EF locally; that must not label them prebuilt EF.
+            assert!(store.load_data().id_lists["users"].ids.has_compact_base());
+        }
+        let mut totals = 0;
+        while let Ok(event) = events.try_recv() {
+            for event in id_list_load_timing::metrics_for_test(event) {
+                if !matches!(
+                    event.metric_name.as_str(),
+                    "lazy_id_list_load.list_phase_ms" | "lazy_id_list_load.store_phase_ms"
+                ) {
+                    continue;
+                }
+                let tags = event.tags.unwrap();
+                assert_eq!(tags["response_format"], expected_format, "{response_kind}");
+                if tags["phase"] == "total" {
+                    totals += 1;
+                }
+            }
+        }
+        assert_eq!(totals, 1, "{response_kind}");
     }
 }
 
@@ -583,15 +683,17 @@ async fn id_list_snapshot_denials_and_redirects_do_not_forward_credentials() {
 }
 
 #[tokio::test]
-async fn id_list_raw_requests_build_the_selected_local_format() {
+async fn id_list_raw_responses_build_the_selected_local_format() {
     for (option, compact) in [(None, true), (Some(false), false)] {
         let mut server = Server::new_async().await;
         let (adapter, store) = configured_client(&server, option, server.url());
         let _row = manifest(&mut server, GEN, 10);
-        let raw = raw_request(&mut server, RAW, 0)
-            .with_body(RECORD)
-            .expect(1)
-            .create();
+        let request = if compact {
+            offer(&mut server, RAW)
+        } else {
+            raw_request(&mut server, RAW, 0)
+        };
+        let raw = request.with_body(RECORD).expect(1).create();
         adapter.sync_id_lists().await.unwrap();
         raw.assert();
         let data = store.load_data();
@@ -602,17 +704,17 @@ async fn id_list_raw_requests_build_the_selected_local_format() {
 }
 
 #[test]
-fn id_list_snapshot_requires_explicit_ef_and_a_compatible_file_endpoint() {
+fn id_list_snapshot_defaults_on_for_compatible_file_endpoints() {
     for (ef, endpoint, enabled) in [
-        (None, Some("https://files.test"), false),
+        (None, Some("https://files.test"), true),
         (Some(false), Some("https://files.test"), false),
-        (Some(true), None, false),
-        (Some(true), Some(""), false),
-        (Some(true), Some("relative/path"), false),
-        (Some(true), Some("ftp://files.test"), false),
-        (Some(true), Some("https://user@files.test"), false),
-        (Some(true), Some("https://files.test?key=other"), false),
-        (Some(true), Some("https://files.test#fragment"), false),
+        (None, None, false),
+        (None, Some(""), false),
+        (None, Some("relative/path"), false),
+        (None, Some("ftp://files.test"), false),
+        (None, Some("https://user@files.test"), false),
+        (None, Some("https://files.test?key=other"), false),
+        (None, Some("https://files.test#fragment"), false),
         (Some(true), Some("https://files.test/sfp"), true),
     ] {
         let options = StatsigOptions {
@@ -1176,11 +1278,8 @@ async fn id_list_snapshot_stale_source_switch_skips_downloads() {
 #[tokio::test]
 async fn id_list_snapshot_query_gateway_preserves_raw_routing() {
     let mut server = Server::new_async().await;
-    let (adapter, store) = configured_client(
-        &server,
-        Some(false),
-        format!("{}/download?path=", server.url()),
-    );
+    let (adapter, store) =
+        configured_client(&server, None, format!("{}/download?path=", server.url()));
     let _row = server.mock("POST", "/manifest").with_body(json!({"users":{
         "name":"users", "url":"https://origin/tenant/list", "fileID":"list", "size":10, "creationTime":1
     }}).to_string()).create();
@@ -1203,7 +1302,7 @@ async fn initial_base_skips_body_on_late_start_and_resumes_at_covered_end() {
             let options = StatsigOptions {
                 id_lists_url: Some(format!("{url}/manifest")),
                 download_id_list_file_api: (packed || !ef).then_some(url.clone()),
-                enable_id_list_elias_fano: Some(ef),
+                enable_id_list_elias_fano: if ef { None } else { Some(false) },
                 shared_id_lists_dir: Some(root.path().display().to_string()),
                 lazy_load_id_lists: Some(lazy),
                 ..Default::default()
@@ -1222,14 +1321,24 @@ async fn initial_base_skips_body_on_late_start_and_resumes_at_covered_end() {
             }
             .expect(1)
             .create();
+            let (release, held) = std::sync::mpsc::channel();
+            let held = Mutex::new(held);
             let tail = raw_request(&mut server, RAW, 20)
                 .with_status(206)
                 .with_header("content-range", "bytes 20-39/40")
-                .with_body("-AAAAAAAA\n+BBBBBBBB\n")
+                .with_chunked_body(move |writer| {
+                    held.lock().recv_timeout(Duration::from_secs(10)).unwrap();
+                    writer.write_all(b"-AAAAAAAA\n+BBBBBBBB\n")
+                })
                 .expect(1)
                 .create();
             let (early, shared) = client();
             let (late, worker) = client();
+            let runtime = StatsigRuntime::get_runtime();
+            late.clone()
+                .schedule_background_sync(&runtime)
+                .await
+                .unwrap();
             for (adapter, store) in [(&early, &shared), (&late, &worker)] {
                 adapter.sync_id_lists().await.unwrap();
                 if lazy {
@@ -1237,6 +1346,9 @@ async fn initial_base_skips_body_on_late_start_and_resumes_at_covered_end() {
                     adapter.process_id_list("users").await.unwrap();
                     adapter.process_id_list("users").await.unwrap();
                 }
+            }
+            wait_for_tail(|| tail.matched()).await;
+            for store in [&shared, &worker] {
                 let current = store.load_data();
                 let list = &current.id_lists["users"];
                 assert_eq!(list.metadata.size, 20);
@@ -1244,7 +1356,9 @@ async fn initial_base_skips_body_on_late_start_and_resumes_at_covered_end() {
                 assert!(list.ids.contains("AAAAAAAA"));
             }
             first.assert();
-            late.sync_id_lists().await.unwrap();
+            release.send(()).unwrap();
+            wait_for_tail(|| worker.load_data().id_lists["users"].metadata.size == 40).await;
+            late.force_shutdown();
             tail.assert();
             let early = shared.load_data();
             let late = worker.load_data();

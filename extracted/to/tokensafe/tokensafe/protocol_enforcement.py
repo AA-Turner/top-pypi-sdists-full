@@ -16,7 +16,7 @@ import os
 import re
 import shlex
 import time
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 MODE_OFF = "off"
 MODE_ADVISE = "advise"
@@ -26,11 +26,21 @@ _MODES = (MODE_OFF, MODE_ADVISE, MODE_DENY)
 DEFAULT_MIN_LINES = 250
 DEFAULT_MIN_BYTES = 8000
 DEFAULT_MAX_DENIALS = 3
+DEFAULT_MAX_BOUNDED_LINES = 200
+# Per-agent defaults for unbounded code reads. ZCode serves a 64-message
+# window and its sessions read 150-400 line TSX files whole; the generic
+# 250-line/8KB bar let all but one slip by (session 37f4b0ab, 2026-12-15).
+_AGENT_READ_THRESHOLDS = {
+    "zcode": {"min_lines": 120, "min_bytes": 4000},
+}
+REPEAT_READ_MIN_LINES = 50
+REPEAT_READ_MIN_BYTES = 1500
 
 CODE_EXTS = {
     ".py", ".ts", ".tsx", ".js", ".jsx", ".go", ".rs", ".java", ".kt", ".swift",
     ".c", ".cpp", ".h", ".hpp", ".cs", ".rb", ".php", ".vue", ".svelte",
 }
+WIDE_READ_EXTS = CODE_EXTS | {".css", ".scss", ".sass", ".less"}
 
 # Modern MCP surface plus the legacy FULL_TOOLS names. Bare ambiguous host
 # names (list_dir, grep, glob) are deliberately excluded: a host's native
@@ -117,11 +127,18 @@ def _as_bool(value: Any, default: bool = False) -> bool:
     return str(value).strip().lower() not in ("0", "false", "no", "off", "disabled", "none", "")
 
 
-def _options() -> Dict[str, Any]:
+def _options(agent: str = "") -> Dict[str, Any]:
     block = _config_block()
+    agent_defaults = _AGENT_READ_THRESHOLDS.get(str(agent or "").strip().lower()) or {}
+    min_lines = block.get("min_lines")
+    if min_lines in (None, ""):
+        min_lines = agent_defaults.get("min_lines") or DEFAULT_MIN_LINES
+    min_bytes = block.get("min_bytes")
+    if min_bytes in (None, ""):
+        min_bytes = agent_defaults.get("min_bytes") or DEFAULT_MIN_BYTES
     return {
-        "min_lines": int(block.get("min_lines") or DEFAULT_MIN_LINES),
-        "min_bytes": int(block.get("min_bytes") or DEFAULT_MIN_BYTES),
+        "min_lines": int(min_lines or DEFAULT_MIN_LINES),
+        "min_bytes": int(min_bytes or DEFAULT_MIN_BYTES),
         "max_denials_before_degrade": int(
             block.get("max_denials_before_degrade") or DEFAULT_MAX_DENIALS
         ),
@@ -343,31 +360,107 @@ def _resolve_path(tool_input: Dict[str, Any], cwd: str = "") -> str:
     return os.path.abspath(os.path.join(cwd or os.getcwd(), raw))
 
 
-def read_facts(tool_input: Dict[str, Any], cwd: str = "") -> Optional[Dict[str, Any]]:
-    """Facts for an unbounded read of a large code file, else None."""
+def _repeat_read_in_session(session_id: str, path: str) -> bool:
+    """True when this session already Read this exact file (any range)."""
+    if not session_id:
+        return False
+    try:
+        from tokensafe.paths import resolve_data_dir
+        state_path = os.path.join(resolve_data_dir(), "read_dedupe.json")
+        with open(state_path, "r", encoding="utf-8") as fh:
+            state = json.load(fh)
+        if not isinstance(state, dict):
+            return False
+        prefix = f"{session_id}::{os.path.realpath(path)}::"
+        return any(str(key).startswith(prefix) for key in state)
+    except Exception:
+        return False
+
+
+def _max_bounded_lines() -> int:
+    raw = os.environ.get("TOKENSAFE_MAX_BOUNDED_READ_LINES")
+    try:
+        return max(50, int(raw)) if raw not in (None, "") else DEFAULT_MAX_BOUNDED_LINES
+    except (TypeError, ValueError):
+        return DEFAULT_MAX_BOUNDED_LINES
+
+
+def _extract_read_bounds(tool_input: Dict[str, Any]) -> Tuple[Optional[int], Optional[int], Optional[int]]:
+    def _to_int(val: Any) -> Optional[int]:
+        if val is None or val == "":
+            return None
+        try:
+            return int(val)
+        except (TypeError, ValueError):
+            return None
+
+    start = None
+    for k in ("StartLine", "startLine", "start_line", "offset"):
+        start = _to_int(tool_input.get(k))
+        if start is not None:
+            break
+    end = None
+    for k in ("EndLine", "endLine", "end_line"):
+        end = _to_int(tool_input.get(k))
+        if end is not None:
+            break
+    limit = _to_int(tool_input.get("limit"))
+    return start, end, limit
+
+
+def read_facts(tool_input: Dict[str, Any], cwd: str = "",
+               agent: str = "", session_id: str = "") -> Optional[Dict[str, Any]]:
+    """Facts for an unbounded or overly wide read of a large code/CSS file, else None.
+
+    A repeated Read of the same code file within one session counts as a
+    bypass at a lower size floor (REPEAT_READ_MIN_*): the context already
+    holds the first copy."""
     if not isinstance(tool_input, dict):
         return None
-    if any(tool_input.get(key) is not None for key in _READ_BOUND_KEYS):
-        return None
+    has_any_bound = any(tool_input.get(key) is not None for key in _READ_BOUND_KEYS)
+    max_bounded = _max_bounded_lines()
+    is_wide_range = False
+    if has_any_bound:
+        start, end, limit = _extract_read_bounds(tool_input)
+        if limit is not None and limit <= max_bounded:
+            return None
+        if start is not None and end is not None:
+            if (end - start + 1) <= max_bounded:
+                return None
+            is_wide_range = True
+        elif start is not None and end is None and limit is None:
+            # StartLine without EndLine/limit reads to EOF unless clamped.
+            is_wide_range = True
+        elif limit is not None and limit > max_bounded:
+            is_wide_range = True
+        else:
+            return None
     path = _resolve_path(tool_input, cwd)
     if not path or not os.path.isfile(path):
         return None
-    if os.path.splitext(path)[1].lower() not in CODE_EXTS:
+    ext = os.path.splitext(path)[1].lower()
+    allowed_exts = WIDE_READ_EXTS if is_wide_range else CODE_EXTS
+    if ext not in allowed_exts:
         return None
     try:
-        opts = _options()
+        opts = _options(agent)
         size = os.path.getsize(path)
+        repeat = _repeat_read_in_session(session_id, path)
         if size < opts["min_bytes"]:
-            return None
+            if not (repeat and size >= REPEAT_READ_MIN_BYTES):
+                return None
         with open(path, "r", encoding="utf-8", errors="ignore") as f:
             lines = sum(1 for _ in f)
         if lines < opts["min_lines"]:
-            return None
+            if not (repeat and lines >= REPEAT_READ_MIN_LINES):
+                return None
         return {
             "path": path,
             "lines": lines,
             "bytes": size,
             "tokens": max(1, size // 4),
+            "repeat": bool(repeat),
+            "wide_range": bool(is_wide_range),
         }
     except Exception:
         return None
@@ -387,20 +480,26 @@ def _record_bypass(tracker: Optional[Any], session_id: str, kind: str,
             "tool": tool,
             "file": os.path.basename(str((facts or {}).get("path") or "")),
             "lines": int((facts or {}).get("lines") or 0),
+            "repeat": bool((facts or {}).get("repeat")),
         },
     )
 
 
 def _deny_or_advise(tracker: Optional[Any], session_id: str, kind: str,
                     reason: str, facts: Optional[Dict[str, Any]],
-                    workspace: str = "", tool: str = "") -> Dict[str, Any]:
+                    workspace: str = "", tool: str = "",
+                    advisory: str = "") -> Dict[str, Any]:
     mode = enforcement_mode()
     if mode == MODE_OFF:
         return _allow()
     tokens = int((facts or {}).get("tokens") or 0)
     if mode == MODE_ADVISE:
         _record_bypass(tracker, session_id, kind, "advise", facts, tool)
-        return _allow()
+        out = _allow()
+        if advisory:
+            out["advisory"] = advisory
+            out["kind"] = kind
+        return out
     denials = _count_denials(tracker, session_id)
     if _should_degrade(tracker, session_id, kind, denials, workspace):
         _record_bypass(tracker, session_id, kind, "degraded", facts, tool)
@@ -411,22 +510,30 @@ def _deny_or_advise(tracker: Optional[Any], session_id: str, kind: str,
 
 def read_verdict(tool_input: Dict[str, Any], cwd: str = "", workspace: str = "",
                  session_id: str = "", tracker: Optional[Any] = None,
-                 tool: str = "") -> Dict[str, Any]:
-    facts = read_facts(tool_input, cwd)
+                 tool: str = "", agent: str = "") -> Dict[str, Any]:
+    facts = read_facts(tool_input, cwd, agent=agent, session_id=session_id)
     if not facts:
         return _allow()
     if not _in_workspace(facts["path"], workspace or cwd):
         return _allow()
+    name = os.path.basename(facts["path"])
+    lead = "Repeat Read" if facts.get("repeat") else "Unbounded Read"
     reason = (
         f"[TokenSafe MCP enforcement] Blocked unbounded read of "
-        f"'{os.path.basename(facts['path'])}' ({facts['lines']} lines, "
+        f"'{name}' ({facts['lines']} lines, "
         f"~{facts['tokens']:,} tokens). Use "
         f"tokensafe:smart_read_file(path='{facts['path']}', symbol='<symbol>') "
         f"to fetch just the slice you need (force_full=true only when the whole body is "
         f"required). Bounded reads with start/end stay allowed."
     )
+    advisory = (
+        f"[TokenSafe MCP protocol] {lead} of '{name}' ({facts['lines']} lines, "
+        f"~{facts['tokens']:,} tokens) bypassed tokensafe:smart_read_file. Use "
+        f"smart_read_file(path='{facts['path']}', symbol=...) or a bounded range; "
+        f"images/screenshots go through include_image=true."
+    )
     return _deny_or_advise(tracker, session_id, "read", reason, facts,
-                           workspace or cwd, tool)
+                           workspace or cwd, tool, advisory=advisory)
 
 
 def search_verdict(tool_name: str, tool_input: Dict[str, Any] = None,

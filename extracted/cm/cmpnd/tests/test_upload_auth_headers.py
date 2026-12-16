@@ -1,8 +1,9 @@
-"""The API key rides an upload PUT only to the configured endpoint's origin.
+"""The API key rides an upload PUT only to the API address's origin.
 
-Serve advertises an absolute ``upload_url`` and authenticates its upload routes
-with the API key. The SDK sends the URL as given, so the origin check
-is the only thing standing between the key and a URL that names another host.
+Serve advertises an absolute ``upload_url`` on the address the request arrived
+on, the API address, and authenticates its upload routes with the API key. The
+SDK sends the URL as given, so the origin check is the only thing standing
+between the key and a URL that names another host.
 """
 
 from __future__ import annotations
@@ -10,8 +11,11 @@ from __future__ import annotations
 import pytest
 
 from cmpnd._http import upload_auth_headers
+from cmpnd_ingest import endpoints
+from cmpnd_ingest.endpoints import Endpoints
 
 _ENDPOINT = "https://app.cmpnd.ai"
+_ENDPOINTS = Endpoints(_ENDPOINT)
 _KEY = "ct_test_key"
 
 
@@ -31,7 +35,7 @@ _KEY = "ct_test_key"
     ],
 )
 def test_sends_the_key_to_the_endpoint_origin(upload_url: str, endpoint: str) -> None:
-    assert upload_auth_headers(upload_url, endpoint, _KEY) == {"X-API-Key": _KEY}
+    assert upload_auth_headers(upload_url, Endpoints(endpoint), _KEY) == {"X-API-Key": _KEY}
 
 
 @pytest.mark.parametrize(
@@ -52,8 +56,29 @@ def test_sends_the_key_to_the_endpoint_origin(upload_url: str, endpoint: str) ->
     ],
 )
 def test_withholds_the_key_from_any_other_origin(upload_url: str) -> None:
-    assert upload_auth_headers(upload_url, _ENDPOINT, _KEY) == {}
+    assert upload_auth_headers(upload_url, _ENDPOINTS, _KEY) == {}
 
 
 def test_withholds_the_key_when_none_is_configured() -> None:
-    assert upload_auth_headers("https://app.cmpnd.ai/api/v1/deployments/d_abc/source", _ENDPOINT, "") == {}
+    assert upload_auth_headers("https://app.cmpnd.ai/api/v1/deployments/d_abc/source", _ENDPOINTS, "") == {}
+
+
+def test_the_hosted_platform_sends_the_key_to_the_api_host_only() -> None:
+    hosted = Endpoints("https://platform.cmpnd.ai")
+    assert upload_auth_headers("https://api.cmpnd.ai/api/v1/deployments/d_abc/source", hosted, _KEY) == {
+        "X-API-Key": _KEY
+    }
+    for other in ("https://platform.cmpnd.ai", "https://ingest.cmpnd.ai"):
+        assert upload_auth_headers(f"{other}/api/v1/deployments/d_abc/source", hosted, _KEY) == {}
+
+
+def test_the_key_goes_to_the_api_origin_the_platform_states(monkeypatch: pytest.MonkeyPatch) -> None:
+    stated = endpoints.Addresses(
+        app="http://localhost:8081", api="http://localhost:9001", ingest="http://localhost:9002"
+    )
+    monkeypatch.setattr(endpoints, "_discover", lambda app, api_key: stated)
+    split = Endpoints("http://localhost:8081")
+    assert upload_auth_headers("http://localhost:9001/api/v1/optimizations/op_1/bundle", split, _KEY) == {
+        "X-API-Key": _KEY
+    }
+    assert upload_auth_headers("http://localhost:8081/api/v1/optimizations/op_1/bundle", split, _KEY) == {}

@@ -130,10 +130,41 @@ pub fn shell_quote(word: &str) -> String {
     quoted
 }
 
+/// Split a documented `host:port` target into the ssh host and an optional
+/// explicit port (PM-035): the help text documents `host:port`, but ssh
+/// takes the port through `-p` — passed verbatim, `localhost:2222` became
+/// a DNS name. Bracketed IPv6 (`[::1]:2222`) splits at `]:`; otherwise a
+/// LAST colon whose suffix is all digits splits only when the host part
+/// carries no other colon, so unbracketed IPv6 literals (`::1`), plain
+/// aliases, and `user@host` pass through untouched.
+fn split_target_port(target: &str) -> (&str, Option<&str>) {
+    let is_port = |s: &str| !s.is_empty() && s.len() <= 5 && s.bytes().all(|b| b.is_ascii_digit());
+    if let Some(rest) = target.strip_prefix('[') {
+        if let Some(close) = rest.find(']') {
+            // ssh's command line takes a bare address: unbracket the host.
+            let host = &target[1..close + 1];
+            if let Some(port) = target[close + 2..].strip_prefix(':') {
+                if is_port(port) {
+                    return (host, Some(port));
+                }
+            }
+        }
+        return (target, None);
+    }
+    if let Some(colon) = target.rfind(':') {
+        let (host, port) = (&target[..colon], &target[colon + 1..]);
+        if is_port(port) && !host.contains(':') {
+            return (host, Some(port));
+        }
+    }
+    (target, None)
+}
+
 /// The ssh invocation a `--machine <label>` relay runs: `ssh` with
 /// non-interactive auth for one-shot commands, a forced pty for attach
 /// (the remote passthrough client needs a terminal to raw; ssh then owns
-/// the local terminal's raw mode), the profile's target, and the par-mux
+/// the local terminal's raw mode), the profile's target — with the
+/// documented `host:port` shape split into `-p` (PM-035) — and the par-mux
 /// command line rebuilt from the relayed arguments.
 pub fn ssh_relay_command(target: &str, relayed_args: &[String], interactive: bool) -> Vec<String> {
     let mut command = vec!["ssh".to_string()];
@@ -142,10 +173,22 @@ pub fn ssh_relay_command(target: &str, relayed_args: &[String], interactive: boo
     } else {
         // A scripted relay must fail fast rather than hang on a prompt:
         // credentials live with the user's ssh agent/config, and a
-        // missing key is an error, not a password question.
+        // missing key is an error, not a password question. PM-011: a
+        // host that accepts TCP but never speaks would otherwise hang the
+        // one-shot relay forever — bound the connect and the liveness
+        // probes (attach keeps ssh's own defaults: an interactive session
+        // may legitimately wait).
         command.extend(["-o".to_string(), "BatchMode=yes".to_string()]);
+        command.extend(["-o".to_string(), "ConnectTimeout=10".to_string()]);
+        command.extend(["-o".to_string(), "ServerAliveInterval=5".to_string()]);
+        command.extend(["-o".to_string(), "ServerAliveCountMax=2".to_string()]);
     }
-    command.push(target.to_string());
+    // PM-035: the documented host:port shape rides ssh's -p flag.
+    let (host, port) = split_target_port(target);
+    if let Some(port) = port {
+        command.extend(["-p".to_string(), port.to_string()]);
+    }
+    command.push(host.to_string());
     let mut remote = String::from("par-mux");
     for arg in relayed_args {
         remote.push(' ');
@@ -239,6 +282,62 @@ mod tests {
         .is_err());
     }
 
+    /// PM-011: a one-shot relay bounds the connect (ConnectTimeout) and
+    /// the host's liveness (ServerAlive*), so a TCP-accepting but silent
+    /// host fails the relay inside ~15 s instead of hanging forever;
+    /// attach stays on ssh's own defaults.
+    #[test]
+    fn one_shot_relays_carry_connect_and_liveness_timeouts() {
+        let argv = ssh_relay_command("paul@host", &["--cmd".into(), "version".into()], false);
+        for flag in [
+            "BatchMode=yes",
+            "ConnectTimeout=10",
+            "ServerAliveInterval=5",
+            "ServerAliveCountMax=2",
+        ] {
+            assert!(
+                argv.windows(2).any(|w| w[0] == "-o" && w[1] == flag),
+                "missing -o {flag} in {argv:?}"
+            );
+        }
+        let attach_argv = ssh_relay_command("lab", &["attach".into()], true);
+        assert!(
+            !attach_argv.contains(&"ConnectTimeout=10".to_string()),
+            "attach keeps ssh's own connect defaults"
+        );
+    }
+
+    /// PM-035: the documented `host:port` shape rides ssh's `-p` flag —
+    /// passed verbatim, `localhost:2222` became a DNS name.
+    #[test]
+    fn a_documented_host_port_target_splits_into_dash_p() {
+        let cmd = ssh_relay_command("localhost:2222", &[], false);
+        let pos = cmd.iter().position(|arg| arg == "-p").expect("port flag");
+        assert_eq!(cmd[pos + 1], "2222");
+        assert_eq!(cmd[pos + 2], "localhost");
+        // user@host:port splits the same way.
+        let cmd = ssh_relay_command("paul@lab:2200", &[], false);
+        let pos = cmd.iter().position(|arg| arg == "-p").expect("port flag");
+        assert_eq!(cmd[pos + 1], "2200");
+        assert_eq!(cmd[pos + 2], "paul@lab");
+    }
+
+    /// PM-035: bracketed IPv6 with a port splits and unbrackets; an
+    /// unbracketed IPv6 literal, an alias, and a non-numeric suffix pass
+    /// through verbatim.
+    #[test]
+    fn ipv6_and_alias_targets_keep_their_verbatim_shapes() {
+        let cmd = ssh_relay_command("[::1]:2200", &[], false);
+        let pos = cmd.iter().position(|arg| arg == "-p").expect("port flag");
+        assert_eq!(cmd[pos + 1], "2200");
+        assert_eq!(cmd[pos + 2], "::1");
+        for target in ["::1", "myalias", "host:abc", "[::1]"] {
+            let cmd = ssh_relay_command(target, &[], false);
+            assert!(!cmd.contains(&"-p".to_string()), "{target} must not split");
+            assert_eq!(cmd.iter().position(|arg| arg == target), Some(9));
+        }
+    }
+
     #[test]
     fn relay_commands_quote_for_the_remote_shell() {
         assert_eq!(
@@ -251,6 +350,12 @@ mod tests {
                 "ssh".to_string(),
                 "-o".to_string(),
                 "BatchMode=yes".to_string(),
+                "-o".to_string(),
+                "ConnectTimeout=10".to_string(),
+                "-o".to_string(),
+                "ServerAliveInterval=5".to_string(),
+                "-o".to_string(),
+                "ServerAliveCountMax=2".to_string(),
                 "paul@host".to_string(),
                 "par-mux --cmd 'send-keys -t %0 hi there'".to_string(),
             ]

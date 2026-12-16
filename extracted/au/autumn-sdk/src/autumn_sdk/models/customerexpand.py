@@ -12,6 +12,7 @@ CustomerExpand = Literal[
     "entities",
     "referrals",
     "payment_method",
+    "payment_methods",
     "billing_details",
     "subscriptions.plan",
     "purchases.plan",
@@ -19,4 +20,5 @@ CustomerExpand = Literal[
     "flags.feature",
     "billing_controls.auto_topups.purchase_limit",
     "pooled_contributions",
+    "account",
 ]

@@ -365,6 +365,7 @@ class CreateServiceRequestTypeDef(TypedDict):
     certificateArn: NotRequired[str]
     authType: NotRequired[AuthTypeType]
     idleTimeoutSeconds: NotRequired[int]
+    maxRequestDurationSeconds: NotRequired[int]
 
 
 class DeleteAccessLogSubscriptionRequestTypeDef(TypedDict):
@@ -828,6 +829,7 @@ class UpdateServiceRequestTypeDef(TypedDict):
     certificateArn: NotRequired[str]
     authType: NotRequired[AuthTypeType]
     idleTimeoutSeconds: NotRequired[int]
+    maxRequestDurationSeconds: NotRequired[int]
 
 
 CreateAccessLogSubscriptionResponseTypeDef = TypedDict(
@@ -1050,6 +1052,7 @@ UpdateServiceResponseTypeDef = TypedDict(
         "certificateArn": str,
         "authType": AuthTypeType,
         "idleTimeoutSeconds": int,
+        "maxRequestDurationSeconds": int,
         "ResponseMetadata": ResponseMetadataTypeDef,
     },
 )
@@ -1112,6 +1115,7 @@ CreateServiceResponseTypeDef = TypedDict(
         "status": ServiceStatusType,
         "authType": AuthTypeType,
         "idleTimeoutSeconds": int,
+        "maxRequestDurationSeconds": int,
         "dnsEntry": DnsEntryTypeDef,
         "ResponseMetadata": ResponseMetadataTypeDef,
     },
@@ -1176,6 +1180,7 @@ GetServiceResponseTypeDef = TypedDict(
         "status": ServiceStatusType,
         "authType": AuthTypeType,
         "idleTimeoutSeconds": int,
+        "maxRequestDurationSeconds": int,
         "failureCode": str,
         "failureMessage": str,
         "ResponseMetadata": ResponseMetadataTypeDef,

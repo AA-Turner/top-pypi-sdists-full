@@ -25,6 +25,7 @@ from shipmill.model import (
     PRECEDENCE,
     Condition,
     Item,
+    ItemFacts,
     ItemRef,
     Kind,
     Waiter,
@@ -64,12 +65,19 @@ def waits_on(repo: str, issue: Issue) -> tuple[ItemRef, ...]:
     pull requests of an IN_PROGRESS or AGENT_DRAFT note; and the open opportunity issues a
     request triaged as an opportunity is grouped into (S-094-6, #1643). S-153-4: each parsed
     once here, and one item under two spellings of its repo is one, the first"""
-    if issue.state in LINKED_STATES:
-        found = [ItemRef(repo, int(n)) for n in OPEN_PULL.findall(issue.note)]
-    elif issue.state == "BLOCKED":
-        found = [ItemRef.parse(w["ref"]) for w in WAIT.finditer(issue.note) if w["state"].lower() not in DONE]
-    elif issue.state == "TRIAGED" and issue.verdict == "opportunity" and not issue.proposal:
-        found = [ItemRef(repo, n) for n in issue.grouped]
+    if issue.state == "TRIAGED" and issue.verdict == "opportunity" and not issue.proposal:
+        return tuple(dict.fromkeys(ItemRef(repo, n) for n in issue.grouped))
+    return note_waits(repo, issue.state, issue.note)
+
+
+def note_waits(repo: str, state: str, note: str) -> tuple[ItemRef, ...]:
+    """#2947: what an open issue's state note says it waits on, as `status --item` reads it: the
+    open pull requests of an IN_PROGRESS or AGENT_DRAFT note, the not-closed targets of a BLOCKED
+    note (an `unknown` one among them), of this repo or another; none for any other state"""
+    if state in LINKED_STATES:
+        found = [ItemRef(repo, int(n)) for n in OPEN_PULL.findall(note)]
+    elif state == "BLOCKED":
+        found = [ItemRef.parse(w["ref"]) for w in WAIT.finditer(note) if w["state"].lower() not in DONE]
     else:
         found = []
     return tuple(dict.fromkeys(found))
@@ -170,27 +178,28 @@ def items(
         head = heads.get(n)
         # #2188: a closing head waits on what its check waits on, the items its why names
         checks = () if issue is None or head is None else item_status.check_waits(facts, head)
+        waits = tuple(
+            dict.fromkeys(
+                (
+                    *(pull_waits.get(n, ()) if issue is None else waits_on(facts.repo, issue)),
+                    *checks,
+                    *idle.get(n, ()),
+                )
+            )
+        )
+        record = ItemFacts(
+            ItemRef(facts.repo, n), kinds[n], waits_on=waits, parent=None if issue is None else issue.parent
+        )
         found[n] = Item(
-            n,
-            kinds[n],
+            record,
             holder,
             via,
             None if issue is None else item_status.accepts(facts, issue),
             decided.reason,
             named(decided.clears, via, carrier(lines, n)),
             decided.step,
-            tuple(
-                dict.fromkeys(
-                    (
-                        *(pull_waits.get(n, ()) if issue is None else waits_on(facts.repo, issue)),
-                        *checks,
-                        *idle.get(n, ()),
-                    )
-                )
-            ),
             conditions[n],
             blocking(facts.repo, n, holds, buckets),
-            None if issue is None else issue.parent,
             None if issue is None else dates.get(n),
         )
     return found

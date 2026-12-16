@@ -17,6 +17,8 @@ pub struct ClientInitResponseOptions {
     pub remove_id_type: Option<bool>,
     pub remove_default_value_gates: Option<bool>,
     pub previous_response_hash: Option<String>,
+    #[serde(skip)]
+    pub omit_gate_versions_from_checksum: bool,
     pub remove_experiments_in_layers: Option<bool>,
     pub experiments_in_layers_allowlist: Option<HashSet<String>>,
 }
@@ -44,6 +46,7 @@ impl Default for ClientInitResponseOptions {
             previous_response_hash: None,
             remove_experiments_in_layers: Some(false),
             experiments_in_layers_allowlist: None,
+            omit_gate_versions_from_checksum: false,
         }
     }
 }

@@ -10,13 +10,21 @@ use crate::dit_io::{
 };
 use crate::error::{OchreError, OchreResult};
 use crate::matrix::Matrix;
+use crate::preprocessing::math_utils::{
+    map_range_maybe_par, should_parallelize_cols, should_parallelize_matrix,
+};
+#[cfg(feature = "python")]
 use crate::preprocessing::py_helpers::{
     buffer_to_f64_1d, buffer_to_pooled_matrix, f64_slice_to_pybytes, matrix_to_pybytes,
     usize_slice_to_i64_pybytes,
 };
+#[cfg(feature = "python")]
 use crate::pymethods_with_dit;
+#[cfg(feature = "python")]
 use pyo3::buffer::PyBuffer;
+#[cfg(feature = "python")]
 use pyo3::prelude::*;
+#[cfg(feature = "python")]
 use pyo3::types::PyBytes;
 use rayon::prelude::*;
 use std::collections::HashMap;
@@ -271,58 +279,55 @@ pub fn f_regression(
         .sum();
     let y_norm = y_norm_sq.sqrt();
 
-    let results: Vec<(f64, f64)> = (0..p)
-        .into_par_iter()
-        .map(|j| {
-            if y_norm == 0.0 {
-                return if force_finite {
-                    (0.0, 1.0)
-                } else {
-                    (f64::NAN, f64::NAN)
-                };
-            }
-
-            let x_mean = if center {
-                let mut sum = 0.0;
-                for r in 0..n {
-                    sum += x.data[r * p + j];
-                }
-                sum / nf
+    let results: Vec<(f64, f64)> = map_range_maybe_par(p, should_parallelize_cols(n, p), |j| {
+        if y_norm == 0.0 {
+            return if force_finite {
+                (0.0, 1.0)
             } else {
-                0.0
+                (f64::NAN, f64::NAN)
             };
+        }
 
-            let mut dot = 0.0;
-            let mut x_norm_sq = 0.0;
-            for (r, &yv) in y.iter().enumerate().take(n) {
-                let dx = x.data[r * p + j] - x_mean;
-                let dy = yv - y_mean;
-                dot += dx * dy;
-                x_norm_sq += dx * dx;
+        let x_mean = if center {
+            let mut sum = 0.0;
+            for r in 0..n {
+                sum += x.data[r * p + j];
             }
-            let x_norm = x_norm_sq.sqrt();
-            if x_norm == 0.0 {
-                return if force_finite {
-                    (0.0, 1.0)
-                } else {
-                    (f64::NAN, f64::NAN)
-                };
-            }
+            sum / nf
+        } else {
+            0.0
+        };
 
-            let r = (dot / (x_norm * y_norm)).clamp(-1.0, 1.0);
-            let r2 = r * r;
-            if r2 >= 1.0 {
-                return if force_finite {
-                    (f64::MAX, 0.0)
-                } else {
-                    (f64::INFINITY, 0.0)
-                };
-            }
-            let f_val = (r2 / (1.0 - r2)) * dof;
-            let p_val = f_survival(f_val, 1.0, dof);
-            (f_val, p_val)
-        })
-        .collect();
+        let mut dot = 0.0;
+        let mut x_norm_sq = 0.0;
+        for (r, &yv) in y.iter().enumerate().take(n) {
+            let dx = x.data[r * p + j] - x_mean;
+            let dy = yv - y_mean;
+            dot += dx * dy;
+            x_norm_sq += dx * dx;
+        }
+        let x_norm = x_norm_sq.sqrt();
+        if x_norm == 0.0 {
+            return if force_finite {
+                (0.0, 1.0)
+            } else {
+                (f64::NAN, f64::NAN)
+            };
+        }
+
+        let r = (dot / (x_norm * y_norm)).clamp(-1.0, 1.0);
+        let r2 = r * r;
+        if r2 >= 1.0 {
+            return if force_finite {
+                (f64::MAX, 0.0)
+            } else {
+                (f64::INFINITY, 0.0)
+            };
+        }
+        let f_val = (r2 / (1.0 - r2)) * dof;
+        let p_val = f_survival(f_val, 1.0, dof);
+        (f_val, p_val)
+    });
 
     let mut scores = Vec::with_capacity(p);
     let mut pvalues = Vec::with_capacity(p);
@@ -368,47 +373,44 @@ pub fn f_classif(x: &Matrix, y: &[i64]) -> OchreResult<(Vec<f64>, Vec<f64>)> {
     let df_within = (n - k) as f64;
     let nf = n as f64;
 
-    let results: Vec<(f64, f64)> = (0..p)
-        .into_par_iter()
-        .map(|j| {
-            let mut total_sum = 0.0;
-            for r in 0..n {
-                total_sum += x.data[r * p + j];
-            }
-            let grand_mean = total_sum / nf;
+    let results: Vec<(f64, f64)> = map_range_maybe_par(p, should_parallelize_cols(n, p), |j| {
+        let mut total_sum = 0.0;
+        for r in 0..n {
+            total_sum += x.data[r * p + j];
+        }
+        let grand_mean = total_sum / nf;
 
-            let mut ss_between = 0.0;
-            let mut ss_within = 0.0;
-            for indices in &class_indices {
-                let nk = indices.len() as f64;
-                let mut c_sum = 0.0;
-                for &r in indices {
-                    c_sum += x.data[r * p + j];
-                }
-                let c_mean = c_sum / nk;
-                let diff_mean = c_mean - grand_mean;
-                ss_between += nk * diff_mean * diff_mean;
-                for &r in indices {
-                    let d = x.data[r * p + j] - c_mean;
-                    ss_within += d * d;
-                }
+        let mut ss_between = 0.0;
+        let mut ss_within = 0.0;
+        for indices in &class_indices {
+            let nk = indices.len() as f64;
+            let mut c_sum = 0.0;
+            for &r in indices {
+                c_sum += x.data[r * p + j];
             }
+            let c_mean = c_sum / nk;
+            let diff_mean = c_mean - grand_mean;
+            ss_between += nk * diff_mean * diff_mean;
+            for &r in indices {
+                let d = x.data[r * p + j] - c_mean;
+                ss_within += d * d;
+            }
+        }
 
-            let ms_between = ss_between / df_between;
-            let ms_within = ss_within / df_within;
-            if ms_within == 0.0 {
-                if ms_between == 0.0 {
-                    (f64::NAN, f64::NAN)
-                } else {
-                    (f64::INFINITY, 0.0)
-                }
+        let ms_between = ss_between / df_between;
+        let ms_within = ss_within / df_within;
+        if ms_within == 0.0 {
+            if ms_between == 0.0 {
+                (f64::NAN, f64::NAN)
             } else {
-                let f_val = ms_between / ms_within;
-                let p_val = f_survival(f_val, df_between, df_within);
-                (f_val, p_val)
+                (f64::INFINITY, 0.0)
             }
-        })
-        .collect();
+        } else {
+            let f_val = ms_between / ms_within;
+            let p_val = f_survival(f_val, df_between, df_within);
+            (f_val, p_val)
+        }
+    });
 
     let mut scores = Vec::with_capacity(p);
     let mut pvalues = Vec::with_capacity(p);
@@ -453,34 +455,31 @@ pub fn chi2(x: &Matrix, y: &[i64]) -> OchreResult<(Vec<f64>, Vec<f64>)> {
     let df = (k - 1) as f64;
     let nf = n as f64;
 
-    let results: Vec<(f64, f64)> = (0..p)
-        .into_par_iter()
-        .map(|j| {
-            let mut feature_sum = 0.0;
-            for r in 0..n {
-                feature_sum += x.data[r * p + j];
-            }
-            if feature_sum == 0.0 {
-                return (f64::NAN, f64::NAN);
-            }
+    let results: Vec<(f64, f64)> = map_range_maybe_par(p, should_parallelize_cols(n, p), |j| {
+        let mut feature_sum = 0.0;
+        for r in 0..n {
+            feature_sum += x.data[r * p + j];
+        }
+        if feature_sum == 0.0 {
+            return (f64::NAN, f64::NAN);
+        }
 
-            let mut chi2_val = 0.0;
-            for indices in &class_indices {
-                let class_prob = (indices.len() as f64) / nf;
-                let expected = class_prob * feature_sum;
-                let mut observed = 0.0;
-                for &r in indices {
-                    observed += x.data[r * p + j];
-                }
-                if expected > 0.0 {
-                    let diff = observed - expected;
-                    chi2_val += (diff * diff) / expected;
-                }
+        let mut chi2_val = 0.0;
+        for indices in &class_indices {
+            let class_prob = (indices.len() as f64) / nf;
+            let expected = class_prob * feature_sum;
+            let mut observed = 0.0;
+            for &r in indices {
+                observed += x.data[r * p + j];
             }
-            let p_val = chi2_survival(chi2_val, df);
-            (chi2_val, p_val)
-        })
-        .collect();
+            if expected > 0.0 {
+                let diff = observed - expected;
+                chi2_val += (diff * diff) / expected;
+            }
+        }
+        let p_val = chi2_survival(chi2_val, df);
+        (chi2_val, p_val)
+    });
 
     let mut scores = Vec::with_capacity(p);
     let mut pvalues = Vec::with_capacity(p);
@@ -518,14 +517,17 @@ fn select_columns_by_mask(x: &Matrix, mask: &[bool]) -> OchreResult<Matrix> {
     let p_in = x.cols;
     let p_out = selected_indices.len();
     let mut out = vec![0.0; n * p_out];
-    out.par_chunks_mut(p_out)
-        .enumerate()
-        .for_each(|(r, dst_row)| {
-            let src_row = &x.data[r * p_in..(r + 1) * p_in];
-            for (dst_c, &src_c) in selected_indices.iter().enumerate() {
-                dst_row[dst_c] = src_row[src_c];
-            }
-        });
+    let copy_row = |(r, dst_row): (usize, &mut [f64])| {
+        let src_row = &x.data[r * p_in..(r + 1) * p_in];
+        for (dst_c, &src_c) in selected_indices.iter().enumerate() {
+            dst_row[dst_c] = src_row[src_c];
+        }
+    };
+    if should_parallelize_matrix(n, p_out) {
+        out.par_chunks_mut(p_out).enumerate().for_each(copy_row);
+    } else {
+        out.chunks_exact_mut(p_out).enumerate().for_each(copy_row);
+    }
     Matrix::from_vec(n, p_out, out)
 }
 
@@ -545,17 +547,23 @@ fn inverse_select_columns_by_mask(x: &Matrix, mask: &[bool]) -> OchreResult<Matr
     let p_in = x.cols;
     let p_out = mask.len();
     let mut out = vec![0.0; n * p_out];
-    out.par_chunks_mut(p_out)
-        .enumerate()
-        .for_each(|(r, dst_row)| {
+    if n > 0 && p_out > 0 {
+        let copy_row = |(r, dst_row): (usize, &mut [f64])| {
             let src_row = &x.data[r * p_in..(r + 1) * p_in];
             for (src_c, &dst_c) in selected_indices.iter().enumerate() {
                 dst_row[dst_c] = src_row[src_c];
             }
-        });
+        };
+        if should_parallelize_matrix(n, p_out) {
+            out.par_chunks_mut(p_out).enumerate().for_each(copy_row);
+        } else {
+            out.chunks_exact_mut(p_out).enumerate().for_each(copy_row);
+        }
+    }
     Matrix::from_vec(n, p_out, out)
 }
 
+#[cfg(feature = "python")]
 fn mask_to_indices(mask: &[bool]) -> Vec<usize> {
     mask.iter()
         .enumerate()
@@ -687,12 +695,14 @@ impl VarianceThreshold {
     }
 }
 
+#[cfg(feature = "python")]
 #[pyclass(from_py_object, name = "VarianceThreshold")]
 #[derive(Clone)]
 pub struct PyVarianceThreshold {
     inner: VarianceThreshold,
 }
 
+#[cfg(feature = "python")]
 pymethods_with_dit!(PyVarianceThreshold, VarianceThreshold, {
     #[new]
     #[pyo3(signature = (threshold = 0.0, device = None))]
@@ -981,12 +991,14 @@ impl SelectKBest {
     }
 }
 
+#[cfg(feature = "python")]
 #[pyclass(from_py_object, name = "SelectKBest")]
 #[derive(Clone)]
 pub struct PySelectKBest {
     inner: SelectKBest,
 }
 
+#[cfg(feature = "python")]
 pymethods_with_dit!(PySelectKBest, SelectKBest, {
     #[new]
     #[pyo3(signature = (score_func_name = "f_classif".to_string(), k = Some(10), device = None))]
@@ -1246,12 +1258,14 @@ impl SelectPercentile {
     }
 }
 
+#[cfg(feature = "python")]
 #[pyclass(from_py_object, name = "SelectPercentile")]
 #[derive(Clone)]
 pub struct PySelectPercentile {
     inner: SelectPercentile,
 }
 
+#[cfg(feature = "python")]
 pymethods_with_dit!(PySelectPercentile, SelectPercentile, {
     #[new]
     #[pyo3(signature = (score_func_name = "f_classif".to_string(), percentile = 10.0, device = None))]
@@ -1362,6 +1376,7 @@ pymethods_with_dit!(PySelectPercentile, SelectPercentile, {
 // PyO3 Statistical Functions
 // ============================================================================
 
+#[cfg(feature = "python")]
 #[pyfunction]
 #[pyo3(signature = (x, y, center = true, force_finite = true))]
 pub fn f_regression_buffer<'py>(
@@ -1380,6 +1395,7 @@ pub fn f_regression_buffer<'py>(
     ))
 }
 
+#[cfg(feature = "python")]
 #[pyfunction]
 pub fn f_classif_buffer<'py>(
     py: Python<'py>,
@@ -1394,6 +1410,7 @@ pub fn f_classif_buffer<'py>(
     ))
 }
 
+#[cfg(feature = "python")]
 #[pyfunction]
 pub fn chi2_buffer<'py>(
     py: Python<'py>,
@@ -1408,6 +1425,7 @@ pub fn chi2_buffer<'py>(
     ))
 }
 
+#[cfg(feature = "python")]
 pub fn register_py_classes(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyVarianceThreshold>()?;
     m.add_class::<PySelectKBest>()?;

@@ -254,6 +254,7 @@ def test_parse_scopes() -> None:
     assert parse_scopes("write:data") == {"scopes": ["read:data", "write:data"]}
     assert parse_scopes("read:data, write:data") == {"scopes": ["read:data", "write:data"]}
     assert parse_scopes("run:compute") == {"scopes": ["read:data", "run:compute"]}
+    assert parse_scopes("read:compute") == {"scopes": ["read:compute", "read:data"]}
     assert parse_scopes("read:data,run:compute,write:data") == {"scopes": ["read:data", "run:compute", "write:data"]}
     with pytest.raises(AppsError):
         parse_scopes("manage:org")
@@ -364,7 +365,7 @@ def test_local_commands_run_the_gateway_against_the_configured_api(execs, tmp_pa
     api = ["--api", "https://dev.api.earthmover.io"]
     assert [argv for argv, _ in execs] == [
         ["/bin/gw", "preview", "acme/viewer", "dist", *api, "--port", "8787", "--output", "text"],
-        ["/bin/gw", "dev", "acme/viewer", "--upstream-timeout", "120", "--", "npm", "run", "dev", *api, "--port", "0", "--output", "json"],
+        ["/bin/gw", "dev", "acme/viewer", "--upstream-timeout", "120", *api, "--port", "0", "--output", "json", "--", "npm", "run", "dev"],
     ]
     env = execs[0][1]
     assert env["ARRAYLAKE_SERVICE__TOKEN_PATH"] == str(tmp_path / "t.json")

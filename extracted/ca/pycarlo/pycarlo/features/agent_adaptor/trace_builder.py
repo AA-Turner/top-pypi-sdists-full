@@ -6,9 +6,11 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Union
 from pycarlo.features.agent_adaptor import constants as c
 from pycarlo.features.agent_adaptor import rules
 from pycarlo.features.agent_adaptor._span import (
+    CostInputs,
     SpanError,
     Trace,
     common_attributes,
+    optional_count,
     optional_text,
     span_dict,
     text,
@@ -86,14 +88,6 @@ def _payload(value: Any, name: str) -> str:
     return _json(value, name)
 
 
-def _tokens(value: Optional[int], name: str) -> Optional[int]:
-    if value is None:
-        return None
-    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-        raise TraceOutputError(f"{name} must be a non-negative integer or None")
-    return value
-
-
 @dataclass
 class _Span:
     span_id: str
@@ -113,10 +107,17 @@ class TraceBuilder:
     span id, to pass as ``parent`` of a nested span. ``parent`` defaults to the root.
 
     The builder enforces the output rules: one root and no orphans, ``end >= start``,
-    root ERROR when any step errored, ``exception`` events, no model or token attributes
-    off LLM spans, no attributes in namespaces AO's readers interpret (see ``rules``), and
+    root ERROR when any step errored, ``exception`` events, no model or ``gen_ai.usage.*``
+    token attributes off LLM spans, no pass-through attributes in namespaces AO's readers
+    interpret (see ``rules``; the helpers write the few such keys AO needs), and
     every span carries ``gen_ai.conversation.id``, ``montecarlo.source_agent_id`` and
-    ``montecarlo.collected_ts``, plus ``user.id`` and ``montecarlo.agent_version`` when given.
+    ``montecarlo.collected_ts``, plus ``user.id``, ``montecarlo.agent_version``,
+    ``montecarlo.agent_version_alias``, ``montecarlo.user_role`` and ``montecarlo.workflow``
+    when given.
+
+    Every span method also takes ``request_type``, written as ``llm.request.type`` (the source's
+    own name for the kind of span), and ``cost``, a ``CostInputs`` written as
+    ``montecarlo.cost.*`` on any span kind. Both are left out when ``None``.
 
     ``montecarlo.collected_ts`` is the max of every ``progress_ts`` given to the builder or
     to any span, stamped on every span. It must be at or after every span's start.
@@ -140,6 +141,9 @@ class TraceBuilder:
         source_agent_id: str,
         user_id: Optional[str] = None,
         agent_version: Optional[str] = None,
+        agent_version_alias: Optional[str] = None,
+        user_role: Optional[str] = None,
+        workflow: Optional[str] = None,
         progress_ts: Optional[Timestamp] = None,
     ):
         self._trace_id = validate_trace_id(trace_id)
@@ -148,6 +152,9 @@ class TraceBuilder:
             source_agent_id=source_agent_id,
             user_id=user_id,
             agent_version=agent_version,
+            agent_version_alias=agent_version_alias,
+            user_role=user_role,
+            workflow=workflow,
         )
         self._progress: List[int] = []
         self._add_progress(progress_ts)
@@ -171,6 +178,8 @@ class TraceBuilder:
         attributes: Optional[Mapping[str, Any]] = None,
         progress_ts: Optional[Timestamp] = None,
         duration_basis: Optional[str] = None,
+        request_type: Optional[str] = None,
+        cost: Optional[CostInputs] = None,
     ) -> str:
         """The turn's ``invoke_agent`` span. It never carries a model attribute.
 
@@ -192,7 +201,17 @@ class TraceBuilder:
         attrs[c.INPUT_MESSAGES] = _messages(input_messages, "input_messages")
         attrs[c.OUTPUT_MESSAGES] = _messages(output_messages, "output_messages")
         span_id = self._add(
-            span_id, None, name, start, end, attrs, error, progress_ts, duration_basis
+            span_id,
+            None,
+            name,
+            start,
+            end,
+            attrs,
+            error,
+            progress_ts,
+            duration_basis,
+            request_type,
+            cost,
         )
         self._root_id = span_id
         return span_id
@@ -218,12 +237,20 @@ class TraceBuilder:
         attributes: Optional[Mapping[str, Any]] = None,
         progress_ts: Optional[Timestamp] = None,
         duration_basis: Optional[str] = None,
+        request_type: Optional[str] = None,
+        cost: Optional[CostInputs] = None,
     ) -> str:
         """A real model call. Only use it when the source shows one.
 
         Token counts are left out when ``None``. Pass ``None``, never 0, when the source
         has no count. ``input_tokens`` includes cached tokens; the cache counts say how many
         of them were read from or written to the provider's prompt cache.
+
+        A platform whose source reports input without cache reads passes that count as is,
+        so its AO token counts don't change when it moves onto an adaptor. It must then pass
+        ``cost=CostInputs(new_input_tokens=...)`` as well: AO can't tell the two meanings
+        apart, and cost reads would otherwise subtract the cache reads a second time. Cortex
+        does this.
         """
         if operation not in c.LLM_OPERATIONS:
             raise TraceOutputError(f"operation must be one of {', '.join(c.LLM_OPERATIONS)}")
@@ -236,12 +263,12 @@ class TraceBuilder:
                 c.INPUT_MESSAGES: _messages(input_messages, "input_messages"),
                 c.OUTPUT_MESSAGES: _messages(output_messages, "output_messages"),
                 c.SYSTEM_INSTRUCTIONS: _system_instructions(system_instructions),
-                c.INPUT_TOKENS: _tokens(input_tokens, "input_tokens"),
-                c.OUTPUT_TOKENS: _tokens(output_tokens, "output_tokens"),
-                c.CACHE_READ_INPUT_TOKENS: _tokens(
+                c.INPUT_TOKENS: optional_count(input_tokens, "input_tokens"),
+                c.OUTPUT_TOKENS: optional_count(output_tokens, "output_tokens"),
+                c.CACHE_READ_INPUT_TOKENS: optional_count(
                     cache_read_input_tokens, "cache_read_input_tokens"
                 ),
-                c.CACHE_CREATION_INPUT_TOKENS: _tokens(
+                c.CACHE_CREATION_INPUT_TOKENS: optional_count(
                     cache_creation_input_tokens, "cache_creation_input_tokens"
                 ),
             }
@@ -256,6 +283,8 @@ class TraceBuilder:
             error,
             progress_ts,
             duration_basis,
+            request_type,
+            cost,
         )
 
     def tool_call(
@@ -275,6 +304,8 @@ class TraceBuilder:
         attributes: Optional[Mapping[str, Any]] = None,
         progress_ts: Optional[Timestamp] = None,
         duration_basis: Optional[str] = None,
+        request_type: Optional[str] = None,
+        cost: Optional[CostInputs] = None,
     ) -> str:
         """An ``execute_tool`` span.
 
@@ -298,6 +329,8 @@ class TraceBuilder:
             error,
             progress_ts,
             duration_basis,
+            request_type,
+            cost,
         )
 
     def retrieval(
@@ -317,6 +350,8 @@ class TraceBuilder:
         attributes: Optional[Mapping[str, Any]] = None,
         progress_ts: Optional[Timestamp] = None,
         duration_basis: Optional[str] = None,
+        request_type: Optional[str] = None,
+        cost: Optional[CostInputs] = None,
     ) -> str:
         """A retrieval (knowledge or search) step.
 
@@ -342,6 +377,8 @@ class TraceBuilder:
             error,
             progress_ts,
             duration_basis,
+            request_type,
+            cost,
         )
 
     def step(
@@ -358,6 +395,8 @@ class TraceBuilder:
         attributes: Optional[Mapping[str, Any]] = None,
         progress_ts: Optional[Timestamp] = None,
         duration_basis: Optional[str] = None,
+        request_type: Optional[str] = None,
+        cost: Optional[CostInputs] = None,
     ) -> str:
         """An orchestration step (routing, guardrail, state update): no operation, no model."""
         attrs = rules.extra_attributes(attributes)
@@ -373,6 +412,8 @@ class TraceBuilder:
             error,
             progress_ts,
             duration_basis,
+            request_type,
+            cost,
         )
 
     def build(self) -> Trace:
@@ -449,6 +490,8 @@ class TraceBuilder:
         error: Optional[SpanError],
         progress_ts: Optional[Timestamp],
         duration_basis: Optional[str],
+        request_type: Optional[str],
+        cost: Optional[CostInputs],
     ) -> str:
         span_id = validate_span_id(span_id)
         if span_id in self._spans:
@@ -462,6 +505,11 @@ class TraceBuilder:
         if duration_basis is not None and duration_basis not in c.DURATION_BASES:
             raise TraceOutputError(f"duration_basis must be one of {', '.join(c.DURATION_BASES)}")
         attrs[c.DURATION_BASIS] = duration_basis
+        attrs[c.REQUEST_TYPE] = optional_text(request_type, "request_type")
+        if cost is not None:
+            if not isinstance(cost, CostInputs):
+                raise TraceOutputError("cost must be a CostInputs")
+            attrs.update(cost.attributes())
         # Record progress last, so a rejected span leaves the builder unchanged.
         self._add_progress(progress_ts)
         self._spans[span_id] = _Span(span_id, parent, name, start_ns, end_ns, attrs, error)

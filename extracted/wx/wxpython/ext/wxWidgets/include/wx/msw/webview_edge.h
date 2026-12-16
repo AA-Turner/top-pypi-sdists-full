@@ -30,21 +30,21 @@ public:
 
     wxWebViewEdge(wxWindow* parent,
         wxWindowID id,
-        const wxString& url = wxWebViewDefaultURLStr,
+        const wxString& url = wxASCII_STR(wxWebViewDefaultURLStr),
         const wxPoint& pos = wxDefaultPosition,
         const wxSize& size = wxDefaultSize,
         long style = 0,
-        const wxString& name = wxWebViewNameStr);
+        const wxString& name = wxASCII_STR(wxWebViewNameStr));
 
     ~wxWebViewEdge();
 
     bool Create(wxWindow* parent,
         wxWindowID id,
-        const wxString& url = wxWebViewDefaultURLStr,
+        const wxString& url = wxASCII_STR(wxWebViewDefaultURLStr),
         const wxPoint& pos = wxDefaultPosition,
         const wxSize& size = wxDefaultSize,
         long style = 0,
-        const wxString& name = wxWebViewNameStr) override;
+        const wxString& name = wxASCII_STR(wxWebViewNameStr)) override;
 
     virtual void LoadURL(const wxString& url) override;
     virtual void LoadHistoryItem(wxSharedPtr<wxWebViewHistoryItem> item) override;
@@ -107,8 +107,10 @@ public:
 
     virtual bool SetProxy(const wxString& proxy) override;
 
+#if wxUSE_DATETIME
     virtual bool ClearBrowsingData(int types = wxWEBVIEW_BROWSING_DATA_ALL,
                                    wxDateTime since = {}) override;
+#endif // wxUSE_DATETIME
 
     virtual bool RunScript(const wxString& javascript, wxString* output = nullptr) const override;
     virtual void RunScriptAsync(const wxString& javascript, void* clientData = nullptr) const override;
@@ -152,11 +154,11 @@ public:
     virtual wxWebView* CreateWithConfig(const wxWebViewConfiguration& config) override;
     virtual wxWebView* Create(wxWindow* parent,
         wxWindowID id,
-        const wxString& url = wxWebViewDefaultURLStr,
+        const wxString& url = wxASCII_STR(wxWebViewDefaultURLStr),
         const wxPoint& pos = wxDefaultPosition,
         const wxSize& size = wxDefaultSize,
         long style = 0,
-        const wxString& name = wxWebViewNameStr) override
+        const wxString& name = wxASCII_STR(wxWebViewNameStr)) override
     {
         return new wxWebViewEdge(parent, id, url, pos, size, style, name);
     }

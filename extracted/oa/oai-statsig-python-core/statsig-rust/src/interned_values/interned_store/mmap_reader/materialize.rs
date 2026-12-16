@@ -1,3 +1,8 @@
+//! Build and cache Rust values for callers that need a reference to a full
+//! spec or condition target. These cached allocations live until process exit.
+//! V2 handles can share an address but differ in live-update mode, so live
+//! and ordinary specs need separate cache entries.
+
 use ahash::AHashMap;
 use fancy_regex::Regex as FancyRegex;
 use lazy_static::lazy_static;
@@ -7,13 +12,13 @@ use crate::{
     DynamicReturnable,
     evaluation::{
         dynamic_string::{DynamicString, lowercase_if_changed},
-        evaluator_value::{EvaluatorValueType, MemoizedEvaluatorValue},
+        evaluator_value::MemoizedEvaluatorValue,
     },
     hashing,
     interned_string::InternedString,
     interned_values::mmap_data_v2::{
-        ArchivedMmapDynamicString, ArchivedMmapEvaluatorValue, ArchivedMmapEvaluatorValueType,
-        ArchivedMmapReturnable, ArchivedMmapRule, MmapSpecHandle,
+        ArchivedMmapDynamicString, ArchivedMmapEvaluatorValue, ArchivedMmapReturnable,
+        ArchivedMmapRule, MmapSpecHandle,
     },
     specs_response::{
         explicit_params::ExplicitParameters,
@@ -78,31 +83,26 @@ impl InternedStore {
             .clone()
     }
 
-    pub(crate) fn materialize_mmap_spec(spec: MmapSpecHandle<'_>) -> &'static Spec {
-        let key = spec.address();
-        let mut cached = MMAP_SPEC_MATERIALIZATIONS.lock();
-        if let Some(spec) = cached.get(&key) {
-            return spec;
-        }
-
-        let spec = Box::leak(Box::new(materialize_spec(spec, None)));
-        cached.insert(key, spec);
-        spec
+    pub(crate) fn materialize_direct_spec(
+        spec: &'static crate::interned_values::mmap_data_v3::ArchivedDirectSpec,
+        parameters: Option<&ExplicitParameters>,
+    ) -> &'static Spec {
+        // Both archive types are process-pinned, so their live addresses are unique.
+        MMAP_SPEC_MATERIALIZATIONS
+            .lock()
+            .entry(spec as *const _ as usize)
+            .or_insert_with(|| Box::leak(Box::new(spec.to_spec(parameters))))
     }
 
-    pub(crate) fn materialize_mmap_live_spec(spec: MmapSpecHandle<'_>) -> &'static Spec {
-        let key = spec.address();
-        let mut cached = MMAP_LIVE_SPEC_MATERIALIZATIONS.lock();
-        if let Some(spec) = cached.get(&key) {
-            return spec;
-        }
-
-        let spec = Box::leak(Box::new(materialize_spec(
-            spec,
-            Some(InternedString::from_str_ref("live")),
-        )));
-        cached.insert(key, spec);
-        spec
+    pub(crate) fn materialize_mmap_spec(spec: MmapSpecHandle<'_>) -> &'static Spec {
+        let mut cached = if spec.is_live() {
+            MMAP_LIVE_SPEC_MATERIALIZATIONS.lock()
+        } else {
+            MMAP_SPEC_MATERIALIZATIONS.lock()
+        };
+        cached
+            .entry(spec.address())
+            .or_insert_with(|| Box::leak(Box::new(materialize_spec(spec))))
     }
 
     #[cfg(test)]
@@ -191,14 +191,7 @@ fn materialize_evaluator_value(
     });
 
     MemoizedEvaluatorValue {
-        value_type: match value.value_type {
-            ArchivedMmapEvaluatorValueType::Null => EvaluatorValueType::Null,
-            ArchivedMmapEvaluatorValueType::Bool => EvaluatorValueType::Bool,
-            ArchivedMmapEvaluatorValueType::Number => EvaluatorValueType::Number,
-            ArchivedMmapEvaluatorValueType::String => EvaluatorValueType::String,
-            ArchivedMmapEvaluatorValueType::Array => EvaluatorValueType::Array,
-            ArchivedMmapEvaluatorValueType::Object => EvaluatorValueType::Object,
-        },
+        value_type: value.value_type.to_native(),
         bool_value: value.bool_value.as_ref().copied(),
         float_value: value.float_value.as_ref().map(|value| value.to_native()),
         string_value: value
@@ -266,7 +259,7 @@ fn materialize_rule(rule: &ArchivedMmapRule) -> Rule {
     }
 }
 
-fn materialize_spec(spec: MmapSpecHandle<'_>, session_update_mode: Option<InternedString>) -> Spec {
+fn materialize_spec(spec: MmapSpecHandle<'_>) -> Spec {
     Spec {
         checksum: spec
             .checksum()
@@ -301,6 +294,6 @@ fn materialize_spec(spec: MmapSpecHandle<'_>, session_update_mode: Option<Intern
                 .collect()
         }),
         use_new_layer_eval: spec.use_new_layer_eval().as_ref().copied(),
-        session_update_mode,
+        session_update_mode: spec.is_live().then(|| InternedString::from_str_ref("live")),
     }
 }

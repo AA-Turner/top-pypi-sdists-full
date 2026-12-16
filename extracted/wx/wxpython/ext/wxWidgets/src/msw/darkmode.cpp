@@ -45,6 +45,7 @@
 #include "wx/msw/uxtheme.h"
 
 #include "wx/msw/private/darkmode.h"
+#include <windowsx.h>
 
 // ----------------------------------------------------------------------------
 // Module keeping dark mode-related data and wrapping DwmSetWindowAttribute()
@@ -66,6 +67,12 @@ public:
     virtual bool OnInit() override { return true; }
     virtual void OnExit() override
     {
+        if ( ms_autoCompleteHook )
+        {
+            ::UnhookWinEvent(ms_autoCompleteHook);
+            ms_autoCompleteHook = nullptr;
+        }
+
         ms_settings.reset();
 
         ms_pfnDwmSetWindowAttribute = (DwmSetWindowAttribute_t)-1;
@@ -96,11 +103,20 @@ public:
         return ms_pfnDwmSetWindowAttribute;
     }
 
+    // The hook used for auto-completion windows, if it was installed.
+    static bool HasAutoCompleteHook() { return ms_autoCompleteHook != nullptr; }
+    static void SetAutoCompleteHook(HWINEVENTHOOK hook)
+    {
+        ms_autoCompleteHook = hook;
+    }
+
 private:
     static wxDynamicLibrary ms_dllDWM;
     static DwmSetWindowAttribute_t ms_pfnDwmSetWindowAttribute;
 
     static std::unique_ptr<wxDarkModeSettings> ms_settings;
+
+    static HWINEVENTHOOK ms_autoCompleteHook;
 
     wxDECLARE_DYNAMIC_CLASS(wxDarkModeModule);
 };
@@ -109,6 +125,7 @@ wxIMPLEMENT_DYNAMIC_CLASS(wxDarkModeModule, wxModule);
 
 wxDynamicLibrary wxDarkModeModule::ms_dllDWM;
 std::unique_ptr<wxDarkModeSettings> wxDarkModeModule::ms_settings;
+HWINEVENTHOOK wxDarkModeModule::ms_autoCompleteHook = nullptr;
 
 DwmSetWindowAttribute_t
 wxDarkModeModule::ms_pfnDwmSetWindowAttribute = (DwmSetWindowAttribute_t)-1;
@@ -128,6 +145,7 @@ wxDarkModeSettings::~wxDarkModeSettings() = default;
 #include "wx/msw/dc.h"
 
 #include "wx/msw/private/custompaint.h"
+#include "wx/msw/private/dc.h"
 #include "wx/msw/private/menu.h"
 #include "wx/msw/private/metrics.h"
 
@@ -157,6 +175,12 @@ bool gs_wasActiveOnStartupIsSet = false;
 
 // The return value for HasChanged().
 bool gs_hasChanged = false;
+
+// Set to true when EnableForAutoComplete() is called for the first time.
+bool gs_autoCompleteUsed = false;
+
+// Install the hook used for auto-completion windows if necessary.
+void InstallAutoCompleteHookIfNeeded();
 
 template <typename T>
 bool TryLoadByOrd(T& func, const wxDynamicLibrary& lib, int ordinal)
@@ -327,6 +351,9 @@ bool wxApp::MSWEnableDarkMode(DarkMode flags, wxDarkModeSettings* settings)
 
     gs_appMode = mode;
 
+    // Auto-completion could have been used before dark mode was enabled.
+    InstallAutoCompleteHookIfNeeded();
+
     // Initialize gs_wasActiveOnStartup only one time and only before a window
     // is created. If we first reach here after a window was created, then
     // dark mode was not active upon startup.
@@ -347,6 +374,8 @@ bool wxApp::MSWEnableDarkMode(DarkMode flags, wxDarkModeSettings* settings)
     wxWindow* topWindow = GetTopWindow();
     if ( topWindow != nullptr )
         ::SendMessage(topWindow->GetHWND(), WM_SYSCOLORCHANGE, 0, 0);
+    else // Otherwise just update dark mode status.
+        wxMSWDarkMode::NotifySysColorChange();
 
     return true;
 }
@@ -866,7 +895,8 @@ static LRESULT CALLBACK CommonDialogCheckBoxProc(HWND hwnd, UINT uMsg,
             ::FillRect(hdc, &rcClient, hBgBrush);
 
             // Get foreground colour
-            auto fgIdx = ::IsWindowEnabled(hwnd) ? wxSYS_COLOUR_BTNTEXT : wxSYS_COLOUR_GRAYTEXT;
+            bool isEnabled = ::IsWindowEnabled(hwnd);
+            auto fgIdx = isEnabled ? wxSYS_COLOUR_BTNTEXT : wxSYS_COLOUR_GRAYTEXT;
             auto fgCol = wxSystemSettings::GetColour(fgIdx).GetPixel();
 
             // Get the box size
@@ -879,28 +909,25 @@ static LRESULT CALLBACK CommonDialogCheckBoxProc(HWND hwnd, UINT uMsg,
                 ::CloseThemeData(hTheme);
             }
 
-            // Draw the box.
+            // Draw the check box.
             RECT rcBox = { };
             rcBox.top = (rcClient.bottom - boxSize.cy) / 2;
             rcBox.right = boxSize.cx;
             rcBox.bottom = rcBox.top + boxSize.cy;
-            AutoHBRUSH hFgBrush(fgCol);
-            ::FrameRect(hdc, &rcBox, hFgBrush);
+            int flags = 0;
+            if ( !isEnabled )
+                flags = wxCONTROL_DISABLED;
+            if ( ::SendMessage(hwnd, BM_GETCHECK, 0, 0) == BST_CHECKED )
+                flags |= wxCONTROL_CHECKED;
+            DrawCheckBox(hdc, rcBox, flags);
 
             // Set the font.
             HFONT hFont = (HFONT)::SendMessage(hwnd, WM_GETFONT, 0, 0);
             HFONT hOldFont = (HFONT)::SelectObject(hdc, hFont);
 
-            // Draw check mark, if checked.
+            // Draw the text.
             ::SetBkMode(hdc, TRANSPARENT);
             ::SetTextColor(hdc, fgCol);
-            if ( ::SendMessage(hwnd, BM_GETCHECK, 0, 0) == BST_CHECKED )
-            {
-                // Draw a Unicode check mark character.
-                ::DrawTextW(hdc, L"\x2714", -1, &rcBox, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-            }
-
-            // Draw the text.
             const auto text = L" " + wxGetWindowText(hwnd);
             RECT textRect = rcClient;
             textRect.left = boxSize.cx;
@@ -1141,6 +1168,492 @@ void DrawGauge(wxDC& dc, const wxRect& rect, int value, int max, int flags)
     }
 }
 
+namespace
+{
+
+// Figure colours for check boxes and radio buttons from control flags. The
+// RGB colour values match the appearance of the first version of Windows to
+// support these controls in dark mode, Windows 11 22H2.
+void CheckboxRadioColour(int flags, COLORREF& fill, COLORREF& edge)
+{
+    fill = 0x242424;
+    edge = 0x4a4a4a;
+    if ( flags & (wxCONTROL_CHECKED | wxCONTROL_UNDETERMINED) )
+    {
+        if ( flags & wxCONTROL_DISABLED )
+            fill = edge;
+        else if ( flags & wxCONTROL_CURRENT )
+            fill = edge = 0xe9bd5b;
+        else
+            fill = edge = 0xffcd60;
+    }
+    else if ( flags & wxCONTROL_DISABLED )
+    {
+        fill = 0x282828;
+    }
+    else
+    {
+        edge = 0xaaaaaa;
+        if ( flags & wxCONTROL_CURRENT )
+            fill = 0x313131;
+    }
+}
+
+} // anonymous namespace
+
+void DrawCheckBox(HDC hdc, const RECT& rect, int flags)
+{
+    LOGFONT lf;
+    if ( !wxGetIconFont(lf) )
+    {
+        unsigned state = DFCS_BUTTONCHECK;
+        if ( flags & wxCONTROL_CHECKED )
+            state |= DFCS_CHECKED;
+        if ( flags & wxCONTROL_DISABLED )
+            state |= DFCS_INACTIVE;
+        RECT rectCopy = rect;
+        ::DrawFrameControl(hdc, &rectCopy, DFC_BUTTON, state);
+        return;
+    }
+
+    COLORREF fill;
+    COLORREF edge;
+    CheckboxRadioColour(flags, fill, edge);
+
+    // Draw the box, a rounded rectangle.
+    AutoHBRUSH hBrush(fill);
+    AutoHPEN hPen(edge);
+    SelectInHDC selBrush(hdc, hBrush);
+    SelectInHDC selPen(hdc, hPen);
+    auto rectSize = rect.bottom - rect.top;
+    // Corner radius is 4 at 100% display scale.
+    auto r = ::MulDiv(rectSize, 4, 13);
+    ::RoundRect(hdc, rect.left, rect.top, rect.right, rect.bottom, r, r);
+
+    // Draw a glyph in the box, if requested.
+    if ( flags & (wxCONTROL_CHECKED | wxCONTROL_UNDETERMINED) )
+    {
+        // Set font height to a proportion of the rectangle to match the
+        // native control.
+        lf.lfHeight = -::MulDiv(rectSize, 8, 10);  // 80%
+        AutoHFONT hFont(lf);
+        SelectInHDC selFont(hdc, hFont);
+
+        // Figure the glyph character and colour.
+        wchar_t glyph = (flags & wxCONTROL_CHECKED) ?
+            L'\uE73E' :  // CheckMark
+            L'\uE9AE';   // DashKey
+        COLORREF colour = (flags & wxCONTROL_DISABLED) ? 0x9e9e9e : 0;
+
+        // Draw the glyph character.
+        wxMSWImpl::wxBkModeChanger bkMode(hdc, wxBRUSHSTYLE_TRANSPARENT);
+        wxMSWImpl::wxTextColoursChanger textCol(hdc, colour, CLR_INVALID);
+        ::DrawTextW(hdc, &glyph, 1, const_cast<RECT*>(&rect),
+            DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    }
+}
+
+void DrawRadioButton(HDC hdc, const RECT& rect, int flags)
+{
+    LOGFONT lf;
+    if ( !wxGetIconFont(lf) )
+    {
+        unsigned state = DFCS_BUTTONRADIO;
+        if ( flags & wxCONTROL_CHECKED )
+            state |= DFCS_CHECKED;
+        if ( flags & wxCONTROL_DISABLED )
+            state |= DFCS_INACTIVE;
+        RECT rectCopy = rect;
+        ::DrawFrameControl(hdc, &rectCopy, DFC_BUTTON, state);
+        return;
+    }
+
+    COLORREF fill;
+    COLORREF edge;
+    CheckboxRadioColour(flags & ~wxCONTROL_UNDETERMINED, fill, edge);
+
+    // Draw glyphs using icon font.
+    // Font height is rectangle height, negated.
+    lf.lfHeight = rect.top - rect.bottom;
+    AutoHFONT hFont(lf);
+    SelectInHDC selFont(hdc, hFont);
+
+    // Draw a filled circle glyph, then either a bullet or ring glyph.
+    wxMSWImpl::wxBkModeChanger bkMode(hdc, wxBRUSHSTYLE_TRANSPARENT);
+
+    // This sets the text colour to the fill colour used first, but we change
+    // it again below: this object only serves to restore the original colour.
+    wxMSWImpl::wxTextColoursChanger textCol(hdc, fill, CLR_INVALID);
+
+    // Draw FullCircleMask.
+    const UINT center = DT_CENTER | DT_VCENTER | DT_SINGLELINE;
+    ::DrawTextW(hdc, L"\uE91F", 1, const_cast<RECT*>(&rect), center);
+    if ( flags & wxCONTROL_CHECKED )
+    {
+        // Draw RadioBullet.
+        ::SetTextColor(hdc, 0);
+        ::DrawTextW(hdc, L"\uE915", 1, const_cast<RECT*>(&rect), center);
+    }
+    else
+    {
+        // Draw CircleRing.
+        ::SetTextColor(hdc, edge);
+        ::DrawTextW(hdc, L"\uEA3A", 1, const_cast<RECT*>(&rect), center);
+    }
+}
+
+// Call a default window procedure. This is similar to
+// wxWindowMSW::MSWDefWindowProc().
+static LRESULT MSWDefWindowProc(WXWNDPROC wndProc, HWND hwnd, UINT nMsg,
+    WPARAM wParam, LPARAM lParam)
+{
+    if ( wndProc )
+        return ::CallWindowProc(wndProc, hwnd, nMsg, wParam, lParam);
+    else
+        return ::DefWindowProc(hwnd, nMsg, wParam, lParam);
+}
+
+void DrawSpinButton(HWND hwnd, WXWNDPROC wndProc)
+{
+    // Paint into a memory DC.
+    PAINTSTRUCT ps;
+    HDC hdc = ::BeginPaint(hwnd, &ps);
+    const RECT rc = wxGetClientRect(hwnd);
+    HDC hdcMem = nullptr;
+    HPAINTBUFFER hbp = ::BeginBufferedPaint(hdc, &rc, BPBF_TOPDOWNDIB,
+        nullptr, &hdcMem);
+    if ( hbp )
+    {
+        // Prior to Windows 11 22H2 (build 22621), the updown control draws
+        // light mode so we invert the colours to make it dark.
+        bool shouldInvert = !wxCheckOsVersion(10, 0, 22621);
+
+        if ( shouldInvert )
+        {
+            // The background is black. Make it white so that after we invert,
+            // the area not painted by the the control is once again black.
+            AutoHBRUSH bBrush(0xffffff);
+            ::FillRect(hdcMem, &rc, bBrush);
+        }
+
+        // Paint into memory DC.
+        MSWDefWindowProc(wndProc, hwnd, WM_PRINTCLIENT, (WPARAM)hdcMem, PRF_CLIENT);
+
+#if wxUSE_IMAGE
+        // Invert the pixels, if needed.
+        RGBQUAD* data = nullptr;
+        int cxRow = 0;
+        if ( shouldInvert && SUCCEEDED(::GetBufferedPaintBits(hbp, &data, &cxRow)) )
+        {
+            auto* end = data + cxRow * (rc.bottom - rc.top);
+            while ( data < end )
+            {
+                // This uses a slightly different formula than the one in
+                // InvertBitmapPixel() because the one there results in the
+                // lines being too bright.
+                auto rgb = wxImage::RGBValue(data->rgbRed, data->rgbGreen,
+                    data->rgbBlue);
+                auto hsv = wxImage::RGBtoHSV(rgb);
+                hsv.value = 1.0 - hsv.value;
+                rgb = wxImage::HSVtoRGB(hsv);
+                data->rgbRed = rgb.red;
+                data->rgbGreen = rgb.green;
+                data->rgbBlue = rgb.blue;
+                data++;
+            }
+        }
+#endif
+
+        // When using a buddy control, the spin button tries to mimic being a
+        // part of it by adding an extra border, not used for standalone
+        // controls. This doesn't work very well even in light mode in modern
+        // Windows (it was apparently done for the classic 3D appearance and
+        // never updated since then), but looks completely horrible in dark
+        // mode, so we must get rid of this border by overdrawing it.
+        if ( ::SendMessage(hwnd, UDM_GETBUDDY, 0, 0) )
+        {
+            auto col = wxMSWDarkMode::GetBorderPen().GetColour();
+            AutoHPEN hPen(col.GetPixel());
+            SelectInHDC selPen(hdcMem, hPen);
+            ::MoveToEx(hdcMem, rc.left, rc.top, nullptr);
+            ::LineTo(hdcMem, rc.right - 1, rc.top);
+            ::LineTo(hdcMem, rc.right - 1, rc.bottom - 1);
+            ::LineTo(hdcMem, rc.left - 1, rc.bottom - 1);
+        }
+
+        ::EndBufferedPaint(hbp, true);
+    }
+    else
+        MSWDefWindowProc(wndProc, hwnd, WM_PRINTCLIENT, (WPARAM)hdc, PRF_CLIENT);
+
+    ::EndPaint(hwnd, &ps);
+}
+
+#if wxUSE_CALENDARCTRL
+void CalendarSetColour(HWND hwnd)
+{
+    auto bg = wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOW).GetPixel();
+    ::SendMessage(hwnd, MCM_SETCOLOR, MCSC_BACKGROUND, bg);
+    ::SendMessage(hwnd, MCM_SETCOLOR, MCSC_MONTHBK, bg);
+    auto fg = wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOWTEXT).GetPixel();
+    ::SendMessage(hwnd, MCM_SETCOLOR, MCSC_TEXT, fg);
+    ::SendMessage(hwnd, MCM_SETCOLOR, MCSC_TITLETEXT, fg);
+    auto grayText = wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT).GetPixel();
+    ::SendMessage(hwnd, MCM_SETCOLOR, MCSC_TRAILINGTEXT, grayText);
+    // MCSC_TITLEBK specifies both a background and text colour: the text for
+    // the days of the week, the text for the week numbers, the background of
+    // the header and the background of the selected cell. We redraw those
+    // background areas ourselves.
+    ::SendMessage(hwnd, MCM_SETCOLOR, MCSC_TITLEBK, fg);
+}
+
+void
+CalendarMouseEvent(HWND hwnd, WXUINT msg, LPARAM lParam, wxDateTime& mousePos)
+{
+    bool inBody = false;
+    if ( msg == WM_MOUSEMOVE )
+    {
+        WinStruct<MCHITTESTINFO> ht;
+        ht.pt.x = GET_X_LPARAM(lParam);
+        ht.pt.y = GET_Y_LPARAM(lParam);
+        ::SendMessage(hwnd, MCM_HITTEST, 0, (LPARAM)&ht);
+        if ( ht.uHit == MCHT_CALENDARDATE )
+        {
+            // The mouse is over the body. If it changed cells, repaint.
+            wxDateTime date(ht.st);
+            if ( mousePos != date )
+                ::InvalidateRect(hwnd, nullptr, false);
+            mousePos = date;
+            inBody = true;
+        }
+    }
+    if ( !inBody )
+    {
+        // The mouse is outside the body. If previously inside, repaint.
+        if ( mousePos.IsValid() )
+            ::InvalidateRect(hwnd, nullptr, false);
+        mousePos = wxInvalidDateTime;
+    }
+}
+
+void CalendarPaint(HWND hwnd, WXWNDPROC wndProc,
+                   wxDateTime mousePos, unsigned dayState)
+{
+    // Paint into a memory DC.
+    PAINTSTRUCT ps;
+    HDC hdc = ::BeginPaint(hwnd, &ps);
+    const RECT rcClient = wxGetClientRect(hwnd);
+    HDC hdcMem = nullptr;
+    HPAINTBUFFER hbp = ::BeginBufferedPaint(hdc, &rcClient,
+        BPBF_COMPATIBLEBITMAP, nullptr, &hdcMem);
+    if ( !hbp )
+    {
+        MSWDefWindowProc(wndProc, hwnd, WM_PRINTCLIENT, (WPARAM)hdc, PRF_CLIENT);
+        ::EndPaint(hwnd, &ps);
+        return;
+    }
+
+    // Draw the control into the memory DC.
+    MSWDefWindowProc(wndProc, hwnd, WM_PRINTCLIENT, (WPARAM)hdcMem, PRF_CLIENT);
+
+    // Set up normal and bold fonts.
+    HFONT hFont = (HFONT)::SendMessage(hwnd, WM_GETFONT, 0, 0);
+    if ( !hFont )
+        hFont = (HFONT)::GetStockObject(DEFAULT_GUI_FONT);
+    LOGFONT lf;
+    ::GetObject(hFont, sizeof(lf), &lf);
+    lf.lfWeight = FW_BOLD;
+    AutoHFONT hFontBold(lf);
+
+    // Initialize MCGRIDINFO with text buffer.
+    WinStruct<MCGRIDINFO> info;
+    wchar_t text[128] = { };
+    info.pszName = text;
+    info.cchName = WXSIZEOF(text);
+    wchar_t textPrevious[WXSIZEOF(text)] = { };
+
+    // Loop over each calendar.
+    int nCal = ::SendMessage(hwnd, MCM_GETCALENDARCOUNT, 0, 0);
+    for ( info.iCalendar = 0; info.iCalendar < nCal; info.iCalendar++ )
+    {
+        // Erase the header to dark background instead of the MCSC_TITLEBK
+        // colour, which is white.
+        info.dwPart = MCGIP_CALENDARHEADER;
+        info.dwFlags = MCGIF_NAME | MCGIF_RECT;
+        ::SendMessage(hwnd, MCM_GETCALENDARGRIDINFO, 0, (LPARAM)&info);
+        COLORREF bg = ::SendMessage(hwnd, MCM_GETCOLOR, MCSC_BACKGROUND, 0);
+        AutoHBRUSH hBrush(bg);
+        ::FillRect(hdcMem, &info.rc, hBrush);
+
+        // If the heading text does not change, this calendar is past the end
+        // of the date range.
+        if ( wcscmp(textPrevious, text) == 0 )
+            continue;
+        wcscpy(textPrevious, text);
+
+        // Redraw header text.
+        ::SetBkMode(hdcMem, TRANSPARENT);
+        COLORREF fg = ::SendMessage(hwnd, MCM_GETCOLOR, MCSC_TITLETEXT, 0);
+        ::SetTextColor(hdcMem, fg);
+        {
+            SelectInHDC selectFont(hdcMem, hFont);
+            ::DrawText(hdcMem, text, -1, &info.rc,
+                DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        }
+
+        // The rest of this loop redraws the selected cell and the hot cell.
+
+        // Iterate over all the cells.
+        info.dwPart = MCGIP_CALENDARCELL;
+        info.dwFlags = MCGIF_DATE | MCGIF_NAME | MCGIF_RECT;
+        auto dpi = wxGetWindowDPI(hwnd).y;
+        auto theme = wxUxThemeHandle::NewAtDPI(nullptr,
+            L"DarkMode_ItemsView::ListView", dpi);
+        bool isMonthView = ::SendMessage(hwnd, MCM_GETCURRENTVIEW, 0, 0) == MCMV_MONTH;
+        int nCol = isMonthView ? 7 : 4;
+        int nRow = isMonthView ? 6 : 3;
+        for ( info.iRow = 0; info.iRow < nRow; info.iRow++ )
+        {
+            for ( info.iCol = 0; info.iCol < nCol; info.iCol++ )
+            {
+                // Get cell info.
+                text[0] = L'\0';
+                ::SendMessage(hwnd, MCM_GETCALENDARGRIDINFO, 0, (LPARAM)&info);
+
+                // If the cell is empty, skip it. It is outside the date range.
+                if ( text[0] == L'\0' )
+                    continue;
+
+                int state = 0;
+                wxDateTime date(info.stStart);
+                if ( mousePos == date )
+                    state = LISS_HOT;
+                if ( info.bSelected )
+                    state = LISS_SELECTED;
+
+                // If the cell is either hot or selected, redraw the
+                // background and text.
+                if ( state )
+                {
+                    // Draw background and focus rectangle.
+                    theme.DrawBackground(hdcMem, info.rc, LVP_LISTITEM, state);
+
+                    // Draw cell text.
+                    RECT rcText = info.rc;
+                    if ( isMonthView )
+                    {
+                        // Set font normal or bold depending on day state.
+                        bool isBold = false;
+                        if ( nCal == 1 )
+                        {
+                            auto bit = 1 << (info.stStart.wDay - 1);
+                            isBold = (dayState & bit) != 0;
+                        }
+                        SelectInHDC selectFont(hdcMem, isBold ? hFontBold : hFont);
+
+                        // Position the text within the cell like the native
+                        // control.
+                        ::InflateRect(&rcText, -1, -1);
+                        rcText.right -= ::MulDiv(6, dpi, 96);
+                        ::DrawText(hdcMem, text, -1, &rcText,
+                            DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+                    }
+                    else
+                    {
+                        SelectInHDC selectFont(hdcMem, hFont);
+                        ::DrawText(hdcMem, text, -1, &rcText,
+                            DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                    }
+                }
+            }
+        }
+    }
+
+    // Draw previous and next buttons using font glyphs.
+    wchar_t prev = L'\u25C0';  // BLACK LEFT-POINTING TRIANGLE
+    wchar_t next = L'\u25B6';  // BLACK RIGHT-POINTING TRIANGLE
+    if ( ::GetWindowLongPtr(hwnd, GWL_EXSTYLE) & WS_EX_LAYOUTRTL )
+        std::swap(prev, next);
+
+    {
+        SelectInHDC selectFont(hdcMem, hFont);
+
+        // Draw the previous button.
+        info.dwFlags = MCGIF_RECT;
+        info.dwPart = MCGIP_PREV;
+        ::SendMessage(hwnd, MCM_GETCALENDARGRIDINFO, 0, (LPARAM)&info);
+        // Draw a left-pointing triangle.
+        ::DrawText(hdcMem, &prev, 1, &info.rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+
+        // Draw the next button.
+        info.dwPart = MCGIP_NEXT;
+        ::SendMessage(hwnd, MCM_GETCALENDARGRIDINFO, 0, (LPARAM)&info);
+        // Draw a right-pointing triangle.
+        ::DrawText(hdcMem, &next, 1, &info.rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    }
+
+    ::EndBufferedPaint(hbp, true);
+    ::EndPaint(hwnd, &ps);
+}
+#endif // wxUSE_CALENDARCTRL
+
+void DrawCollapseButton(HWND hwnd, HDC hdc, const RECT& rect, int flags)
+{
+    LOGFONT lf;
+    if ( !wxGetIconFont(lf) )
+    {
+        const int dpi = wxGetWindowDPI(hwnd).y;
+        auto theme = wxUxThemeHandle::NewAtDPI(hwnd, L"TASKDIALOG", dpi);
+        // Handle only the basic state since this error is unlikely.
+        int state = flags & wxCONTROL_EXPANDED ? TDLGEBS_EXPANDEDNORMAL
+                                               : TDLGEBS_NORMAL;
+        theme.DrawBackground(hdc, rect, TDLG_EXPANDOBUTTON, state);
+        return;
+    }
+
+    // These colours are chosen to correspond to the appearance of this button
+    // in Windows 10 dark mode. This button appears differently in Windows 11.
+    COLORREF normal = 0xa0a0a0;
+    COLORREF edge = (flags & wxCONTROL_CURRENT) ? 0xffffff : normal;
+    COLORREF fill = (flags & wxCONTROL_PRESSED) ? 0x404040 : 0x101010;
+
+    wxMSWImpl::wxBkModeChanger bkMode(hdc, wxBRUSHSTYLE_TRANSPARENT);
+
+    // This sets the text colour to the fill colour used first, but we change
+    // it again below: this object only serves to restore the original colour.
+    wxMSWImpl::wxTextColoursChanger textCol(hdc, fill, CLR_INVALID);
+
+    const UINT center = DT_CENTER | DT_VCENTER | DT_SINGLELINE;
+
+    // Draw filled circle and perimeter ring.
+    auto w = rect.right - rect.left;
+    auto h = rect.bottom - rect.top;
+    lf.lfHeight = -std::min(w, h);
+    {
+        AutoHFONT hFont(lf);
+        SelectInHDC selFont(hdc, hFont);
+
+        // Draw 'FullCircleMask' using the fill colour set above.
+        ::DrawText(hdc, L"\uE91F", 1, const_cast<RECT*>(&rect), center);
+
+        // Draw 'CircleRing'
+        ::SetTextColor(hdc, edge);
+        ::DrawText(hdc, L"\uEA3A", 1, const_cast<RECT*>(&rect), center);
+    }
+
+    // Draw chevron, smaller.
+    lf.lfHeight /= 2;
+    {
+        AutoHFONT hFont(lf);
+        SelectInHDC selFont(hdc, hFont);
+
+        // Draw 'ChevronUpSmall' or 'ChevronDownSmall'
+        ::SetTextColor(hdc, normal);
+        wchar_t c = flags & wxCONTROL_EXPANDED ? L'\uE96D' : L'\uE96E';
+        ::DrawText(hdc, &c, 1, const_cast<RECT*>(&rect), center);
+    }
+}
+
 } // namespace wxMSWDarkMode
 
 // Return true if the window should have a gripper in the scroll bar corner.
@@ -1220,6 +1733,215 @@ void wxMSWImpl::PaintScrollBarCorner(wxWindow* w)
     }
 }
 
+namespace
+{
+
+// Return the full text of the given list view item.
+wxString GetListViewItemText(HWND hwnd, WPARAM item)
+{
+    // There is no way to query the text length in advance, so retry with a
+    // bigger buffer if the text may have been truncated.
+    for ( int len = 256; ; len *= 2 )
+    {
+        wxWCharBuffer buf(len);
+
+        LVITEMW lvi{};
+        lvi.pszText = buf.data();
+        lvi.cchTextMax = len;
+
+        const int copied = static_cast<int>(
+            ::SendMessage(hwnd, LVM_GETITEMTEXTW, item, (LPARAM)&lvi)
+        );
+        if ( copied < len - 1 )
+            return wxString(lvi.pszText, copied);
+    }
+}
+
+// Subclass procedure for the auto-completion drop-down main window. This
+// draws the list view control items, needed because this list view control
+// is unresponsive to AllowForWindow(), LVM_SETTEXTBKCOLOR and
+// LVM_SETTEXTCOLOR.
+LRESULT CALLBACK AutoCompleteMainProc(HWND hwnd, UINT uMsg, WPARAM wParam,
+    LPARAM lParam, UINT_PTR uIdSubclass, DWORD_PTR WXUNUSED(dwRefData))
+{
+    if ( uMsg == WM_NOTIFY && wxMSWDarkMode::IsActive() )
+    {
+        LPNMHDR nmhdr = (NMHDR*)lParam;
+        if ( nmhdr->code == NM_CUSTOMDRAW )
+        {
+            NMLVCUSTOMDRAW* lvcd = (NMLVCUSTOMDRAW*)lParam;
+            if ( lvcd->nmcd.dwDrawStage == CDDS_PREPAINT )
+            {
+                return CDRF_NOTIFYITEMDRAW;
+            }
+            else if ( lvcd->nmcd.dwDrawStage == CDDS_ITEMPREPAINT )
+            {
+                // Figure background and text colours.
+                bool isSel = ListView_GetItemState(nmhdr->hwndFrom,
+                    lvcd->nmcd.dwItemSpec, LVIS_SELECTED) != 0;
+                auto bg = isSel ? wxSYS_COLOUR_HIGHLIGHT : wxSYS_COLOUR_WINDOW;
+                auto fg = isSel ? wxSYS_COLOUR_HIGHLIGHTTEXT :
+                    wxSYS_COLOUR_WINDOWTEXT;
+
+                // Erase background and call DrawText() because setting the
+                // NMLVCUSTOMDRAW clrText/clrTextBk members has no effect.
+                AutoHBRUSH hBrush(wxSystemSettings::GetColour(bg).GetPixel());
+                ::FillRect(lvcd->nmcd.hdc, &lvcd->nmcd.rc, hBrush);
+                const wxString itemText =
+                    GetListViewItemText(nmhdr->hwndFrom, lvcd->nmcd.dwItemSpec);
+                ::SetTextColor(lvcd->nmcd.hdc,
+                    wxSystemSettings::GetColour(fg).GetPixel());
+                ::SetBkMode(lvcd->nmcd.hdc, TRANSPARENT);
+                ::DrawTextW(lvcd->nmcd.hdc, itemText.wc_str(),
+                    static_cast<int>(itemText.length()), &lvcd->nmcd.rc,
+                    DT_NOPREFIX | DT_SINGLELINE | DT_VCENTER);
+
+                return CDRF_SKIPDEFAULT;
+            }
+        }
+    }
+    else if ( uMsg == WM_NCDESTROY )
+    {
+        ::RemoveWindowSubclass(hwnd, AutoCompleteMainProc, uIdSubclass);
+    }
+
+    return ::DefSubclassProc(hwnd, uMsg, wParam, lParam);
+}
+
+// Subclass procedure to paint the auto-completion gripper, needed because
+// this control does not respond to AllowForWindow().
+LRESULT CALLBACK AutoCompleteGripProc(HWND hwnd, UINT uMsg, WPARAM wParam,
+    LPARAM lParam, UINT_PTR uIdSubclass, DWORD_PTR WXUNUSED(dwRefData))
+{
+    if ( uMsg == WM_PAINT && wxMSWDarkMode::IsActive() )
+    {
+        PAINTSTRUCT ps;
+        HDC hdc = ::BeginPaint(hwnd, &ps);
+        RECT rc;
+        ::GetClientRect(hwnd, &rc);
+
+        // Erase background.
+        auto bg = wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOW).GetPixel();
+        AutoHBRUSH hBrush(bg);
+        ::FillRect(hdc, &rc, hBrush);
+
+        // Draw the gripper.
+        auto dpi = wxGetWindowDPI(hwnd).y;
+        auto theme = wxUxThemeHandle::NewAtDPI(hwnd, L"SCROLLBAR", dpi);
+        if ( theme )
+        {
+            auto exStyle = ::GetWindowLong(hwnd, GWL_EXSTYLE);
+            auto state = (exStyle & WS_EX_LAYOUTRTL) ? SZB_LEFTALIGN :
+                SZB_RIGHTALIGN;
+            ::DrawThemeBackground(theme, hdc, SBP_SIZEBOX, state, &rc, nullptr);
+        }
+
+        ::EndPaint(hwnd, &ps);
+        return 0;
+    }
+    else if ( uMsg == WM_NCDESTROY )
+    {
+        ::RemoveWindowSubclass(hwnd, AutoCompleteGripProc, uIdSubclass);
+    }
+
+    return ::DefSubclassProc(hwnd, uMsg, wParam, lParam);
+}
+
+// This event hook function detects auto-completion windows and enables dark
+// mode support.
+void CALLBACK AutoCompleteEventProc(
+    HWINEVENTHOOK WXUNUSED(hWinEventHook), DWORD WXUNUSED(event), HWND hwnd,
+    LONG idObject, LONG WXUNUSED(idChild), DWORD WXUNUSED(dwEventThread),
+    DWORD WXUNUSED(dwmsEventTime))
+{
+    // This function runs in light mode if we were previously in dark mode, to
+    // handle reverting from dark mode to light.
+    if ( !wxMSWDarkMode::IsActive() && !wxMSWDarkMode::HasChanged() )
+        return;
+
+    // Check for the auto-completion drop-down main window.
+    if ( idObject == OBJID_WINDOW && wxGetWindowClass(hwnd) ==
+        "Auto-Suggest Dropdown" )
+    {
+        // Subclass the main window: if this had been already done before,
+        // this call just updates the reference data, which is harmless.
+        ::SetWindowSubclass(hwnd, AutoCompleteMainProc, 1, 0);
+
+        // Find the list view.
+        HWND hList = ::FindWindowEx(hwnd, nullptr, WC_LISTVIEWW, nullptr);
+        if ( hList )
+        {
+            // Set the background colour at the bottom, where the gripper is.
+            auto bg = wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOW);
+            ::SendMessage(hList, LVM_SETBKCOLOR, 0, bg.GetPixel());
+        }
+
+        // Find the scroll bar and gripper.
+        HWND hFind = nullptr;
+        for ( ;; )
+        {
+            hFind = ::FindWindowEx(hwnd, hFind, WC_SCROLLBARW, nullptr);
+            if ( hFind == nullptr )
+                break;
+
+            const LONG style = ::GetWindowLong(hFind, GWL_STYLE);
+            if ( style & (SBS_SIZEGRIP | SBS_SIZEBOX) )
+            {
+                // Subclass the gripper (again, harmless if already done).
+                ::SetWindowSubclass(hFind, AutoCompleteGripProc, 1, 0);
+            }
+            else
+            {
+                // Handle the scroll bar.
+                wxMSWDarkMode::AllowForWindow(hFind);
+            }
+        }
+    }
+}
+
+void InstallAutoCompleteHookIfNeeded()
+{
+    // Don't do anything if auto-completion is not used, dark mode can't be
+    // used at all or if the hook is already installed.
+    if ( !gs_autoCompleteUsed ||
+            gs_appMode == AppMode_Default ||
+                gs_appMode == AppMode_ForceLight ||
+                    wxDarkModeModule::HasAutoCompleteHook() )
+        return;
+
+    // Note that we install the hook even if dark mode is not currently active
+    // when using AppMode_AllowDark because it can become active later and the
+    // hook is also needed to switch from dark mode back to the light one.
+    //
+    // If MSWEnableDarkMode() is called later to switch from AppMode_ForceLight
+    // to another mode, it calls this function again to install the hook.
+    const auto hook = ::SetWinEventHook
+                        (
+                            EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW,
+                            nullptr,
+                            AutoCompleteEventProc,
+                            ::GetCurrentProcessId(),
+                            ::GetCurrentThreadId(),
+                            WINEVENT_OUTOFCONTEXT
+                        );
+    if ( !hook )
+    {
+        wxLogLastError("SetWinEventHook");
+        return;
+    }
+
+    wxDarkModeModule::SetAutoCompleteHook(hook);
+}
+
+} // anonymous namespace
+
+void wxMSWDarkMode::EnableForAutoComplete()
+{
+    gs_autoCompleteUsed = true;
+
+    InstallAutoCompleteHookIfNeeded();
+}
+
 #else // !wxUSE_DARK_MODE
 
 bool
@@ -1263,6 +1985,10 @@ bool HasChanged()
 }
 
 void ConfigureTLW(HWND WXUNUSED(hwnd))
+{
+}
+
+void EnableForAutoComplete()
 {
 }
 
@@ -1326,6 +2052,39 @@ bool HasDarkTheme()
 
 void DrawGauge(wxDC& WXUNUSED(dc), const wxRect& WXUNUSED(rect),
     int WXUNUSED(value), int WXUNUSED(max), int WXUNUSED(flags))
+{
+}
+
+void DrawCheckBox(HDC WXUNUSED(hdc), const RECT& WXUNUSED(rect), int WXUNUSED(flags))
+{
+}
+
+void DrawRadioButton(HDC WXUNUSED(hdc), const RECT& WXUNUSED(rect), int WXUNUSED(flags))
+{
+}
+
+void DrawSpinButton(HWND WXUNUSED(hwnd), WXWNDPROC WXUNUSED(wndProc))
+{
+}
+
+#if wxUSE_CALENDARCTRL
+void CalendarSetColour(HWND WXUNUSED(hwnd))
+{
+}
+
+void CalendarMouseEvent(HWND WXUNUSED(hwnd), WXUINT WXUNUSED(msg),
+                        LPARAM WXUNUSED(lParam), wxDateTime& WXUNUSED(mousePos))
+{
+}
+
+void CalendarPaint(HWND WXUNUSED(hwnd), WXWNDPROC WXUNUSED(wndProc),
+                   wxDateTime WXUNUSED(mousePos), unsigned WXUNUSED(dayState))
+{
+}
+#endif // wxUSE_CALENDARCTRL
+
+void DrawCollapseButton(HWND WXUNUSED(hwnd), HDC WXUNUSED(hdc),
+    const RECT& WXUNUSED(rect), int WXUNUSED(flags))
 {
 }
 

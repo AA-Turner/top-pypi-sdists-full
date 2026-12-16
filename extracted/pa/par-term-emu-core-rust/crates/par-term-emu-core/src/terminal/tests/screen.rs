@@ -633,11 +633,15 @@ fn test_get_word_at_emoji_zwj_line() {
 
 #[test]
 fn test_get_word_at_combining_mark_stays_in_word() {
-    // é is one cell: base 'e' + combining acute.
+    // é is one cell: base 'e' + combining acute. Storage is verbatim
+    // (PM-026): the word comes back decomposed, exactly as written.
     let mut term = Terminal::new(80, 24);
     term.process("cafe\u{0301} au".as_bytes());
 
-    assert_eq!(term.get_word_at(3, 0, None), Some("café".to_string()));
+    assert_eq!(
+        term.get_word_at(3, 0, None),
+        Some("cafe\u{0301}".to_string())
+    );
 }
 
 #[test]
@@ -795,4 +799,53 @@ fn content_and_exports_skip_wide_character_spacer_cells() {
         .export_text()
         .lines()
         .any(|l| l.trim_end() == line));
+}
+
+/// PM-016: a wide character that wrapped at the right margin leaves a pad
+/// cell at the row's end; the logical-line join must not surface it as a
+/// phantom space between the row's text and the continuation.
+#[test]
+fn the_logical_join_drops_the_wide_wrap_pad_cell() {
+    let mut term = Terminal::with_scrollback(80, 5, 100);
+    // 79 x's then a wide char: the wide char wraps, leaving a pad at 79.
+    term.process(format!("{}中\r\nEND\r\n", "x".repeat(79)).as_bytes());
+    assert_eq!(
+        term.get_logical_lines()[0].chars().count(),
+        80,
+        "phantom pad space in the join: {:?}",
+        term.get_logical_lines()[0]
+    );
+    assert_eq!(term.get_logical_lines()[0], format!("{}中", "x".repeat(79)));
+}
+
+/// PM-033: a narrowing reflow writes explicit blank cells into the kept
+/// rows; the plain scrollback export trims them ("plain text trims them").
+#[test]
+fn plain_scrollback_export_trims_trailing_blanks() {
+    let mut term = Terminal::with_scrollback(10, 4, 100);
+    term.process(b"hello\r\n");
+    term.process(b"push0\r\npush1\r\npush2\r\npush3\r\npush4\r\n");
+    assert!(term.grid().scrollback_len() > 0);
+    let plain = term.export_scrollback(crate::terminal::ExportFormat::Plain, None);
+    for line in plain.lines() {
+        assert_eq!(
+            line.trim_end(),
+            line,
+            "untrimmed plain history row: {line:?}"
+        );
+    }
+}
+
+/// PM-032: a row the program never styled exports as plain text — no
+/// SGR reset before or after a wide cluster on it.
+#[test]
+fn an_unstyled_row_exports_without_escape_bytes() {
+    let mut term = Terminal::with_scrollback(20, 4, 10);
+    term.process("中 plain\r\n".as_bytes());
+    let styled = term.export_visible_screen_styled_lines();
+    assert!(
+        !styled.contains('\x1b'),
+        "an unstyled row carries no escape bytes: {styled:?}"
+    );
+    assert!(styled.contains("中 plain"), "{styled:?}");
 }

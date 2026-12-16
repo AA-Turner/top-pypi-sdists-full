@@ -93,8 +93,10 @@ def sync_detailed(
     that org only), and only while that account is unconfirmed AND has no password; anything else is
     `409`. `show` returns the address; `resend` mails the Continue link again (3 an hour per order);
     `change` moves the address, still unconfirmed, audits it and mails the new one (3 a day per order).
-    Changing the address kills every Continue link sent to the old one. A forged, foreign or unknown
-    token and a missing order are the same `404`.
+    Changing the address kills every Continue link sent to the old one. Car D: `code` checks the 6-digit
+    code the same mail carries (10 tries an hour per order; a wrong or used code is `409`) and returns
+    `next`, the one-use link that confirms the address and signs in. A forged, foreign or unknown token
+    and a missing order are the same `404`.
 
     Args:
         body (PublicConfirmMailRequest):
@@ -131,8 +133,10 @@ def sync(
     that org only), and only while that account is unconfirmed AND has no password; anything else is
     `409`. `show` returns the address; `resend` mails the Continue link again (3 an hour per order);
     `change` moves the address, still unconfirmed, audits it and mails the new one (3 a day per order).
-    Changing the address kills every Continue link sent to the old one. A forged, foreign or unknown
-    token and a missing order are the same `404`.
+    Changing the address kills every Continue link sent to the old one. Car D: `code` checks the 6-digit
+    code the same mail carries (10 tries an hour per order; a wrong or used code is `409`) and returns
+    `next`, the one-use link that confirms the address and signs in. A forged, foreign or unknown token
+    and a missing order are the same `404`.
 
     Args:
         body (PublicConfirmMailRequest):
@@ -164,8 +168,10 @@ async def asyncio_detailed(
     that org only), and only while that account is unconfirmed AND has no password; anything else is
     `409`. `show` returns the address; `resend` mails the Continue link again (3 an hour per order);
     `change` moves the address, still unconfirmed, audits it and mails the new one (3 a day per order).
-    Changing the address kills every Continue link sent to the old one. A forged, foreign or unknown
-    token and a missing order are the same `404`.
+    Changing the address kills every Continue link sent to the old one. Car D: `code` checks the 6-digit
+    code the same mail carries (10 tries an hour per order; a wrong or used code is `409`) and returns
+    `next`, the one-use link that confirms the address and signs in. A forged, foreign or unknown token
+    and a missing order are the same `404`.
 
     Args:
         body (PublicConfirmMailRequest):
@@ -200,8 +206,10 @@ async def asyncio(
     that org only), and only while that account is unconfirmed AND has no password; anything else is
     `409`. `show` returns the address; `resend` mails the Continue link again (3 an hour per order);
     `change` moves the address, still unconfirmed, audits it and mails the new one (3 a day per order).
-    Changing the address kills every Continue link sent to the old one. A forged, foreign or unknown
-    token and a missing order are the same `404`.
+    Changing the address kills every Continue link sent to the old one. Car D: `code` checks the 6-digit
+    code the same mail carries (10 tries an hour per order; a wrong or used code is `409`) and returns
+    `next`, the one-use link that confirms the address and signs in. A forged, foreign or unknown token
+    and a missing order are the same `404`.
 
     Args:
         body (PublicConfirmMailRequest):

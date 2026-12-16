@@ -2,6 +2,7 @@
 
 import asyncio
 import functools
+import weakref
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from datetime import timedelta
 
@@ -42,7 +43,6 @@ from ...completion.route_catalogue import (
     CatalogueFetcherFactory,
     lookup_completion_catalogue,
     resolve_completion_catalogues,
-    reusable_snapshot,
 )
 from ...completion.route_profile import log_completion_warning
 from ...completion.state import CompletionCatalogueSnapshot
@@ -91,6 +91,7 @@ from ...session.programs import DEFAULT_PROGRAM_EXECUTION_POLICY, ProgramExecuti
 from ...session.runtime import SessionRuntime
 from ...session.state import RuntimeSessionState
 from ...session.turn_policy import DEFAULT_TURN_EXECUTION_POLICY, TurnExecutionPolicy
+from ...session.turn_times import TurnTimes
 from ...telemetry_metrics_sink import HarnessMetricsSink
 from ...tools.handler import BuiltinToolHandler, FilesystemHandler
 from ...tools.policy import (
@@ -182,7 +183,7 @@ class LocalSessionHost:
         self._event_publisher = event_publisher
         self._determinism = determinism
         self._runtime_builtin_tools = dict(runtime_builtin_tools or {})
-        self._executor: DirectActionExecutor | None = None
+        self._executor: weakref.ref[DirectActionExecutor] | None = None
         self._callback_port = callback_port
         self._callback_timeout = callback_timeout
         self._mcp_host = (
@@ -199,8 +200,9 @@ class LocalSessionHost:
         )
         self._large_output = large_output or core_protocol.DisabledLargeOutputPolicy()
         self._filesystem = filesystem
+        self._turn_times = TurnTimes(self._determinism.time_unix_ms)
         # The Harness always records its API metrics next to the Host's own sink.
-        self._sink = fan_out(sink, HarnessMetricsSink(harness_host="local"))
+        self._sink = fan_out(self._turn_times, sink, HarnessMetricsSink(harness_host="local"))
         self._completion_observation_context = completion_observation_context
         self._background_process_handler = background_process_handler
         self._intake_limits = intake_limits
@@ -410,7 +412,7 @@ class LocalSessionHost:
             session_id=harness_config.task_id,
         )
         # A move during a Turn stages the new folder's tools on it (`_stage_tools`).
-        self._executor = executor
+        self._executor = weakref.ref(executor)
         runtime = await SessionRuntime._open_from_host(
             condition_waiter=condition_waiter,
             intake_limits=self._intake_limits,
@@ -440,6 +442,7 @@ class LocalSessionHost:
                 plugin_catalog=self._plugin_catalog,
             ),
             sink=self._sink,
+            turn_times=self._turn_times,
             background_process_handler=(
                 self._background_process_handler
                 if builtin_tool_policy.allows_background_processes()
@@ -494,13 +497,14 @@ class LocalSessionHost:
 
         Only the tools this Host was given are replaced; the others stay.
         """
-        if self._executor is None:
+        executor = None if self._executor is None else self._executor()
+        if executor is None:
             raise RuntimeError("Open the Session before moving its tools")
         tools: dict[core_protocol.RuntimeBuiltinToolName, BuiltinToolHandler] = {
             name: runtime_builtin_tools.get(name, handler)
             for name, handler in self._runtime_builtin_tools.items()
         }
-        self._executor.stage_tools(tools, filesystem)
+        executor.stage_tools(tools, filesystem)
         self._runtime_builtin_tools = tools
         self._filesystem = filesystem
 
@@ -637,12 +641,9 @@ class LocalSessionHost:
         return public_completion_warnings(warnings, self._completion_notice_policy)
 
     async def _catalogue_snapshot(
-        self, config: CompletionConfig, saved: CompletionCatalogueSnapshot | None
+        self, config: CompletionConfig
     ) -> CompletionCatalogueSnapshot | None:
-        """Reuse the Session's saved snapshot for the same model, else ask once."""
-        reused = reusable_snapshot(config, saved)
-        if reused is not None:
-            return reused
+        """Ask the route's catalogue; the process cache answers a repeat."""
         result = await lookup_completion_catalogue(
             config,
             fetcher_factory=self._catalogue_fetcher_factory,
@@ -684,6 +685,7 @@ class LocalSessionHost:
             event_publisher=self._event_publisher,
             time_unix_ms=self._determinism.time_unix_ms,
             public_callback_id=public_callback_id,
+            sink=self._sink,
         )
 
     def _build_callable_adapter(

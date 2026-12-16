@@ -1,7 +1,9 @@
 import math
 import os
+from collections import defaultdict
 from pathlib import Path
 from typing import TYPE_CHECKING
+from unicodedata import normalize
 from xml.etree.ElementTree import Element, SubElement
 
 if TYPE_CHECKING:
@@ -247,6 +249,93 @@ def detections_to_pascal_voc(
     return xml_string
 
 
+def _match_annotations(image_paths: list[str], directory: Path) -> dict[str, Path]:
+    """Pair VOC files independently of filesystem case sensitivity.
+
+    Args:
+        image_paths: Image files in this split.
+        directory: Directory containing the XML files.
+
+    Returns:
+        Matched XML paths keyed by image path. Unlabelled images are omitted.
+
+    Raises:
+        ValueError: If a matching listed XML entry is not a file or an
+            annotation match is ambiguous.
+
+    Example:
+        ```pycon
+        >>> from pathlib import Path
+        >>> from supervision.dataset.formats.pascal_voc import _match_annotations
+        >>> import tempfile
+        >>> with tempfile.TemporaryDirectory() as folder:
+        ...     xml = Path(folder) / "a.xml"
+        ...     xml.touch()
+        ...     pairs = _match_annotations(["A.jpg", "b.jpg"], Path(folder))
+        ...     print(pairs["A.jpg"].name)
+        a.xml
+
+        ```
+    """
+    direct_lookup = False
+    try:
+        xml_paths = list(directory.iterdir())
+    except (FileNotFoundError, NotADirectoryError):
+        return {}
+    except PermissionError:
+        # Search-only directories can still allow access by exact filename.
+        direct_lookup = True
+        xml_paths = [directory / f"{Path(image).stem}.xml" for image in image_paths]
+
+    images: dict[str, list[str]] = defaultdict(list)
+    labels: dict[str, dict[str, Path]] = defaultdict(dict)
+    for image in image_paths:
+        # Order combining marks before case folding can turn them into letters.
+        key = normalize("NFC", normalize("NFD", Path(image).stem).casefold())
+        images[key].append(image)
+    for xml in xml_paths:
+        key = normalize("NFC", normalize("NFD", xml.stem).casefold())
+        if key not in images or xml.suffix.lower() != ".xml":
+            continue
+        if xml.is_file():
+            labels[key][xml.name] = xml
+        elif not direct_lookup:
+            raise ValueError(f"Pascal VOC annotation is not a file: {xml!s}.")
+
+    matches = {}
+    for key, group in images.items():
+        candidates = labels.get(key)
+        if not candidates:
+            continue
+        if len(group) == len(candidates) == 1:
+            matches[group[0]] = next(iter(candidates.values()))
+            continue
+
+        # When names differ only by case, require distinct exact matches.
+        used: set[tuple[int, int] | str] = set()
+        for image in group:
+            name = f"{Path(image).stem}.xml"
+            if name not in candidates:
+                raise ValueError(
+                    f"Ambiguous Pascal VOC annotation for {image!r}: "
+                    f"expected a unique {name!r}. Use distinct image and XML stems."
+                )
+            xml = candidates.pop(name)
+            info = xml.stat()
+            identity: tuple[int, int] | str = (info.st_dev, info.st_ino)
+            # Only a listing confirms distinct spellings. Resolve listed names
+            # to catch symlinks when the filesystem supplies no inode numbers.
+            if not info.st_ino and not direct_lookup:
+                identity = str(xml.resolve())
+            if identity in used:
+                raise ValueError(
+                    f"Ambiguous Pascal VOC annotation: no unique match for {xml!s}."
+                )
+            used.add(identity)
+            matches[image] = xml
+    return matches
+
+
 def load_pascal_voc_annotations(
     images_directory_path: str,
     annotations_directory_path: str,
@@ -260,7 +349,8 @@ def load_pascal_voc_annotations(
             Files with a ``.bmp``, ``.jpeg``, ``.jpg``, ``.png``, ``.tif``,
             ``.tiff`` or ``.webp`` extension are loaded.
         annotations_directory_path: The path to the directory containing the
-            PASCAL VOC annotation files.
+            PASCAL VOC annotation files. If listing is denied, only the
+            original direct lookup by image stem and ``.xml`` is available.
         force_masks: If True, forces masks to be loaded for all
             annotations, regardless of whether they are present.
         show_progress: If True, display a progress bar during loading.
@@ -269,15 +359,24 @@ def load_pascal_voc_annotations(
         A tuple with a sorted list of class names, a sorted list of paths to images,
             and a dictionary with image paths as keys and corresponding
             Detections instances as values.
+
+    Raises:
+        ValueError: If a matching XML entry in the directory listing is
+            not a regular file or the match is ambiguous. Within a normalized
+            stem group, XML symlinks to the same file are ambiguous. Without
+            inode IDs, the loader detects shared targets only when the links
+            resolve to the same path. If listing is also denied, it rejects
+            two exact ``<stem>.xml`` matches in that group.
     """
+    # Keep distinct spellings even when Path equality ignores case on Windows.
+    extensions = {".bmp", ".jpeg", ".jpg", ".png", ".tif", ".tiff", ".webp"}
     image_paths = sorted(
         str(path)
-        for path in list_files_with_extensions(
-            directory=images_directory_path,
-            extensions=["bmp", "jpeg", "jpg", "png", "tif", "tiff", "webp"],
-        )
+        for path in list_files_with_extensions(directory=images_directory_path)
+        if path.suffix.lower() in extensions
     )
 
+    matches = _match_annotations(image_paths, Path(annotations_directory_path))
     classes: list[str] = []
     annotations = {}
 
@@ -287,9 +386,8 @@ def load_pascal_voc_annotations(
         desc="Loading Pascal VOC annotations",
         disable=not show_progress,
     ):
-        image_stem = Path(image_path).stem
-        annotation_path = os.path.join(annotations_directory_path, f"{image_stem}.xml")
-        if not os.path.exists(annotation_path):
+        annotation_path = matches.get(image_path)
+        if annotation_path is None:
             annotations[image_path] = Detections.empty()
             continue
 

@@ -38,6 +38,7 @@ from albucore.utils import (
     _is_float32_image,
     _is_uint8_image,
     _opencv_elementwise_view,
+    _torch_can_wrap,
     clip,
     convert_value,
     get_num_channels,
@@ -49,12 +50,16 @@ from albucore.weighted import (
 )
 
 _NUMPY_OPERATIONS = {"multiply": np.multiply, "add": np.add, "power": np.power}
+_UINT8_DOMAIN_FLOAT32: NDArray[np.float32] = np.arange(256, dtype=np.float32)
+_UINT8_DOMAIN_FLOAT32.setflags(write=False)
+_UINT8_DOMAIN_FLOAT32_COL: NDArray[np.float32] = _UINT8_DOMAIN_FLOAT32.reshape(256, 1, 1)
 
 _PreparedValue: TypeAlias = float | int | np.floating[Any] | np.ndarray
 _FLOAT32_COMPATIBLE_OPERAND_DTYPES: frozenset[np.dtype[Any]] = frozenset(
     np.dtype(dtype) for dtype in (np.bool_, np.uint8, np.int8, np.uint16, np.int16, np.float16, np.float32)
 )
 _TORCH_FLOAT16_MIN_ELEMENTS = 16_384
+_TORCH_FLOAT16_ROW_VECTOR_MIN_ELEMENTS = 65_536 if _MACOS_ARM64 else _TORCH_FLOAT16_MIN_ELEMENTS
 _TORCH_FLOAT16_COMPOUND_MIN_ELEMENTS = 4_096 if _MACOS_ARM64 else 1_024 if _LINUX_X86_64 else 230_400
 _NUMKONG_FLOAT16_MIN_ELEMENTS = 20_480
 # AVX-512 FP16 NumKong ("sapphire") is the only x86 profile that was measured.
@@ -108,6 +113,7 @@ def _scale_numkong(
         nk.scale(flat, alpha=float(factor), beta=float(value), out=out.reshape(-1))
         return out
     result = nk.scale(flat, alpha=float(factor), beta=float(value))
+    # upstream: ashvardanian/NumKong#432 (open; draft PR #433): remove the guard and cast when a release ships #433.
     if result is None:
         raise RuntimeError("nk.scale returned None")
     return cast("ImageArrayT", np.asarray(result, dtype=img.dtype).reshape(img.shape))
@@ -160,6 +166,55 @@ def _opencv_float16_three_channel_vector(
     return cast("NDArray[np.float16]", result.reshape(img.shape)) if out is None else out
 
 
+def _torch_float16_row_vector(
+    img: NDArray[np.float16],
+    value: object,
+    operation: Literal["add", "multiply"],
+    *,
+    out: NDArray[np.float16] | None = None,
+) -> NDArray[np.float16] | None:
+    """Apply an exact half-representable channel vector across contiguous (N*H, W*C) rows via Torch."""
+    channels = img.shape[-1]
+    if (
+        channels <= 1
+        or not img.flags.c_contiguous
+        or not img.flags.writeable
+        or not _torch_can_wrap(img)
+        or any(s < 0 for s in img.strides)
+        or img.ndim < 3
+        or img.size < _TORCH_FLOAT16_ROW_VECTOR_MIN_ELEMENTS
+        or not isinstance(value, np.ndarray)
+        or value.ndim != 1
+        or value.size != channels
+        or value.dtype not in (np.float16, np.float32)
+        or not np.all(np.isfinite(value))
+    ):
+        return None
+    if out is not None and (
+        not out.flags.c_contiguous
+        or not out.flags.writeable
+        or not _torch_can_wrap(out)
+        or any(s < 0 for s in out.strides)
+    ):
+        return None
+    with np.errstate(over="ignore", invalid="ignore"):
+        controls = value.astype(np.float16, copy=False)
+    if value.dtype != np.float16 and not np.array_equal(value, controls.astype(np.float32)):
+        return None
+    if not controls.flags.c_contiguous or not controls.flags.writeable or any(s < 0 for s in controls.strides):
+        controls = np.array(controls, copy=True, order="C")
+    width = img.shape[-2]
+    rows = torch.from_numpy(img).reshape(-1, width * channels)
+    row_controls = torch.from_numpy(controls).repeat(width)
+    result = np.empty_like(img) if out is None else out
+    destination = torch.from_numpy(result).reshape(rows.shape)
+    if operation == "multiply":
+        torch.mul(rows, row_controls, out=destination)
+    else:
+        torch.add(rows, row_controls, out=destination)
+    return result
+
+
 def _numpy_float16_c9_vector_eligible(img: NDArray[np.float16], value: object) -> bool:
     return (
         img.flags.c_contiguous
@@ -193,6 +248,7 @@ def _opencv_float16_c9_multiply_vector(
             return None
     if out is not None and not out.flags.c_contiguous:
         return None
+    # upstream: opencv/opencv#30969 (open; PR #30970 open): remove the broadcast when a release ships #30970.
     controls = controls.reshape(1, 1, 9)
     if not _MACOS_ARM64 or (out is not None and np.shares_memory(img, out)):
         controls = np.broadcast_to(controls, img.shape)
@@ -224,6 +280,7 @@ def _numkong_float16_c9_add_channels(
         nk.add(img, control_image, out=out)
         return out
     result = nk.add(img, control_image)
+    # upstream: ashvardanian/NumKong#432 (open; draft PR #433): remove the guard and cast when a release ships #433.
     if result is None:
         raise RuntimeError("nk.add returned None")
     return cast("NDArray[np.float16]", np.asarray(result).reshape(img.shape))
@@ -251,6 +308,7 @@ def _numkong_float16_scale(
             nk.scale(flat, alpha=scalar, out=out.reshape(-1))
         return out
     result = nk.scale(flat, alpha=1.0, beta=scalar) if operation == "add" else nk.scale(flat, alpha=scalar)
+    # upstream: ashvardanian/NumKong#432 (open; draft PR #433): remove the guard and cast when a release ships #433.
     if result is None:
         raise RuntimeError("nk.scale returned None")
     return cast("NDArray[np.float16]", np.asarray(result).reshape(img.shape))
@@ -299,11 +357,12 @@ def _uint8_lut_table(
     value: float | np.ndarray,
     operation: Literal["add", "multiply", "power"],
 ) -> NDArray[np.uint8]:
-    domain: NDArray[np.float32] = np.arange(256, dtype=np.float32)
     operand = np.asarray(np.trunc(value) if operation == "add" else value, dtype=np.float32)
     if operand.ndim:
-        domain = domain.reshape(256, 1, 1)
+        domain = _UINT8_DOMAIN_FLOAT32_COL
         operand = operand.reshape(1, 1, -1)
+    else:
+        domain = _UINT8_DOMAIN_FLOAT32
     return clip(_NUMPY_OPERATIONS[operation](domain, operand), np.uint8)
 
 
@@ -539,6 +598,8 @@ def _multiply_channels(
     if _is_float16_image(img):
         destination = cast("NDArray[np.float16] | None", out)
         result = _opencv_float16_three_channel_vector(img, value, "multiply", out=destination)
+        if result is None:
+            result = _torch_float16_row_vector(img, value, "multiply", out=destination)
         if result is None:
             result = _opencv_float16_c9_multiply_vector(img, value, out=destination)
         if result is None and _numpy_float16_c9_vector_eligible(img, value):
@@ -841,6 +902,8 @@ def _add_channels(
         destination = cast("NDArray[np.float16] | None", out)
         result = _opencv_float16_three_channel_vector(img, value, "add", out=destination)
         if result is None:
+            result = _torch_float16_row_vector(img, value, "add", out=destination)
+        if result is None:
             result = _numkong_float16_c9_add_channels(img, value, out=destination)
         if result is None and _numpy_float16_c9_vector_eligible(img, value):
             return _float16_numpy_channel_vector(img, value, "add", out=destination)
@@ -895,6 +958,7 @@ def _add_field(
         destination_f16 = cast("NDArray[np.float16] | None", out)
         if destination_f16 is None:
             numkong_result = nk.add(img, value)
+            # upstream: ashvardanian/NumKong#432 (open; draft PR #433): remove the guard and cast when #433 ships.
             if numkong_result is None:
                 raise RuntimeError("nk.add returned None")
             numkong_output = cast("NDArray[np.float16]", np.asarray(numkong_result).reshape(img.shape))
@@ -1311,6 +1375,8 @@ def _tensor_pointwise(
 
 def _is_all_zero_param(x: _PreparedValue) -> bool:
     if isinstance(x, np.ndarray):
+        if x.flags.c_contiguous and np.any(x.reshape(-1)[:256]):
+            return False
         return not np.any(x)
     return float(x) == 0.0
 
@@ -1336,7 +1402,17 @@ def _multiply_add_numpy(
     v_b = _broadcast_channel_vector(value_prepared, n_dim, c)
 
     multiply_result = np.zeros_like(img_f) if _is_all_zero_param(f_b) else np.multiply(img_f, cast("Any", f_b))
-    multiply_result = multiply_result if _is_all_zero_param(v_b) else np.add(multiply_result, cast("Any", v_b))
+    if not _is_all_zero_param(v_b):
+        if multiply_result.dtype == np.float32 and (
+            not isinstance(v_b, np.ndarray)
+            or (
+                v_b.dtype == np.float32
+                and np.broadcast_shapes(multiply_result.shape, v_b.shape) == multiply_result.shape
+            )
+        ):
+            np.add(multiply_result, cast("Any", v_b), out=multiply_result)
+        else:
+            multiply_result = np.add(multiply_result, cast("Any", v_b))
     if multiply_result.dtype == np.float32:
         return cast("NDArray[np.float32]", multiply_result)
     with np.errstate(over="ignore"):
@@ -1344,7 +1420,15 @@ def _multiply_add_numpy(
 
 
 def _multiply_add_uint8_scalar_table(factor: float, value: float) -> NDArray[np.uint8]:
-    return clip(np.arange(256, dtype=np.float32) * factor + value, np.uint8)
+    return clip(_UINT8_DOMAIN_FLOAT32 * factor + value, np.uint8)
+
+
+def _multiply_add_uint8_vector_table(factor: float | np.ndarray, value: float | np.ndarray) -> NDArray[np.uint8]:
+    if isinstance(factor, np.ndarray) and factor.shape != ():
+        factor = factor.reshape(1, 1, -1)
+    if isinstance(value, np.ndarray) and value.shape != ():
+        value = value.reshape(1, 1, -1)
+    return clip(np.asarray(_UINT8_DOMAIN_FLOAT32_COL * factor + value, dtype=np.float32), np.uint8)
 
 
 def _multiply_add_lut(
@@ -1354,15 +1438,10 @@ def _multiply_add_lut(
     *,
     out: NDArray[np.uint8] | None,
 ) -> NDArray[np.uint8]:
-    domain = np.arange(256, dtype=np.float32)
     if isinstance(factor, (float, int)) and isinstance(value, (float, int)):
         table = _multiply_add_uint8_scalar_table(factor, value)
     else:
-        if isinstance(factor, np.ndarray) and factor.shape != ():
-            factor = factor.reshape(1, 1, -1)
-        if isinstance(value, np.ndarray) and value.shape != ():
-            value = value.reshape(1, 1, -1)
-        table = clip(np.asarray(domain.reshape(-1, 1, 1) * factor + value, dtype=np.float32), np.uint8)
+        table = _multiply_add_uint8_vector_table(factor, value)
     return _apply_uint8_lut(img, table, out=out)
 
 
@@ -1383,6 +1462,10 @@ def _multiply_add_half(
         and numkong_value is not None
     ):
         return _scale_numkong(img, numkong_factor, numkong_value, out=out)
+    if _MACOS_ARM64 and img.shape[-1] != 1 and (isinstance(factor, np.ndarray) or isinstance(value, np.ndarray)):
+        rows_result = _multiply_add_float16_rows(img, factor, value, out=out)
+        if rows_result is not None:
+            return rows_result
     result = multiply_add_float16_torch(
         img,
         factor,
@@ -1392,6 +1475,10 @@ def _multiply_add_half(
     )
     if result is not None:
         return result
+    if not _MACOS_ARM64 and img.shape[-1] != 1 and (isinstance(factor, np.ndarray) or isinstance(value, np.ndarray)):
+        rows_result = _multiply_add_float16_rows(img, factor, value, out=out)
+        if rows_result is not None:
+            return rows_result
     target = (
         out if out is not None and not isinstance(value, np.ndarray) and not abs(float(value)) > _FLOAT32_MAX else None
     )
@@ -1402,6 +1489,36 @@ def _multiply_add_half(
             return result
     del product
     return _cast_float_numpy(_multiply_add_numpy(img, factor, value), np.float16, out=out)
+
+
+def _multiply_add_float16_rows(
+    image: NDArray[np.float16],
+    factor: float | np.ndarray,
+    value: float | np.ndarray,
+    *,
+    out: NDArray[np.float16] | None,
+) -> NDArray[np.float16] | None:
+    """Fuse channel-vector controls over contiguous C>1 half rows with two-rounding float32->float16 arithmetic."""
+    channels = image.shape[-1]
+    if not image.flags.c_contiguous or (out is not None and not out.flags.c_contiguous):
+        return None
+    width = image.shape[-2]
+    tiled: list[float | np.ndarray] = []
+    for control in (factor, value):
+        if isinstance(control, np.ndarray):
+            if control.dtype not in _FLOAT32_COMPATIBLE_OPERAND_DTYPES or control.shape != (channels,):
+                return None
+            tiled.append(np.tile(control, width))
+        elif isinstance(control, (float, int)) and -_FLOAT32_MAX <= float(control) <= _FLOAT32_MAX:
+            tiled.append(float(control))
+        else:
+            return None
+    rows = image.reshape(-1, width * channels)
+    output = np.empty_like(rows) if out is None else out.reshape(rows.shape)
+    with np.errstate(over="ignore", invalid="ignore"):
+        np.multiply(rows, cast("Any", tiled[0]), dtype=np.float32, out=output, casting="unsafe")
+        np.add(output, cast("Any", tiled[1]), dtype=np.float32, out=output, casting="unsafe")
+    return out if out is not None else output.reshape(image.shape)
 
 
 def _multiply_add_float32_rows(
@@ -1532,12 +1649,33 @@ def _multiply_add_tensor(
         half_value = _torch_half_control(value, img, layout)
         if half_factor is not None and half_value is not None:
             product = torch.mul(img, half_factor)
-            return torch.add(product, half_value) if out is None else torch.add(product, half_value, out=out)
+            can_add_inplace = out is None and (
+                not isinstance(half_value, torch.Tensor)
+                or torch.broadcast_shapes(product.shape, half_value.shape) == product.shape
+            )
+            return product.add_(half_value) if can_add_inplace else torch.add(product, half_value, out=out)
     factor_value = tensor_operand_to_numpy(factor, layout)
     bias_value = tensor_operand_to_numpy(value, layout)
-    if img.dtype == torch.uint8 and np.ndim(factor_value) == 0 and np.ndim(bias_value) == 0:
-        table = _multiply_add_uint8_scalar_table(float(factor_value), float(bias_value))
-        return _tensor_shared_uint8_lut(img, table, out=out)
+    if img.dtype == torch.uint8:
+        channels = get_num_channels(img, layout=layout)
+        factor_ok = np.ndim(factor_value) == 0 or (
+            isinstance(factor_value, np.ndarray) and factor_value.shape == (channels,)
+        )
+        bias_ok = np.ndim(bias_value) == 0 or (isinstance(bias_value, np.ndarray) and bias_value.shape == (channels,))
+        if factor_ok and bias_ok:
+            factor_converted = convert_value(factor_value, channels)
+            bias_converted = convert_value(bias_value, channels)
+            is_scalar_lut = np.ndim(factor_converted) == 0 and np.ndim(bias_converted) == 0
+            table = (
+                _multiply_add_uint8_scalar_table(float(factor_converted), float(bias_converted))
+                if is_scalar_lut
+                else _multiply_add_uint8_vector_table(factor_converted, bias_converted)
+            )
+            return (
+                _tensor_shared_uint8_lut(img, table, out=out)
+                if is_scalar_lut
+                else _apply_uint8_lut(img, table, out=out, layout=layout)
+            )
     if layout in ("NCHW", "NCDHW") and img.shape[0]:
         return _multiply_add_batch(img, factor_value, bias_value, layout, out=out)
     if (

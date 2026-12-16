@@ -222,6 +222,11 @@ class ClosingMixin:
             report = getattr(self._client, "_report_delivery", None)
             if report is not None:
                 report(final=True)
+            # The very last request of the close (T3b): every upload and read of it is done.
+            if wait:  # `wait=False` reads nothing back: no store is confirmed
+                self._end_run_token(
+                    result, status=getattr(self, "_closed_status", None) or status, is_preempted=preempted is not None
+                )
         finally:  # last, even on a second Ctrl-C: it may close this run's client (a `create_new` run's)
             self._settled()
         return result

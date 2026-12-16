@@ -6,12 +6,14 @@
 //
 // See ../../LICENSE for more information
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <random>
 #include <stdexcept>
-#include <vector>
+#include <string>
 
+#include "Eigen/Core"
 #include "gtest/gtest.h"
 #include "kaldi-native-fbank/csrc/feature-matrix.h"
 #include "kaldi-native-fbank/csrc/online-cmvn.h"

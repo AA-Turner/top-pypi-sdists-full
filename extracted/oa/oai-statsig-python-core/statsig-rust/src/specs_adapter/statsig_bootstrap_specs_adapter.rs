@@ -103,6 +103,10 @@ impl SpecsAdapter for StatsigBootstrapSpecsAdapter {
         Ok(())
     }
 
+    fn is_local_only(&self) -> bool {
+        true
+    }
+
     fn get_type_name(&self) -> String {
         stringify!(StatsigBootstrapSpecsAdapter).to_string()
     }

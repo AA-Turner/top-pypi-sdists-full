@@ -113,11 +113,6 @@ def apply_patches():
     # trimBoth/trimLeft/trimRight calls, so the output is compatible with CH < 25.2
     apply_patch("patches/trim_format.patch")
 
-    # Range-check narrow-integer Field inserts so JSON/Dynamic paths widen instead of
-    # silently wrapping (1944 -> -104). Backport of the ColumnVector::tryInsert fix;
-    # remove once the fix lands in the pinned ClickHouse submodule.
-    apply_patch("patches/ColumnVectorTryInsert.patch")
-
     # Resolve the serialization of the exact variant instead of the whole Variant type for every value
     # in Dynamic text serialization (JSON columns written as strings serialize every path through it).
     # Backport of ClickHouse 1b8d8b29fb8 and 176451d8f5e; remove once the fix lands in the pinned ClickHouse submodule.
@@ -126,6 +121,9 @@ def apply_patches():
     # Keep TTL result validation compatible with ClickHouse versions before 25.8:
     # DateTime64 and Date32 results must remain rejected until all servers migrate.
     apply_patch("patches/ttl_result_type_compat.patch")
+
+    # Revert ClickHouse 3609194b0b (iterative Field copy/destroy), it slows RowBinary Map encoding by about 50%.
+    apply_patch("patches/FieldIterativeRevert.patch")
 
 
 # Archives from the ClickHouse build tree that must exist before the toolset is linked

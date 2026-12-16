@@ -1,13 +1,15 @@
-from .gui_parser import gui_parser
+from .gui_parser import gui_parser as gui_parser
 from ..cookies import read_cookie_files
 from ..gui import run_gui
 from ..Provider import ProviderLoader
+
+import argparse
 
 import g4f.cookies
 import g4f.debug
 
 
-def run_gui_args(args):
+def run_gui_args(args: argparse.Namespace) -> None:
     if args.debug:
         g4f.debug.logging = True
     if not args.ignore_cookie_files:

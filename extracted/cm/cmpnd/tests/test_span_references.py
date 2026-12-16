@@ -307,6 +307,9 @@ def test_the_sdk_emits_every_extends_in_the_vectors(case):
                 ref = env["_extends"]
                 base = resolver.target(ref)
                 value = _resolve_refs.walk(by_id[_resolve_refs.canonical(span["span_id"])][field], list(path))
+                if "_items" in env:
+                    assert references.extend_messages(base, value, ref) == env
+                    continue
                 assert isinstance(base, str) and isinstance(value, str)
                 assert references.extends(base, value, ref) == env
 
@@ -413,8 +416,7 @@ def test_each_typed_rlm_turn_extends_the_previous_turns_messages():
 def test_a_thirty_turn_typed_rlm_trace_keeps_every_prompt_in_under_half_its_size():
     """Each earlier turn's large output is a reference, so the trace stores well under the prompts' size.
 
-    The short messages of every earlier turn still repeat in each turn's prompt, so the
-    trace grows faster than linearly in the turns, unlike on DSPy 3.4.
+    The adapter stores each turn's new messages and names the shared prefix.
     """
     _, exp = _traced_run.run_rlm(turns=30)
     wire = exp.wire()
@@ -567,3 +569,60 @@ def test_a_small_budget_no_longer_cuts_late_turns_to_a_preview():
     formats = [s for s in _rlm_turn_adapter_spans(wire) if s["span_type"] == "adapter_format"][:10]
     for fmt, prompt in zip(formats, prompts):
         assert _traced_run.as_chat(_traced_run.rendering(resolver.field(fmt["span_id"], "outputs"))) == prompt
+
+
+@pytest.mark.skipif(not _traced_run.TYPED_PROMPTS, reason="DSPy 3.5 renders typed messages")
+def test_small_rlm_turns_store_only_new_messages():
+    _, exp = _traced_run.run_rlm(turns=20, output_size=800)
+    wire = exp.wire()
+    formats = _traced_run.of_type(wire, "adapter_format")[:20]
+    assert _resolved_lm_messages(wire)[:20] == _turn_prompts(exp)[:20]
+    for previous, current in zip(formats[1:], formats[2:]):
+        messages = current["outputs"]["messages"]
+        assert messages["_extends"] == references.ref(previous["span_id"], "outputs", ["messages"])
+        assert len(messages["_items"]) == 3
+    assert sum(map(_traced_run.wire_bytes, formats[10:])) < 1.25 * sum(map(_traced_run.wire_bytes, formats[:10]))
+
+
+@pytest.mark.skipif(not _traced_run.TYPED_PROMPTS, reason="DSPy 3.5 uses structured history")
+def test_react_snapshots_both_inputs_before_the_next_tool_call():
+    def lookup() -> str:
+        return "x" * 800
+
+    adapter = dspy.ChatAdapter(use_native_function_calling=False)
+    answers = [
+        {"next_thought": "search", "tool_calls": dspy.ToolCalls.from_dict_list([{"name": "lookup", "args": {}}])}
+        for _ in range(5)
+    ]
+    submit = dspy.ToolCalls.from_dict_list([{"name": "submit", "args": {"answer": "ok"}}])
+    answers.append({"next_thought": "done", "tool_calls": submit})
+    result, exp = _traced_run.run(
+        dspy.ReAct("question -> answer", tools=[lookup], max_iters=8),
+        DummyLM(answers, adapter=adapter),
+        adapter,
+        question="test",
+    )
+    wire = exp.wire()
+    resolver = _resolve_refs.Resolver(wire)
+    messages = result.history.model_dump(mode="json")["messages"]
+    predictions = _traced_run.of_type(wire, "predict")
+    formats = _traced_run.of_type(wire, "adapter_format")
+    assert len(predictions) == len(formats) == 6
+    for i, (prediction, fmt) in enumerate(zip(predictions, formats)):
+        # An optimization example contains the Predict inputs alone. Readers
+        # must recover the turn without any other span from the trace.
+        assert prediction["inputs"]["history"]["messages"] == messages[:i]
+        if i >= 2:
+            assert fmt["inputs"]["inputs"]["history"]["messages"]["_prefix_items"] == i - 1
+        assert resolver.field(fmt["span_id"], "inputs")["inputs"]["history"]["messages"] == messages[:i]
+
+
+def test_message_prefix_preserves_json_types_and_ignores_key_order():
+    ref = references.ref("a", "outputs", ["messages"])
+    base = [{"text": "x" * 300, "value": 1}]
+    assert references.extend_messages(base, [{"value": True, "text": "x" * 300}], ref) is None
+    assert references.extend_messages(base, [{"value": 1, "text": "x" * 300}], ref) == {
+        "_extends": ref,
+        "_prefix_items": 1,
+        "_items": [],
+    }

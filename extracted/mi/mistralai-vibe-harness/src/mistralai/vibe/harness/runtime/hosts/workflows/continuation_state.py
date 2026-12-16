@@ -65,7 +65,9 @@ def load(payload: Mapping[str, Any]) -> ContinuationState:
     # Every version from 1 on leaves the listed copies out, so a migrated body is restored too.
     if version >= 1 and "runtime" in body:
         body["runtime"] = carried_catalog.with_tool_copies(body["runtime"])
-    return validate_carried_state(ContinuationState, body)
+    loaded = validate_carried_state(ContinuationState, body)
+    carried_catalog.share_tool_catalog(loaded.runtime)
+    return loaded
 
 
 def _version_and_body(payload: Mapping[str, Any]) -> tuple[int, Body]:

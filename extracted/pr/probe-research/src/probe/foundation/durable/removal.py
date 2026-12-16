@@ -45,7 +45,9 @@ def _get_inode(key: str) -> int | None:
 
 def is_removed(path: str | os.PathLike) -> bool:
     """Was `path` removed under this process? One `stat` (two on a mismatch); remembers the folder the
-    first time it is there. True also once anything watched in this home was removed (`was_removed`)."""
+    first time it is there. True also once anything watched in this home was removed (`was_removed`). A hard
+    network mount that stopped answering holds that `stat` for as long as it is gone: a write looks off its own
+    thread (`sdk.delivery.sink.run_on_home`)."""
     key = str(Path(path))
     if key in _removed or was_removed():
         return True
@@ -53,7 +55,7 @@ def is_removed(path: str | os.PathLike) -> bool:
     try:
         found = _get_inode(key)
     except OSError:
-        return False  # cannot tell (a mount that hangs, no permission): never a removal
+        return False  # cannot tell (no permission, a soft mount's timeout): never a removal
     with _lock:
         if generation != _generation:
             return False  # looked before a `forget`: void

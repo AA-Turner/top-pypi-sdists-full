@@ -9,6 +9,7 @@ from ..base_provider import AsyncGeneratorProvider, ProviderModelMixin
 from ..helper import get_last_user_message
 from ...providers.response import JsonConversation, FinishReason
 from ... import debug
+from typing import Any, Optional
 
 class Conversation(JsonConversation):
     """Holds the ids of the browser chat session.
@@ -18,10 +19,10 @@ class Conversation(JsonConversation):
     (via its /c/<conversation_id> url) instead of starting a new one.
     """
 
-    def __init__(self, model: str):
+    def __init__(self, model: str) -> None:
         self.model = model
-        self.conversation_id: str = None
-        self.message_id: str = None
+        self.conversation_id: Optional[str] = None
+        self.message_id: Optional[str] = None
 
 class ChatGPT(AsyncGeneratorProvider, ProviderModelMixin):
     """ChatGPT chat driven entirely by a real browser.
@@ -73,11 +74,11 @@ class ChatGPT(AsyncGeneratorProvider, ProviderModelMixin):
         cls,
         model: str,
         messages: Messages,
-        proxy: str = None,
+        proxy: Optional[str] = None,
         timeout: int = 180,
-        conversation: Conversation = None,
+        conversation: Optional[Conversation] = None,
         return_conversation: bool = True,
-        **kwargs,
+        **kwargs: Any,
     ) -> AsyncResult:
         model = cls.get_model(model)
         prompt = get_last_user_message(messages)
@@ -280,11 +281,11 @@ class ChatGPT(AsyncGeneratorProvider, ProviderModelMixin):
         yield FinishReason("stop")
 
     @staticmethod
-    def _reply_timeout(timeout, prompt: str) -> int:
+    def _reply_timeout(timeout: Optional[int], prompt: str) -> int:
         """Scale the reply timeout with the prompt length.
 
         Long (pasted) prompts take proportionally longer to answer.
         """
         if timeout is None:
             timeout = 180
-        return min(max(timeout, 60 + len(prompt) // 20), 1800)
+        return int(min(max(timeout, 60 + len(prompt) // 20), 1800))

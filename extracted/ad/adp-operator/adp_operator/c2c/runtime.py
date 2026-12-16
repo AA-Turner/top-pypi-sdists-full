@@ -297,35 +297,8 @@ class C2CNodeRuntime(C2CDependent):
                 name=f"c2c-{self.node_id}-liveness",
                 daemon=True,
             ))
-        from adp_operator.c2c.capabilities import executor_has_capability
-        if (
-            self.state.parent_instance_id is None
-            and not executor_has_capability(
-                self.operator_registry, "topology_route_lookup"
-            )
-        ):
-            self.threads.append(threading.Thread(
-                target=self._discover_topology_provider,
-                name=f"c2c-{self.node_id}-topology-provider",
-                daemon=True,
-            ))
         for thread in self.threads:
             thread.start()
-
-    def _discover_topology_provider(self) -> None:
-        if self.stop_event.wait(10):
-            return
-        from adp_operator.c2c.node_context import C2CNodeTransport
-
-        try:
-            C2CNodeTransport(
-                self, self.stop_event.is_set
-            ).discover_topology_provider()
-        except (
-            OSError, TypeError, ValueError, ConnectionError,
-            RuntimeError, TimeoutError,
-        ) as error:
-            logging.debug("[路由] 未发现拓扑中心，保留分布式探测: %s", error)
 
     def stop(self) -> None:
         with self._lifecycle_lock:

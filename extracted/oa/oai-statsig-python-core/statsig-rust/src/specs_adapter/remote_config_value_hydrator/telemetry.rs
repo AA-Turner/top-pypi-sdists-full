@@ -6,7 +6,7 @@ use crate::specs_adapter::SpecsSyncTrigger;
 use crate::{StatsigErr, log_d, log_w};
 
 use super::errors::{HydrationFailureReason, HydrationTimeoutStep, hydration_error};
-use super::{HYDRATION_TIMEOUT, RemoteConfigValueHydrator, TAG};
+use super::{RemoteConfigValueHydrator, TAG};
 
 const HYDRATION_COUNT_METRIC: &str = "remote_config_hydration.count";
 const HYDRATION_LATENCY_METRIC: &str = "remote_config_hydration.latency";
@@ -296,7 +296,7 @@ impl RemoteConfigValueHydrator {
             HydrationFailureReason::TotalTimeout,
             &format!(
                 "hydration exceeded {} seconds at {}",
-                HYDRATION_TIMEOUT.as_secs_f64(),
+                self.hydration_timeout.as_secs_f64(),
                 step.as_str()
             ),
         )

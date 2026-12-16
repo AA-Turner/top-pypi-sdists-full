@@ -19,7 +19,10 @@ import subprocess
 import sys
 import threading
 import webbrowser
-from typing import Callable, Mapping, Optional, Sequence, Union
+from typing import TYPE_CHECKING, Any, Callable, Mapping, Optional, Sequence, Union
+
+if TYPE_CHECKING:
+    from PIL.Image import Image as _PILImage
 
 logger = logging.getLogger(__name__)
 
@@ -39,7 +42,7 @@ _G4F_SVG = """\
 </svg>"""
 
 
-def _make_icon():
+def _make_icon() -> Optional["_PILImage"]:
     """
     Return the g4f tray icon as a PIL Image (64×64 RGBA).
 
@@ -127,7 +130,7 @@ class _ServerManager:
         self.command = list(command)
         self._env = env
         self._lock = threading.RLock()
-        self._process: Optional[subprocess.Popen] = None
+        self._process: Optional[subprocess.Popen[Any]] = None
         self._waiter: Optional[threading.Thread] = None
 
     def _environment(self) -> dict[str, str]:
@@ -175,14 +178,14 @@ class _ServerManager:
             logger.info("g4f server started (pid %s)", process.pid)
             return True
 
-    def _wait(self, process: subprocess.Popen) -> None:
+    def _wait(self, process: subprocess.Popen[Any]) -> None:
         try:
             code = process.wait()
         except Exception:  # pragma: no cover - defensive
             code = None
         logger.info("g4f server exited (code %s)", code)
 
-    def _signal(self, process: subprocess.Popen, sig: int) -> None:
+    def _signal(self, process: subprocess.Popen[Any], sig: int) -> None:
         try:
             os.killpg(os.getpgid(process.pid), sig)
         except (AttributeError, ProcessLookupError, PermissionError, OSError):
@@ -230,7 +233,7 @@ def run_tray(
     on_update_package: Optional[Callable[[], object]] = None,
     on_change_package: Optional[Callable[[], object]] = None,
     package_label: str = "g4f package",
-):
+) -> None:
     """
     Launch the g4f system tray application.
 
@@ -290,8 +293,8 @@ def run_tray(
     elif api_key is not None:
         base_env = env_source
 
-        def _env_with_key():
-            values = dict(base_env() if callable(base_env) else base_env)
+        def _env_with_key() -> dict[str, str]:
+            values = dict(base_env() if callable(base_env) else (base_env or {}))
             values["G4F_API_KEY"] = api_key
             return values
 
@@ -303,16 +306,16 @@ def run_tray(
     # ------------------------------------------------------------------ #
     # Menu callbacks                                                       #
     # ------------------------------------------------------------------ #
-    def on_open_browser(pathname: str = ""):
+    def on_open_browser(pathname: str = "") -> None:
         webbrowser.open(f"{browser_url}{pathname}")
 
-    def refresh_menu(icon) -> None:
+    def refresh_menu(icon: Any) -> None:
         try:
             icon.update_menu()
         except Exception:  # pragma: no cover - backend may be shutting down
             pass
 
-    def run_action(icon, action: Callable[[], object]) -> None:
+    def run_action(icon: Any, action: Callable[[], object]) -> None:
         """Run a blocking menu action off the UI thread, then restart."""
 
         def worker() -> None:
@@ -327,33 +330,33 @@ def run_tray(
 
         threading.Thread(target=worker, daemon=True, name="g4f-tray-action").start()
 
-    def on_toggle_server(icon, item):
+    def on_toggle_server(icon: Any, item: Any) -> None:
         if manager.is_running():
             manager.stop()
         else:
             manager.start()
         refresh_menu(icon)
 
-    def on_restart_server(icon, item):
+    def on_restart_server(icon: Any, item: Any) -> None:
         threading.Thread(target=manager.restart, daemon=True).start()
         refresh_menu(icon)
 
-    def on_quit(icon, item):
+    def on_quit(icon: Any, item: Any) -> None:
         manager.stop()
         icon.stop()
 
-    def on_update_package_click(icon, item):
+    def on_update_package_click(icon: Any, item: Any) -> None:
         if on_update_package is not None:
             run_action(icon, on_update_package)
 
-    def on_change_package_click(icon, item):
+    def on_change_package_click(icon: Any, item: Any) -> None:
         if on_change_package is not None:
             run_action(icon, on_change_package)
 
     # ------------------------------------------------------------------ #
     # Dynamic menu                                                         #
     # ------------------------------------------------------------------ #
-    def server_label(item) -> str:
+    def server_label(item: Any) -> str:
         return "Stop Server" if manager.is_running() else "Start Server"
 
     items = [
@@ -412,7 +415,7 @@ def run_tray(
 
     # Stop the server when the container/session sends SIGTERM, instead of
     # leaving a child process behind.
-    def handle_signal(signum, frame):
+    def handle_signal(signum: int, frame: Any) -> None:
         logger.info("received signal %s, stopping g4f", signum)
         manager.stop()
         tray_icon.stop()
@@ -433,7 +436,7 @@ def run_tray(
         manager.stop()
 
 
-def _tray_main():
+def _tray_main() -> None:
     """
     Standalone entry point installed as the ``g4f-tray`` console script.
     Parses CLI arguments and delegates to :func:`run_tray`.

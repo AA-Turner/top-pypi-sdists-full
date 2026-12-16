@@ -160,16 +160,34 @@ def _record_objective(
     return objective.combine(objective.averages(record.statistics), directions, weights, windows)
 
 
-def _extract_failures(
+def _instance_scores(
     run: EvaluationRun,
     directions: Mapping[str, float],
     weights: Mapping[str, float],
     windows: Mapping[str, tuple[float, float]],
+) -> list[float | None]:
+    """Per-record objective aligned with ``run.output_records``. A record that still failed after the
+    retry (its task, or any of its scorers) is ``None``: missing data, as ``compare()`` treats errors,
+    though ``compare()`` leaves out only the failed scores rather than the whole record."""
+    failed = set(run._failed_record_indices())
+    return [
+        None if index in failed else _record_objective(record, directions, weights, windows)
+        for index, record in enumerate(run.output_records)
+    ]
+
+
+def _extract_failures(
+    run: EvaluationRun,
+    instance_scores: Sequence[float | None],
     limit: int,
 ) -> list[Failure]:
-    """The lowest-scoring records, with one rationale per evaluator."""
+    """The lowest-scoring non-failed records, with one rationale per evaluator."""
     scored = sorted(
-        ((_record_objective(r, directions, weights, windows), r) for r in run.output_records),
+        (
+            (score, record)
+            for score, record in zip(instance_scores, run.output_records, strict=True)
+            if score is not None
+        ),
         key=lambda pair: pair[0],
     )
     failures: list[Failure] = []
@@ -535,13 +553,12 @@ async def optimize(
         if trial_id is not None and run.run_id is not None:
             trial_id_by_run_id[run.run_id] = trial_id
             await _record_trial_run_score(manager, optimization_id, run.run_id, aggregate)
+        scores = _instance_scores(run, directions, weight_map, window_map) if request.include_details else []
         return Candidate(
             overrides=dict(overrides),
             gen=gen,
             parent_id=parent_id,
-            instance_scores=[_record_objective(r, directions, weight_map, window_map) for r in run.output_records]
-            if request.include_details
-            else [],
+            instance_scores=scores,
             aggregate=aggregate,
             per_evaluator=per_evaluator,
             statistics=run.statistics,
@@ -552,9 +569,7 @@ async def optimize(
                 record_count=len(run.output_records),
                 failed_record_count=run.failed_record_count,
             ),
-            failures=_extract_failures(run, directions, weight_map, window_map, _FAILURES_PER_CANDIDATE)
-            if request.include_details
-            else [],
+            failures=_extract_failures(run, scores, _FAILURES_PER_CANDIDATE) if request.include_details else [],
             rationale=rationale,
             run_id=run.run_id,
             run_url=run.run_url,

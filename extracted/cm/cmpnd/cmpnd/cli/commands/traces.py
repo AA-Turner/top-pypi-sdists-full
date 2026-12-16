@@ -95,7 +95,7 @@ SCAN_INTERVALS = ("1m", "5m", "10m", "30m", "1h", "1d")
 
 def _add_list_args(p: ArgumentParser) -> None:
     _add_filter_args(p)
-    pagination.add_args(p, with_page_aliases=True, default_limit=50)
+    pagination.add_cursor_args(p, with_page_aliases=True, default_limit=50)
     p.add_argument(
         "--order-by",
         choices=SEARCH_ORDER_COLUMNS,
@@ -422,10 +422,10 @@ def _list_body(args: Any) -> dict[str, Any]:
 
 
 def handle_list(client: api_client.ApiClient, args: Any) -> Any:
-    # This route paginates by page/page_size; the shared helper maps the
-    # user-facing --limit/--offset (and the deprecated --page/--per-page) onto
-    # that pair. --limit N is "the most recent N": offset 0 → page 1, page_size N.
-    body = _filter_body(args, pagination.wire(args, "page_size"))
+    # A trace list pages by cursor: --limit is the page's size and --cursor the
+    # next_cursor of the page before. The deprecated --offset and --page still
+    # read a page by number.
+    body = _filter_body(args, pagination.cursor_wire(args))
     body.update(_list_body(args))
     started = _monotonic()
 

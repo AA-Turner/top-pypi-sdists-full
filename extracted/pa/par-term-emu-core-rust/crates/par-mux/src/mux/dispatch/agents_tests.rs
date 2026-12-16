@@ -75,6 +75,8 @@ impl Fixture {
             shutdown: None,
             config: self.config.as_deref(),
             client_id: None,
+            in_flight: None,
+            client_fd: None,
         };
         dispatch_command(parse_command(line).unwrap(), &ctx, None, None)
     }

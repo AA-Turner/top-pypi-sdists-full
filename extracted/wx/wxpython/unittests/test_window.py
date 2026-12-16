@@ -16,6 +16,13 @@ class WindowTests(wtc.WidgetTestCase):
         hdl = w.GetHandle()
         self.assertTrue(isinstance(hdl, int))
 
+    def test_windowFloatPosSize(self):
+        w = wx.Window(self.frame, pos=(10.9, 20.5), size=(30.9, 40.5))
+        self.assertEqual(w.GetPosition().Get(), (10, 20))
+        self.assertEqual(w.GetSize().Get(), (30, 40))
+        w.SetPosition((5.5, 6.9))
+        self.assertEqual(w.GetPosition().Get(), (5, 6))
+
 
     def test_windowProperties(self):
         w = wx.Window(self.frame, -1, (10,10), (50,50))
@@ -88,6 +95,29 @@ class WindowTests(wtc.WidgetTestCase):
         wx.FindWindowByLabel
 
         self.assertEqual(wx.FindWindowById(self.frame.GetId()),  self.frame)
+
+    def test_windowPushEventHandlerTempProxy(self):
+        import gc
+        import wx.grid
+
+        class Handler(wx.EvtHandler):
+            def TryBefore(self, evt):
+                if evt.GetEventType() == wx.wxEVT_LEFT_DOWN:
+                    self.hits = getattr(self, 'hits', 0) + 1
+                return False
+
+        # The grid's internal windows are created in C++, so their proxies
+        # are temporary ones
+        g = wx.grid.Grid(self.frame)
+        g.GetGridWindow().PushEventHandler(Handler())
+        gc.collect()
+        win = g.GetGridWindow()
+        handler = win.GetEventHandler()
+        self.assertIsInstance(handler, Handler)
+        evt = wx.MouseEvent(wx.wxEVT_LEFT_DOWN)
+        handler.ProcessEvent(evt)
+        self.assertEqual(handler.hits, 1)
+        self.assertIs(win.PopEventHandler(), handler)
 
     def test_windowCoordConvFunctions(self):
         w = wx.Window(self.frame, -1, (10,10), (50,50))

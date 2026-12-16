@@ -179,8 +179,10 @@ class FailuresMixin:
         for child in self.namespaces()[1:]:
             child.clear_auth_block()
         self.write_status(auth_blocked_since=None, refused_fingerprints={}, held=0, close_held=0, held_at=None)
+        from ...outbox.lease import WAKE_NAME
+
         try:  # a worker sleeping on held runs looks again now (outbox_worker._wake_stamp)
-            write_text_atomic(self.dir / ".wake", now_iso() + "\n", mode=0o600)
+            write_text_atomic(self.dir / WAKE_NAME, now_iso() + "\n", mode=0o600)
         except OSError:
             pass
 
@@ -225,11 +227,15 @@ class FailuresMixin:
         waiting upload's letter (D1). ``is_bounded``: wait for the append lock as a `log()` append does, else however
         long it takes. Returns ``letter``."""
         self._ensure()
-        with (self._lock_append_bounded() if is_bounded else file_lock(self.append_lock)):
-            write_text_atomic(self.failed_dir / self._op_filename(op["op_id"]), json.dumps(op, indent=2) + "\n",
-                              mode=0o600)
-            fsync_directory(self.failed_dir)
-            self._write_status_locked(new_dead_letters=[{**letter, UNREPORTED: True}])
+
+        def write() -> None:
+            with (self._lock_append_bounded() if is_bounded else file_lock(self.append_lock)):
+                write_text_atomic(self.failed_dir / self._op_filename(op["op_id"]), json.dumps(op, indent=2) + "\n",
+                                  mode=0o600)
+                fsync_directory(self.failed_dir)
+                self._write_status_locked(new_dead_letters=[{**letter, UNREPORTED: True}])
+
+        self._retry_if_folder_gone(write)
         return letter
 
     def set_aside_unsendable(self, method: str, path: str, body: dict | None, refused: errors.UnsendableName) -> dict:

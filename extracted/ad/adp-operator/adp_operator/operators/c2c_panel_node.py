@@ -71,7 +71,7 @@ VISIBLE_PEER_FIELDS = (
     "parent_instance_id",
 )
 class C2CPanelNode(PermanentOperator):
-    c2c_capabilities = ("full_topology", "topology_route_lookup")
+    c2c_capabilities = ("full_topology",)
     websocket_port = 61000
 
     def run(self) -> None:
@@ -717,14 +717,6 @@ class C2CPanelNode(PermanentOperator):
             else "direct"
         )
         return node
-
-    def topology_route_lookup(
-        self, source_instance_id: str, identifier: str,
-    ) -> dict:
-        topology = getattr(self, "topology", None)
-        if topology is None:
-            raise RuntimeError("全局拓扑尚未初始化")
-        return topology.lookup_routes(source_instance_id, identifier)
 
     @staticmethod
     def _expand_generation_members(members: list[dict]) -> list[dict]:

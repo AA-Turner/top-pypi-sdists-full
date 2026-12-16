@@ -5,14 +5,14 @@ CmdStan arguments
 import os
 from enum import Enum, auto
 from time import time
-from typing import Any, Mapping, Optional, Union
+from typing import Any, Mapping
 
 import numpy as np
 from numpy.random import default_rng
 
-from cmdstanpy.utils import cmdstan_path, cmdstan_version_before, get_logger
+from cmdstanpy.utils import get_logger
 
-OptionalPath = Union[str, os.PathLike, None]
+OptionalPath = str | os.PathLike | None
 
 
 class Method(Enum):
@@ -52,19 +52,19 @@ class SamplerArgs:
 
     def __init__(
         self,
-        iter_warmup: Optional[int] = None,
-        iter_sampling: Optional[int] = None,
+        iter_warmup: int | None = None,
+        iter_sampling: int | None = None,
         save_warmup: bool = False,
-        thin: Optional[int] = None,
-        max_treedepth: Optional[int] = None,
-        metric_type: Optional[str] = None,
-        metric_file: Union[str, list[str], None] = None,
-        step_size: Union[float, list[float], None] = None,
+        thin: int | None = None,
+        max_treedepth: int | None = None,
+        metric_type: str | None = None,
+        metric_file: str | list[str] | None = None,
+        step_size: float | list[float] | None = None,
         adapt_engaged: bool = True,
-        adapt_delta: Optional[float] = None,
-        adapt_init_phase: Optional[int] = None,
-        adapt_metric_window: Optional[int] = None,
-        adapt_step_size: Optional[int] = None,
+        adapt_delta: float | None = None,
+        adapt_init_phase: int | None = None,
+        adapt_metric_window: int | None = None,
+        adapt_step_size: int | None = None,
         fixed_param: bool = False,
         num_chains: int = 1,
     ) -> None:
@@ -74,8 +74,8 @@ class SamplerArgs:
         self.save_warmup = save_warmup
         self.thin = thin
         self.max_treedepth = max_treedepth
-        self.metric_type: Optional[str] = metric_type
-        self.metric_file: Union[str, list[str], None] = metric_file
+        self.metric_type: str | None = metric_type
+        self.metric_file: str | list[str] | None = metric_file
         self.step_size = step_size
         self.adapt_engaged = adapt_engaged
         self.adapt_delta = adapt_delta
@@ -86,7 +86,7 @@ class SamplerArgs:
         self.diagnostic_file = None
         self.num_chains = num_chains
 
-    def validate(self, chains: Optional[int]) -> None:
+    def validate(self, chains: int | None) -> None:
         """
         Check arguments correctness and consistency.
 
@@ -273,6 +273,10 @@ class SamplerArgs:
             cmd.append(f'window={self.adapt_metric_window}')
         if self.adapt_step_size is not None:
             cmd.append('term_buffer={}'.format(self.adapt_step_size))
+        if self.adapt_engaged:
+            cmd.append('save_metric=1')
+        # End adapt subsection
+
         if self.num_chains > 1:
             cmd.append('num_chains={}'.format(self.num_chains))
 
@@ -295,16 +299,16 @@ class OptimizeArgs:
 
     def __init__(
         self,
-        algorithm: Optional[str] = None,
-        init_alpha: Optional[float] = None,
-        iter: Optional[int] = None,
+        algorithm: str | None = None,
+        init_alpha: float | None = None,
+        iter: int | None = None,
         save_iterations: bool = False,
-        tol_obj: Optional[float] = None,
-        tol_rel_obj: Optional[float] = None,
-        tol_grad: Optional[float] = None,
-        tol_rel_grad: Optional[float] = None,
-        tol_param: Optional[float] = None,
-        history_size: Optional[int] = None,
+        tol_obj: float | None = None,
+        tol_rel_obj: float | None = None,
+        tol_grad: float | None = None,
+        tol_rel_grad: float | None = None,
+        tol_param: float | None = None,
+        history_size: int | None = None,
         jacobian: bool = False,
     ) -> None:
         self.algorithm = algorithm or ""
@@ -319,7 +323,7 @@ class OptimizeArgs:
         self.history_size = history_size
         self.jacobian = jacobian
 
-    def validate(self, _chains: Optional[int] = None) -> None:
+    def validate(self, _chains: int | None = None) -> None:
         """
         Check arguments correctness and consistency.
         """
@@ -383,13 +387,13 @@ class LaplaceArgs:
     """Arguments needed for laplace method."""
 
     def __init__(
-        self, mode: str, draws: Optional[int] = None, jacobian: bool = True
+        self, mode: str, draws: int | None = None, jacobian: bool = True
     ) -> None:
         self.mode = mode
         self.jacobian = jacobian
         self.draws = draws
 
-    def validate(self, _chains: Optional[int] = None) -> None:
+    def validate(self, _chains: int | None = None) -> None:
         """Check arguments correctness and consistency."""
         if not os.path.exists(self.mode):
             raise ValueError(f'Invalid path for mode file: {self.mode}')
@@ -411,18 +415,18 @@ class PathfinderArgs:
 
     def __init__(
         self,
-        init_alpha: Optional[float] = None,
-        tol_obj: Optional[float] = None,
-        tol_rel_obj: Optional[float] = None,
-        tol_grad: Optional[float] = None,
-        tol_rel_grad: Optional[float] = None,
-        tol_param: Optional[float] = None,
-        history_size: Optional[int] = None,
-        num_psis_draws: Optional[int] = None,
-        num_paths: Optional[int] = None,
-        max_lbfgs_iters: Optional[int] = None,
-        num_draws: Optional[int] = None,
-        num_elbo_draws: Optional[int] = None,
+        init_alpha: float | None = None,
+        tol_obj: float | None = None,
+        tol_rel_obj: float | None = None,
+        tol_grad: float | None = None,
+        tol_rel_grad: float | None = None,
+        tol_param: float | None = None,
+        history_size: int | None = None,
+        num_psis_draws: int | None = None,
+        num_paths: int | None = None,
+        max_lbfgs_iters: int | None = None,
+        num_draws: int | None = None,
+        num_elbo_draws: int | None = None,
         save_single_paths: bool = False,
         psis_resample: bool = True,
         calculate_lp: bool = True,
@@ -445,7 +449,7 @@ class PathfinderArgs:
         self.psis_resample = psis_resample
         self.calculate_lp = calculate_lp
 
-    def validate(self, _chains: Optional[int] = None) -> None:
+    def validate(self, _chains: int | None = None) -> None:
         """
         Check arguments correctness and consistency.
         """
@@ -514,7 +518,7 @@ class GenerateQuantitiesArgs:
 
     def validate(
         self,
-        chains: Optional[int] = None,  # pylint: disable=unused-argument
+        chains: int | None = None,  # pylint: disable=unused-argument
     ) -> None:
         """
         Check arguments correctness and consistency.
@@ -543,16 +547,16 @@ class VariationalArgs:
 
     def __init__(
         self,
-        algorithm: Optional[str] = None,
-        iter: Optional[int] = None,
-        grad_samples: Optional[int] = None,
-        elbo_samples: Optional[int] = None,
-        eta: Optional[float] = None,
-        adapt_iter: Optional[int] = None,
+        algorithm: str | None = None,
+        iter: int | None = None,
+        grad_samples: int | None = None,
+        elbo_samples: int | None = None,
+        eta: float | None = None,
+        adapt_iter: int | None = None,
         adapt_engaged: bool = True,
-        tol_rel_obj: Optional[float] = None,
-        eval_elbo: Optional[int] = None,
-        output_samples: Optional[int] = None,
+        tol_rel_obj: float | None = None,
+        eval_elbo: int | None = None,
+        output_samples: int | None = None,
     ) -> None:
         self.algorithm = algorithm
         self.iter = iter
@@ -567,7 +571,7 @@ class VariationalArgs:
 
     def validate(
         self,
-        chains: Optional[int] = None,  # pylint: disable=unused-argument
+        chains: int | None = None,  # pylint: disable=unused-argument
     ) -> None:
         """
         Check arguments correctness and consistency.
@@ -632,24 +636,24 @@ class CmdStanArgs:
     def __init__(
         self,
         model_name: str,
-        model_exe: OptionalPath,
-        chain_ids: Optional[list[int]],
-        method_args: Union[
-            SamplerArgs,
-            OptimizeArgs,
-            GenerateQuantitiesArgs,
-            VariationalArgs,
-            LaplaceArgs,
-            PathfinderArgs,
-        ],
-        data: Union[Mapping[str, Any], str, None] = None,
-        seed: Union[int, list[int], None] = None,
-        inits: Union[int, float, str, list[str], None] = None,
+        model_exe: str,
+        chain_ids: list[int] | None,
+        method_args: (
+            SamplerArgs
+            | OptimizeArgs
+            | GenerateQuantitiesArgs
+            | VariationalArgs
+            | LaplaceArgs
+            | PathfinderArgs
+        ),
+        data: Mapping[str, Any] | str | None = None,
+        seed: int | np.integer | list[int] | list[np.integer] | None = None,
+        inits: int | float | str | list[str] | None = None,
         output_dir: OptionalPath = None,
-        sig_figs: Optional[int] = None,
-        save_latent_dynamics: bool = False,
+        sig_figs: int | None = None,
+        save_diagnostics: bool = False,
         save_profile: bool = False,
-        refresh: Optional[int] = None,
+        refresh: int | None = None,
     ) -> None:
         """Initialize object."""
         self.model_name = model_name
@@ -660,7 +664,7 @@ class CmdStanArgs:
         self.inits = inits
         self.output_dir = output_dir
         self.sig_figs = sig_figs
-        self.save_latent_dynamics = save_latent_dynamics
+        self.save_diagnostics = save_diagnostics
         self.save_profile = save_profile
         self.refresh = refresh
         self.method_args = method_args
@@ -692,10 +696,6 @@ class CmdStanArgs:
         * if no seed specified, set random seed.
         * length of per-chain lists equals specified # of chains
         """
-        if self.model_name is None:
-            raise ValueError('no stan model specified')
-        if self.model_exe is None:
-            raise ValueError('model not compiled')
 
         if self.chain_ids is not None:
             for chain_id in self.chain_ids:
@@ -751,15 +751,6 @@ class CmdStanArgs:
                 raise ValueError(
                     'Argument "sig_figs" must be an integer between 1 and 18,'
                     ' found {}'.format(self.sig_figs)
-                )
-            # TODO: remove at some future release
-            if cmdstan_version_before(2, 25):
-                self.sig_figs = None
-                get_logger().warning(
-                    'Argument "sig_figs" invalid for CmdStan versions < 2.25, '
-                    'using version %s in directory %s',
-                    os.path.basename(cmdstan_path()),
-                    os.path.dirname(cmdstan_path()),
                 )
 
         if self.seed is None:
@@ -843,8 +834,8 @@ class CmdStanArgs:
         idx: int,
         csv_file: str,
         *,
-        diagnostic_file: Optional[str] = None,
-        profile_file: Optional[str] = None,
+        diagnostic_file: str | None = None,
+        profile_file: str | None = None,
     ) -> list[str]:
         """
         Compose CmdStan command for non-default arguments.
@@ -857,10 +848,10 @@ class CmdStanArgs:
                         idx, len(self.chain_ids)
                     )
                 )
-            cmd.append(self.model_exe)  # type: ignore # guaranteed by validate
+            cmd.append(self.model_exe)
             cmd.append(f'id={self.chain_ids[idx]}')
         else:
-            cmd.append(self.model_exe)  # type: ignore # guaranteed by validate
+            cmd.append(self.model_exe)
 
         if self.seed is not None:
             if not isinstance(self.seed, list):
@@ -879,6 +870,7 @@ class CmdStanArgs:
                 cmd.append(f'init={self.inits[idx]}')
         cmd.append('output')
         cmd.append(f'file={csv_file}')
+        cmd.append('save_cmdstan_config=1')
         if diagnostic_file:
             cmd.append(f'diagnostic_file={diagnostic_file}')
         if profile_file:

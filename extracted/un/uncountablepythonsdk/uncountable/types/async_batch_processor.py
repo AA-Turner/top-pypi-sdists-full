@@ -32,6 +32,7 @@ from uncountable.types import generic_upload_t
 import uncountable.types.api.entity.grant_entity_permissions as grant_entity_permissions_t
 from uncountable.types import identifier_t
 import uncountable.types.api.time_series.ingest_dataset_measurements as ingest_dataset_measurements_t
+import uncountable.types.api.process_operations.insert_process_operation as insert_process_operation_t
 import uncountable.types.api.data_pipeline.invoke_data_pipeline as invoke_data_pipeline_t
 import uncountable.types.api.uploader.invoke_uploader as invoke_uploader_t
 import uncountable.types.api.entity.lock_entity as lock_entity_t
@@ -678,6 +679,45 @@ class AsyncBatchProcessorBase(ABC):
 
         req = async_batch_t.AsyncBatchRequest(
             path=async_batch_t.AsyncBatchRequestPath.INGEST_DATASET_MEASUREMENTS,
+            data=json_data,
+            depends_on=depends_on,
+            batch_reference=batch_reference,
+        )
+
+        self._enqueue(req)
+
+        return async_batch_t.QueuedAsyncBatchRequest(
+            path=req.path,
+            batch_reference=req.batch_reference,
+        )
+
+    def insert_process_operation_api_call(
+        self,
+        *,
+        process_operation_key: identifier_t.IdentifierKey,
+        recipe_key: identifier_t.IdentifierKey,
+        insert_after_recipe_workflow_step_identifier: recipe_workflow_steps_t.RecipeWorkflowStepIdentifier | None = None,
+        depends_on: list[str] | None = None,
+        _request_options: client_config_t.RequestOptions | None = None,
+    ) -> async_batch_t.QueuedAsyncBatchRequest:
+        """Inserts a process operation into a recipe by copying its template steps and values. Archived process operations are rejected.
+
+        :param process_operation_key: The process operation to insert.
+        :param recipe_key: The recipe that receives the process operation.
+        :param insert_after_recipe_workflow_step_identifier: The recipe workflow step of the recipe that the inserted steps follow. When omitted, the steps are added at the end of the recipe.
+        :param depends_on: A list of batch reference keys to process before processing this request
+        """
+        args = insert_process_operation_t.Arguments(
+            process_operation_key=process_operation_key,
+            recipe_key=recipe_key,
+            insert_after_recipe_workflow_step_identifier=insert_after_recipe_workflow_step_identifier,
+        )
+        json_data = serialize_for_api(args)
+
+        batch_reference = str(uuid.uuid4())
+
+        req = async_batch_t.AsyncBatchRequest(
+            path=async_batch_t.AsyncBatchRequestPath.INSERT_PROCESS_OPERATION,
             data=json_data,
             depends_on=depends_on,
             batch_reference=batch_reference,

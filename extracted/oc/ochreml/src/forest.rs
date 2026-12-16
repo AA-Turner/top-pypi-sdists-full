@@ -12,14 +12,19 @@ use crate::dit_io::{
 };
 use crate::error::{OchreError, OchreResult};
 use crate::matrix::{Matrix, r2_score};
+#[cfg(feature = "python")]
 use crate::preprocessing::py_helpers::{
     buffer_to_f64_1d, buffer_to_pooled_matrix, f64_slice_to_pybytes, i64_slice_to_pybytes,
     matrix_to_pybytes,
 };
 use crate::primitives::{BinnedMatrix, GradHessBin, subtract_histogram};
+#[cfg(feature = "python")]
 use crate::pymethods_with_dit;
+#[cfg(feature = "python")]
 use pyo3::buffer::PyBuffer;
+#[cfg(feature = "python")]
 use pyo3::prelude::*;
+#[cfg(feature = "python")]
 use pyo3::types::PyBytes;
 use rayon::prelude::*;
 
@@ -231,11 +236,11 @@ fn sample_feature_subset(
 }
 
 #[derive(Debug, Clone, Copy)]
-struct FlatClfNode {
-    feature_or_offset: u32,
-    left: u32,
-    right: u32,
-    threshold: f64,
+pub(crate) struct FlatClfNode {
+    pub(crate) feature_or_offset: u32,
+    pub(crate) left: u32,
+    pub(crate) right: u32,
+    pub(crate) threshold: f64,
 }
 
 #[inline]
@@ -482,11 +487,11 @@ fn predict_flat_clf_proba<'a>(
 }
 
 #[derive(Debug, Clone, Copy)]
-struct FlatRegNode {
-    feature: u32,
-    left: u32,
-    right: u32,
-    value_or_threshold: f64,
+pub(crate) struct FlatRegNode {
+    pub(crate) feature: u32,
+    pub(crate) left: u32,
+    pub(crate) right: u32,
+    pub(crate) value_or_threshold: f64,
 }
 
 #[inline]
@@ -3883,6 +3888,19 @@ impl RandomForestClassifier {
             core,
         })
     }
+
+    pub fn n_features_in(&self) -> Option<usize> {
+        self.core.n_features_in_
+    }
+
+    pub(crate) fn export_flat_data(&self) -> (&[FlatClfNode], &[usize], &[f64], &[f64]) {
+        (
+            &self.core.flat_nodes,
+            &self.core.flat_roots,
+            &self.core.flat_probs,
+            &self.core.classes_,
+        )
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -4027,6 +4045,14 @@ impl RandomForestRegressor {
             core,
         })
     }
+
+    pub fn n_features_in(&self) -> Option<usize> {
+        self.core.n_features_in_
+    }
+
+    pub(crate) fn export_flat_data(&self) -> (&[FlatRegNode], &[usize]) {
+        (&self.core.flat_nodes, &self.core.flat_roots)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -4123,6 +4149,8 @@ fn c_factor(n: usize) -> f64 {
     } else if n == 2 {
         1.0
     } else {
+        // Preserve literal for Rust < 1.100 compatibility (EULER_GAMMA stabilized later).
+        #[allow(clippy::approx_constant)]
         const EULER_MASCHERONI: f64 = 0.577_215_664_901_532_9;
         let nf = n as f64;
         let h = (nf - 1.0).ln() + EULER_MASCHERONI;
@@ -4534,6 +4562,7 @@ impl IsolationForest {
 // PYO3 WRAPPERS & MODULE REGISTRATION
 // =========================================================================
 
+#[cfg(feature = "python")]
 macro_rules! impl_py_forest_classifier {
     ($py_name:ident, $rust_ty:ty, $py_str:literal) => {
         #[pyclass(from_py_object, name = $py_str)]
@@ -4651,6 +4680,7 @@ macro_rules! impl_py_forest_classifier {
     };
 }
 
+#[cfg(feature = "python")]
 macro_rules! impl_py_forest_regressor {
     ($py_name:ident, $rust_ty:ty, $py_str:literal) => {
         #[pyclass(from_py_object, name = $py_str)]
@@ -4747,33 +4777,39 @@ macro_rules! impl_py_forest_regressor {
     };
 }
 
+#[cfg(feature = "python")]
 impl_py_forest_classifier!(
     PyRandomForestClassifier,
     RandomForestClassifier,
     "RandomForestClassifier"
 );
+#[cfg(feature = "python")]
 impl_py_forest_classifier!(
     PyExtraTreesClassifier,
     ExtraTreesClassifier,
     "ExtraTreesClassifier"
 );
+#[cfg(feature = "python")]
 impl_py_forest_regressor!(
     PyRandomForestRegressor,
     RandomForestRegressor,
     "RandomForestRegressor"
 );
+#[cfg(feature = "python")]
 impl_py_forest_regressor!(
     PyExtraTreesRegressor,
     ExtraTreesRegressor,
     "ExtraTreesRegressor"
 );
 
+#[cfg(feature = "python")]
 #[pyclass(from_py_object, name = "IsolationForest")]
 #[derive(Clone)]
 pub struct PyIsolationForest {
     inner: IsolationForest,
 }
 
+#[cfg(feature = "python")]
 pymethods_with_dit!(PyIsolationForest, IsolationForest, {
     #[new]
     #[pyo3(signature = (
@@ -4859,6 +4895,7 @@ pymethods_with_dit!(PyIsolationForest, IsolationForest, {
     }
 });
 
+#[cfg(feature = "python")]
 pub fn register_py_classes(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyRandomForestClassifier>()?;
     m.add_class::<PyRandomForestRegressor>()?;

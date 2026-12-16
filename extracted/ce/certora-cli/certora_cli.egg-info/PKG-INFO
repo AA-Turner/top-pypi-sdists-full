@@ -1,6 +1,6 @@
 Metadata-Version: 2.2
 Name: certora-cli
-Version: 8.21.0
+Version: 8.22.0
 Summary: Runner for the Certora Prover
 Home-page: https://pypi.org/project/certora-cli
 Author: Certora
@@ -26,6 +26,7 @@ Requires-Dist: StrEnum
 Requires-Dist: jinja2
 Requires-Dist: wcmatch
 Requires-Dist: typing_extensions
+Requires-Dist: urllib3>=1.26
 Dynamic: author
 Dynamic: author-email
 Dynamic: classifier
@@ -38,4 +39,4 @@ Dynamic: requires-dist
 Dynamic: requires-python
 Dynamic: summary
 
-Commit b65ac9c.                    Build and Run scripts for executing the Certora Prover on Solidity smart contracts.
+Commit 86fda49.                    Build and Run scripts for executing the Certora Prover on Solidity smart contracts.

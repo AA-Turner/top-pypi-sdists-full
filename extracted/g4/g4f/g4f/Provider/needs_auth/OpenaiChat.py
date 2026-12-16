@@ -13,7 +13,7 @@ import uuid
 from copy import copy
 from typing import (
     AsyncIterator,
-    Iterator,
+    Iterable,
     Optional,
     Generator,
     Dict,
@@ -22,6 +22,7 @@ from typing import (
     Any,
     AsyncGenerator,
     Set,
+    cast,
 )
 
 from ...requests.curl_cffi import AsyncSession
@@ -158,7 +159,7 @@ UPLOAD_HEADERS = {
     "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
 }
 
-ImagesCache: Dict[str, dict] = {}
+ImagesCache: Dict[str, dict[str, Any]] = {}
 
 
 class OpenaiChat(AccessTokenAuthMixin, AsyncAuthedProvider, ProviderModelMixin):
@@ -179,19 +180,19 @@ class OpenaiChat(AccessTokenAuthMixin, AsyncAuthedProvider, ProviderModelMixin):
     image_models = image_models
     vision_models = text_models
     models = models
-    model_aliases = model_aliases
+    model_aliases = {**model_aliases}
     synthesize_content_type = "audio/aac"
     request_config = RequestConfig()
     supports_native_tools = True
     quota_url = "https://chatgpt.com/backend-api/me"
 
-    _api_key: str = None
-    _headers: dict = None
-    _cookies: Cookies = None
-    _expires: int = None
+    _api_key: Optional[str] = None
+    _headers: Optional[dict[str, Any]] = None
+    _cookies: Optional[Cookies] = None
+    _expires: Optional[float] = None
 
     @classmethod
-    async def get_quota(cls, **kwargs):
+    async def get_quota(cls, **kwargs: Any) -> dict[str, Any]:
         auth = cls._explicit_auth(kwargs) or cls.get_auth_result()
         async with StreamSession(
             cookies=auth.cookies, headers=auth.headers, impersonate="chrome"
@@ -202,7 +203,7 @@ class OpenaiChat(AccessTokenAuthMixin, AsyncAuthedProvider, ProviderModelMixin):
                 return {"id": user.get("id"), "name": user.get("name")}
 
     @classmethod
-    async def login(cls, **kwargs):
+    async def login(cls, **kwargs: Any) -> None:
         cache_file = cls.get_cache_file()
         async for chunk in cls.on_auth_async(**kwargs):
             if isinstance(chunk, AuthResult):
@@ -210,7 +211,7 @@ class OpenaiChat(AccessTokenAuthMixin, AsyncAuthedProvider, ProviderModelMixin):
                 return
 
     @classmethod
-    def reset_auth(cls):
+    def reset_auth(cls) -> None:
         # A rejected access token may still look valid by its local expiry
         # claim, so login_generator would otherwise reuse the stale token,
         # cookies and headers. Clear all cached auth state to force a fresh
@@ -223,7 +224,7 @@ class OpenaiChat(AccessTokenAuthMixin, AsyncAuthedProvider, ProviderModelMixin):
         cls.delete_cache_file()
 
     @classmethod
-    async def on_auth_async(cls, proxy: str = None, **kwargs) -> AsyncIterator:
+    async def on_auth_async(cls, proxy: Optional[str] = None, **kwargs: Any) -> AsyncIterator[Any]:
         auth = cls._explicit_auth(kwargs)
         if auth is not None:
             yield auth
@@ -260,9 +261,9 @@ class OpenaiChat(AccessTokenAuthMixin, AsyncAuthedProvider, ProviderModelMixin):
             An ImageRequest object that contains the download URL, file name, and other data
         """
 
-        async def upload_file(file, image_name=None) -> ImageRequest:
+        async def upload_file(file: Any, image_name: Optional[str] = None) -> ImageRequest:
             debug.log(f"Uploading file: {image_name}")
-            file_data = {}
+            file_data: dict[str, Any] = {}
 
             data_bytes = to_bytes(file)
             # Check Cache
@@ -343,9 +344,9 @@ class OpenaiChat(AccessTokenAuthMixin, AsyncAuthedProvider, ProviderModelMixin):
     def create_messages(
         cls,
         messages: Messages,
-        image_requests: ImageRequest = None,
-        system_hints: list = None,
-    ):
+        image_requests: Optional[List[ImageRequest]] = None,
+        system_hints: Optional[list[Any]] = None,
+    ) -> list[dict[str, Any]]:
         """
         Create a list of messages for the user input
 
@@ -371,7 +372,7 @@ class OpenaiChat(AccessTokenAuthMixin, AsyncAuthedProvider, ProviderModelMixin):
         # if last_message is not None:
         #     merged_messages.append(last_message)
 
-        messages = [
+        chat_messages: list[dict[str, Any]] = [
             {
                 "id": str(uuid.uuid4()),
                 "author": {"role": message["role"]},
@@ -390,7 +391,7 @@ class OpenaiChat(AccessTokenAuthMixin, AsyncAuthedProvider, ProviderModelMixin):
         # Check if there is an image response
         if image_requests:
             # Change content in last user message
-            messages[-1]["content"] = {
+            chat_messages[-1]["content"] = {
                 "content_type": "multimodal_text",
                 "parts": [
                     *[
@@ -404,11 +405,11 @@ class OpenaiChat(AccessTokenAuthMixin, AsyncAuthedProvider, ProviderModelMixin):
                         # Add For Images Only
                         if image_request.get("use_case") == "multimodal"
                     ],
-                    messages[-1]["content"]["parts"][0],
+                    chat_messages[-1]["content"]["parts"][0],
                 ],
             }
             # Add the metadata object with the attachments
-            messages[-1]["metadata"] = {
+            chat_messages[-1]["metadata"] = {
                 "attachments": [
                     {
                         "id": image_request.get("file_id"),
@@ -427,16 +428,16 @@ class OpenaiChat(AccessTokenAuthMixin, AsyncAuthedProvider, ProviderModelMixin):
                     for image_request in image_requests
                 ]
             }
-        return messages
+        return chat_messages
 
     @classmethod
     async def get_generated_image(
         cls,
         session: StreamSession,
         auth_result: AuthResult,
-        element: Union[dict, str],
-        prompt: str = None,
-        conversation_id: str = None,
+        element: Union[dict[str, Any], str],
+        prompt: Optional[str] = None,
+        conversation_id: Optional[str] = None,
         status: Optional[str] = None,
     ) -> ImagePreview | ImageResponse | None:
         return await download_image(session, auth_result, element, prompt, conversation_id, status, cls.url)
@@ -458,7 +459,8 @@ class OpenaiChat(AccessTokenAuthMixin, AsyncAuthedProvider, ProviderModelMixin):
         user_agent = getattr(auth_result, "headers", {}).get("user-agent")
         proof_token = getattr(auth_result, "proof_token", None)
         if proof_token is None:
-            proof_token = auth_result.proof_token = get_config(user_agent)
+            # get_config embeds the user agent as is; a missing one stays None.
+            proof_token = auth_result.proof_token = get_config(cast(str, user_agent))
         json_headers = {**auth_result.headers, "accept": "application/json", "content-type": "application/json"}
         async with session.post(
             mweb_chat_requirements_prepare_url,
@@ -549,21 +551,21 @@ class OpenaiChat(AccessTokenAuthMixin, AsyncAuthedProvider, ProviderModelMixin):
         model: str,
         messages: Messages,
         auth_result: AuthResult,
-        proxy: str = None,
+        proxy: Optional[str] = None,
         timeout: int = 360,
         auto_continue: bool = False,
         action: Optional[str] = None,
-        conversation: Conversation = None,
-        media: MediaListType = None,
+        conversation: Optional[Conversation] = None,
+        media: Optional[MediaListType] = None,
         return_conversation: bool = True,
         web_search: bool = False,
-        prompt: str = None,
-        conversation_mode: Optional[dict] = None,
+        prompt: Optional[str] = None,
+        conversation_mode: Optional[dict[str, Any]] = None,
         temporary: Optional[bool] = None,
         conversation_id: Optional[str] = None,
         reasoning_effort: Optional[str] = None,
         image_timeout: float = 180,
-        **kwargs,
+        **kwargs: Any,
     ) -> AsyncResult:
         """
         Create an asynchronous generator for the conversation.
@@ -613,20 +615,22 @@ class OpenaiChat(AccessTokenAuthMixin, AsyncAuthedProvider, ProviderModelMixin):
         async with StreamSession(
             proxy=proxy, impersonate="chrome", timeout=timeout
         ) as session:
-            image_requests = None
-            media = merge_media(media, messages)
-            if api_key is None and media:
+            image_requests: Optional[List[ImageRequest]] = None
+            media_list: list[Any] = []
+            if api_key is None:
                 # Anonymous chat doesn't support image uploads yet (the
                 # retired backend-anon endpoints used for that no longer work).
                 debug.log("OpenaiChat: Dropping media for anonymous chat (not supported)")
-                media = []
-            if cls.needs_auth or media:
+            else:
+                media_list = list(merge_media(media or [], messages))
+            # Signed-in requests always refresh cookies and upload (maybe nothing).
+            if cls.needs_auth or api_key is not None or media_list:
                 async with session.get(cls.url, headers=request_headers) as response:
                     cls._update_request_args(auth_result, session)
                     await raise_for_status(response)
 
                 # try:
-                image_requests = await cls.upload_files(session, auth_result, media)
+                image_requests = await cls.upload_files(session, auth_result, media_list)
                 # except Exception as e:
                 #     debug.error("OpenaiChat: Upload image failed")
                 #     debug.error(e)
@@ -678,7 +682,8 @@ class OpenaiChat(AccessTokenAuthMixin, AsyncAuthedProvider, ProviderModelMixin):
                 conversation.prompt = None
                 if return_conversation:
                     yield conversation
-                yield FinishReason(conversation.finish_reason)
+                # None when the reply did not report one.
+                yield FinishReason(conversation.finish_reason)  # type: ignore[arg-type]
                 return
             sources = OpenAISources([])
             references = ContentReferences()
@@ -692,6 +697,7 @@ class OpenaiChat(AccessTokenAuthMixin, AsyncAuthedProvider, ProviderModelMixin):
             while conversation.finish_reason is None:
                 proofofwork = None
                 conduit_token = None
+                data: dict[str, Any]
                 if api_key is not None:
                     data = {
                         "action": "next",
@@ -751,7 +757,8 @@ class OpenaiChat(AccessTokenAuthMixin, AsyncAuthedProvider, ProviderModelMixin):
                     user_agent = getattr(auth_result, "headers", {}).get("user-agent")
                     proof_token = getattr(auth_result, "proof_token", None)
                     if proof_token is None:
-                        auth_result.proof_token = get_config(user_agent)
+                        # get_config embeds the user agent as is; None stays None.
+                        auth_result.proof_token = get_config(cast(str, user_agent))
                     proofofwork = generate_proof_token(
                         **chat_requirements["proofofwork"],
                         user_agent=user_agent,
@@ -879,8 +886,8 @@ class OpenaiChat(AccessTokenAuthMixin, AsyncAuthedProvider, ProviderModelMixin):
                                 if buffer.find("\ue200") != -1:
                                     if buffer.find("\ue201") != -1:
 
-                                        def sequence_replacer(match):
-                                            def citation_replacer(match: re.Match[str]):
+                                        def sequence_replacer(match: re.Match[str]) -> str:
+                                            def citation_replacer(match: re.Match[str]) -> Any:
                                                 ref_type = match.group(1)
                                                 ref_index = int(match.group(2))
                                                 if (
@@ -948,7 +955,7 @@ class OpenaiChat(AccessTokenAuthMixin, AsyncAuthedProvider, ProviderModelMixin):
                                                     return f"[[{source_index + 1}]]({link})"
                                                 return f""
 
-                                            def products_replacer(match: re.Match[str]):
+                                            def products_replacer(match: re.Match[str]) -> str:
                                                 try:
                                                     products_data = json.loads(
                                                         match.group(1)
@@ -1070,17 +1077,18 @@ class OpenaiChat(AccessTokenAuthMixin, AsyncAuthedProvider, ProviderModelMixin):
             #     async for _m in cls.wait_media(session, conversation, headers, auth_result):
             #         yield _m
 
-            yield FinishReason(conversation.finish_reason)
+            # None when the stream ended without reporting one.
+            yield FinishReason(conversation.finish_reason)  # type: ignore[arg-type]
 
     @classmethod
     async def wss_media(
         cls,
-        _session,
+        _session: Any,
         conversation: Conversation,
         headers: Dict[str, str],
         auth_result: AuthResult,
         timeout: Optional[int] = 20,
-    ):
+    ) -> AsyncIterator[Any]:
         seen_assets: Set[str] = set()
         async with AsyncSession(
             timeout=timeout,
@@ -1103,8 +1111,10 @@ class OpenaiChat(AccessTokenAuthMixin, AsyncAuthedProvider, ProviderModelMixin):
                     )
                 except Exception:
                     break
-                conversation_id = conversation.task.get("conversation_id")
-                message_id = conversation.task.get("message", {}).get("id")
+                # Only called when the conversation has a task.
+                task = conversation.task or {}
+                conversation_id = task.get("conversation_id")
+                message_id = task.get("message", {}).get("id")
                 if (
                     isinstance(last_msg, dict)
                     and last_msg.get("type") == "conversation-update"
@@ -1156,8 +1166,8 @@ class OpenaiChat(AccessTokenAuthMixin, AsyncAuthedProvider, ProviderModelMixin):
     @classmethod
     async def wait_media(
         cls,
-        session,
-        conversation,
+        session: Any,
+        conversation: Any,
         headers: Dict[str, str],
         auth_result: AuthResult,
         poll_interval: int = 10,
@@ -1234,7 +1244,7 @@ class OpenaiChat(AccessTokenAuthMixin, AsyncAuthedProvider, ProviderModelMixin):
         fields: Conversation,
         sources: OpenAISources,
         references: ContentReferences,
-    ) -> AsyncIterator:
+    ) -> AsyncIterator[Any]:
         if not line.startswith(b"data: "):
             return
         elif line.startswith(b"data: [DONE]"):
@@ -1436,7 +1446,7 @@ class OpenaiChat(AccessTokenAuthMixin, AsyncAuthedProvider, ProviderModelMixin):
             raise RuntimeError(line.get("error"))
 
     @classmethod
-    async def synthesize(cls, params: dict) -> AsyncIterator[bytes]:
+    async def synthesize(cls, params: dict[str, Any]) -> AsyncIterator[bytes]:
         async with StreamSession(impersonate="chrome", timeout=0) as session:
             async with session.get(
                 f"{cls.url}/backend-api/synthesize", params=params, headers=cls._headers
@@ -1448,13 +1458,13 @@ class OpenaiChat(AccessTokenAuthMixin, AsyncAuthedProvider, ProviderModelMixin):
     @classmethod
     async def login_generator(
         cls,
-        proxy: str = None,
-        api_key: str = None,
-        proof_token: str = None,
-        cookies: Cookies = None,
-        headers: dict = None,
-        **kwargs,
-    ) -> AsyncIterator:
+        proxy: Optional[str] = None,
+        api_key: Optional[str] = None,
+        proof_token: Optional[list[Any]] = None,
+        cookies: Optional[Cookies] = None,
+        headers: Optional[dict[str, Any]] = None,
+        **kwargs: Any,
+    ) -> AsyncIterator[Any]:
         if cls._expires is not None and (cls._expires - 60 * 10) < time.time():
             cls._headers = cls._api_key = None
         if cls._headers is None or headers is not None:
@@ -1470,7 +1480,8 @@ class OpenaiChat(AccessTokenAuthMixin, AsyncAuthedProvider, ProviderModelMixin):
             cls._set_api_key(api_key)
         else:
             try:
-                cls.request_config = await get_request_config(cls.request_config, proxy)
+                # get_request_config hands proxy on to aiohttp, where None means none.
+                cls.request_config = await get_request_config(cls.request_config, proxy)  # type: ignore[arg-type]
                 if cls.request_config is None:
                     cls.request_config = RequestConfig()
                 cls._create_request_args(
@@ -1492,7 +1503,7 @@ class OpenaiChat(AccessTokenAuthMixin, AsyncAuthedProvider, ProviderModelMixin):
                 await cls.nodriver_auth(proxy)
 
     @classmethod
-    async def nodriver_auth(cls, proxy: str = None):
+    async def nodriver_auth(cls, proxy: Optional[str] = None) -> None:
         async with get_nodriver_session(proxy=proxy) as browser:
             page = await browser.get(cls.url)
             try:
@@ -1501,8 +1512,61 @@ class OpenaiChat(AccessTokenAuthMixin, AsyncAuthedProvider, ProviderModelMixin):
                 await page.close()
 
     @classmethod
-    async def _nodriver_auth_page(cls, page):
-            def on_request(event, page=None):
+    async def _session_access_token(cls, page: Any) -> str | None:
+        """Ask ChatGPT's own session endpoint for the access token."""
+        try:
+            token = await page.evaluate(
+                "fetch('/api/auth/session', {credentials: 'include'})"
+                ".then(r => r.ok ? r.json() : null)"
+                ".then(d => (d && d.accessToken) || null)"
+                ".catch(() => null)",
+                return_by_value=True,
+                await_promise=True,
+            )
+        except Exception:
+            return None
+        if hasattr(token, "value"):
+            token = token.value
+        return token if isinstance(token, str) and token else None
+
+    @classmethod
+    async def _wait_for_login(cls, page: Any) -> bool:
+        """Wait until the browser session is logged in.
+
+        Checks ``/api/auth/session`` (independent of the page layout) and
+        the profile button. Gives up after ``G4F_LOGIN_TIMEOUT`` seconds
+        (default 300).
+        """
+        try:
+            timeout = float(os.environ.get("G4F_LOGIN_TIMEOUT", 300))
+        except ValueError:
+            timeout = 300
+        # A stale token from the cache would end the token wait below early.
+        cls._api_key = None
+        debug.log(f"OpenaiChat: Waiting for login (up to {timeout:g}s)...")
+        deadline = time.monotonic() + timeout
+        while True:
+            token = await cls._session_access_token(page)
+            if token:
+                cls._api_key = token
+                debug.log("OpenaiChat: Logged in (session endpoint)")
+                return True
+            try:
+                if await page.select('[data-testid="accounts-profile-button"]', 3):
+                    debug.log("OpenaiChat: Logged in (profile button)")
+                    return True
+            except cdp.runtime.ProtocolException:
+                pass
+            if time.monotonic() >= deadline:
+                title = await page.evaluate("document.title", return_by_value=True)
+                url = await page.evaluate("window.location.href", return_by_value=True)
+                debug.log(f"OpenaiChat: Not logged in (title={title!r}, url={url!r})")
+                return False
+            await asyncio.sleep(2)
+
+    @classmethod
+    async def _nodriver_auth_page(cls, page: Any) -> None:
+            def on_request(event: Any, page: Any = None) -> None:
                 if not hasattr(event, "request"):
                     return
                 if event.request.url == start_url or event.request.url.startswith(
@@ -1531,11 +1595,13 @@ class OpenaiChat(AccessTokenAuthMixin, AsyncAuthedProvider, ProviderModelMixin):
                             -1
                         ]
                 elif event.request.url == arkose_url:
+                    # Same shape as an arkose request parsed from a .har file.
                     cls.request_config.arkose_request = arkReq(
                         arkURL=event.request.url,
-                        arkBx=None,
+                        arkBx="",
                         arkHeader=event.request.headers,
                         arkBody=event.request.post_data,
+                        arkCookies={},
                         userAgent=event.request.headers.get("User-Agent"),
                     )
 
@@ -1547,39 +1613,8 @@ class OpenaiChat(AccessTokenAuthMixin, AsyncAuthedProvider, ProviderModelMixin):
             )
             debug.log(f"OpenaiChat: User-Agent: {user_agent}")
             logged_in = not cls.needs_auth
-            for attempt in range(3):
-                try:
-                    if cls.needs_auth:
-                        debug.log(
-                            f"OpenaiChat: Waiting for login (attempt {attempt + 1}/3, up to 300s)..."
-                        )
-                        profile_button = await page.select(
-                            '[data-testid="accounts-profile-button"]', 300
-                        )
-                        if profile_button is None:
-                            title = await page.evaluate("document.title", return_by_value=True)
-                            url = await page.evaluate("window.location.href", return_by_value=True)
-                            debug.log(
-                                f"OpenaiChat: Not logged in yet (title={title!r}, url={url!r})"
-                            )
-                            continue
-                        logged_in = True
-                    debug.log(
-                        f"OpenaiChat: Waiting for #prompt-textarea (attempt {attempt + 1}/3, up to 300s)..."
-                    )
-                    textarea = await page.select("#prompt-textarea, #mobile-composer-prompt", 300)
-                    if textarea is None:
-                        title = await page.evaluate("document.title", return_by_value=True)
-                        url = await page.evaluate("window.location.href", return_by_value=True)
-                        debug.log(
-                            f"OpenaiChat: #prompt-textarea not found (title={title!r}, url={url!r})"
-                        )
-                        continue
-                    await textarea.send_keys("Hello")
-                    await asyncio.sleep(1)
-                except cdp.runtime.ProtocolException:
-                    continue
-                break
+            if cls.needs_auth:
+                logged_in = await cls._wait_for_login(page)
             if not logged_in:
                 # Without a confirmed login the page falls back to ChatGPT's
                 # anonymous "unauth-mweb" guest UI, which never yields a real
@@ -1588,10 +1623,35 @@ class OpenaiChat(AccessTokenAuthMixin, AsyncAuthedProvider, ProviderModelMixin):
                 raise MissingAuthError(
                     "Login was not completed in the browser window in time"
                 )
-            # Mobile layout uses [data-composer-submit] instead of data-testid.
-            button = await page.select(
-                '[data-testid="send-button"], [data-composer-submit]'
+            # Typing a prompt makes the page send the sentinel requests whose
+            # headers are captured above. With the token already in hand this
+            # is best effort and must not keep the window open for long.
+            textarea_timeout = 30 if cls._api_key else 300
+            debug.log(
+                f"OpenaiChat: Waiting for #prompt-textarea (up to {textarea_timeout}s)..."
             )
+            textarea = None
+            try:
+                textarea = await page.select(
+                    "#prompt-textarea, #mobile-composer-prompt", textarea_timeout
+                )
+                if textarea is not None:
+                    await textarea.send_keys("Hello")
+                    await asyncio.sleep(1)
+            except cdp.runtime.ProtocolException:
+                textarea = None
+            if textarea is None:
+                title = await page.evaluate("document.title", return_by_value=True)
+                url = await page.evaluate("window.location.href", return_by_value=True)
+                debug.log(
+                    f"OpenaiChat: #prompt-textarea not found (title={title!r}, url={url!r})"
+                )
+            # Mobile layout uses [data-composer-submit] instead of data-testid.
+            button = None
+            if textarea is not None:
+                button = await page.select(
+                    '[data-testid="send-button"], [data-composer-submit]'
+                )
             if button is not None:
                 await button.click()
                 debug.log("OpenaiChat: 'Hello' sended")
@@ -1645,8 +1705,8 @@ class OpenaiChat(AccessTokenAuthMixin, AsyncAuthedProvider, ProviderModelMixin):
 
     @classmethod
     def _create_request_args(
-        cls, cookies: Cookies = None, headers: dict = None, user_agent: str = None
-    ):
+        cls, cookies: Optional[Cookies] = None, headers: Optional[dict[str, Any]] = None, user_agent: Optional[str] = None
+    ) -> None:
         cls._headers = {**cls.get_default_headers(), **{k.lower(): v for k, v in (headers or {}).items()}}
         if user_agent is not None:
             cls._headers["user-agent"] = user_agent
@@ -1654,7 +1714,7 @@ class OpenaiChat(AccessTokenAuthMixin, AsyncAuthedProvider, ProviderModelMixin):
         cls._update_cookie_header()
 
     @classmethod
-    def _update_request_args(cls, auth_result: AuthResult, session: StreamSession):
+    def _update_request_args(cls, auth_result: AuthResult, session: StreamSession) -> None:
         if hasattr(auth_result, "cookies"):
             for c in (
                 session.cookie_jar
@@ -1666,7 +1726,7 @@ class OpenaiChat(AccessTokenAuthMixin, AsyncAuthedProvider, ProviderModelMixin):
                 auth_result.headers['cookie'] = format_cookies(auth_result.cookies)
 
     @classmethod
-    def _set_api_key(cls, api_key: str):
+    def _set_api_key(cls, api_key: Optional[str]) -> bool:
         cls._api_key = None
         cls._expires = None
         if cls._headers is None:
@@ -1684,8 +1744,8 @@ class OpenaiChat(AccessTokenAuthMixin, AsyncAuthedProvider, ProviderModelMixin):
         return True
 
     @classmethod
-    def _update_cookie_header(cls):
-        if cls._cookies:
+    def _update_cookie_header(cls) -> None:
+        if cls._cookies and cls._headers is not None:
             cls._headers["cookie"] = format_cookies(cls._cookies)
 
 
@@ -1696,13 +1756,13 @@ class Conversation(JsonConversation):
 
     def __init__(
         self,
-        conversation_id: str = None,
-        message_id: str = None,
-        user_id: str = None,
-        finish_reason: str = None,
-        parent_message_id: str = None,
+        conversation_id: Optional[str] = None,
+        message_id: Optional[str] = None,
+        user_id: Optional[str] = None,
+        finish_reason: Optional[str] = None,
+        parent_message_id: Optional[str] = None,
         is_thinking: bool = False,
-    ):
+    ) -> None:
         self.conversation_id = conversation_id
         self.message_id = message_id
         self.finish_reason = finish_reason
@@ -1712,16 +1772,16 @@ class Conversation(JsonConversation):
         )
         self.user_id = user_id
         self.is_thinking = is_thinking
-        self.p = None
+        self.p: Any = None
         self.thoughts_summary = ""
-        self.prompt = None
-        self.generated_images: ImagePreview = None
-        self.task: dict = None
+        self.prompt: Optional[str] = None
+        self.generated_images: Optional[Union[ImagePreview, ImageResponse]] = None
+        self.task: Optional[dict[str, Any]] = None
 
 
 def get_cookies(
-    urls: Optional[Iterator[str]] = None,
-) -> Generator[Dict, Dict, Dict[str, str]]:
+    urls: Optional[Iterable[str]] = None,
+) -> Generator[Dict[str, Any], Dict[str, Any], Dict[str, str]]:
     params = {}
     if urls is not None:
         params["urls"] = [i for i in urls]
@@ -1734,15 +1794,15 @@ def get_cookies(
 
 
 class OpenAISources(ResponseType):
-    list: List[Dict[str, str]]
+    list: List[Dict[str, Any]]
 
-    def __init__(self, sources: List[Dict[str, str]]) -> None:
+    def __init__(self, sources: List[Dict[str, Any]]) -> None:
         """Initialize with a list of source dictionaries."""
         self.list = []
         for source in sources:
             self.add_source(source)
 
-    def add_source(self, source: Union[Dict[str, str], str]) -> None:
+    def add_source(self, source: Union[Dict[str, Any], str]) -> None:
         """Add a source to the list, cleaning the URL if necessary."""
         source = source if isinstance(source, dict) else {"url": source}
         url = source.get("url", source.get("link", None))
@@ -1779,7 +1839,7 @@ class OpenAISources(ResponseType):
             )
         )
 
-    def get_ref_info(self, source: Dict[str, str]) -> dict[str, str | int] | None:
+    def get_ref_info(self, source: Dict[str, Any]) -> dict[str, str | int] | None:
         ref_index = source.get("ref_id", {}).get("ref_index", None)
         ref_type = source.get("ref_id", {}).get("ref_type", None)
         if isinstance(ref_index, int):
@@ -1799,7 +1859,9 @@ class OpenAISources(ResponseType):
 
         return None
 
-    def find_by_ref_info(self, ref_info: dict[str, str | int]):
+    def find_by_ref_info(
+        self, ref_info: dict[str, str | int]
+    ) -> tuple[Optional[Dict[str, Any]], Optional[int]]:
         for idx, source in enumerate(self.list):
             source_ref_info = self.get_ref_info(source)
             if (
@@ -1811,7 +1873,7 @@ class OpenAISources(ResponseType):
 
         return None, None
 
-    def find_by_url(self, url: str):
+    def find_by_url(self, url: str) -> tuple[Optional[Dict[str, Any]], Optional[int]]:
         for idx, source in enumerate(self.list):
             if source["url"] == url:
                 return source, idx
@@ -1829,17 +1891,17 @@ class ContentReferences:
     def __init__(self) -> None:
         self.list: List[Dict[str, Any]] = []
 
-    def add_reference(self, reference_part: dict) -> None:
+    def add_reference(self, reference_part: dict[str, Any]) -> None:
         self.list.append(reference_part)
 
-    def merge_reference(self, idx: int, reference_part: dict):
+    def merge_reference(self, idx: int, reference_part: dict[str, Any]) -> None:
         while len(self.list) <= idx:
             self.list.append({})
 
         self.list[idx] = {**self.list[idx], **reference_part}
 
     def update_reference(
-        self, idx: int, operation: str, field: str, value: Any, ref_idx=None
+        self, idx: int, operation: str, field: str, value: Any, ref_idx: Optional[int] = None
     ) -> None:
         while len(self.list) <= idx:
             self.list.append({})
@@ -1867,8 +1929,8 @@ class ContentReferences:
                 self.list[idx][field] = value
 
     def get_ref_info(
-        self, source: Dict[str, str], target_ref_info: Dict[str, Union[str, int]]
-    ) -> dict[str, str | int] | None:
+        self, source: Dict[str, Any], target_ref_info: Dict[str, Union[str, int]]
+    ) -> dict[str, Any] | None:
         for idx, ref_info in enumerate(source.get("refs", [])) or []:
             if not isinstance(ref_info, dict):
                 continue

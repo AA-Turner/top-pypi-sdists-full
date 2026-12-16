@@ -38,8 +38,6 @@
 
 #include "widgets.h"
 
-#include "icons/radiobox.xpm"
-
 // ----------------------------------------------------------------------------
 // constants
 // ----------------------------------------------------------------------------
@@ -175,7 +173,7 @@ IMPLEMENT_WIDGETS_PAGE(RadioWidgetsPage, "Radio",
 
 RadioWidgetsPage::RadioWidgetsPage(WidgetsBookCtrl *book,
                                    wxVector<wxBitmapBundle>& imaglist)
-                  : WidgetsPage(book, imaglist, radio_xpm)
+                  : WidgetsPage(book, imaglist, WidgetsIcon::RadioBox)
 {
     // init everything
     m_chkSpecifyRows = nullptr;
@@ -415,7 +413,7 @@ void RadioWidgetsPage::OnButtonRecreate(wxCommandEvent& WXUNUSED(event))
 
 void RadioWidgetsPage::OnButtonSetLabel(wxCommandEvent& WXUNUSED(event))
 {
-    m_radio->wxControl::SetLabel(m_textLabel->GetValue());
+    m_radio->SetLabel(m_textLabel->GetValue());
 }
 
 void RadioWidgetsPage::OnButtonSelection(wxCommandEvent& WXUNUSED(event))

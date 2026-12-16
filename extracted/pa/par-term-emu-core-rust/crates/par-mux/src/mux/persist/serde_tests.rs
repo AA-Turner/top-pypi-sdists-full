@@ -329,3 +329,112 @@ fn bounded_capture_equals_capture_then_trim_at_the_real_cap() {
     );
     assert!(bounded.grid.scrollback_cells.capacity() <= MAX_PERSISTED_SCROLLBACK_CELLS);
 }
+
+/// PM-009: a saved next_ids counter at or below a restored id is clamped
+/// above every restored id of its kind — a new object never reuses a
+/// live id (a `$0` reply while `$0` was live silently overwrote that
+/// session).
+#[test]
+fn id_counters_resume_above_every_restored_id() {
+    let original = populated_tree();
+    let mut state = original.to_persist_state();
+    let max_session = state.sessions.iter().map(|s| s.id).max().unwrap();
+    let max_pane = state
+        .sessions
+        .iter()
+        .flat_map(|s| s.windows.iter().flat_map(|w| w.panes.iter().map(|p| p.id)))
+        .max()
+        .unwrap();
+    state.next_ids = (0, 0, 0, 0);
+    let tree = MuxTree::from_persist_state(&state, Box::new(ShellPaneFactory::default()))
+        .expect("restores");
+    assert!(
+        tree.ids.next_session().0 > max_session,
+        "next session {} would reuse a live session (max restored {max_session})",
+        tree.ids.next_session().0
+    );
+    assert!(
+        tree.ids.next_pane().0 > max_pane,
+        "next pane {} would reuse a live pane (max restored {max_pane})",
+        tree.ids.next_pane().0
+    );
+}
+
+/// PM-008: a state whose window layout names a pane absent from
+/// `panes[]` refuses to restore (the daemon quarantines and takes the
+/// recovery tiers) instead of building a tree whose first save panics.
+#[test]
+fn a_dangling_layout_leaf_refuses_to_restore() {
+    let mut state = populated_tree().to_persist_state();
+    let window = state
+        .sessions
+        .iter_mut()
+        .flat_map(|s| s.windows.iter_mut())
+        .next()
+        .expect("fixture has a window");
+    let dangling = window
+        .panes
+        .iter()
+        .map(|pane| pane.id)
+        .max()
+        .expect("fixture has panes")
+        + 99;
+    window.layout = crate::mux::layout::LayoutTree::Pane(crate::mux::ids::PaneId(dangling));
+    match MuxTree::from_persist_state(&state, Box::new(ShellPaneFactory::default())) {
+        Err(err) => assert!(
+            err.to_string().contains("violates tree invariants"),
+            "{err}"
+        ),
+        Ok(_) => panic!("a dangling layout leaf must refuse to restore"),
+    }
+}
+
+/// PM-030: restore re-validates the saved fields with the live doors'
+/// rules — a border_color that is not #rrggbb and an env name the
+/// set-environment door would refuse are dropped with a WARN, never
+/// surfaced raw.
+#[test]
+fn restore_revalidates_border_color_and_env_names() {
+    let original = populated_tree();
+    let mut state = original.to_persist_state();
+    let pane = state
+        .sessions
+        .iter_mut()
+        .flat_map(|s| s.windows.iter_mut())
+        .flat_map(|w| w.panes.iter_mut())
+        .next()
+        .expect("fixture has a pane");
+    pane.border_color = Some("\x1b]0;pwned\x07\x1b[31m".to_string());
+    state.sessions[0]
+        .env
+        .insert("X=Y".to_string(), "z".to_string());
+    state.sessions[0]
+        .env
+        .insert("GOOD_NAME".to_string(), "keepme".to_string());
+
+    let tree = MuxTree::from_persist_state(&state, Box::new(ShellPaneFactory::default()))
+        .expect("restores");
+    // The bad color is gone: no pane carries it.
+    for pane in tree.panes.values() {
+        assert!(
+            pane.border_color().is_none(),
+            "the injected border_color must be dropped"
+        );
+    }
+    // The bad env name is gone; the good one survives.
+    for session in tree.sessions.values() {
+        assert!(
+            !session.env.contains_key("X=Y"),
+            "the injected name must be dropped"
+        );
+    }
+    let carried = tree
+        .sessions
+        .values()
+        .find(|s| s.env.contains_key("GOOD_NAME"))
+        .expect("the good name survives");
+    assert_eq!(
+        carried.env.get("GOOD_NAME").map(String::as_str),
+        Some("keepme")
+    );
+}

@@ -57,9 +57,10 @@ class PIIRedactor:
             re.IGNORECASE
         )
         
-        # Street address pattern (simplified)
+        # The middle class already absorbs extra whitespace. Repeating both
+        # separators too makes the matcher retry every split of PDF padding.
         self.address_pattern = re.compile(
-            r'\b\d+\s+[A-Za-z\s]+\s+(street|st|avenue|ave|road|rd|boulevard|blvd|lane|ln|drive|dr|court|ct|plaza|pl|terrace|ter|place|pl|way|parkway|pkwy)\b',
+            r'\b\d+\s[A-Za-z\s]+\s(street|st|avenue|ave|road|rd|boulevard|blvd|lane|ln|drive|dr|court|ct|plaza|pl|terrace|ter|place|pl|way|parkway|pkwy)\b',
             re.IGNORECASE
         )
         

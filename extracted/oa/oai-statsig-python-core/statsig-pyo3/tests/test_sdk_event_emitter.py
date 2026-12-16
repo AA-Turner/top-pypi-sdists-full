@@ -7,6 +7,7 @@ from pathlib import Path
 from time import monotonic, sleep
 from weakref import ref
 
+import pytest
 from pytest_httpserver import HTTPServer
 from statsig_python_core import Statsig, StatsigOptions, StatsigUser
 from werkzeug import Response
@@ -35,32 +36,50 @@ def test_subscribe_receives_gate_event():
         statsig.shutdown().wait()
 
 
-def test_subscribe_receives_specs_updated_event(httpserver: HTTPServer):
-    dcs_content = get_test_data_resource("eval_proj_dcs.json")
-    json_data = json.loads(dcs_content)
-
-    httpserver.expect_request(
-        "/v2/download_config_specs"
-    ).respond_with_json(json_data)
-    httpserver.expect_request("/v1/log_event").respond_with_json({"success": True})
-
+def test_specs_subscriptions_deliver_only_signals(httpserver: HTTPServer):
+    path = "/v2/download_config_specs"
+    httpserver.expect_request(path).respond_with_data(
+        get_test_data_resource("demo_proj_dcs.json"), content_type="application/json"
+    )
     options = StatsigOptions(
-        specs_url=httpserver.url_for("/v2/download_config_specs"),
-        log_event_url=httpserver.url_for("/v1/log_event"),
+        specs_url=httpserver.url_for(path), disable_all_logging=True
     )
     statsig = Statsig("secret-key", options)
     received_events = []
 
     try:
-        statsig.subscribe("specs_updated", received_events.append)
+        for subscribe in (
+            statsig.subscribe,
+            statsig._INTERNAL_subscribe,
+            statsig._INTERNAL_subscribe_internal,
+        ):
+            with pytest.raises(ValueError, match="specs_updated"):
+                subscribe("specs_updated", received_events.append)
 
+        signals = []
+        statsig.subscribe_signal("specs_updated", lambda: signals.append("updated"))
+        cancelled = statsig.subscribe_signal(
+            "specs_updated", lambda: signals.append("cancelled")
+        )
+        statsig.unsubscribe_by_id(cancelled)
+        statsig.subscribe("*", received_events.append)
         statsig.initialize().wait()
+        assert signals == ["updated"]
+        statsig.check_gate(StatsigUser("a-user"), "a_gate")
+        names = {event["event_name"] for event in received_events}
+        assert "gate_evaluated" in names
+        assert "specs_updated" not in names
+    finally:
+        statsig.shutdown().wait()
 
-        assert received_events
-        event = received_events[0]
-        assert event["event_name"] == "specs_updated"
-        assert "values" in event["data"]
-        assert isinstance(event["data"]["values"]["time"], int)
+
+def test_subscribe_signal_rejects_invalid_registration():
+    statsig = Statsig("secret-key")
+    try:
+        with pytest.raises(ValueError, match="unknown_event"):
+            statsig.subscribe_signal("unknown_event", lambda: None)
+        with pytest.raises(TypeError, match="callable"):
+            statsig.subscribe_signal("specs_updated", None)
     finally:
         statsig.shutdown().wait()
 

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: ha-mcp-dev
-Version: 10.0.0.dev4044
+Version: 10.0.0.dev4061
 Summary: Configure and automate Home Assistant with Claude, ChatGPT, and other AI assistants.
 Keywords: mcp,home-assistant,ai,automation,smart-home
 Author: Julien
@@ -43,12 +43,12 @@ Requires-Dist: typing-inspection>=0.4.1
 Requires-Dist: uncalled-for>=0.6.3
 Requires-Dist: uvicorn>=0.35 ; sys_platform != 'emscripten'
 Requires-Dist: watchfiles>=1.0.0
-Requires-Dist: httpx[socks]>=0.28.1,<0.29
-Requires-Dist: pydantic[email]>=2.13.4,<3
-Requires-Dist: python-dotenv>=1.2.4,<2
-Requires-Dist: truststore>=0.10.4,<0.11
-Requires-Dist: ulid-transform>=2.2.9,<3
-Requires-Dist: cryptography>=48.0.0,<51
+Requires-Dist: httpx[socks]>=0.28.1
+Requires-Dist: pydantic[email]>=2.13.4
+Requires-Dist: python-dotenv>=1.2.4
+Requires-Dist: truststore>=0.10.4
+Requires-Dist: ulid-transform>=2.2.9
+Requires-Dist: cryptography>=48.0.0
 Requires-Dist: pydantic-monty==0.0.18
 Requires-Dist: tzdata>=2024.1
 Requires-Dist: packaging>=24.0
@@ -302,6 +302,8 @@ ha-mcp is a standalone server built for **configuring, building, and debugging**
 ## 🔌 Custom Component (ha_mcp_tools) — File & YAML Services
 
 The **HA-MCP integration** also powers a set of privileged tools that standard Home Assistant APIs can't provide: file system access and YAML config editing. (The same component runs the full server in-process — that's the recommended install in the **Get Started** section at the top.) Its **File & YAML services entry** (**HA-MCP File & YAML Tools**) enables the tools below.
+
+If an external server says the component is starting after a Home Assistant restart, try again within 60 seconds. If it reports a missing capability, update the integration in the Marketplace. See [component compatibility](docs/agents/custom-component.md#compatibility) for details.
 
 **Tools that require the component:**
 

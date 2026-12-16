@@ -14,6 +14,7 @@ from .input_helpers import get_user_id_from_input_or_ctx
 from .input_helpers import build_updated_model
 from .input_helpers import strip_none
 from .input_helpers import update_if_present
+from .model_helpers.patch import NO_CHANGE, diff_model
 from .pagination import pagination
 
 from . import context, response
@@ -502,9 +503,16 @@ def replace_api_key(ctx, api_key_id, expiry, **kwargs):
     update_org_from_input_or_ctx(kwargs, ctx, **kwargs)
     kwargs["user_id"] = get_user_id_from_input_or_ctx(ctx, **kwargs)
     api_key = apiclient.tokens_api.get_api_key(api_key_id, **strip_none(kwargs))
+    before = api_key.to_dict()
     if expiry is not None:
         api_key["spec"]["expiry"] = expiry
-    return apiclient.tokens_api.replace_api_key(api_key_id, api_key)
+    patch = diff_model(before, api_key.to_dict())
+    if patch is NO_CHANGE:
+        return api_key
+    effective_org_id = kwargs.get("org_id")
+    if effective_org_id is None:
+        effective_org_id = getattr(getattr(api_key, "spec", None), "org_id", None)
+    return apiclient.tokens_api.patch_api_key_merge(api_key_id, effective_org_id, patch)
 
 
 def format_api_keys_as_text(ctx, api_keys):
@@ -543,10 +551,19 @@ def update_session(ctx, session_id, **kwargs):
     kwargs["user_id"] = get_user_id_from_input_or_ctx(ctx, **kwargs)
     kwargs = strip_none(kwargs)
     session = apiclient.tokens_api.get_session(
-        session_id, user_id=kwargs["user_id"], org_id=kwargs["org_id"]
+        session_id,
+        user_id=kwargs.get("user_id"),
+        org_id=kwargs.get("org_id"),
     )
+    before = session.to_dict()
     session.spec = build_updated_model(agilicus.SessionsSpec, session.spec, kwargs)
-    return apiclient.tokens_api.replace_session(session_id, session=session)
+    patch = diff_model(before, session.to_dict())
+    if patch is NO_CHANGE:
+        return session
+    effective_org_id = kwargs.get("org_id")
+    if effective_org_id is None:
+        effective_org_id = getattr(getattr(session, "spec", None), "org_id", None)
+    return apiclient.tokens_api.patch_session_merge(session_id, effective_org_id, patch)
 
 
 def delete_session(ctx, session_id, **kwargs):

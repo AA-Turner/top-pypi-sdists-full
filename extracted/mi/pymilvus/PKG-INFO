@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pymilvus
-Version: 3.0.4
+Version: 3.0.5
 Summary: Python SDK for Milvus
 Project-URL: Homepage, https://milvus.io
 Project-URL: Repository, https://github.com/milvus-io/pymilvus
@@ -21,7 +21,6 @@ Requires-Dist: cachetools>=5.0.0
 Requires-Dist: dnspython>=2.0.0
 Requires-Dist: grpcio!=1.68.0,!=1.68.1,!=1.69.0,!=1.70.0,!=1.70.1,!=1.71.0,!=1.72.1,!=1.73.0,>=1.66.2; python_version < '3.14'
 Requires-Dist: grpcio>=1.75.1; python_version >= '3.14'
-Requires-Dist: orjson>=3.10.15
 Requires-Dist: pandas>=1.2.4
 Requires-Dist: protobuf>=5.27.2
 Requires-Dist: python-dotenv<2.0.0,>=1.0.1

@@ -1174,6 +1174,8 @@ class PreviewUpdateParamsTypedDict(TypedDict):
     r"""Controls when to return a checkout URL. 'always' returns a URL even if payment succeeds, 'if_required' only when payment action is needed, 'never' disables redirects."""
     subscription_id: NotRequired[str]
     r"""A unique ID to identify this subscription. Can be used to target specific subscriptions in update operations when a customer has multiple products with the same plan."""
+    payment_method_id: NotRequired[str]
+    r"""The ID of a payment method saved to the customer. Charges it instead of the customer's default payment method, without changing that default. On a new subscription it becomes the subscription's payment method for renewals."""
     discounts: NotRequired[List[PreviewUpdateAttachDiscountTypedDict]]
     r"""List of discounts to apply. Each discount can be an Autumn reward ID, Stripe coupon ID, or Stripe promotion code."""
     remove_discounts: NotRequired[List[PreviewUpdateRemoveDiscountTypedDict]]
@@ -1246,6 +1248,9 @@ class PreviewUpdateParams(BaseModel):
     subscription_id: Optional[str] = None
     r"""A unique ID to identify this subscription. Can be used to target specific subscriptions in update operations when a customer has multiple products with the same plan."""
 
+    payment_method_id: Optional[str] = None
+    r"""The ID of a payment method saved to the customer. Charges it instead of the customer's default payment method, without changing that default. On a new subscription it becomes the subscription's payment method for renewals."""
+
     discounts: Optional[List[PreviewUpdateAttachDiscount]] = None
     r"""List of discounts to apply. Each discount can be an Autumn reward ID, Stripe coupon ID, or Stripe promotion code."""
 
@@ -1307,6 +1312,7 @@ class PreviewUpdateParams(BaseModel):
                 "proration_behavior",
                 "redirect_mode",
                 "subscription_id",
+                "payment_method_id",
                 "discounts",
                 "remove_discounts",
                 "custom_line_items",

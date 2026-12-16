@@ -1,6 +1,6 @@
 [project]
 name = "pyramids-core"
-version = "0.88.0"
+version = "0.89.0"
 description = "GIS utility package"
 readme = {file = "README.md", content-type = "text/markdown"}
 authors = [{ name = "Mostafa Farrag", email = "moah.farag@gmail.com" }]
@@ -80,7 +80,7 @@ interop = ["xarray>=2023.1.0"]
 # test dep the plugin must not carry: the lazy PLOT tests (need cleopatra) and the chunked xarray
 # INTEROP tests (need xarray). Released version only — they exercise netcdf lazy methods already on
 # PyPI, so this never gates on an unreleased plugin. The same-named `e2e` pixi feature maps here.
-e2e = ["pyramids-lazy[parquet]>=0.2.0"]
+e2e = ["pyramids-lazy[parquet]>=0.5.0"]
 dev = [
     "nbval >=0.11.0",
     "pre-commit >=4.6.2",
@@ -322,7 +322,15 @@ markers = [
     "slow: mark test as slow (deselect with '-m \"not slow\"')",
     "fast: mark test as fast (deselect with '-m \"not fast\"')",
     "e2e: end-to-end test (full read/write/compute path); select '-m e2e', deselect '-m \"not e2e\"'",
-    "core: extras-free test (auto-applied when no extras marker is present)",
+    # NOT auto-applied, despite what this line used to claim: nothing in the repo adds it.
+    # The only `add_marker` calls are tests/conftest.py's two skips (the extras skipif and the
+    # `live` guard), there is no plugin and no `addopts`. Most extras-free test modules declare
+    # `pytestmark = pytest.mark.core` by hand; the ones that forgot are exactly the problem the
+    # next sentence describes. It matters because the bare-wheel job selects it
+    # POSITIVELY (`-m "core and not vfs and not live"`), so an unmarked module runs in the main
+    # matrix and silently nowhere else -- which is what happens if you drop a module's extras
+    # marker without adding this one (#1798).
+    "core: extras-free test (declare it explicitly: `pytestmark = pytest.mark.core`)",
     "plot: tests requiring the [viz] extra (cleopatra) — plotting tests (deselect with '-m \"not plot\"')",
     # One marker per [project.optional-dependencies] group. Each marker
     # auto-skips when the extra's headline dep isn't importable — see

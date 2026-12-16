@@ -345,6 +345,9 @@ from lusid.models.bond import Bond
 from lusid.models.bond_conversion_entry import BondConversionEntry
 from lusid.models.bond_conversion_schedule import BondConversionSchedule
 from lusid.models.bond_coupon_event import BondCouponEvent
+from lusid.models.bond_curve_constituent import BondCurveConstituent
+from lusid.models.bond_curve_data import BondCurveData
+from lusid.models.bond_curve_options import BondCurveOptions
 from lusid.models.bond_default_event import BondDefaultEvent
 from lusid.models.bond_default_suppression_details import BondDefaultSuppressionDetails
 from lusid.models.bond_forward import BondForward
@@ -389,6 +392,8 @@ from lusid.models.bucketing_schedule import BucketingSchedule
 from lusid.models.build_complex_market_data_request import BuildComplexMarketDataRequest
 from lusid.models.build_complex_market_data_response import BuildComplexMarketDataResponse
 from lusid.models.build_transactions_for_portfolios_request import BuildTransactionsForPortfoliosRequest
+from lusid.models.built_curve_bond_fit import BuiltCurveBondFit
+from lusid.models.built_curve_fit_diagnostics import BuiltCurveFitDiagnostics
 from lusid.models.built_curve_input_diagnostic import BuiltCurveInputDiagnostic
 from lusid.models.built_curve_point import BuiltCurvePoint
 from lusid.models.built_curve_read_options import BuiltCurveReadOptions
@@ -432,6 +437,7 @@ from lusid.models.cash_and_security_offer_election import CashAndSecurityOfferEl
 from lusid.models.cash_dependency import CashDependency
 from lusid.models.cash_distribution_from_non_eligible_securities_sales_event import CashDistributionFromNonEligibleSecuritiesSalesEvent
 from lusid.models.cash_dividend_event import CashDividendEvent
+from lusid.models.cash_dividend_instalment import CashDividendInstalment
 from lusid.models.cash_election import CashElection
 from lusid.models.cash_flow_detail import CashFlowDetail
 from lusid.models.cash_flow_event import CashFlowEvent
@@ -1286,6 +1292,9 @@ from lusid.models.nav_type_holdings_request import NavTypeHoldingsRequest
 from lusid.models.nav_type_selection import NavTypeSelection
 from lusid.models.netting_recommendation import NettingRecommendation
 from lusid.models.new_instrument import NewInstrument
+from lusid.models.next_period_apportionment import NextPeriodApportionment
+from lusid.models.next_period_apportionment_member import NextPeriodApportionmentMember
+from lusid.models.next_period_apportionment_node import NextPeriodApportionmentNode
 from lusid.models.next_value_in_sequence_response import NextValueInSequenceResponse
 from lusid.models.notice_convention import NoticeConvention
 from lusid.models.numeric_comparison_type import NumericComparisonType
@@ -1547,6 +1556,7 @@ from lusid.models.portfolio_group_properties import PortfolioGroupProperties
 from lusid.models.portfolio_group_search_result import PortfolioGroupSearchResult
 from lusid.models.portfolio_holding import PortfolioHolding
 from lusid.models.portfolio_holding_dataset import PortfolioHoldingDataset
+from lusid.models.portfolio_holding_entitlement_request import PortfolioHoldingEntitlementRequest
 from lusid.models.portfolio_holding_result import PortfolioHoldingResult
 from lusid.models.portfolio_id import PortfolioId
 from lusid.models.portfolio_id_compliance_parameter import PortfolioIdComplianceParameter
@@ -2021,9 +2031,11 @@ from lusid.models.settlement_instruction_request import SettlementInstructionReq
 from lusid.models.settlement_instruction_with_transaction import SettlementInstructionWithTransaction
 from lusid.models.settlement_problem import SettlementProblem
 from lusid.models.settlement_schedule import SettlementSchedule
+from lusid.models.settlement_tolerance_outcome import SettlementToleranceOutcome
 from lusid.models.share_class import ShareClass
 from lusid.models.share_class_amount import ShareClassAmount
 from lusid.models.share_class_breakdown import ShareClassBreakdown
+from lusid.models.share_class_closure import ShareClassClosure
 from lusid.models.share_class_data import ShareClassData
 from lusid.models.share_class_dealing_breakdown import ShareClassDealingBreakdown
 from lusid.models.share_class_definition import ShareClassDefinition
@@ -2047,11 +2059,15 @@ from lusid.models.simple_model_options import SimpleModelOptions
 from lusid.models.simple_rounding_convention import SimpleRoundingConvention
 from lusid.models.single_price_dealing import SinglePriceDealing
 from lusid.models.single_valuation_point_query_parameters import SingleValuationPointQueryParameters
+from lusid.models.smith_wilson_options import SmithWilsonOptions
 from lusid.models.sort_order import SortOrder
 from lusid.models.specific_holding_pricing_info import SpecificHoldingPricingInfo
 from lusid.models.spin_off_event import SpinOffEvent
 from lusid.models.split_mapping import SplitMapping
 from lusid.models.split_rate_rounding import SplitRateRounding
+from lusid.models.spread_curve_data import SpreadCurveData
+from lusid.models.spread_curve_dependency import SpreadCurveDependency
+from lusid.models.spread_curve_reference import SpreadCurveReference
 from lusid.models.staged_modification import StagedModification
 from lusid.models.staged_modification_decision import StagedModificationDecision
 from lusid.models.staged_modification_decision_request import StagedModificationDecisionRequest
@@ -2795,6 +2811,9 @@ __all__ = [
     "BondConversionEntry",
     "BondConversionSchedule",
     "BondCouponEvent",
+    "BondCurveConstituent",
+    "BondCurveData",
+    "BondCurveOptions",
     "BondDefaultEvent",
     "BondDefaultSuppressionDetails",
     "BondForward",
@@ -2839,6 +2858,8 @@ __all__ = [
     "BuildComplexMarketDataRequest",
     "BuildComplexMarketDataResponse",
     "BuildTransactionsForPortfoliosRequest",
+    "BuiltCurveBondFit",
+    "BuiltCurveFitDiagnostics",
     "BuiltCurveInputDiagnostic",
     "BuiltCurvePoint",
     "BuiltCurveReadOptions",
@@ -2882,6 +2903,7 @@ __all__ = [
     "CashDependency",
     "CashDistributionFromNonEligibleSecuritiesSalesEvent",
     "CashDividendEvent",
+    "CashDividendInstalment",
     "CashElection",
     "CashFlowDetail",
     "CashFlowEvent",
@@ -3736,6 +3758,9 @@ __all__ = [
     "NavTypeSelection",
     "NettingRecommendation",
     "NewInstrument",
+    "NextPeriodApportionment",
+    "NextPeriodApportionmentMember",
+    "NextPeriodApportionmentNode",
     "NextValueInSequenceResponse",
     "NoticeConvention",
     "NumericComparisonType",
@@ -3997,6 +4022,7 @@ __all__ = [
     "PortfolioGroupSearchResult",
     "PortfolioHolding",
     "PortfolioHoldingDataset",
+    "PortfolioHoldingEntitlementRequest",
     "PortfolioHoldingResult",
     "PortfolioId",
     "PortfolioIdComplianceParameter",
@@ -4471,9 +4497,11 @@ __all__ = [
     "SettlementInstructionWithTransaction",
     "SettlementProblem",
     "SettlementSchedule",
+    "SettlementToleranceOutcome",
     "ShareClass",
     "ShareClassAmount",
     "ShareClassBreakdown",
+    "ShareClassClosure",
     "ShareClassData",
     "ShareClassDealingBreakdown",
     "ShareClassDefinition",
@@ -4497,11 +4525,15 @@ __all__ = [
     "SimpleRoundingConvention",
     "SinglePriceDealing",
     "SingleValuationPointQueryParameters",
+    "SmithWilsonOptions",
     "SortOrder",
     "SpecificHoldingPricingInfo",
     "SpinOffEvent",
     "SplitMapping",
     "SplitRateRounding",
+    "SpreadCurveData",
+    "SpreadCurveDependency",
+    "SpreadCurveReference",
     "StagedModification",
     "StagedModificationDecision",
     "StagedModificationDecisionRequest",

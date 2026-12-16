@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+from typing import Any, Optional
 
 try:
     import yt_dlp
@@ -26,7 +27,7 @@ class YouTube(AsyncGeneratorProvider, ProviderModelMixin):
 
     @classmethod
     async def create_async_generator(
-        cls, model: str, messages: Messages, prompt: str = None, **kwargs
+        cls, model: str, messages: Messages, prompt: Optional[str] = None, **kwargs: Any
     ) -> AsyncResult:
         prompt = format_media_prompt(messages, prompt)
         results = [
@@ -42,9 +43,10 @@ class YouTube(AsyncGeneratorProvider, ProviderModelMixin):
             video_url = result["url"]
             has_video = False
             for message in messages:
-                if isinstance(message.get("content"), str):
-                    if video_url in message["content"] and (
-                        model == "search" or model in message["content"]
+                content = message.get("content")
+                if isinstance(content, str):
+                    if video_url in content and (
+                        model == "search" or model in content
                     ):
                         has_video = True
                         break
@@ -73,10 +75,10 @@ class YouTubeProvider:
     model: "mp3" for audio only, or "high-definition" for best video
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
         pass
 
-    async def search(self, query: str, max_results: int = 5) -> list[dict]:
+    async def search(self, query: str, max_results: int = 5) -> list[dict[str, Any]]:
         """
         Search YouTube for videos matching the query.
 
@@ -157,9 +159,9 @@ class YouTubeProvider:
 
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             result = ydl.download([video_url])
-            return ydl.prepare_filename(
+            return str(ydl.prepare_filename(
                 ydl.extract_info(video_url, download=True)
-            ).replace(".webm", ".mp3" if model == "mp3" else ".webm")
+            )).replace(".webm", ".mp3" if model == "mp3" else ".webm")
             # You can get actual file path via ydl.prepare_filename
         # This is a simplified return - usually, you would parse the output or check the directory
         return output_dir
@@ -168,7 +170,7 @@ class YouTubeProvider:
 # Example usage (async function to test)
 
 
-async def demo():
+async def demo() -> None:
     provider = YouTubeProvider()
     results = await provider.search("Python programming", max_results=2)
     print("Search results:", results)

@@ -25,6 +25,15 @@ import gzip, json, os, sys, threading, time
 # A negative control points this at another tree's cmpnd_ingest, such as main's.
 if os.environ.get("CMPND_SCENARIO_INGEST_PATH"):
     sys.path.insert(0, os.environ["CMPND_SCENARIO_INGEST_PATH"])
+
+# The loopback server stands for a platform that serves its API and ingest on
+# its one address, so the scenario answers the SDK's address lookup itself.
+try:
+    from cmpnd_ingest import endpoints as _platform_endpoints
+except ImportError:  # a tree from before the SDK asked
+    pass
+else:
+    _platform_endpoints._discover = lambda app, api_key: _platform_endpoints.Addresses(app=app, api=app, ingest=app)
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import socketserver

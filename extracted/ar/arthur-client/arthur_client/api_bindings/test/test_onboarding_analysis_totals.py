@@ -53,7 +53,8 @@ class TestOnboardingAnalysisTotals(unittest.TestCase):
                         hour_utc = 0.0, 
                         traces = 0.0, )
                     ],
-                quietest_hour_utc = 0.0
+                quietest_hour_utc = 0.0,
+                partial = True
             )
         else:
             return OnboardingAnalysisTotals(

@@ -1,7 +1,7 @@
 [project]
 name = "wxPython"
 description = "Cross platform GUI toolkit for Python, \"Phoenix\" version"
-requires-python = ">= 3.10"
+requires-python = ">= 3.11"
 authors = [
     { name = "Robin Dunn", email = "robin@alldunn.com" },
     { name = "Scott Talbert", email = "swt@techie.net" },
@@ -30,7 +30,6 @@ classifiers = [
     "Operating System :: POSIX",
     "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
@@ -76,7 +75,8 @@ requires = [
     "cython >= 3.0.10",
     "requests >= 2.26.0",
     "sip >= 6.10, < 7",
-    "typing-extensions; python_version < '3.11'",
+    "cmake >= 3.25",
+    "ninja",
 ]
 build-backend = "setuptools.build_meta"
 
@@ -89,6 +89,8 @@ codegen = [
 build = [
     {include-group = "codegen"},
     "cython>=3.0.10",
+    "cmake>=3.25",
+    "ninja",
 ]
 test = [
     "setuptools>=77",
@@ -96,6 +98,7 @@ test = [
     "pytest-xdist",
     "pytest-timeout",
     "pytest-rerunfailures",
+    "pillow",
 ]
 typecheck = [
     "mypy==2.3.1",
@@ -110,6 +113,7 @@ docs = [
     "beautifulsoup4",
 ]
 devel = [
+    "numpy",  # runtime dependency (requirements/install.txt), needed to run from a source tree
     {include-group = "build"},
     {include-group = "test"},
     {include-group = "docs"},
@@ -118,6 +122,11 @@ devel = [
 [tool.setuptools]
 platforms = ["WIN32", "WIN64", "OSX", "POSIX"]
 include-package-data = true
+
+[tool.setuptools.exclude-package-data]
+# MSVC debug info is shipped separately (see build_wxpy.py build_pdbzip) and would
+# make the Windows wheels too large for PyPI.
+wx = ["*.pdb"]
 
 [tool.setuptools.dynamic]
 dependencies = { file = ["requirements/install.txt"] }

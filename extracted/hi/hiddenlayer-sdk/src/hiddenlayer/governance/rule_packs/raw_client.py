@@ -14,6 +14,7 @@ from ...errors.bad_request_error import BadRequestError
 from ...errors.forbidden_error import ForbiddenError
 from ...errors.internal_server_error import InternalServerError
 from ...errors.service_unavailable_error import ServiceUnavailableError
+from ...errors.unauthorized_error import UnauthorizedError
 from ...types.limit import Limit
 from ...types.list_rule_packs_request_type import ListRulePacksRequestType
 from ...types.rule_pack import RulePack
@@ -35,12 +36,12 @@ class RawRulePacksClient:
         request_options: typing.Optional[RequestOptions] = None,
     ) -> SyncPager[RulePack, ListRulePacksResponse]:
         """
-        [BETA] This endpoint is not GA or Production ready and is subject to changes at any time. Breaking changes may occur.
+        Returns the latest version of each rule pack.
 
         Parameters
         ----------
         type : typing.Optional[ListRulePacksRequestType]
-            Filter rule packs by type
+            Filter rule packs by type. A rule pack that has no type does not match. For `in`, repeat the key or comma-separate the values.
 
         limit : typing.Optional[Limit]
             Limit the number of items returned
@@ -49,7 +50,7 @@ class RawRulePacksClient:
             Cursor for pagination, used to navigate through pages of results
 
         sort : typing.Optional[str]
-            Sort by name, ascending (+) or descending (-)
+            Sort by name. Use `+name` for ascending order or `-name` for descending order. A value without a prefix sorts in descending order.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -94,6 +95,17 @@ class RawRulePacksClient:
                 return SyncPager(has_next=_has_next, items=_items, get_next=_get_next, response=_parsed_response)
             if _response.status_code == 400:
                 raise BadRequestError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 401:
+                raise UnauthorizedError(
                     headers=dict(_response.headers),
                     body=typing.cast(
                         typing.Any,
@@ -160,12 +172,12 @@ class AsyncRawRulePacksClient:
         request_options: typing.Optional[RequestOptions] = None,
     ) -> AsyncPager[RulePack, ListRulePacksResponse]:
         """
-        [BETA] This endpoint is not GA or Production ready and is subject to changes at any time. Breaking changes may occur.
+        Returns the latest version of each rule pack.
 
         Parameters
         ----------
         type : typing.Optional[ListRulePacksRequestType]
-            Filter rule packs by type
+            Filter rule packs by type. A rule pack that has no type does not match. For `in`, repeat the key or comma-separate the values.
 
         limit : typing.Optional[Limit]
             Limit the number of items returned
@@ -174,7 +186,7 @@ class AsyncRawRulePacksClient:
             Cursor for pagination, used to navigate through pages of results
 
         sort : typing.Optional[str]
-            Sort by name, ascending (+) or descending (-)
+            Sort by name. Use `+name` for ascending order or `-name` for descending order. A value without a prefix sorts in descending order.
 
         request_options : typing.Optional[RequestOptions]
             Request-specific configuration.
@@ -222,6 +234,17 @@ class AsyncRawRulePacksClient:
                 return AsyncPager(has_next=_has_next, items=_items, get_next=_get_next, response=_parsed_response)
             if _response.status_code == 400:
                 raise BadRequestError(
+                    headers=dict(_response.headers),
+                    body=typing.cast(
+                        typing.Any,
+                        parse_obj_as(
+                            type_=typing.Any,  # type: ignore
+                            object_=_response.json(),
+                        ),
+                    ),
+                )
+            if _response.status_code == 401:
+                raise UnauthorizedError(
                     headers=dict(_response.headers),
                     body=typing.cast(
                         typing.Any,

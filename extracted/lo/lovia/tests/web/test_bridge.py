@@ -132,6 +132,7 @@ def _free_port() -> int:
 class Served:
     client: httpx.AsyncClient
     workspace: Path
+    deps: Any = None
 
 
 @tool(return_direct=True)
@@ -207,7 +208,7 @@ async def web(
                 break
             await asyncio.sleep(0.02)
         assert server.started, "the server did not start"
-        return Served(client=client, workspace=workspace)
+        return Served(client=client, workspace=workspace, deps=app.state.deps)
 
     yield serve
     await stop()
@@ -599,6 +600,25 @@ async def test_an_approval_is_denied(
     assert len(chat_app.cards("denied")) == 1
 
 
+async def test_an_approval_the_reviewer_gave_sends_no_card(
+    connect: Any, chat_app: App, script: list[Any], until: Until
+) -> None:
+    async def review(request: Any, ctx: Any) -> str:
+        return "allow"
+
+    served, bridge = await connect(
+        customize=lambda agent: agent.clone(approval_handler=review)
+    )
+    (served.workspace / "build").mkdir()
+    script += [RM, text("removed")]
+    bridge.receive(PEER, "clean up")
+    await until(lambda: chat_app.texts() == ["removed"])
+    assert not (served.workspace / "build").exists()
+    # Nothing to answer, and nothing sent and taken back.
+    assert [o for o in chat_app.sent if isinstance(o, Ask)] == []
+    assert bridge.asks(PEER) == []
+
+
 async def test_a_question_is_answered_by_an_option_or_the_next_reply(
     connect: Any, chat_app: App, script: list[Any], until: Until
 ) -> None:
@@ -876,6 +896,26 @@ async def test_a_run_that_ended_before_the_reconnect_is_read_from_the_chat(
     # Heard of only now, as another run than the one followed before.
     bridge._heard(session_id, "run-2")
     await until(lambda: chat_app.texts() == ["No news.", "No news."])
+
+
+async def test_a_dropped_events_stream_reconnects_and_reads_the_runs_again(
+    monkeypatch: pytest.MonkeyPatch, connect: Any, until: Until
+) -> None:
+    served, bridge = await connect()
+    await until(lambda: bridge.watching)
+    real, reads = bridge._reconcile, []
+
+    async def counted() -> None:
+        reads.append(bridge.watching)
+        await real()
+
+    monkeypatch.setattr(bridge, "_reconcile", counted)
+    # The server lets a reader that fell behind go: the bridge comes back
+    # and, nothing being replayed, reads the runs once more.
+    for sub in list(served.deps.bus._subs):
+        served.deps.bus._drop(sub)
+    await until(lambda: reads)
+    assert reads == [True] and bridge.watching
 
 
 # ------------------------------------------------------------- the stream -

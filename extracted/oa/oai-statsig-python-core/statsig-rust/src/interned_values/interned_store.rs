@@ -59,6 +59,9 @@ use super::{
 
 mod mmap_artifact;
 mod mmap_manifest;
+pub(crate) use mmap_manifest::direct::{
+    DirectMmapSnapshot, MmapPreloadBatch, MmapPublication, PreloadMode,
+};
 mod mmap_reader;
 mod mmap_writer;
 
@@ -82,6 +85,22 @@ const TAG: &str = "InternedStore";
 const MMAP_DIRECTORY: &str = "statsig-interned-store";
 const WEAK_STORE_SWEEP_INTERVAL: usize = 4096;
 
+/// Specs URL and optional remote-value hydration limits for a conditional mmap write.
+#[derive(Clone, Copy)]
+pub struct MmapWriteOptions<'a> {
+    pub specs_url: &'a str,
+    pub dynamic_values: Option<crate::DynamicValuesOptions>,
+}
+
+impl<'a, T: AsRef<str> + ?Sized> From<&'a T> for MmapWriteOptions<'a> {
+    fn from(url: &'a T) -> Self {
+        Self {
+            specs_url: url.as_ref(),
+            dynamic_values: None,
+        }
+    }
+}
+
 /// Controls optional work performed while installing an interned mmap reader.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct MmapPreloadOptions {
@@ -93,15 +112,74 @@ pub struct MmapPreloadOptions {
     pub precompute_returnable_stable_hashes: bool,
 }
 
+pub use super::MmapFormat as MmapPreloadFormat;
+
 #[non_exhaustive]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MmapPreloadReport {
     /// Oldest format version installed, or the current format if none were installed.
     pub format_version: u32,
-    /// Number of artifacts installed.
+    /// Preload format for each required key, in input order.
+    pub required_formats: Vec<MmapPreloadFormat>,
+    /// Preload format for each optional key, or None if skipped.
+    pub optional_formats: Vec<Option<MmapPreloadFormat>>,
+    /// Number of keys installed.
     pub loaded: usize,
     /// Optional inputs that were skipped, indexed within `optional_sdk_keys`.
     pub skipped_optional: Vec<MmapPreloadFailure>,
+}
+
+impl MmapPreloadReport {
+    pub(crate) fn prepare<T>(
+        required: impl IntoIterator<Item = T>,
+        optional: impl IntoIterator<Item = T>,
+        format_version: u32,
+        mut prepare: impl FnMut(T) -> Result<MmapPreloadFormat, StatsigErr>,
+    ) -> Result<Self, StatsigErr> {
+        let required_formats = required
+            .into_iter()
+            .map(&mut prepare)
+            .collect::<Result<_, _>>()?;
+        Self::from_formats(
+            required_formats,
+            optional.into_iter().map(prepare),
+            format_version,
+        )
+    }
+
+    fn from_formats(
+        required_formats: Vec<MmapPreloadFormat>,
+        optional: impl IntoIterator<Item = Result<MmapPreloadFormat, StatsigErr>>,
+        format_version: u32,
+    ) -> Result<Self, StatsigErr> {
+        let mut optional_formats = Vec::new();
+        let mut skipped_optional = Vec::new();
+        for (index, result) in optional.into_iter().enumerate() {
+            match result {
+                Ok(format) => optional_formats.push(Some(format)),
+                Err(error) => {
+                    optional_formats.push(None);
+                    skipped_optional.push(MmapPreloadFailure {
+                        index,
+                        error: error.to_string(),
+                    });
+                }
+            }
+        }
+        let total = required_formats.len() + optional_formats.len();
+        if total == 0 {
+            return Err(StatsigErr::InvalidOperation(
+                "At least one interned mmap SDK key must be provided".into(),
+            ));
+        }
+        Ok(Self {
+            format_version,
+            required_formats,
+            optional_formats,
+            loaded: total - skipped_optional.len(),
+            skipped_optional,
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -118,7 +196,7 @@ impl MmapProjectId {
         }
     }
 
-    fn aliases_artifact(self, other: Self) -> bool {
+    pub(crate) fn aliases_artifact(self, other: Self) -> bool {
         self.artifact_id == other.artifact_id
     }
 
@@ -435,6 +513,12 @@ pub trait Internable: Sized {
 
 pub struct InternedStore;
 
+// Serde has no SDK context. Expose only this refresh's immutable snapshot,
+// for the synchronous decode. Nested scopes restore the previous snapshot.
+tokio::task_local! {
+    static JSON_BASE: Option<Arc<SpecsResponseFull>>;
+}
+
 impl InternedStore {
     pub fn preload(data: &[u8]) -> Result<(), StatsigErr> {
         Self::preload_multi(&[data])
@@ -490,7 +574,7 @@ impl InternedStore {
     /// Set `STATSIG_ENABLE_MMAP_V3_WRITE=1` in a dedicated writer process
     /// without an interned preload to also write V3. Set
     /// `STATSIG_DISABLE_MMAP_V2_WRITE=1` alongside it for V3 only.
-    /// On Unix the V2 archive is published with mode `0644`, and V3 with mode `0600`.
+    /// On Unix, both formats use mode `0644`. Restrict access to the mmap directory.
     pub async fn fetch_and_write_mmap(sdk_key: &str) -> Result<(), StatsigErr> {
         Self::prepare_mmap_write(sdk_key, None, None)?.await
     }
@@ -544,6 +628,14 @@ impl InternedStore {
         })
     }
 
+    pub(crate) fn read_mmap_specs(
+        sdk_key: &str,
+        max_age: Option<std::time::Duration>,
+        require_session_update_mode: bool,
+    ) -> Result<Option<DirectMmapSnapshot>, StatsigErr> {
+        mmap_manifest::direct::read(sdk_key, max_age, require_session_update_mode)
+    }
+
     pub async fn fetch_and_write_mmap_with_specs_url(
         sdk_key: &str,
         specs_url: &str,
@@ -551,14 +643,17 @@ impl InternedStore {
         Self::prepare_mmap_write(sdk_key, Some(specs_url), None)?.await
     }
 
-    pub async fn fetch_and_write_mmap_with_specs_url_if_changed(
+    /// Pass a URL to use the defaults or [`MmapWriteOptions`] to override hydration limits.
+    pub async fn fetch_and_write_mmap_with_specs_url_if_changed<'a>(
         sdk_key: &str,
-        specs_url: &str,
+        options: impl Into<MmapWriteOptions<'a>>,
         previous: Option<&MmapSyncCursor>,
     ) -> Result<MmapWriteOutcome, StatsigErr> {
         let formats = mmap_writer::WriteFormats::from_env()?;
+        let write_options = options.into();
         let options = StatsigOptions {
-            specs_url: Some(specs_url.to_owned()),
+            specs_url: Some(write_options.specs_url.to_owned()),
+            dynamic_values: write_options.dynamic_values,
             ..StatsigOptions::default()
         };
         mmap_writer::fetch_and_write_mmap(sdk_key, Some(&options), previous, formats).await
@@ -574,7 +669,8 @@ impl InternedStore {
         mmap_reader::memory_snapshot()
     }
 
-    /// Preloads committed V2 mmap artifacts before creating SDK instances or forking workers.
+    /// Share matching specs without seeding the evaluator. With V3 reads enabled,
+    /// prefer V3 and use V2 only when V3 is absent. Otherwise read V2 as usual.
     ///
     /// If any required key fails, nothing is installed. Each skipped optional key is
     /// reported with its index in `optional_sdk_keys` and its error. Supply at least
@@ -616,7 +712,7 @@ impl InternedStore {
     }
 
     pub(crate) fn has_mapped_specs(project: MmapProjectId) -> bool {
-        mmap_reader::has_project(project)
+        crate::MmapSpecs::preloaded(project).is_some() || mmap_reader::has_project(project)
     }
 
     fn preload_mmap_from_directory(
@@ -625,38 +721,23 @@ impl InternedStore {
         options: &MmapPreloadOptions,
         directory: Option<&Path>,
     ) -> Result<MmapPreloadReport, StatsigErr> {
-        if required_sdk_keys.is_empty() && optional_sdk_keys.is_empty() {
-            return Err(StatsigErr::InvalidOperation(
-                "At least one interned mmap SDK key must be provided".to_string(),
-            ));
+        if crate::MmapSpecs::enabled() {
+            return crate::MmapSpecs::preload_batch(
+                required_sdk_keys,
+                optional_sdk_keys,
+                PreloadMode::Interned(options, directory),
+            );
         }
-        if mmap_reader::is_installed() {
-            return Err(StatsigErr::InvalidOperation(
-                "Interned mmap data is already preloaded".to_string(),
-            ));
-        }
-
-        let mut builder = MmapRegistryBuilder::new();
-        for sdk_key in required_sdk_keys {
-            add_committed_mmap_project(&mut builder, sdk_key, directory)?;
-        }
-
-        let mut report = MmapPreloadReport {
-            format_version: MmapDataV2::FORMAT_VERSION,
-            loaded: required_sdk_keys.len(),
-            skipped_optional: Vec::new(),
-        };
-        for (index, sdk_key) in optional_sdk_keys.iter().enumerate() {
-            let result = add_committed_mmap_project(&mut builder, sdk_key, directory);
-            match result {
-                Ok(()) => report.loaded += 1,
-                Err(error) => report.skipped_optional.push(MmapPreloadFailure {
-                    index,
-                    error: error.to_string(),
-                }),
-            }
-        }
-
+        let mut builder = v2_preload_builder()?;
+        let mut report = MmapPreloadReport::prepare(
+            required_sdk_keys,
+            optional_sdk_keys,
+            MmapDataV2::FORMAT_VERSION,
+            |sdk_key| {
+                add_committed_mmap_project(&mut builder, sdk_key, directory, |_| Ok(()))?;
+                Ok(MmapPreloadFormat::V2)
+            },
+        )?;
         if report.loaded > 0 {
             report.format_version = builder.format_version();
             builder.install(options)?;
@@ -668,6 +749,16 @@ impl InternedStore {
         mmap_reader::with_project(id, callback)
     }
 
+    pub(crate) fn mapped_config_values(
+        id: MmapProjectId,
+        name: &InternedString,
+    ) -> Option<&'static VerifiedRemoteValues> {
+        if let Some(specs) = crate::MmapSpecs::preloaded(id) {
+            return specs.verified_values().get(name).map(Arc::as_ref);
+        }
+        mmap_reader::verified_remote_values(id)
+    }
+
     pub(crate) fn mmap_verified_remote_values(
         id: MmapProjectId,
     ) -> Option<&'static VerifiedRemoteValues> {
@@ -675,17 +766,27 @@ impl InternedStore {
     }
 }
 
+fn v2_preload_builder() -> Result<MmapRegistryBuilder, StatsigErr> {
+    if mmap_reader::is_installed() {
+        return Err(StatsigErr::InvalidOperation(
+            "Interned mmap data is already preloaded".into(),
+        ));
+    }
+    Ok(MmapRegistryBuilder::new())
+}
+
 fn add_committed_mmap_project(
     builder: &mut MmapRegistryBuilder,
     sdk_key: &str,
     directory: Option<&Path>,
+    inspect_v3: impl FnMut(&[u8]) -> Result<(), StatsigErr>,
 ) -> Result<(), StatsigErr> {
     let id = MmapProjectId::for_sdk_key(sdk_key);
     // TODO: Bind proofless artifacts to the full SDK-key digest too. These paths
     // use a 32-bit hash, so colliding keys can overwrite each other's artifact.
     let (manifest, current) = committed_mmap_paths(sdk_key, directory);
     let (publication, proofs, version) =
-        mmap_manifest::select_publication(&manifest, &current, sdk_key, Some(id), |_| Ok(()))?;
+        mmap_manifest::select_publication(&manifest, &current, sdk_key, Some(id), inspect_v3)?;
     let (file, session_update_modes) =
         mmap_manifest::committed_file(publication)?.ok_or_else(|| {
             StatsigErr::InvalidOperation(
@@ -696,20 +797,12 @@ fn add_committed_mmap_project(
 }
 
 pub(super) fn committed_mmap_paths(sdk_key: &str, directory: Option<&Path>) -> (PathBuf, PathBuf) {
-    match directory {
-        Some(directory) => {
-            let root = directory.join(MMAP_DIRECTORY);
-            let artifact_id = hashing::djb2(sdk_key);
-            (
-                root.join(format!("{artifact_id}_interned_store_manifest.json")),
-                root.join(mmap_file_name(&artifact_id, MmapDataV2::FORMAT_VERSION)),
-            )
-        }
-        None => (
-            mmap_manifest_path_for_sdk_key(sdk_key),
-            mmap_v2_path_for_sdk_key(sdk_key),
-        ),
-    }
+    let manifest = manifest_path(sdk_key, directory);
+    let current = manifest.with_file_name(mmap_file_name(
+        &hashing::djb2(sdk_key),
+        MmapDataV2::FORMAT_VERSION,
+    ));
+    (manifest, current)
 }
 
 fn mmap_file_name(artifact_id: &str, version: u32) -> String {
@@ -794,7 +887,14 @@ pub(crate) fn mmap_v2_path_for_sdk_key(sdk_key: &str) -> PathBuf {
 }
 
 pub(crate) fn mmap_manifest_path_for_sdk_key(sdk_key: &str) -> PathBuf {
-    std::env::temp_dir().join(MMAP_DIRECTORY).join(format!(
+    manifest_path(sdk_key, None)
+}
+
+fn manifest_path(sdk_key: &str, directory: Option<&Path>) -> PathBuf {
+    let root = directory
+        .map(Path::to_path_buf)
+        .unwrap_or_else(std::env::temp_dir);
+    root.join(MMAP_DIRECTORY).join(format!(
         "{}_interned_store_manifest.json",
         hashing::djb2(sdk_key)
     ))
@@ -864,6 +964,14 @@ impl InternedStore {
         }
 
         get_returnable_from_local(hash, raw_string)
+    }
+
+    // Merged layer objects have no original JSON bytes. Reuse the stable hash
+    // that already sorts nested keys and keep these keys distinct from wire values.
+    pub(crate) fn intern_layer_map(value: HashMap<String, RkyvValue>) -> DynamicReturnable {
+        let stable_hash = owned_returnable_stable_hash(&value);
+        let hash = hashing::hash_one(("statsig-native-layer-v1", stable_hash));
+        intern_with_stable_hash(hash, value, stable_hash)
     }
 
     /// Decode every wire value before publishing a snapshot. The SDK's ordinary
@@ -981,6 +1089,14 @@ impl InternedStore {
     }
 
     fn preloaded_spec(kind: MmapSpecKind, name: &InternedString) -> Option<SpecPointer> {
+        if let Some(base) = mmap_reader::active_snapshot() {
+            let specs = match kind {
+                MmapSpecKind::FeatureGate => &base.feature_gates,
+                MmapSpecKind::DynamicConfig => &base.dynamic_configs,
+                MmapSpecKind::LayerConfig => &base.layer_configs,
+            };
+            return specs.get(name).cloned();
+        }
         if let Some(spec) = get_mmap_spec(kind, name.hash) {
             return Some(SpecPointer::from_mmap(spec));
         }
@@ -993,12 +1109,36 @@ impl InternedStore {
         specs.get(&name.hash).map(|spec| SpecPointer::Static(spec))
     }
 
+    pub(crate) fn with_json_snapshot<T>(
+        snapshot: Option<&Arc<SpecsResponseFull>>,
+        decode: impl FnOnce() -> T,
+    ) -> T {
+        JSON_BASE.sync_scope(snapshot.cloned(), decode)
+    }
+
     /// Look up mapped candidates by name. The decoder checks the entity,
     /// metadata and any verified values before accepting a candidate.
     pub(crate) fn try_reuse_spec(
         name: &InternedString,
         accept: impl Fn(&SpecPointer) -> Option<SpecPointer>,
     ) -> Option<SpecPointer> {
+        let find = |base: &SpecsResponseFull| {
+            [
+                &base.feature_gates,
+                &base.dynamic_configs,
+                &base.layer_configs,
+            ]
+            .into_iter()
+            .filter_map(|specs| specs.get(name))
+            .filter(|spec| spec.is_mmap())
+            .find_map(&accept)
+        };
+        if let Some(base) = mmap_reader::active_snapshot() {
+            return find(base);
+        }
+        if let Ok(Some(spec)) = JSON_BASE.try_with(|base| find(base.as_ref()?)) {
+            return Some(spec);
+        }
         if !mmap_reader::has_v2() {
             return None;
         }
@@ -1122,8 +1262,37 @@ fn get_returnable_from_local(hash: u64, raw_string: &str) -> DynamicReturnable {
     intern_owned_returnable(hash, owned)
 }
 
+// Dual publication drains this table to build V2. A fresh download would hit the
+// same conflicting entry, so a detected collision must stop publication.
+pub(super) fn intern_verified_returnable(
+    hash: u64,
+    stable_hash: u64,
+    owned: Arc<HashMap<String, RkyvValue>>,
+) -> Result<DynamicReturnable, StatsigErr> {
+    let (value, cached_hash) =
+        MUTABLE_RETURNABLES.get_or_insert_with_metadata(hash, Arc::clone(&owned), stable_hash);
+    if cached_hash != stable_hash || (!Arc::ptr_eq(&value, &owned) && value != owned) {
+        return Err(StatsigErr::SerializationError(
+            "Interner hash collision while reusing a verified remote value".into(),
+        ));
+    }
+    Ok(DynamicReturnable::from_cached_value(
+        hash,
+        DynamicReturnableValue::JsonPointer(value),
+        stable_hash,
+    ))
+}
+
 fn intern_owned_returnable(hash: u64, owned: HashMap<String, RkyvValue>) -> DynamicReturnable {
     let stable_hash = owned_returnable_stable_hash(&owned);
+    intern_with_stable_hash(hash, owned, stable_hash)
+}
+
+fn intern_with_stable_hash(
+    hash: u64,
+    owned: HashMap<String, RkyvValue>,
+    stable_hash: u64,
+) -> DynamicReturnable {
     let (returnable, stable_hash) =
         MUTABLE_RETURNABLES.get_or_insert_with_metadata(hash, Arc::new(owned), stable_hash);
     DynamicReturnable::from_cached_value(

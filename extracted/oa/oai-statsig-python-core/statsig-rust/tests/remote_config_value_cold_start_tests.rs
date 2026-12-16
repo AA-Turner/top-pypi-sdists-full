@@ -659,6 +659,10 @@ async fn initialize_with_delta_mode(
 }
 
 async fn mount_specs(server: &MockServer, codec: Codec, payload: &Value) -> CurrentResponse {
+    Mock::given(path("/v1/get_id_lists"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .mount(server)
+        .await;
     let dcs = CurrentResponse::new(
         codec.response(payload),
         Some(no_update(payload["time"].as_u64().unwrap())),
@@ -698,11 +702,11 @@ fn sdk_options(server_uri: &str, observer: &Arc<MockObservabilityClient>) -> Sta
     StatsigOptions {
         observability_client: Some(Arc::downgrade(observer) as Weak<dyn ObservabilityClient>),
         specs_url: Some(format!("{server_uri}{DCS_PATH}")),
+        id_lists_url: Some(format!("{server_uri}/v1/get_id_lists")),
         log_event_url: Some(format!("{server_uri}/v1/log_event")),
         remote_config_value_source_url: Some(server_uri.to_string()),
         output_log_level: Some(LogLevel::Warn),
         specs_sync_interval_ms: Some(1000),
-        enable_id_lists: Some(false),
         disable_country_lookup: Some(true),
         fallback_to_statsig_api: Some(false),
         disable_all_logging: Some(true),

@@ -98,6 +98,30 @@ class textctrl_Tests(wtc.WidgetTestCase):
         t.ShowNativeCaret
         t.HideNativeCaret
 
+
+    def test_textctrlMultiLineClipboard(self):
+        t = wx.TextCtrl(self.frame, value='hello world', style=wx.TE_MULTILINE)
+        t.SetSelection(0, 6)
+        self.assertTrue(t.CanCopy())
+        t.Copy()
+        self.assertTrue(t.CanCut())
+        t.Cut()
+        self.assertEqual(t.GetValue(), 'world')
+        t.Paste()
+        t.Undo()
+        t.Redo()
+
+    def test_textctrlProofCheck(self):
+        opts = wx.TextProofOptions.Default().Language('fr').GrammarCheck()
+        self.assertTrue(opts.IsSpellCheckEnabled())
+        self.assertTrue(opts.IsGrammarCheckEnabled())
+        self.assertFalse(wx.TextProofOptions.Disable().AnyChecksEnabled())
+        # Whether checking is available depends on the platform, the control
+        # and on GTK the build
+        t = wx.TextCtrl(self.frame, style=wx.TE_RICH2)
+        self.assertIsInstance(t.EnableProofCheck(wx.TextProofOptions.Disable()), bool)
+        self.assertFalse(t.GetProofCheckOptions().AnyChecksEnabled())
+
 #---------------------------------------------------------------------------
 
 

@@ -59,23 +59,32 @@ class WaitingRoomMixin:
         op["upload"] = {**upload, "blob": None, "staged": True, "size_bytes": None,
                         "unstaged_reason": None}
         record, _, data, lock = self._waiting_paths(op["op_id"])
-        # Counted as a write as it is queued: a tokenless Ray worker's note names it (`offline.worker_note`, E9).
-        with self.append_watch(op) if self.append_watch is not None else contextlib.nullcontext(), _item_lock(lock):
-            # The queue position is the CALL's, reserved now: a run's terminal status queued after
-            # this upload must still sort after it. So is the producer's sequence: its promoter
-            # is someone else.
-            with file_lock(self.append_lock):
-                op["queue_filename"] = self._op_filename(op["op_id"])
-                self._stamp_producer_locked(op)
-                if self.key_keeper is not None:
-                    self.key_keeper()
-            raw = read_source(upload["src_path"])
-            _write_private(data, raw)
-            write_text_atomic(
-                record, json.dumps({"op": op, "inline_hash": bool(inline_hash)}) + "\n", mode=0o600
-            )
-            fsync_directory(self.waiting_dir)
-        return {"op_id": op["op_id"], "blob": None, "size_bytes": len(raw), "staged": True,
+
+        read: list[bytes] = []  # the source's bytes, read once: a retry keeps what the first try read
+
+        def enqueue() -> int:
+            # Counted as a write as it is queued: a tokenless Ray worker's note names it (`offline.worker_note`, E9).
+            with self.append_watch(op) if self.append_watch is not None else contextlib.nullcontext(), _item_lock(lock):
+                # The queue position is the CALL's, reserved now: a run's terminal status queued after
+                # this upload must still sort after it. So is the producer's sequence: its promoter
+                # is someone else.
+                with file_lock(self.append_lock):
+                    op["queue_filename"] = self._op_filename(op["op_id"])
+                    self._stamp_producer_locked(op)
+                    if self.key_keeper is not None:
+                        self.key_keeper()
+                if not read:
+                    read.append(read_source(upload["src_path"]))
+                raw = read[0]
+                _write_private(data, raw)
+                write_text_atomic(
+                    record, json.dumps({"op": op, "inline_hash": bool(inline_hash)}) + "\n", mode=0o600
+                )
+                fsync_directory(self.waiting_dir)
+            return len(raw)
+
+        size_bytes = self._retry_if_folder_gone(enqueue)
+        return {"op_id": op["op_id"], "blob": None, "size_bytes": size_bytes, "staged": True,
                 "unstaged_reason": None, "waiting": True}
 
     def _waiting_items(self) -> list[tuple[str, str, str | None, bool, bool]]:
@@ -312,16 +321,13 @@ class WaitingRoomMixin:
         # A name nobody can know ahead, written only as a new file (M2: the service may deliver a
         # fenced caller's outbox; a link planted at a fixed name would be written through).
         staging = self.blobs_dir / f".staging-{op['op_id']}.{secrets.token_hex(8)}"
-        _write_new_private(staging, clean)
+        self._retry_if_folder_gone(lambda: _write_new_private(staging, clean))  # a deleted `blobs/` is made again
         digest = op["upload"].get("blob")
         final = self.blobs_dir / digest if digest else self.blobs_dir / f"incoming-{op['op_id']}"
 
         def publish() -> None:
-            if digest is not None and final.exists():
-                staging.unlink(missing_ok=True)  # dedup: these bytes are already staged
-            else:
-                os.replace(staging, final)
-            fsync_directory(self.blobs_dir)
+            _publish_blob(staging, final, is_addressed=digest is not None,
+                          restage=lambda: _write_new_private(staging, clean))
 
         return publish
 
@@ -397,5 +403,6 @@ from probe.sdk.delivery.journal.item_locks import _item_lock  # noqa: E402 -- pi
 from probe.sdk.delivery.journal.item_locks import _retire_lock  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.item_locks import _try_lock  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.item_locks import _write_new_private, _write_private  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.journal.uploads import _publish_blob  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.append import get_anchor_run  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.failures.dead_letters import UNREPORTED, RefusalReason, get_refusal_reason, make_dead_letter  # noqa: E402 -- pieces need each other; the front door loads this one first

@@ -4,11 +4,12 @@
 from __future__ import annotations
 
 import base64
+import collections.abc as c
 import logging
 import struct
 import time
 import types
-import typing
+import typing as t
 import uuid
 import warnings
 import xml.etree.ElementTree as ET
@@ -80,10 +81,17 @@ from pypsrp.serializer import Serializer
 from pypsrp.shell import SignalCode, WinRS
 from pypsrp.wsman import NAMESPACES, OptionSet, SelectorSet, WSMan
 
-if typing.TYPE_CHECKING:
+if t.TYPE_CHECKING:
+    from pypsrp.complex_objects import HostMethodIdentifier
     from pypsrp.host import PSHost
 
 log = logging.getLogger(__name__)
+
+
+def _is_input_sequence(value: t.Any) -> bool:
+    # These are sequences but are sent as a single input object.
+    return isinstance(value, c.Sequence) and not isinstance(value, (str, bytes, bytearray, memoryview))
+
 
 PROTOCOL_VERSION = "2.3"
 PS_VERSION = "2.0"
@@ -95,13 +103,19 @@ class RunspacePoolWarning(Warning):
     pass
 
 
-class RunspacePool(object):
+def _get_mandatory_text(element: ET.Element, path: str) -> str:
+    """Gets the text of a sub element that is mandated by the protocol spec to be present."""
+    sub_element = t.cast(ET.Element, element.find(path, NAMESPACES))
+    return t.cast(str, sub_element.text)
+
+
+class RunspacePool:
     def __init__(
         self,
         connection: WSMan,
         apartment_state: int = ApartmentState.UNKNOWN,
         thread_options: int = PSThreadOptions.DEFAULT,
-        host: typing.Optional["PSHost"] = None,
+        host: PSHost | None = None,
         configuration_name: str = DEFAULT_CONFIGURATION_NAME,
         min_runspaces: int = 1,
         max_runspaces: int = 1,
@@ -157,8 +171,9 @@ class RunspacePool(object):
             no_profile=no_profile,
             idle_time_out=idle_timeout,
         )
-        self.ci_table: typing.Dict = {}
-        self.pipelines: typing.Dict[str, "PowerShell"] = {}
+        # Stores the response handler for a call id, replaced by the response once received.
+        self.ci_table: dict[int, t.Any] = {}
+        self.pipelines: dict[str, PowerShell] = {}
         self.session_key_timeout_ms = session_key_timeout_ms
 
         # Extra properties that are important and can control the RunspacePool
@@ -166,23 +181,23 @@ class RunspacePool(object):
         self.apartment_state = apartment_state
         self.thread_options = thread_options
         self.host = host
-        self.protocol_version: typing.Optional[str] = None
-        self.ps_version: typing.Optional[str] = None
-        self.serialization_version: typing.Optional[str] = None
-        self.user_events: typing.List[UserEvent] = []
+        self.protocol_version: str | None = None
+        self.ps_version: str | None = None
+        self.serialization_version: str | None = None
+        self.user_events: list[UserEvent] = []
 
-        self._application_private_data: typing.Optional[ApplicationPrivateData] = None
+        self._application_private_data: ApplicationPrivateData | None = None
         self._min_runspaces = min_runspaces
         self._max_runspaces = max_runspaces
         self._serializer = Serializer()
         self._fragmenter = Fragmenter(self.connection.max_payload_size, self._serializer)
-        self._exchange_key: typing.Optional[rsa.RSAPrivateKeyWithSerialization] = None
+        self._exchange_key: rsa.RSAPrivateKeyWithSerialization | None = None
         self._key_exchanged = False
         self._new_client = False
         self._ci_counter = 0
 
     @property
-    def application_private_data(self) -> typing.Optional[ApplicationPrivateData]:
+    def application_private_data(self) -> ApplicationPrivateData | None:
         """
         Private data to be used by applications built on top of PowerShell.
         Runspace data is gathered when creating the remote runspace pool and
@@ -212,7 +227,7 @@ class RunspacePool(object):
         elif min_runspaces == self._min_runspaces:
             return
 
-        def response_handler(response):
+        def response_handler(response: bool) -> bool:
             if not response:
                 raise InvalidPSRPOperation("Failed to set minimum runspaces")
             return response
@@ -253,7 +268,7 @@ class RunspacePool(object):
         elif max_runspaces == self._max_runspaces:
             return
 
-        def response_handler(response):
+        def response_handler(response: bool) -> bool:
             if not response:
                 raise InvalidPSRPOperation("Failed to set maximum runspaces")
             return response
@@ -271,30 +286,44 @@ class RunspacePool(object):
         self._max_runspaces = max_runspaces
         del self.ci_table[ci]
 
-    def __enter__(self) -> "RunspacePool":
+    def __enter__(self) -> RunspacePool:
         self.open()
         return self
 
     def __exit__(
         self,
-        exc_type: typing.Optional[typing.Type[BaseException]],
-        value: typing.Optional[BaseException],
-        traceback: typing.Optional[types.TracebackType],
+        exc_type: type[BaseException] | None,
+        value: BaseException | None,
+        traceback: types.TracebackType | None,
     ) -> None:
-        self.close()
+        if value is None:
+            self.close()
+            return
+
+        # Don't let a failure in close replace the exception raised in the
+        # with block, which is usually the more useful error.
+        try:
+            self.close()
+        except Exception as e:
+            log.warning("Failed to close Runspace Pool after error: %s", e)
 
     def close(self) -> None:
         """
         Closes the RunspacePool and cleans all the internal resources. This
         will close all the runspaces in the runspacepool and release all the
         operations waiting for a runspace. If the pool is already closed or
-        broken or closing, this will just return
+        broken or closing, this will just return. If closing the shell fails
+        the pool is set to BROKEN and the error is raised.
         """
         log.info("Closing Runspace Pool")
         if self.state in [RunspacePoolState.CLOSED, RunspacePoolState.CLOSING, RunspacePoolState.BROKEN]:
             return
 
-        self.shell.close()
+        try:
+            self.shell.close()
+        except Exception:
+            self.state = RunspacePoolState.BROKEN
+            raise
         self.state = RunspacePoolState.CLOSED
 
     def connect(self) -> None:
@@ -344,15 +373,14 @@ class RunspacePool(object):
         open_content.text = base64.b64encode(data).decode("utf-8")
 
         response = self.connection.connect(self.shell.resource_uri, connect, options, selectors)
-        response_xml = response.find("rsp:ConnectResponse/pwsh:connectResponseXml", NAMESPACES)
-        fragments = base64.b64decode(response_xml.text)  # type: ignore[arg-type, union-attr] # Mandated by spec
+        fragments = base64.b64decode(_get_mandatory_text(response, "rsp:ConnectResponse/pwsh:connectResponseXml"))
 
         self._parse_responses(fragments)
         self.shell.id = self.id  # need to sync up the ShellID with the rs ID
         self.shell._selector_set = selectors
         self._receive()
 
-    def create_disconnected_power_shells(self) -> typing.List["PowerShell"]:
+    def create_disconnected_power_shells(self) -> list[PowerShell]:
         """
         Creates a list of PowerShell objects that are in the Disconnected state
         for all currently disconnected running commands associated with this
@@ -390,8 +418,7 @@ class RunspacePool(object):
         :return: The number of available runspaces in the pool
         """
 
-        def response_handler(response):
-            self._max_runspaces = response
+        def response_handler(response: int) -> int:
             return response
 
         ci = self._ci_counter
@@ -402,7 +429,7 @@ class RunspacePool(object):
         data = self._fragmenter.fragment(get_runspaces, self.id)[0]
         self.shell.send("stdin", data)
 
-        avail_runspaces = None
+        avail_runspaces: int | None = None
         while avail_runspaces is None:
             self._receive()
             if isinstance(self.ci_table[ci], int):
@@ -413,11 +440,11 @@ class RunspacePool(object):
 
     def get_command_metadata(
         self,
-        names: typing.Union[str, typing.List[str]],
+        names: str | list[str],
         command_types: int = CommandType.ALL,
-        namespace: typing.Optional[typing.List[str]] = None,
-        arguments: typing.Optional[typing.List] = None,
-    ) -> typing.List[CommandMetadata]:
+        namespace: list[str] | None = None,
+        arguments: list[t.Any] | None = None,
+    ) -> list[CommandMetadata]:
         """
         Get's metadata of the higher layer command's. This is very similar to
         running the Get-Help cmdlet's but just done on the protocol layer
@@ -462,7 +489,7 @@ class RunspacePool(object):
     @staticmethod
     def get_runspace_pools(
         connection: WSMan,
-    ) -> typing.List["RunspacePool"]:
+    ) -> list[RunspacePool]:
         """
         Queries the server for disconnected runspace pools and creates a list
         of runspace pool objects associated with each disconnected runspace
@@ -487,9 +514,9 @@ class RunspacePool(object):
         response = connection.enumerate("http://schemas.microsoft.com/wbem/wsman/1/windows/shell", enum_msg)
         shells = response.findall("wsen:EnumerateResponse/wsman:Items/rsp:Shell", NAMESPACES)
 
-        runspace_pools = []
+        runspace_pools: list[RunspacePool] = []
         for shell in shells:
-            shell_id: str = shell.find("rsp:ShellId", NAMESPACES).text  # type: ignore # Mandated by spec
+            shell_id = _get_mandatory_text(shell, "rsp:ShellId")
             pool = RunspacePool(connection)
             pool.id = shell_id
             pool.shell.id = shell_id
@@ -513,9 +540,9 @@ class RunspacePool(object):
 
             resp = connection.enumerate("http://schemas.microsoft.com/wbem/wsman/1/windows/shell/Command", enum_msg)
             commands = resp.findall("wsen:EnumerateResponse/wsman:Items/rsp:Command", NAMESPACES)
-            pipelines = {}
+            pipelines: dict[str, PowerShell] = {}
             for command in commands:
-                command_id: str = command.find("rsp:CommandId", NAMESPACES).text  # type: ignore # Mandated by spec
+                command_id = _get_mandatory_text(command, "rsp:CommandId")
 
                 powershell = PowerShell(pool)
                 powershell.id = command_id
@@ -529,7 +556,7 @@ class RunspacePool(object):
 
     def open(
         self,
-        application_arguments: typing.Optional[typing.Dict] = None,
+        application_arguments: dict[str, t.Any] | None = None,
     ) -> None:
         """
         Opens the runspace pool, this step must be called before it can be
@@ -565,7 +592,30 @@ class RunspacePool(object):
         self.shell.open(options, open_content)
         self.state = RunspacePoolState.NEGOTIATION_SENT
 
-        responses = []
+        responses: list[tuple[int, t.Any]] = []
+        if fragments:
+            # Large messages, like big application_arguments, do not fit in
+            # the creationXml. The remaining fragments are sent as shell input
+            # once the server has replied with its SessionCapability, the
+            # server ends the shell if they are sent before that.
+            while not any(r[0] == MessageType.SESSION_CAPABILITY for r in responses):
+                responses.extend(self._receive())
+
+            for fragment in fragments[:-1]:
+                self.shell.send("stdin", fragment)
+
+            # The server opens the pool while processing the Send with the
+            # last fragment and does not complete the Send until a Receive
+            # can return the result. PowerShell always has a Receive pending
+            # but this client is synchronous, so the Send is given a short
+            # timeout and the timeout fault is ignored. The data was still
+            # accepted and the Receive below gets the result.
+            try:
+                self.shell.send("stdin", fragments[-1], timeout=1)
+            except WSManFaultError as err:
+                if err.code != 0x80338029:  # ERROR_WSMAN_OPERATION_TIMEDOUT
+                    raise
+
         while self.state == RunspacePoolState.NEGOTIATION_SENT:
             responses.extend(self._receive())
 
@@ -589,10 +639,7 @@ class RunspacePool(object):
         )
         public_numbers = self._exchange_key.public_key().public_numbers()
         exponent = struct.pack("<I", public_numbers.e)
-        modulus = b""
-        for i in range(0, 256):
-            byte_value = struct.pack("B", public_numbers.n >> (i * 8) & 0xFF)
-            modulus += byte_value
+        modulus = public_numbers.n.to_bytes(256, "little")
 
         # the public key bytes follow a set structure defined in MS-PSRP
         public_key_bytes = b"\x06\x02\x00\x00\x00\xa4\x00\x00\x52\x53\x41\x31\x00\x08\x00\x00" + exponent + modulus
@@ -627,12 +674,10 @@ class RunspacePool(object):
             )
         elif not version_equal_or_newer(self.protocol_version or "", "2.3"):
             raise InvalidPSRPOperation(
-                "Cannot reset runspace state on "
-                "protocol versions older than 2.3, "
-                "actual: %s" % self.protocol_version
+                "Cannot reset runspace state on protocol versions older than 2.3, actual: %s" % self.protocol_version
             )
 
-        def response_handler(response):
+        def response_handler(response: bool) -> bool:
             if not response:
                 raise InvalidPSRPOperation("Failed to reset runspace state")
             return response
@@ -651,9 +696,9 @@ class RunspacePool(object):
 
     def serialize(
         self,
-        obj: typing.Any,
-        metadata: typing.Optional[ObjectMeta] = None,
-    ) -> typing.Optional[ET.Element]:
+        obj: t.Any,
+        metadata: ObjectMeta | None = None,
+    ) -> ET.Element | None:
         """
         Serialize a Python object to PSRP object. This can try to automatically
         serialize based on the Python type to the closest PSRP object but
@@ -698,7 +743,12 @@ class RunspacePool(object):
             else:
                 raise
 
-        except (_pool_manager.NewConnectionDisabled, TimeoutError, requests.exceptions.ConnectionError):
+        except (
+            _pool_manager.NewConnectionDisabled,
+            TimeoutError,
+            requests.exceptions.ConnectionError,
+            requests.exceptions.Timeout,
+        ):
             # If a timeout or connection error occurs, treat the pool as closed.
             is_closed = True
 
@@ -711,9 +761,9 @@ class RunspacePool(object):
 
     def _receive(
         self,
-        id: typing.Optional[str] = None,
-        timeout: typing.Optional[int] = None,
-    ) -> typing.List[typing.Tuple[int, typing.Any]]:
+        id: str | None = None,
+        timeout: int | None = None,
+    ) -> list[tuple[int, t.Any]]:
         """
         Sends a Receive WSMV request to the host and processes the messages
         that are received from the host (if there are any).
@@ -742,16 +792,16 @@ class RunspacePool(object):
     def _parse_responses(
         self,
         responses: bytes,
-        pipeline: typing.Optional["PowerShell"] = None,
-    ) -> typing.List[typing.Tuple[int, typing.Any]]:
+        pipeline: PowerShell | None = None,
+    ) -> list[tuple[int, t.Any]]:
         messages = self._fragmenter.defragment(responses)
 
-        response_functions: typing.Dict[int, typing.Optional[typing.Callable[[Message], typing.Any]]] = {
+        response_functions: dict[int, t.Callable[[Message], t.Any] | None] = {
             # While the docs say we should verify, they are out of date with
             # the possible responses and so we will just ignore for now
             MessageType.SESSION_CAPABILITY: self._process_session_capability,
             MessageType.ENCRYPTED_SESSION_KEY: self._process_encrypted_session_key,
-            MessageType.PUBLIC_KEY_REQUEST: lambda m: self.exchange_keys,
+            MessageType.PUBLIC_KEY_REQUEST: lambda m: self.exchange_keys(),
             MessageType.RUNSPACEPOOL_INIT_DATA: self._process_runspacepool_init_data,
             MessageType.RUNSPACE_AVAILABILITY: self._process_runspacepool_availability,
             MessageType.RUNSPACEPOOL_STATE: self._process_runspacepool_state,
@@ -762,7 +812,7 @@ class RunspacePool(object):
         }
 
         if pipeline is not None:
-            pipeline_response_functions: typing.Dict[int, typing.Optional[typing.Callable[[Message], typing.Any]]] = {
+            pipeline_response_functions: dict[int, t.Callable[[Message], t.Any] | None] = {
                 # The Pipeline Output isn't processes and just returned back to
                 # the receive caller
                 MessageType.PIPELINE_OUTPUT: None,
@@ -777,7 +827,7 @@ class RunspacePool(object):
             }
             response_functions.update(pipeline_response_functions)
 
-        return_values = []
+        return_values: list[tuple[int, t.Any]] = []
         for message in messages:
             if message.message_type not in response_functions:
                 log.warning("Unsupported message type '%s' received" % message.message_type)
@@ -797,19 +847,25 @@ class RunspacePool(object):
     def _process_host_call(
         self,
         message: Message,
-        response_obj: typing.Union[typing.Type[RunspacePoolHostResponse], typing.Type[PipelineHostResponse]],
-        pipeline: typing.Optional["PowerShell"] = None,
+        response_obj: type[RunspacePoolHostResponse] | type[PipelineHostResponse],
+        pipeline: PowerShell | None = None,
     ) -> ComplexObject:
-        host_call = typing.cast(typing.Union[RunspacePoolHostCall, PipelineHostCall], message.data)
+        host_call = t.cast(RunspacePoolHostCall | PipelineHostCall, message.data)
 
         if self.host is None:
             log.warning(
-                "Cannot run host call as no host was defined for the "
-                "runspace, method: %s, args: %s" % (str(host_call.mi), str(host_call.mp))
+                "Cannot run host call as no host was defined for the runspace, method: %s, args: %s"
+                % (str(host_call.mi), str(host_call.mp))
             )
             return host_call
 
-        response = self.host.run_method(host_call.mi, host_call.mp, self, pipeline)
+        # A host call received from the server always contains the method id and args.
+        response = self.host.run_method(
+            t.cast("HostMethodIdentifier", host_call.mi),
+            t.cast("list[t.Any]", host_call.mp),
+            self,
+            pipeline,
+        )
 
         if response is not None:
             msg = response_obj()
@@ -828,11 +884,10 @@ class RunspacePool(object):
         self,
         message: Message,
     ) -> None:
-        msg = typing.cast(SessionCapability, message.data)
+        msg = t.cast(SessionCapability, message.data)
 
         log.debug(
-            "Received SessionCapability with protocol version: "
-            "%s, ps version: %s, serialization version: %s"
+            "Received SessionCapability with protocol version: %s, ps version: %s, serialization version: %s"
             % (msg.protocol_version, msg.ps_version, msg.serialization_version)
         )
         self.protocol_version = msg.protocol_version
@@ -843,28 +898,30 @@ class RunspacePool(object):
         # default, update the envelope size to 500KiB
         if version_equal_or_newer(msg.protocol_version or "", "2.2") and self.connection.max_envelope_size == 153600:
             self.connection.update_max_payload_size(512000)
-            self._fragmenter.max_size = self.connection.max_payload_size
+            self._fragmenter.max_size = self.connection.max_payload_size - _FRAGMENT_HEADER.size
 
     def _process_runspacepool_init_data(
         self,
         message: Message,
     ) -> None:
-        msg = typing.cast(RunspacePoolInitData, message.data)
+        msg = t.cast(RunspacePoolInitData, message.data)
 
         log.debug(
-            "Received RunspacePoolInitData with min runspaces: %d and "
-            "max runspaces: %d" % (msg.min_runspaces, msg.max_runspaces)
+            "Received RunspacePoolInitData with min runspaces: %d and max runspaces: %d"
+            % (msg.min_runspaces, msg.max_runspaces)
         )
-        self._min_runspaces = msg.min_runspaces
-        self._max_runspaces = msg.max_runspaces
+        # The server always sends both values.
+        self._min_runspaces = t.cast(int, msg.min_runspaces)
+        self._max_runspaces = t.cast(int, msg.max_runspaces)
 
     def _process_runspacepool_availability(
         self,
         message: Message,
     ) -> ComplexObject:
-        msg = typing.cast(RunspaceAvailability, message.data)
+        msg = t.cast(RunspaceAvailability, message.data)
 
-        ci = msg.ci
+        # The server always responds with the call id it was sent.
+        ci = t.cast(int, msg.ci)
         response = msg.response
         ci_handler = self.ci_table[ci]
         response = ci_handler(response)
@@ -881,9 +938,9 @@ class RunspacePool(object):
         self,
         message: Message,
     ) -> ComplexObject:
-        state_msg = typing.cast(RunspacePoolStateMessage, message.data)
+        state_msg = t.cast(RunspacePoolStateMessage, message.data)
 
-        log.debug("Received RunspacePoolState with state: %d" % state_msg.state)
+        log.debug("Received RunspacePoolState with state: %d", state_msg.state)
         self.state = state_msg.state
         if self.state == RunspacePoolState.BROKEN:
             raise InvalidPSRPOperation("Received a broken RunspacePoolState message: %s" % str(state_msg.error_record))
@@ -899,21 +956,23 @@ class RunspacePool(object):
         self,
         message: Message,
     ) -> None:
-        self._application_private_data = typing.cast(ApplicationPrivateData, message.data)
+        self._application_private_data = t.cast(ApplicationPrivateData, message.data)
 
     def _process_encrypted_session_key(
         self,
         message: Message,
     ) -> None:
-        key_msg = typing.cast(EncryptedSessionKey, message.data)
+        key_msg = t.cast(EncryptedSessionKey, message.data)
 
         log.debug("Received EncryptedSessionKey response")
-        enc_sess_key = base64.b64decode(key_msg.session_key)
+        enc_sess_key = base64.b64decode(t.cast(str, key_msg.session_key))
 
         # strip off Win32 Crypto Blob Header and reverse the bytes
         encrypted_key = enc_sess_key[12:][::-1]
         pad_method = padding.PKCS1v15()
-        decrypted_key = self._exchange_key.decrypt(encrypted_key, pad_method)  # type: ignore[union-attr] # Will be set
+        # The key is set in exchange_keys() before the server sends the session key.
+        exchange_key = t.cast(rsa.RSAPrivateKeyWithSerialization, self._exchange_key)
+        decrypted_key = exchange_key.decrypt(encrypted_key, pad_method)
 
         iv = b"\x00" * 16  # PSRP doesn't use an IV
         algorithm = algorithms.AES(decrypted_key)
@@ -928,11 +987,11 @@ class RunspacePool(object):
         self,
         message: Message,
     ) -> None:
-        user_event = typing.cast(UserEvent, message.data)
+        user_event = t.cast(UserEvent, message.data)
         self.user_events.append(user_event)
 
 
-class PowerShell(object):
+class PowerShell:
     def __init__(
         self,
         runspace_pool: RunspacePool,
@@ -951,34 +1010,43 @@ class PowerShell(object):
         self.runspace_pool = runspace_pool
         self.state = PSInvocationState.NOT_STARTED
 
-        self.commands: typing.List[Command] = []
+        self.commands: list[Command] = []
         self.had_errors = False
         self.history_string = None
         self.id = str(uuid.uuid4()).upper()
         self.is_nested = False
         self.streams = PSDataStreams()
-        self.output: typing.List = []
+        self.output: list[t.Any] = []
         self._from_disconnect = False
 
         # this is not necessarily the same ID as id, this relates to the WSMan
         # CommandID that is created and we need to reference in the WSMan msgs
-        self._command_id: typing.Optional[str] = None
+        self._command_id: str | None = None
 
-    def __enter__(self) -> "PowerShell":
+    def __enter__(self) -> PowerShell:
         return self
 
     def __exit__(
         self,
-        exc_type: typing.Optional[typing.Type[BaseException]],
-        value: typing.Optional[BaseException],
-        traceback: typing.Optional[types.TracebackType],
+        exc_type: type[BaseException] | None,
+        value: BaseException | None,
+        traceback: types.TracebackType | None,
     ) -> None:
-        self.close()
+        if value is None:
+            self.close()
+            return
+
+        # Don't let a failure in close replace the exception raised in the
+        # with block, which is usually the more useful error.
+        try:
+            self.close()
+        except Exception as e:
+            log.warning("Failed to close PowerShell pipeline after error: %s", e)
 
     def add_argument(
         self,
-        value: typing.Any,
-    ) -> "PowerShell":
+        value: t.Any,
+    ) -> PowerShell:
         """
         Adds an argument to the last added command.
 
@@ -995,7 +1063,7 @@ class PowerShell(object):
     def add_command(
         self,
         command: Command,
-    ) -> "PowerShell":
+    ) -> PowerShell:
         """
         Add a Command object to the current command pipeline.
 
@@ -1008,8 +1076,8 @@ class PowerShell(object):
     def add_cmdlet(
         self,
         cmdlet: str,
-        use_local_scope: typing.Optional[bool] = None,
-    ) -> "PowerShell":
+        use_local_scope: bool | None = None,
+    ) -> PowerShell:
         """
         Add a cmdlet/command to the current command pipeline. This is similar
         to add_command but it takes in a string and constructs the Command
@@ -1023,7 +1091,7 @@ class PowerShell(object):
         """
         command = Command(
             cmdlet,
-            protocol_version=self.runspace_pool.protocol_version or "",
+            protocol_version=self._get_protocol_version("add a cmdlet to a PowerShell pipeline"),
             is_script=False,
             use_local_scope=use_local_scope,
         )
@@ -1033,8 +1101,8 @@ class PowerShell(object):
     def add_parameter(
         self,
         parameter_name: str,
-        value: typing.Any = None,
-    ) -> "PowerShell":
+        value: t.Any = None,
+    ) -> PowerShell:
         """
         Add a parameter to the last added command. For example to construct a
         command string "get-service -name service-name"
@@ -1054,8 +1122,8 @@ class PowerShell(object):
 
     def add_parameters(
         self,
-        parameters: typing.Dict[str, typing.Any],
-    ) -> "PowerShell":
+        parameters: dict[str, t.Any],
+    ) -> PowerShell:
         """
         Adds a set of parameters to the last added command.
 
@@ -1071,8 +1139,8 @@ class PowerShell(object):
     def add_script(
         self,
         script: str,
-        use_local_scope: typing.Optional[bool] = None,
-    ) -> "PowerShell":
+        use_local_scope: bool | None = None,
+    ) -> PowerShell:
         """
         Add a piece of script to construct a command pipeline.
 
@@ -1082,14 +1150,14 @@ class PowerShell(object):
         """
         command = Command(
             script,
-            protocol_version=self.runspace_pool.protocol_version or "",
+            protocol_version=self._get_protocol_version("add a script to a PowerShell pipeline"),
             is_script=True,
             use_local_scope=use_local_scope,
         )
         self.commands.append(command)
         return self
 
-    def add_statement(self) -> "PowerShell":
+    def add_statement(self) -> PowerShell:
         """
         Set's the last command in the pipeline to be the last in that
         statement/pipeline so the next command is in a new statement.
@@ -1100,7 +1168,7 @@ class PowerShell(object):
         self.commands[-1].end_of_statement = True
         return self
 
-    def clear_commands(self) -> "PowerShell":
+    def clear_commands(self) -> PowerShell:
         """
         Clears all the commands of the current PowerShell object.
         :return: The current PowerShell instance with all the commands cleared
@@ -1135,7 +1203,7 @@ class PowerShell(object):
         self.runspace_pool.shell.signal(SignalCode.TERMINATE, command_id=self._command_id or self.id)
         self.runspace_pool.pipelines.pop(self.id, None)
 
-    def connect(self):
+    def connect(self) -> list[t.Any]:
         """
         Connects to a running command on a remote server, waits until the
         command is finished and returns the output objects.
@@ -1184,9 +1252,7 @@ class PowerShell(object):
             )
         elif self._from_disconnect:
             raise InvalidPSRPOperation(
-                "Cannot created a nested PowerShell "
-                "pipeline from an existing pipeline "
-                "that was connected to remotely"
+                "Cannot created a nested PowerShell pipeline from an existing pipeline that was connected to remotely"
             )
 
         ps = PowerShell(self.runspace_pool)
@@ -1195,18 +1261,23 @@ class PowerShell(object):
 
     def begin_invoke(
         self,
-        input: typing.Optional[typing.Union[bytes, typing.Iterator]] = None,
+        input: t.Any = None,
         add_to_history: bool = False,
-        apartment_state: typing.Optional[int] = None,
+        apartment_state: int | None = None,
         redirect_shell_error_to_out: bool = False,
-        remote_stream_options: typing.Optional[int] = RemoteStreamOptions.ADD_INVOCATION_INFO,
+        remote_stream_options: int | None = RemoteStreamOptions.ADD_INVOCATION_INFO,
     ) -> None:
         """
         Invoke the command asynchronously, use end_invoke to get the output
         collection of return objects.
 
-        :param input: List of inputs to the command, this will be manually
-            serialized but can also be a result of runspace_pool.serialize()
+        :param input: Input to the command. A sequence, like a list or tuple,
+            is sent as one input object per entry and an iterator, like a
+            generator, can yield a single object or a sequence of objects at a
+            time. A str or bytes value is a single object. Any other value is
+            sent as a single input object, None in an iterator or sequence is
+            sent as $null. The values will be serialized but can also be a
+            result of runspace_pool.serialize()
         :param add_to_history: Add the commands run to the pool history
         :param apartment_state: Override the RunspacePool apartment state with
             one just for this invocation
@@ -1229,8 +1300,21 @@ class PowerShell(object):
         if len(self.commands) == 0:
             raise InvalidPSRPOperation("Cannot invoke PowerShell without any commands being set")
 
-        no_input = input is None or not input
-        apartment_state = apartment_state or self.runspace_pool.apartment_state
+        # A sequence is sent as one object per entry, an iterator yields
+        # either a single object or a sequence of objects per item, anything
+        # else is sent as a single object.
+        input_iter: c.Iterator[t.Any] | None = None
+        if isinstance(input, c.Iterator):
+            input_iter = t.cast(c.Iterator[t.Any], input)
+        elif _is_input_sequence(input):
+            if input:
+                input_iter = iter([input])
+        elif input is not None:
+            input_iter = iter([input])
+
+        no_input = input_iter is None
+        if apartment_state is None:
+            apartment_state = self.runspace_pool.apartment_state
         host_info = HostInfo(host=self.runspace_pool.host)
 
         pipeline = Pipeline(
@@ -1251,34 +1335,33 @@ class PowerShell(object):
         self._invoke(create_pipeline)
 
         # finally send the input if any was specified
-        if input is not None:
-            if not isinstance(input, types.GeneratorType):
-
-                def input_gen(i: bytes) -> typing.Iterator[bytes]:
-                    yield i
-
-                input = input_gen(input)  # type: ignore[arg-type]
-
+        if input_iter is not None:
             log.info("Sending input to remote Pipeline")
-            next_input = next(input)
-            while next_input is not None:
-                if not isinstance(next_input, list):
-                    next_input = [next_input]
+            # The next item is read ahead so EndOfPipelineInput can be sent
+            # with the last input, it is sent on its own if there was none.
+            end = object()
+            next_input: t.Any = next(input_iter, end)
+            while True:
+                input_msgs: list[ComplexObject] = []
+                if next_input is not end:
+                    input_data: c.Sequence[t.Any] = (
+                        t.cast(c.Sequence[t.Any], next_input) if _is_input_sequence(next_input) else [next_input]
+                    )
+                    input_msgs.extend(PipelineInput(data=d) for d in input_data)
+                    next_input = next(input_iter, end)
 
-                input_msgs: typing.List[ComplexObject] = [PipelineInput(data=d) for d in next_input]
-
-                try:
-                    next_input = next(input)
-                except StopIteration:
+                finished = next_input is end
+                if finished:
                     input_msgs.append(EndOfPipelineInput())
-                    next_input = None
 
                 fragments = self.runspace_pool._fragmenter.fragment_multiple(input_msgs, self.runspace_pool.id, self.id)
-
                 for fragment in fragments:
                     self.runspace_pool.shell.send("stdin", fragment, command_id=self._command_id)
 
-    def end_invoke(self) -> typing.List:
+                if finished:
+                    break
+
+    def end_invoke(self) -> list[t.Any]:
         """
         Wait until the asynchronous command has finished executing and return
         the output collection of return objects.
@@ -1292,17 +1375,22 @@ class PowerShell(object):
 
     def invoke(
         self,
-        input: typing.Optional[typing.Union[bytes, typing.Iterator]] = None,
+        input: t.Any = None,
         add_to_history: bool = False,
-        apartment_state: typing.Optional[int] = None,
+        apartment_state: int | None = None,
         redirect_shell_error_to_out: bool = False,
-        remote_stream_options: typing.Optional[int] = RemoteStreamOptions.ADD_INVOCATION_INFO,
-    ) -> typing.List:
+        remote_stream_options: int | None = RemoteStreamOptions.ADD_INVOCATION_INFO,
+    ) -> list[t.Any]:
         """
         Invoke the command and return the output collection of return objects.
 
-        :param input: List of inputs to the command, this will be manually
-            serialized but can also be a result of runspace_pool.serialize()
+        :param input: Input to the command. A sequence, like a list or tuple,
+            is sent as one input object per entry and an iterator, like a
+            generator, can yield a single object or a sequence of objects at a
+            time. A str or bytes value is a single object. Any other value is
+            sent as a single input object, None in an iterator or sequence is
+            sent as $null. The values will be serialized but can also be a
+            result of runspace_pool.serialize()
         :param add_to_history: Add the commands run to the pool history
         :param apartment_state: Override the RunspacePool apartment state with
             one just for this invocation
@@ -1319,7 +1407,7 @@ class PowerShell(object):
     def merge_previous(
         self,
         enabled: bool = False,
-    ) -> "PowerShell":
+    ) -> PowerShell:
         """
         Sets the MergePreviousResults of the last command in the pipeline.
         This is the same as the MergeUnclaimedPreviousCommandResults property
@@ -1341,7 +1429,7 @@ class PowerShell(object):
     def merge_all(
         self,
         to: str = "none",
-    ) -> "PowerShell":
+    ) -> PowerShell:
         """
         Will merge all relevant streams to the stream specified of the last
         command in the pipeline.
@@ -1354,19 +1442,20 @@ class PowerShell(object):
         """
         self.merge_error(to)
 
-        if version_equal_or_newer(self.runspace_pool.protocol_version or "", "2.2"):
+        protocol_version = self._get_protocol_version("merge PowerShell pipeline streams")
+        if version_equal_or_newer(protocol_version, "2.2"):
             self.merge_debug(to)
             self.merge_verbose(to)
             self.merge_warning(to)
 
-        if version_equal_or_newer(self.runspace_pool.protocol_version or "", "2.3"):
+        if version_equal_or_newer(protocol_version, "2.3"):
             self.merge_information(to)
         return self
 
     def merge_error(
         self,
         to: str = "none",
-    ) -> "PowerShell":
+    ) -> PowerShell:
         """
         Controls where the Error stream of the last command in the pipeline
         will be sent to.
@@ -1391,7 +1480,7 @@ class PowerShell(object):
     def merge_warning(
         self,
         to: str = "none",
-    ) -> "PowerShell":
+    ) -> PowerShell:
         """
         Controls where the Warning stream of the last command in the pipeline
         will be sent to. This will throw an InvalidPSRPOperation error if the
@@ -1410,7 +1499,7 @@ class PowerShell(object):
     def merge_verbose(
         self,
         to: str = "none",
-    ) -> "PowerShell":
+    ) -> PowerShell:
         """
         Controls where the Verbose stream of the last command in the pipeline
         will be sent to. This will throw an InvalidPSRPOperation error if the
@@ -1429,7 +1518,7 @@ class PowerShell(object):
     def merge_debug(
         self,
         to: str = "none",
-    ) -> "PowerShell":
+    ) -> PowerShell:
         """
         Controls where the Debug stream of the last command in the pipeline
         will be sent to. This will throw an InvalidPSRPOperation error if the
@@ -1448,7 +1537,7 @@ class PowerShell(object):
     def merge_information(
         self,
         to: str = "none",
-    ) -> "PowerShell":
+    ) -> PowerShell:
         """
         Controls where the Information stream of the last command in the
         pipeline will be sent to. This will throw an InvalidPSRPOperation error
@@ -1464,7 +1553,7 @@ class PowerShell(object):
         self._set_merge_to("merge_information", to, None, "2.3")
         return self
 
-    def merge_reset(self) -> "PowerShell":
+    def merge_reset(self) -> PowerShell:
         """
         Will reset the merge behaviour of all streams back to the default. This
         is done on the last command in the pipeline.
@@ -1478,7 +1567,7 @@ class PowerShell(object):
 
     def poll_invoke(
         self,
-        timeout: typing.Optional[int] = None,
+        timeout: int | None = None,
     ) -> None:
         """
         Poll the running process to update the output streams and the status.
@@ -1539,31 +1628,39 @@ class PowerShell(object):
         self,
         merge: str,
         to: str,
-        valid: typing.Optional[typing.List[str]],
-        min_protocol: typing.Optional[str] = None,
+        valid: list[str] | None,
+        min_protocol: str | None = None,
     ) -> None:
         valid = valid or ["none", "null", "output"]
         if to not in valid:
             raise InvalidPSRPOperation("Invalid merge to option '%s', valid values %s" % (to, ", ".join(valid)))
 
         if min_protocol is not None:
-            if not version_equal_or_newer(self.runspace_pool.protocol_version or "", min_protocol):
+            protocol_version = self._get_protocol_version("merge PowerShell pipeline streams")
+            if not version_equal_or_newer(protocol_version, min_protocol):
                 error_msg = (
-                    "Merge option for '%s' is not supported in the current "
-                    "protocol version %s, minimum version required %s"
-                    % (merge, self.runspace_pool.protocol_version, min_protocol)
-                )
+                    "Merge option for '%s' is not supported in the current protocol version %s, "
+                    + "minimum version required %s"
+                ) % (merge, protocol_version, min_protocol)
                 raise InvalidPSRPOperation(error_msg)
 
         to_value = getattr(PipelineResultTypes, to.upper())
         to_result = PipelineResultTypes(value=to_value)
         setattr(self.commands[-1], merge, to_result)
 
+    def _get_protocol_version(self, action: str) -> str:
+        # The protocol version is only known once the pool has been opened or
+        # connected, and commands are serialized differently depending on it.
+        protocol_version = self.runspace_pool.protocol_version
+        if protocol_version is None:
+            raise InvalidRunspacePoolStateError(self.runspace_pool.state, RunspacePoolState.OPENED, action)
+        return protocol_version
+
     def _process_error_record(
         self,
         message: Message,
     ) -> None:
-        self.streams.error.append(typing.cast(ErrorRecordMessage, message.data))
+        self.streams.error.append(t.cast(ErrorRecordMessage, message.data))
 
     def _process_pipeline_host_call(
         self,
@@ -1575,9 +1672,9 @@ class PowerShell(object):
         self,
         message: Message,
     ) -> None:
-        msg_state = typing.cast(PipelineState, message.data)
+        msg_state = t.cast(PipelineState, message.data)
 
-        log.debug("Received PipelineState with state: %d" % msg_state.state)
+        log.debug("Received PipelineState with state: %d", msg_state.state)
         self.state = msg_state.state
         if msg_state.error_record is not None:
             self.streams.error.append(msg_state.error_record)
@@ -1589,34 +1686,34 @@ class PowerShell(object):
         self,
         message: Message,
     ) -> None:
-        self.streams.debug.append(typing.cast(DebugRecord, message.data))
+        self.streams.debug.append(t.cast(DebugRecord, message.data))
 
     def _process_verbose_record(
         self,
         message: Message,
     ) -> None:
-        self.streams.verbose.append(typing.cast(VerboseRecord, message.data))
+        self.streams.verbose.append(t.cast(VerboseRecord, message.data))
 
     def _process_warning_record(
         self,
         message: Message,
     ) -> None:
-        self.streams.warning.append(typing.cast(WarningRecord, message.data))
+        self.streams.warning.append(t.cast(WarningRecord, message.data))
 
     def _process_progress_record(
         self,
         message: Message,
     ) -> None:
-        self.streams.progress.append(typing.cast(ProgressRecord, message.data))
+        self.streams.progress.append(t.cast(ProgressRecord, message.data))
 
     def _process_information_record(
         self,
         message: Message,
     ) -> None:
-        self.streams.information.append(typing.cast(InformationRecord, message.data))
+        self.streams.information.append(t.cast(InformationRecord, message.data))
 
 
-class PSDataStreams(object):
+class PSDataStreams:
     def __init__(self) -> None:
         """
         Streams generated by PowerShell invocations
@@ -1624,38 +1721,46 @@ class PSDataStreams(object):
         System.Management.Automation.PSDataStreams
         https://docs.microsoft.com/en-us/dotnet/api/system.management.automation.psdatastreams?view=powershellsdk-1.1.0
         """
-        self.debug: typing.List[DebugRecord] = []
-        self.error: typing.List[ErrorRecordMessage] = []
-        self.information: typing.List[InformationRecord] = []
-        self.progress: typing.List[ProgressRecord] = []
-        self.verbose: typing.List[VerboseRecord] = []
-        self.warning: typing.List[WarningRecord] = []
+        self.debug: list[DebugRecord] = []
+        self.error: list[ErrorRecordMessage] = []
+        self.information: list[InformationRecord] = []
+        self.progress: list[ProgressRecord] = []
+        self.verbose: list[VerboseRecord] = []
+        self.warning: list[WarningRecord] = []
 
 
-class Fragmenter(object):
+_FRAGMENT_HEADER = struct.Struct(">QQBI")
+
+
+class _IncomingBuffer(t.TypedDict):
+    data: list[bytes]
+    id: int
+
+
+class Fragmenter:
     def __init__(
         self,
         max_size: int,
         serializer: Serializer,
     ) -> None:
-        self.incoming_buffer: typing.Dict[int, typing.Dict] = {}
+        self.incoming_buffer: dict[int, _IncomingBuffer] = {}
         self.outgoing_counter = 1
-        self.max_size = max_size - 21  # take away the fragment header size
+        self.max_size = max_size - _FRAGMENT_HEADER.size
         self.serializer = serializer
 
     def fragment(
         self,
         data: ComplexObject,
         rpid: str,
-        pid: typing.Optional[str] = None,
-        remaining_size: typing.Optional[int] = None,
-    ) -> typing.List[bytes]:
+        pid: str | None = None,
+        remaining_size: int | None = None,
+    ) -> list[bytes]:
         msg = Message(Destination.SERVER, rpid, pid, data, self.serializer)
         msg_data = msg.pack()
         max_size = self.max_size
         start = True
         fragment_id = 0
-        fragments: typing.List[bytes] = []
+        fragments: list[bytes] = []
 
         if remaining_size is not None:
             msg_fragment = msg_data[:remaining_size]
@@ -1678,12 +1783,12 @@ class Fragmenter(object):
 
     def fragment_multiple(
         self,
-        blocks: typing.List[ComplexObject],
+        blocks: c.Sequence[ComplexObject],
         rpid: str,
-        pid: typing.Optional[str] = None,
-    ) -> typing.List[bytes]:
+        pid: str | None = None,
+    ) -> list[bytes]:
         remaining_size = self.max_size
-        fragments: typing.List[bytes] = []
+        fragments: list[bytes] = []
 
         for block in blocks:
             block_fragments = self.fragment(block, rpid, pid, remaining_size=remaining_size)
@@ -1705,13 +1810,15 @@ class Fragmenter(object):
     def defragment(
         self,
         data: bytes,
-    ) -> typing.List[Message]:
-        fragments = []
-        while data != b"":
-            frag, data = Fragment.unpack(data)
+    ) -> list[Message]:
+        fragments: list[bytes] = []
+        offset = 0
+        data_len = len(data)
+        while offset < data_len:
+            frag, offset = Fragment._unpack_from(data, offset)
             incoming_buffer = self.incoming_buffer.get(frag.object_id)
             if incoming_buffer is None:
-                incoming_buffer = {"data": b"", "id": 0}
+                incoming_buffer = _IncomingBuffer(data=[], id=0)
                 self.incoming_buffer[frag.object_id] = incoming_buffer
 
             if frag.fragment_id != incoming_buffer["id"]:
@@ -1723,13 +1830,14 @@ class Fragmenter(object):
                 fragments.append(frag.data)
                 del self.incoming_buffer[frag.object_id]
             elif frag.start:
-                incoming_buffer["data"] = frag.data
+                incoming_buffer["data"] = [frag.data]
                 incoming_buffer["id"] += 1
             elif frag.end:
-                fragments.append(incoming_buffer["data"] + frag.data)
+                incoming_buffer["data"].append(frag.data)
+                fragments.append(b"".join(incoming_buffer["data"]))
                 del self.incoming_buffer[frag.object_id]
             else:
-                incoming_buffer["data"] += frag.data
+                incoming_buffer["data"].append(frag.data)
                 incoming_buffer["id"] += 1
 
         messages = [Message.unpack(fragment, self.serializer) for fragment in fragments]
@@ -1739,13 +1847,13 @@ class Fragmenter(object):
         self,
         data: bytes,
         buffer_size: int,
-    ) -> typing.Iterator[typing.Tuple[bytes, bool]]:
+    ) -> c.Iterator[tuple[bytes, bool]]:
         byte_count = len(data)
         for i in range(0, byte_count, buffer_size):
             yield data[i : i + buffer_size], i + buffer_size >= byte_count
 
 
-class Fragment(object):
+class Fragment:
     def __init__(
         self,
         object_id: int,
@@ -1776,16 +1884,34 @@ class Fragment(object):
         return data
 
     @staticmethod
-    def unpack(data: bytes) -> typing.Tuple["Fragment", bytes]:
-        object_id = struct.unpack(">Q", data[0:8])[0]
-        fragment_id = struct.unpack(">Q", data[8:16])[0]
+    def unpack(data: bytes) -> tuple[Fragment, bytes]:
+        fragment, offset = Fragment._unpack_from(data)
+        return fragment, data[offset:]
 
-        start_end_byte = struct.unpack("B", data[16:17])[0]
+    @staticmethod
+    def _unpack_from(data: bytes, offset: int = 0) -> tuple[Fragment, int]:
+        """Unpack a fragment from data starting at offset.
+
+        Returns the fragment and the offset of the byte after the fragment.
+        Unlike unpack(), the remaining data is not copied, so this is
+        preferred when walking a buffer containing many fragments.
+        """
+        data_start = offset + _FRAGMENT_HEADER.size
+        if data_start > len(data):
+            raise FragmentError(
+                "Fragment header at offset %d does not fit in the %d byte(s) remaining" % (offset, len(data) - offset)
+            )
+
+        object_id, fragment_id, start_end_byte, length = _FRAGMENT_HEADER.unpack_from(data, offset)
         start = start_end_byte & 0x1 == 0x1
         end = start_end_byte & 0x2 == 0x2
 
-        length = struct.unpack(">I", data[17:21])[0]
-        fragment_data = data[21 : length + 21]
+        data_end = data_start + length
+        if data_end > len(data):
+            raise FragmentError(
+                "Fragment declares %d data byte(s) but only %d remain at offset %d"
+                % (length, len(data) - data_start, data_start)
+            )
 
-        fragment = Fragment(object_id, fragment_id, fragment_data, start, end)
-        return fragment, data[21 + length :]
+        fragment = Fragment(object_id, fragment_id, data[data_start:data_end], start, end)
+        return fragment, data_end

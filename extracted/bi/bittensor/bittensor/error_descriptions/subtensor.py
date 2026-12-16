@@ -156,6 +156,16 @@ DESCRIPTIONS: dict[str, str] = {
         "trade sells one holding to buy another; pick two different subnets (netuid 0 is "
         "the fund's TAO cash slot)."
     ),
+    "BasketSellAllowanceExceeded": (
+        "`swap_basket` tried to sell more of a subnet's alpha than this fund's remaining "
+        "inflation-matched sell allowance. Each fund banks unlock while it holds live "
+        "alpha as pool-side inflation (`SubnetTaoInEmission + SubnetExcessTao`) accrues "
+        "into the per-subnet sell-rate index; new holdings do not receive past inflation, "
+        "and sells spend the banked allowance. Sell a smaller amount, or wait for more "
+        "inflation TAO to accrue. Staker `claim_root` claims are not blocked by this "
+        "allowance (they still debit realized TAO from it, saturating at 0); subnet "
+        "dissolution is exempt."
+    ),
     "BasketTradingDisabled": (
         "`swap_basket` is switched off network-wide (`BasketTradingEnabled` is false). "
         "Governance opens it with `AdminUtils.sudo_set_basket_trading_enabled`. Deposits, "
@@ -722,9 +732,10 @@ DESCRIPTIONS: dict[str, str] = {
     ),
     "Overflow": (
         "A checked arithmetic operation overflowed, e.g. incrementing `NextSubnetLeaseId` when "
-        "registering a leased network, or adding to a crowdloan's `raised` amount or "
-        "contributor count. Internal guard; inspect the amounts involved as this should not "
-        "occur with realistic values."
+        "registering a leased network, adding to a crowdloan's `raised` amount or "
+        "contributor count, or adding the collateral of a lending short to its proceeds. "
+        "Internal guard; inspect the amounts involved as this should not occur with realistic "
+        "values."
     ),
     "ProportionOverflow": (
         "The child proportions passed to `set_children` sum to more than u64::MAX. Reduce the "
@@ -873,18 +884,15 @@ DESCRIPTIONS: dict[str, str] = {
         "`sudo_set_subnet_emission_weights_v2` sets omitted slots to zero)."
     ),
     "BurnEmissionMustBeZero": (
-        "Deprecated. Slot 0 (burn) may now be non-zero; burn and recycle together may be at "
-        "most 33% (`BurnRecycleEmissionAboveMaximum`)."
+        "Deprecated. Slot 0 (burn) may be any share. Kept so SCALE error indices stay stable."
     ),
     "RecycleEmissionMustBeZero": (
-        "Deprecated. Slot 1 (recycle) may now be non-zero; burn and recycle together may be "
-        "at most 33% (`BurnRecycleEmissionAboveMaximum`)."
+        "Deprecated. Slot 1 (recycle) may be any share. Kept so SCALE error indices stay stable."
     ),
     "BurnRecycleEmissionAboveMaximum": (
-        "Slots 0 (burn) and 1 (recycle) of the emission weight vector together exceed the 33% "
-        "ceiling. Burn destroys alpha but still counts toward issuance; recycle removes alpha "
-        "from `SubnetAlphaOut` and `TotalAlphaIssuance`. Lower burn and/or recycle so their "
-        "sum is at most 0.33."
+        "Deprecated. Slots 0 (burn) and 1 (recycle) of the emission weight vector may take "
+        "any combined share so teams can burn or recycle miner emission. Kept so SCALE "
+        "error indices stay stable."
     ),
     "OwnerEmissionAboveMaximum": (
         "Slot 2 (owner) of the emission weight vector exceeds the 33% ceiling. The subnet "
@@ -911,9 +919,8 @@ DESCRIPTIONS: dict[str, str] = {
         "and the floor for this block. Raise the validator share above it and resubmit."
     ),
     "MinerEmissionBelowMinimum": (
-        "Slot 4 (miner) of the emission weight vector is below the 33% floor. Miner incentive "
-        "must receive at least 0.33 of block emission; raise the miner share (or lower the "
-        "owner/validator shares that crowd it out)."
+        "Deprecated. Slot 4 (miner) of the emission weight vector may be zero so teams can "
+        "burn or recycle miner emission. Kept so SCALE error indices stay stable."
     ),
     "EmissionWeightsNotSettableOnRoot": (
         "`sudo_set_subnet_emission_weights` was called for netuid 0. The root network has no "
@@ -1164,5 +1171,18 @@ DESCRIPTIONS: dict[str, str] = {
         "No live coldkey-swap destination reservation exists for this account, so "
         "`release_own_coldkey_swap_destination_reservation` has nothing to free. Confirm "
         "the account is the reserved destination of an in-flight announcement."
+    ),
+    "ColdkeySwapDestinationHasLendingPositions": (
+        "The destination coldkey of a coldkey swap holds an open lending position (a short "
+        "or a long). Such a destination is refused, whatever the source coldkey holds: at "
+        "`announce_coldkey_swap_v2`, which names the destination, and when the swap is "
+        "carried out, where the whole swap reverts and nothing moves. Read "
+        "`Lending.HolderPositions` for the destination. Close the destination's positions, "
+        "or choose a destination that holds none."
+    ),
+    "LendingSwapNotFilled": (
+        "A lending trade (the sale of an open or the buy-back of a close) was filled only in "
+        "part by the pool, which refuses to trade past its price limit. The whole call is "
+        "rolled back. Open or close a smaller amount, or wait for more pool liquidity."
     ),
 }

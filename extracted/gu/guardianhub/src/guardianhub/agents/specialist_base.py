@@ -296,11 +296,10 @@ class SovereignSpecialistBase:
 
             and signals the active Temporal workflow to unblock or transition.
             """
-            tenant_id = (
-                    request.headers.get("X-Tenant-ID")
-                    or payload.source
-                    or "testing3"
-            )
+            from guardianhub.tenancy import current_tenant
+            tenant_id = current_tenant(request.headers.get("X-Tenant-ID"), payload.source)
+            if not tenant_id:
+                raise HTTPException(status_code=400, detail="X-Tenant-ID header required")
             session_id = payload.session_id
             if not payload.workflow_id:
                 workflow_id = f"mission-{session_id}"
@@ -995,6 +994,7 @@ class SovereignSpecialistBase:
             except Exception as e:
                 logger.debug(f"[COMPLETION] step outcomes not attached: {e}")
 
+            from guardianhub.agents.auth import caller_auth_headers
             async with AsyncClient() as client:
                 logger.info(f"📡 [COMPLETION] Calling Sutram for Tenant [{tenant_id}] at: {manifest.callback_url}")
 
@@ -1003,7 +1003,7 @@ class SovereignSpecialistBase:
                     manifest.callback_url,
                     json=payload,
                     timeout=30.0,
-                    headers={"X-Tenant-ID": tenant_id}
+                    headers={"X-Tenant-ID": tenant_id, **caller_auth_headers()}
                 )
 
                 success = response.is_success
@@ -1205,7 +1205,8 @@ class SovereignSpecialistBase:
         to the centralized GatewayUtility module.
         """
         session_id = payload.get("session_id")
-        tenant_id = payload.get("tenant_id", "testing3")
+        from guardianhub.tenancy import require_tenant
+        tenant_id = require_tenant(payload.get("tenant_id"), what=f"gateway clearance of {session_id}")
 
         # Delegate core orchestration execution down to your utility class
         return await GatewayUtility.evaluate_and_trigger_auto_clearance_util(
@@ -1327,13 +1328,9 @@ class SovereignSpecialistBase:
         from .workflows.temporal_interceptors import X_TENANT_ID
         logger.info(f"Incoming tenant id from function input :  {tenant_id}")
         from guardianhub.services import TenantContainerRegistry, ServiceFlavor
-        # MultiTenant Break , default value will break multi tenancy
-        tenant_id = tenant_id or X_TENANT_ID.get() or "testing3"
-        logger.info(f"Tenant Id from Interceptor  X_TENANT_ID.get() :  {tenant_id}")
-
-        if not tenant_id:
-            tenant_id = "testing3"
-            logger.info(f"🧬 [IDENTITY] No tenant ID found anywhere, bruteforce to : {tenant_id}")
+        # No default tenant: a guessed one hydrates (and starts a worker for) a tenant this cluster may not have
+        from guardianhub.tenancy import require_tenant
+        tenant_id = require_tenant(tenant_id, what="the sovereign context")
 
 
         logger.info(f"🧬 [IDENTITY] Hydrating context for: {tenant_id}")

@@ -1,19 +1,44 @@
+# Copyright (C) 2022 - 2026 Synopsys, Inc. and ANSYS, Inc. All rights reserved.
+# SPDX-License-Identifier: MIT
+#
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
 """Value."""
+
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from ansys.edb.core.typing import ValueLike, Union
     from ansys.edb.core.database import Database
+    from ansys.edb.core.definition.component_def import ComponentDef
     from ansys.edb.core.layout.cell import Cell
     from ansys.edb.core.layout.layout import Layout
-    from ansys.edb.core.definition.component_def import ComponentDef
+    from ansys.edb.core.typing import Union
+    from ansys.edb.core.typing import ValueLike
 
 
 import math
 
-from ansys.api.edb.v1 import value_pb2, value_pb2_grpc
+from ansys.api.edb.v1 import value_pb2
+from ansys.api.edb.v1 import value_pb2_grpc
 from ansys.api.edb.v1.edb_messages_pb2 import ValueMessage
 
 from ansys.edb.core import session
@@ -97,9 +122,7 @@ class Value:
             return
         self.msg = ValueMessage()
         if isinstance(val, str):
-            temp = value_pb2.ValueTextMessage(
-                text=val, variable_owner=messages.edb_obj_message(_owner)
-            )
+            temp = value_pb2.ValueTextMessage(text=val, variable_owner=messages.edb_obj_message(_owner))
             self.msg = self.__stub.CreateValue(temp)
         elif isinstance(val, float) or isinstance(val, int):
             self.msg.constant.real = val
@@ -258,6 +281,7 @@ class Value:
         bool
             ``True`` if this value is greater than the other value.
         """
+        other = conversions.to_value(other)
         return self.value > other.value
 
     def __lt__(self, other: ValueLike):
@@ -273,6 +297,7 @@ class Value:
         bool
             ``True`` if this value is less than the other value.
         """
+        other = conversions.to_value(other)
         return self.value < other.value
 
     def equals(self, other: ValueLike, tolerance: float = 1e-9):
@@ -333,9 +358,7 @@ class Value:
         """:obj:`complex`: Evaluation to a constant and return as a float or complex."""
         if self.is_parametric:
             evaluated = self.__stub.GetComplex(
-                value_pb2.ValueTextMessage(
-                    text=self.msg.text, variable_owner=self.msg.variable_owner
-                )
+                value_pb2.ValueTextMessage(text=self.msg.text, variable_owner=self.msg.variable_owner)
             )
         else:
             evaluated = self.msg.constant

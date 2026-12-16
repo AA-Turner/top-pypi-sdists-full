@@ -34,7 +34,7 @@ from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from tokensafe.review_brief import STICKY_COMMENT_MARKER, render_markdown
+from tokensafe.review_brief import STICKY_COMMENT_MARKER, extract_verdict_hash, render_markdown
 from tokensafe.review_gate import ReviewReport, evaluate_review
 from tokensafe.review_platform import ReviewPlatform
 from tokensafe.review_policy import check_access, load_config_from_dict
@@ -223,13 +223,19 @@ def _upsert_sticky_comment(owner: str, repo: str, pr_number: int, token: str, bo
     list_url = f"{base}/repos/{owner}/{repo}/issues/{pr_number}/comments?per_page=100"
     status, comments = _gh_request("GET", list_url, token)
     existing_id = None
+    existing_body = ""
     if status == 200 and isinstance(comments, list):
         for c in comments:
             if isinstance(c, dict) and STICKY_COMMENT_MARKER in str(c.get("body") or ""):
                 existing_id = c.get("id")
+                existing_body = str(c.get("body") or "")
                 break
 
     if existing_id is not None:
+        old_hash = extract_verdict_hash(existing_body)
+        new_hash = extract_verdict_hash(body_md)
+        if (old_hash and new_hash and old_hash == new_hash) or existing_body.strip() == str(body_md or "").strip():
+            return {"action": "unchanged", "status": 200, "id": existing_id}
         patch_url = f"{base}/repos/{owner}/{repo}/issues/comments/{existing_id}"
         c_status, c_data = _gh_request("PATCH", patch_url, token, body={"body": body_md})
         return {"action": "updated", "status": c_status, "id": existing_id, "data": c_data}
@@ -552,19 +558,23 @@ def _store_for(repo_full: str):
 def _pr_file_names(owner: str, repo: str, pr_number: int, token: str) -> List[str]:
     if not token or not pr_number:
         return []
-    status, data = _gh_request(
-        "GET",
-        f"{_github_api_base()}/repos/{owner}/{repo}/pulls/{pr_number}/files?per_page=100",
-        token,
-    )
-    if status != 200 or not isinstance(data, list):
-        return []
     names: List[str] = []
-    for item in data:
-        if isinstance(item, dict):
-            name = str(item.get("filename") or "")
-            if name:
-                names.append(name)
+    for page in range(1, 31):
+        suffix = f"&page={page}" if page > 1 else ""
+        status, data = _gh_request(
+            "GET",
+            f"{_github_api_base()}/repos/{owner}/{repo}/pulls/{pr_number}/files?per_page=100{suffix}",
+            token,
+        )
+        if status != 200 or not isinstance(data, list):
+            break
+        for item in data:
+            if isinstance(item, dict):
+                name = str(item.get("filename") or "")
+                if name:
+                    names.append(name)
+        if len(data) < 100:
+            break
     return names
 
 
@@ -749,6 +759,11 @@ def handle_review_event(payload: Dict[str, Any], token: Optional[str] = None) ->
     except json.JSONDecodeError:
         policy = {}
     cfg = load_config_from_dict(policy if isinstance(policy, dict) else {})
+    if (cfg.get("rollout") or {}).get("freeze"):
+        result["approval_source"] = "frozen"
+        result["auto_merge"] = False
+        result["reason"] = "rollout frozen"
+        return result
     require_codeowner = bool(cfg["rollout"].get("approval_requires_codeowner", True))
     allowed, source = approver_allowed(
         approver=login,

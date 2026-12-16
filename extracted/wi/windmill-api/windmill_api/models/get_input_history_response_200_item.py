@@ -20,6 +20,7 @@ class GetInputHistoryResponse200Item:
         created_at (datetime.datetime):
         is_public (bool):
         success (Union[Unset, bool]):
+        resolved (Union[Unset, bool]): A failed run that was marked as handled.
     """
 
     id: str
@@ -28,6 +29,7 @@ class GetInputHistoryResponse200Item:
     created_at: datetime.datetime
     is_public: bool
     success: Union[Unset, bool] = UNSET
+    resolved: Union[Unset, bool] = UNSET
     additional_properties: Dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
@@ -38,6 +40,7 @@ class GetInputHistoryResponse200Item:
 
         is_public = self.is_public
         success = self.success
+        resolved = self.resolved
 
         field_dict: Dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -52,6 +55,8 @@ class GetInputHistoryResponse200Item:
         )
         if success is not UNSET:
             field_dict["success"] = success
+        if resolved is not UNSET:
+            field_dict["resolved"] = resolved
 
         return field_dict
 
@@ -70,6 +75,8 @@ class GetInputHistoryResponse200Item:
 
         success = d.pop("success", UNSET)
 
+        resolved = d.pop("resolved", UNSET)
+
         get_input_history_response_200_item = cls(
             id=id,
             name=name,
@@ -77,6 +84,7 @@ class GetInputHistoryResponse200Item:
             created_at=created_at,
             is_public=is_public,
             success=success,
+            resolved=resolved,
         )
 
         get_input_history_response_200_item.additional_properties = d

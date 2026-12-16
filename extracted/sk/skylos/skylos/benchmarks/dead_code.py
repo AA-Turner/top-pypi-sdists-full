@@ -16,7 +16,7 @@ from typing import Any
 
 from skylos.analyzer import analyze
 from skylos.benchmarks._analysis_validation import analysis_issues as _analysis_issues
-
+from skylos.benchmarks._analysis_validation import expectation_digest
 
 DEAD_CODE_TAXONOMY: dict[str, str] = {
     "basic_detection": "Core unused import, function, class, variable, and parameter detection.",
@@ -581,6 +581,7 @@ def _scan_vulture_case(case_path: Path, case: dict[str, Any]) -> dict[str, Any]:
         cwd=str(case_path),
         capture_output=True,
         text=True,
+        encoding="utf-8",
         timeout=float((case.get("budget") or {}).get("max_seconds", 30.0)) + 5.0,
     )
     if completed.returncode not in (0, 3):
@@ -635,6 +636,7 @@ def _scan_ruff_case(case_path: Path, case: dict[str, Any]) -> dict[str, Any]:
         cwd=str(case_path),
         capture_output=True,
         text=True,
+        encoding="utf-8",
         timeout=float((case.get("budget") or {}).get("max_seconds", 30.0)) + 5.0,
     )
     if completed.returncode not in (0, 1):
@@ -974,6 +976,7 @@ def run_case(
         "analysis_status": "complete",
         "analysis_issues": [],
         "scored": True,
+        "expectation_digest": expectation_digest(case),
         "symbol_identity": symbol_identity,
         "findings_by_kind": findings_by_kind,
         "unlabeled_finding_count": len(unlabeled_findings),

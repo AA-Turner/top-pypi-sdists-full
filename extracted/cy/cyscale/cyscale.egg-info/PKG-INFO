@@ -1,12 +1,12 @@
 Metadata-Version: 2.4
 Name: cyscale
-Version: 0.8.0
+Version: 0.8.1
 Summary: Cython SCALE Codec Library
-Author-email: BD Himes <b@latent.to>
+Author-email: BD Himes <thewhaleking@icloud.com>
 License-Expression: Apache-2.0
-Project-URL: Homepage, https://github.com/thewhaleking/cy-scale-codec
-Project-URL: Bug Reports, https://github.com/thewhaleking/cy-scale-codec/issues
-Project-URL: Source, https://github.com/thewhaleking/cy-scale-codec
+Project-URL: Homepage, https://github.com/thewhaleking/cyscale
+Project-URL: Bug Reports, https://github.com/thewhaleking/cyscale/issues
+Project-URL: Source, https://github.com/thewhaleking/cyscale
 Keywords: scale,codec,polkascan,polkadot,substrate,blockchain,kusama,cython,bittensor
 Classifier: Development Status :: 4 - Beta
 Classifier: Intended Audience :: Developers

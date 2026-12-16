@@ -51,7 +51,10 @@ class TestPostTaskRequest(unittest.TestCase):
                     gcp_metadata = arthur_client.api_bindings.models.gcp_agent_metadata.GCPAgentMetadata(
                         project_id = '', 
                         region = '', 
-                        resource_id = '', ), )
+                        resource_id = '', ), ),
+                trace_source = arthur_client.api_bindings.models.trace_source.TraceSource(
+                    connector_id = '', 
+                    provider_project = '', )
             )
         else:
             return PostTaskRequest(

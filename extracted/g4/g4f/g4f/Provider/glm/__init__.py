@@ -1,4 +1,5 @@
 from __future__ import annotations
+from typing import Any, Optional, AsyncIterator
 
 """
 GLM (z.ai) provider — faithful Python port of the TypeScript reference.
@@ -114,7 +115,7 @@ class GLM(AsyncGeneratorProvider, ProviderModelMixin, AuthFileMixin):
     # ── Fingerprint params (spoofing.ts: buildFingerprintParams) ────────────
 
     @classmethod
-    def _build_url_params(cls, token: str, user_id: str, chat_id: str = "") -> dict:
+    def _build_url_params(cls, token: str, user_id: str, chat_id: str = "") -> dict[str, Any]:
         """Build the fingerprint query params for GLM chat completion.
 
         Matches the browser's URL query params exactly (spoofing.ts).
@@ -182,7 +183,7 @@ class GLM(AsyncGeneratorProvider, ProviderModelMixin, AuthFileMixin):
     @classmethod
     def _build_headers(
         cls, token: str, body_str: str, request_id: str, timestamp: str, user_id: str
-    ) -> dict:
+    ) -> dict[str, Any]:
         """Build the full set of headers for a GLM API call.
 
         Matches the browser's request headers exactly (spoofing.ts).
@@ -210,13 +211,16 @@ class GLM(AsyncGeneratorProvider, ProviderModelMixin, AuthFileMixin):
     # ── Variables (spoofing.ts: buildGlmVariables) ──────────────────────────
 
     @classmethod
-    def _build_variables(cls, user_name: str = "User") -> dict:
+    def _build_variables(cls, user_name: str = "User") -> dict[str, Any]:
         """Build the variables object for the chat completion body.
 
         Includes {{USER_NAME}}, {{CURRENT_DATETIME}}, etc. (spoofing.ts).
         """
         now = datetime.now()
-        pad = lambda n: str(n).zfill(2)
+
+        def pad(n: int) -> str:
+            return str(n).zfill(2)
+
         return {
             "{{USER_NAME}}": user_name or "User",
             "{{USER_LOCATION}}": "Unknown",
@@ -231,14 +235,15 @@ class GLM(AsyncGeneratorProvider, ProviderModelMixin, AuthFileMixin):
     # ── Auth cache (AuthFileMixin) ──────────────────────────────────────────
 
     @classmethod
-    def get_auth_from_cache(cls):
+    def get_auth_from_cache(cls) -> Optional[dict[str, Any]]:
         cache_file_path = cls.get_cache_file()
         if cache_file_path.is_file():
             file_mtime = cache_file_path.stat().st_mtime
             if time.time() - file_mtime < 5 * 60:
                 try:
                     with open(cache_file_path, "r") as f:
-                        return json.load(f)
+                        data: dict[str, Any] = json.load(f)
+                        return data
                 except (json.JSONDecodeError, IOError):
                     try:
                         os.remove(cache_file_path)
@@ -247,13 +252,13 @@ class GLM(AsyncGeneratorProvider, ProviderModelMixin, AuthFileMixin):
         return None
 
     @classmethod
-    def save_auth_to_cache(cls, data):
+    def save_auth_to_cache(cls, data: Any) -> None:
         cache_file_path = cls.get_cache_file()
         with cache_file_path.open("w") as f:
             json.dump(data, f)
 
     @classmethod
-    async def login(cls, proxy: str = None, timeout: int = 300) -> dict:
+    async def login(cls, proxy: Optional[str] = None, timeout: int = 300) -> dict[str, Any]:
         """Log in to the z.ai (GLM) account in the CDP browser.
 
         Wired to the chat UI's Login button: opens chat.z.ai visible,
@@ -320,7 +325,7 @@ class GLM(AsyncGeneratorProvider, ProviderModelMixin, AuthFileMixin):
     # ── Models ──────────────────────────────────────────────────────────────
 
     @classmethod
-    def get_models(cls, **kwargs) -> list:
+    def get_models(cls, **kwargs: Any) -> list[Any]:
         if not cls.models:
             if not cls.api_key:
                 # Anonymous guest token; a token captured by login()
@@ -352,7 +357,7 @@ class GLM(AsyncGeneratorProvider, ProviderModelMixin, AuthFileMixin):
     # ── Session (session.ts: getOrCreateChatSession) ────────────────────────
 
     @classmethod
-    async def _get_or_create_chat_session(cls, session, model: str, user_message: str = "") -> str:
+    async def _get_or_create_chat_session(cls, session: Any, model: str, user_message: str = "") -> str:
         """Create a new chat session via /api/v1/chats/new (session.ts).
 
         The HAR shows the browser sends ``id: ""`` (server assigns the id) and
@@ -432,11 +437,11 @@ class GLM(AsyncGeneratorProvider, ProviderModelMixin, AuthFileMixin):
         cls,
         model: str,
         messages: Messages,
-        proxy: str = None,
-        reasoning_effort: str = None,
+        proxy: Optional[str] = None,
+        reasoning_effort: Optional[str] = None,
         web_search: bool = False,
-        conversation: JsonConversation = None,
-        **kwargs,
+        conversation: Optional[JsonConversation] = None,
+        **kwargs: Any,
     ) -> AsyncResult:
         cls.get_models()
         try:
@@ -446,7 +451,8 @@ class GLM(AsyncGeneratorProvider, ProviderModelMixin, AuthFileMixin):
         # get_model may return a display name (e.g. "GLM-4.7") when given the
         # API id or "auto" — map it back to the API id the endpoint expects.
         if cls.model_aliases and model in cls.model_aliases:
-            model = cls.model_aliases[model]
+            alias = cls.model_aliases[model]
+            model = alias if isinstance(alias, str) else random.choice(alias)
         if conversation is None:
             conversation = JsonConversation(
                 chat_id=None, message_id=None, parent_id=None, completion_id=None
@@ -462,13 +468,10 @@ class GLM(AsyncGeneratorProvider, ProviderModelMixin, AuthFileMixin):
         conversation.message_id = str(uuid.uuid4())
 
         # signature_prompt: first 500 chars of all message contents joined (pipeline.ts)
+        last_message_content = messages[-1].get("content", "")
         signature_prompt = (
-            "\n".join(
-                m.get("content", "") if isinstance(m.get("content"), str) else ""
-                for m in [messages[-1]]
-            )[:500]
-            or ""
-        )
+            last_message_content if isinstance(last_message_content, str) else ""
+        )[:500]
 
         # Determine model-specific features (pipeline.ts)
         is_glm5 = "glm-5" in model
@@ -515,7 +518,7 @@ class GLM(AsyncGeneratorProvider, ProviderModelMixin, AuthFileMixin):
 
             # 2. Create chat session (session.ts: getOrCreateChatSession)
             if conversation.chat_id is None:
-                last_content = messages[-1].get("content", "") if isinstance(messages[-1].get("content"), str) else ""
+                last_content = last_message_content if isinstance(last_message_content, str) else ""
                 conversation.chat_id = await cls._get_or_create_chat_session(
                     session, model, last_content
                 )
@@ -595,7 +598,7 @@ class GLM(AsyncGeneratorProvider, ProviderModelMixin, AuthFileMixin):
     # ── SSE stream parser (stream.ts: parseGlmSseLine) ──────────────────────
 
     @staticmethod
-    async def _iter_completion(response):
+    async def _iter_completion(response: Any) -> AsyncIterator[Any]:
         """Yield Usage / Reasoning / content chunks from a chat completion SSE stream.
 
         Implements the three-phase SSE parser from stream.ts:

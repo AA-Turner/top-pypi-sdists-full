@@ -16,6 +16,7 @@ from guardianhub.models.agent.contracts.debrief import SummaryBrief, Intelligenc
 from guardianhub.models.agent.contracts.learning import AfterActionReport, LearningAnchor
 from guardianhub.models.agent.contracts.completion import MissionManifest, CallbackAck, TacticalExecutionReport
 from guardianhub.agents.workflows.temporal_interceptors import X_TENANT_ID, X_USER_ID
+from guardianhub import tenancy
 
 # Centralized Lifecycle & Gate Schema Helpers
 from guardianhub.agents.contracts.lifecycle import HandshakeSignals
@@ -412,7 +413,7 @@ class SpecialistMissionWorkflow:
         if not workflow.patched("lifecycle-ledger-v1"):
             return
         # The real tenant only (never self.tenant_id's "testing3" fallback): no tenant, no ledger row
-        tenant_id = (request.metadata or {}).get("tenant_id") or X_TENANT_ID.get()
+        tenant_id = tenancy.current_tenant((request.metadata or {}).get("tenant_id"))
         if not tenant_id:
             return
         self._ledger_tenant, self._ledger_session = tenant_id, request.session_id
@@ -446,7 +447,13 @@ class SpecialistMissionWorkflow:
 
         workflow.set_signal_handler("gate_update_signal", self.handle_gate_update)
 
-        self.tenant_id = X_TENANT_ID.get() or "testing3"
+        # The request's tenant first (a scheduled run has no Temporal header), then baggage, header, namespace.
+        # Set for the whole run: WorkerHeaderInterceptor stamps it on every activity and child workflow started.
+        self.tenant_id = tenancy.current_tenant((request.metadata or {}).get("tenant_id"))
+        if self.tenant_id:
+            X_TENANT_ID.set(self.tenant_id)
+        else:
+            workflow.logger.warning(f"⚠️ [TENANT] {request.session_id}: no tenant in the request, header or namespace")
         await self._ledger_open(request)
 
         # 🎯 2. DYNAMIC GATE RESOLUTION (BASED ON CATEGORY & PROFILE)
@@ -1113,7 +1120,7 @@ class SpecialistMissionWorkflow:
 
         updated_consent_payload = {
             "session_id": request.session_id,
-            "tenant_id": request.metadata.get("tenant_id", "testing3"),
+            "tenant_id": (request.metadata.get("tenant_id") or self.tenant_id),
             "template_id": request.template_id,
             "user_id": user_id,
             "target_entity": "hard_coded_file.txt",
@@ -1125,7 +1132,7 @@ class SpecialistMissionWorkflow:
         }
 
         consent_provision_input = {
-            "tenant_id": request.metadata.get("tenant_id", "testing3"),
+            "tenant_id": (request.metadata.get("tenant_id") or self.tenant_id),
             "consent_data": updated_consent_payload
         }
 

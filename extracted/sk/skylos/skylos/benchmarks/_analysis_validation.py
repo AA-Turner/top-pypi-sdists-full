@@ -1,8 +1,31 @@
 from __future__ import annotations
 
+import hashlib
+import json
 from collections.abc import Mapping
+from subprocess import CompletedProcess
 
 from skylos.analysis.errors import analysis_result_incomplete
+
+
+def expectation_digest(case: Mapping) -> str:
+    """Bind a comparison to the labels, including expectations that passed."""
+    labels = json.dumps(case.get("expect", {}), sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(labels.encode("utf-8")).hexdigest()
+
+
+def validated_cli_report(run: CompletedProcess[str]) -> dict:
+    """Require a complete Skylos scan before comparing checkouts or scanners."""
+    if run.returncode:
+        raise RuntimeError(f"scan exited {run.returncode}: {run.stderr[-400:]}")
+    try:
+        report = json.loads(run.stdout)
+    except json.JSONDecodeError as error:
+        raise RuntimeError(f"invalid scan output: {run.stderr[-400:]}") from error
+    issues = analysis_issues(report, scanner="skylos")
+    if issues:
+        raise RuntimeError("; ".join(issues))
+    return report
 
 
 def analysis_issues(result: object, *, scanner: str) -> list[str]:

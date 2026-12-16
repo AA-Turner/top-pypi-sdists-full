@@ -124,7 +124,14 @@ class Delivery:
     def _is_uninstalled(self) -> bool:
         """Was Probe removed under this process (`foundation.durable.removal`): the service
         folder, seen here before, gone or replaced now?"""
-        return removal.was_removed() or any(removal.is_removed(folder) for folder in self._watched)
+        if removal.was_removed():
+            return True
+        if not self._watched:
+            return False
+        # Off this thread, within its bound: a home that stopped answering is "cannot tell", never a removal (S6).
+        is_removed = _sink.run_on_home(lambda: any(removal.is_removed(folder) for folder in self._watched), False,
+                                       self._watched[0].parent.parent)  # service/<machine> in the state folder
+        return is_removed or removal.was_removed()  # another writer's look may have seen it while this one waited
 
     @property
     def sink(self) -> Sink:

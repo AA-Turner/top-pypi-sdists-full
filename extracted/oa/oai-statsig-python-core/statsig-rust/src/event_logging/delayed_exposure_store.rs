@@ -11,9 +11,10 @@ use crate::{
     },
     statsig_types_raw::PartialLayerRaw,
 };
+use ahash::AHashMap;
 use parking_lot::{Mutex, MutexGuard};
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
+    collections::{HashSet, VecDeque},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -37,8 +38,8 @@ pub struct DelayedExposureStore {
 }
 
 struct DelayedExposureStoreInner {
-    entries: HashMap<String, DelayedExposureEntry>,
-    insertion_order: VecDeque<String>,
+    entries: AHashMap<[u8; 36], DelayedExposureEntry>,
+    insertion_order: VecDeque<[u8; 36]>,
     consumed: u64,
     released: u64,
     missing: u64,
@@ -53,14 +54,42 @@ enum DelayedExposureEntry {
 
 struct DelayedLayerExposure {
     partial_raw: Arc<PartialLayerRaw>,
-    logged_params: HashSet<String>,
+    logged_params: LoggedParams,
+}
+
+// Keep the common single-parameter token allocation-free apart from
+// the name itself. Promote only when a second distinct name arrives.
+enum LoggedParams {
+    Single(Option<String>),
+    Multiple(HashSet<String>),
+}
+
+impl LoggedParams {
+    fn insert(&mut self, name: &str) -> bool {
+        match self {
+            Self::Single(first @ None) => *first = Some(name.to_owned()),
+            Self::Single(Some(first)) => {
+                if first == name {
+                    return false;
+                }
+                *self = Self::Multiple(HashSet::from([std::mem::take(first), name.to_owned()]));
+            }
+            Self::Multiple(names) => {
+                if names.contains(name) {
+                    return false;
+                }
+                names.insert(name.to_owned());
+            }
+        }
+        true
+    }
 }
 
 impl DelayedExposureStore {
     pub fn new(ops_stats: Arc<OpsStatsForInstance>) -> Self {
         Self {
             inner: Mutex::new(DelayedExposureStoreInner {
-                entries: HashMap::new(),
+                entries: AHashMap::new(),
                 insertion_order: VecDeque::new(),
                 consumed: 0,
                 released: 0,
@@ -81,7 +110,7 @@ impl DelayedExposureStore {
         self.insert(DelayedExposureEntry::Layer(Box::new(
             DelayedLayerExposure {
                 partial_raw: Arc::new(partial_raw),
-                logged_params: HashSet::new(),
+                logged_params: LoggedParams::Single(None),
             },
         )))
     }
@@ -92,7 +121,7 @@ impl DelayedExposureStore {
                 return false;
             };
 
-            match inner.entries.remove(token) {
+            match inner.entries.remove(token.as_bytes()) {
                 Some(entry) => {
                     inner.consumed += 1;
                     log_d!(
@@ -130,12 +159,13 @@ impl DelayedExposureStore {
                 return false;
             };
 
-            let Some(DelayedExposureEntry::Layer(layer)) = inner.entries.get_mut(token) else {
+            let Some(DelayedExposureEntry::Layer(layer)) = inner.entries.get_mut(token.as_bytes())
+            else {
                 inner.missing += 1;
                 return false;
             };
 
-            if !layer.logged_params.insert(parameter_name.to_string()) {
+            if !layer.logged_params.insert(parameter_name) {
                 return true;
             }
 
@@ -187,7 +217,7 @@ impl DelayedExposureStore {
             return false;
         };
 
-        match inner.entries.remove(token) {
+        match inner.entries.remove(token.as_bytes()) {
             Some(_) => {
                 inner.released += 1;
                 log_d!(
@@ -227,8 +257,9 @@ impl DelayedExposureStore {
             return token;
         };
 
-        inner.entries.insert(token.clone(), entry);
-        inner.insertion_order.push_back(token.clone());
+        let key: [u8; 36] = token.as_bytes().try_into().expect("hyphenated UUID");
+        inner.entries.insert(key, entry);
+        inner.insertion_order.push_back(key);
 
         while inner.entries.len() > self.max_tokens {
             let Some(oldest) = inner.insertion_order.pop_front() else {
@@ -340,210 +371,5 @@ impl Default for DelayedExposureStore {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{
-        EventLoggingAdapter, StatsigErr, StatsigOptions, StatsigRuntime,
-        event_logging::{
-            event_queue::queued_passthrough::EnqueuePassthroughOp, statsig_event::StatsigEvent,
-            statsig_event_internal::StatsigEventInternal,
-        },
-        log_event_payload::LogEventRequest,
-        user::StatsigUserLoggable,
-    };
-    use async_trait::async_trait;
-    use std::sync::atomic::{AtomicU64, Ordering};
-
-    fn small_store() -> DelayedExposureStore {
-        DelayedExposureStore {
-            max_tokens: 4,
-            ..Default::default()
-        }
-    }
-
-    fn insert_layer(store: &DelayedExposureStore) -> String {
-        let layer = serde_json::from_value(serde_json::json!({
-            "name": "test_layer",
-            "details": { "reason": "Network:Recognized" },
-            "disableExposure": false,
-            "user": {},
-        }))
-        .unwrap();
-        store.insert_layer(layer)
-    }
-
-    #[derive(Default)]
-    struct CountingEventAdapter(AtomicU64);
-
-    #[async_trait]
-    impl EventLoggingAdapter for CountingEventAdapter {
-        async fn start(&self, _runtime: &Arc<StatsigRuntime>) -> Result<(), StatsigErr> {
-            Ok(())
-        }
-
-        async fn log_events(&self, request: LogEventRequest) -> Result<bool, StatsigErr> {
-            self.0.fetch_add(request.event_count, Ordering::Relaxed);
-            Ok(true)
-        }
-
-        async fn shutdown(&self) -> Result<(), StatsigErr> {
-            Ok(())
-        }
-
-        fn should_schedule_background_flush(&self) -> bool {
-            false
-        }
-    }
-
-    #[test]
-    fn released_token_churn_keeps_history_bounded() {
-        let store = small_store();
-        for _ in 0..100 {
-            let token = insert_layer(&store);
-            assert!(store.release(&token));
-            let inner = store.inner.lock();
-            assert!(inner.entries.is_empty());
-            assert!(inner.insertion_order.len() <= 2 * store.max_tokens);
-            assert_eq!(inner.evicted, 0);
-        }
-        assert_eq!(store.inner.lock().released, 100);
-    }
-
-    #[tokio::test]
-    async fn consumed_token_churn_keeps_history_bounded_and_logs_once() {
-        let store = small_store();
-        let adapter = Arc::new(CountingEventAdapter::default());
-        let logging_adapter: Arc<dyn EventLoggingAdapter> = adapter.clone();
-        let runtime = StatsigRuntime::get_runtime();
-        let logger = EventLogger::new(
-            "secret-delayed-exposure-test",
-            &Arc::new(StatsigOptions::default()),
-            &logging_adapter,
-            &runtime,
-        );
-
-        for _ in 0..100 {
-            let prepared = logger
-                .prepare_event(EnqueuePassthroughOp {
-                    event: StatsigEventInternal::new(
-                        0,
-                        StatsigUserLoggable::default(),
-                        StatsigEvent {
-                            event_name: "delayed_test_event".to_string(),
-                            value: None,
-                            metadata: None,
-                            statsig_metadata: None,
-                        },
-                        None,
-                    ),
-                })
-                .unwrap();
-            let token = store.insert_prepared(prepared);
-            assert!(store.log_delayed_exposure(&token, &logger));
-            assert!(!store.log_delayed_exposure(&token, &logger));
-            let inner = store.inner.lock();
-            assert!(inner.entries.is_empty());
-            assert!(inner.insertion_order.len() <= 2 * store.max_tokens);
-            assert_eq!(inner.evicted, 0);
-        }
-
-        logger.flush_all_pending_events().await.unwrap();
-        assert_eq!(adapter.0.load(Ordering::Relaxed), 100);
-        assert_eq!(store.inner.lock().consumed, 100);
-        runtime.shutdown();
-    }
-
-    #[test]
-    fn compaction_preserves_live_tokens_and_oldest_active_eviction() {
-        let store = small_store();
-        let oldest = insert_layer(&store);
-        let removed = insert_layer(&store);
-        let retained = insert_layer(&store);
-        assert!(store.release(&removed));
-
-        for _ in 0..100 {
-            let token = insert_layer(&store);
-            assert!(store.release(&token));
-            let inner = store.inner.lock();
-            assert!(inner.entries.contains_key(&oldest));
-            assert!(inner.entries.contains_key(&retained));
-            assert!(inner.insertion_order.len() <= 2 * store.max_tokens);
-        }
-
-        let third = insert_layer(&store);
-        let fourth = insert_layer(&store);
-        let fifth = insert_layer(&store);
-        let inner = store.inner.lock();
-        assert!(!inner.entries.contains_key(&oldest));
-        assert!(!inner.entries.contains_key(&removed));
-        assert_eq!(inner.entries.len(), store.max_tokens);
-        assert_eq!(inner.evicted, 1);
-        let live_order: Vec<_> = inner
-            .insertion_order
-            .iter()
-            .filter(|token| inner.entries.contains_key(*token))
-            .collect();
-        assert_eq!(live_order, vec![&retained, &third, &fourth, &fifth]);
-    }
-
-    #[test]
-    fn clear_drops_active_and_stale_history() {
-        let store = small_store();
-        let active = insert_layer(&store);
-        let released = insert_layer(&store);
-        assert!(store.release(&released));
-        store.clear();
-        {
-            let inner = store.inner.lock();
-            assert!(inner.entries.is_empty());
-            assert!(inner.insertion_order.is_empty());
-        }
-        assert!(!store.release(&active));
-        assert!(store.release(&insert_layer(&store)));
-    }
-
-    #[test]
-    fn empty_store_stats_are_zero() {
-        let store = DelayedExposureStore::default();
-        let inner = store.inner.lock();
-        assert_eq!(
-            DelayedExposureStore::stats(&inner),
-            DelayedExposureStoreStats {
-                active_tokens: 0,
-                insertion_order_tokens: 0,
-                stale_insertion_order_tokens: 0,
-            }
-        );
-    }
-
-    #[test]
-    fn metrics_snapshots_are_throttled() {
-        let store = DelayedExposureStore::default();
-        let mut inner = store.inner.lock();
-        let start = Instant::now();
-        let expected = DelayedExposureStoreStats {
-            active_tokens: 0,
-            insertion_order_tokens: 0,
-            stale_insertion_order_tokens: 0,
-        };
-
-        assert_eq!(
-            DelayedExposureStore::take_metrics_snapshot_if_due(&mut inner, start),
-            Some(expected)
-        );
-        assert_eq!(
-            DelayedExposureStore::take_metrics_snapshot_if_due(
-                &mut inner,
-                start + Duration::from_secs(9),
-            ),
-            None
-        );
-        assert_eq!(
-            DelayedExposureStore::take_metrics_snapshot_if_due(
-                &mut inner,
-                start + METRICS_EMIT_INTERVAL,
-            ),
-            Some(expected)
-        );
-    }
-}
+#[path = "__tests__/delayed_exposure_store_tests.rs"]
+mod tests;

@@ -24,7 +24,7 @@ class UpdateAccountGlobals(BaseModel):
         Optional[str],
         pydantic.Field(alias="x-api-version"),
         FieldMetadata(header=HeaderMetadata(style="simple", explode=False)),
-    ] = "2.6.0"
+    ] = "2.7.0"
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
@@ -45,28 +45,24 @@ class UpdateAccountGlobals(BaseModel):
 
 class UpdateAccountParamsTypedDict(TypedDict):
     account_id: NotRequired[str]
-    r"""The account's ID, if one was set. Pass this or `customer_id`."""
+    r"""The account's ID. Pass this or `customer_id`."""
     customer_id: NotRequired[str]
     r"""Your unique identifier for the customer"""
     name: NotRequired[Nullable[str]]
     r"""A display name for the account. Pass `null` to clear it."""
     new_account_id: NotRequired[Nullable[str]]
-    r"""Set the account's ID, unique in this environment. Pass `null` to clear it. Accounts have no ID until you set one."""
+    r"""Set the account's ID, unique in this environment. Pass `null` to go back to the ID Autumn generated."""
     add_customer_ids: NotRequired[List[str]]
-    r"""Customers to link. When looking up by `customer_id` and that customer has no account yet, linking creates one."""
+    r"""Customers to link. When looking up by `customer_id` and that customer has no account yet, linking creates one; `accounts.create` is the direct way to make an account."""
     remove_customer_ids: NotRequired[List[str]]
     r"""Customers to unlink. The customers themselves are unchanged. Removing the last customer deletes the account."""
     move: NotRequired[bool]
     r"""Move customers in `add_customer_ids` out of any other account they belong to. Without it, linking a customer that's in another account fails."""
-    share_billing_customer: NotRequired[bool]
-    r"""Bill every customer in the account that has no billing customer through the customer that holds the account's billing customer: the account becomes a billing group with that payer and no shared features, so their plans go on the payer's subscription and invoice. Fails unless the account uses exactly one billing customer, held by one customer or a group's payer."""
-    shared_features: NotRequired[List[str]]
-    r"""Billing groups only: replace the features the payer shares with its members, as billing.set_plans' shared_features does. Pass [] to stop sharing."""
 
 
 class UpdateAccountParams(BaseModel):
     account_id: Optional[str] = None
-    r"""The account's ID, if one was set. Pass this or `customer_id`."""
+    r"""The account's ID. Pass this or `customer_id`."""
 
     customer_id: Optional[str] = None
     r"""Your unique identifier for the customer"""
@@ -75,22 +71,16 @@ class UpdateAccountParams(BaseModel):
     r"""A display name for the account. Pass `null` to clear it."""
 
     new_account_id: OptionalNullable[str] = UNSET
-    r"""Set the account's ID, unique in this environment. Pass `null` to clear it. Accounts have no ID until you set one."""
+    r"""Set the account's ID, unique in this environment. Pass `null` to go back to the ID Autumn generated."""
 
     add_customer_ids: Optional[List[str]] = None
-    r"""Customers to link. When looking up by `customer_id` and that customer has no account yet, linking creates one."""
+    r"""Customers to link. When looking up by `customer_id` and that customer has no account yet, linking creates one; `accounts.create` is the direct way to make an account."""
 
     remove_customer_ids: Optional[List[str]] = None
     r"""Customers to unlink. The customers themselves are unchanged. Removing the last customer deletes the account."""
 
     move: Optional[bool] = None
     r"""Move customers in `add_customer_ids` out of any other account they belong to. Without it, linking a customer that's in another account fails."""
-
-    share_billing_customer: Optional[bool] = None
-    r"""Bill every customer in the account that has no billing customer through the customer that holds the account's billing customer: the account becomes a billing group with that payer and no shared features, so their plans go on the payer's subscription and invoice. Fails unless the account uses exactly one billing customer, held by one customer or a group's payer."""
-
-    shared_features: Optional[List[str]] = None
-    r"""Billing groups only: replace the features the payer shares with its members, as billing.set_plans' shared_features does. Pass [] to stop sharing."""
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
@@ -103,8 +93,6 @@ class UpdateAccountParams(BaseModel):
                 "add_customer_ids",
                 "remove_customer_ids",
                 "move",
-                "share_billing_customer",
-                "shared_features",
             ]
         )
         nullable_fields = set(["name", "new_account_id"])
@@ -164,19 +152,33 @@ class UpdateAccountCustomer(BaseModel):
         return m
 
 
-class UpdateAccountBillingGroupTypedDict(TypedDict):
-    payer_customer_id: Nullable[str]
-    r"""The customer that pays for every member's plans."""
-    shared_features: List[str]
-    r"""Features whose one balance lives on the payer and serves every member."""
+class UpdateAccountResponseTypedDict(TypedDict):
+    r"""OK"""
+
+    id: Nullable[str]
+    r"""The account's ID: the one you set, or one Autumn generated. Null only on older accounts that never had one."""
+    name: Nullable[str]
+    r"""The account's name, if set."""
+    customers: List[UpdateAccountCustomerTypedDict]
+    r"""Customers linked to the account, oldest link first."""
+    created_at: float
+    r"""When the account was created, ms since epoch."""
 
 
-class UpdateAccountBillingGroup(BaseModel):
-    payer_customer_id: Nullable[str]
-    r"""The customer that pays for every member's plans."""
+class UpdateAccountResponse(BaseModel):
+    r"""OK"""
 
-    shared_features: List[str]
-    r"""Features whose one balance lives on the payer and serves every member."""
+    id: Nullable[str]
+    r"""The account's ID: the one you set, or one Autumn generated. Null only on older accounts that never had one."""
+
+    name: Nullable[str]
+    r"""The account's name, if set."""
+
+    customers: List[UpdateAccountCustomer]
+    r"""Customers linked to the account, oldest link first."""
+
+    created_at: float
+    r"""When the account was created, ms since epoch."""
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
@@ -189,64 +191,5 @@ class UpdateAccountBillingGroup(BaseModel):
 
             if val != UNSET_SENTINEL:
                 m[k] = val
-
-        return m
-
-
-class UpdateAccountResponseTypedDict(TypedDict):
-    r"""OK"""
-
-    id: Nullable[str]
-    r"""The account's ID, if you've set one. Autumn never generates it."""
-    name: Nullable[str]
-    r"""The account's name, if set."""
-    customers: List[UpdateAccountCustomerTypedDict]
-    r"""Customers linked to the account, oldest link first."""
-    created_at: float
-    r"""When the account was created, ms since epoch."""
-    billing_group: NotRequired[Nullable[UpdateAccountBillingGroupTypedDict]]
-    r"""Set when the account is a billing group: one payer billed for its members' plans. Create one with billing.set_plans on the payer."""
-
-
-class UpdateAccountResponse(BaseModel):
-    r"""OK"""
-
-    id: Nullable[str]
-    r"""The account's ID, if you've set one. Autumn never generates it."""
-
-    name: Nullable[str]
-    r"""The account's name, if set."""
-
-    customers: List[UpdateAccountCustomer]
-    r"""Customers linked to the account, oldest link first."""
-
-    created_at: float
-    r"""When the account was created, ms since epoch."""
-
-    billing_group: OptionalNullable[UpdateAccountBillingGroup] = UNSET
-    r"""Set when the account is a billing group: one payer billed for its members' plans. Create one with billing.set_plans on the payer."""
-
-    @model_serializer(mode="wrap")
-    def serialize_model(self, handler):
-        optional_fields = set(["billing_group"])
-        nullable_fields = set(["id", "name", "billing_group"])
-        serialized = handler(self)
-        m = {}
-
-        for n, f in type(self).model_fields.items():
-            k = f.alias or n
-            val = serialized.get(k, serialized.get(n))
-            is_nullable_and_explicitly_set = (
-                k in nullable_fields
-                and (self.__pydantic_fields_set__.intersection({n}))  # pylint: disable=no-member
-            )
-
-            if val != UNSET_SENTINEL:
-                if (
-                    val is not None
-                    or k not in optional_fields
-                    or is_nullable_and_explicitly_set
-                ):
-                    m[k] = val
 
         return m

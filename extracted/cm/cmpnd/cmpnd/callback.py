@@ -787,12 +787,18 @@ class _CallbackBase:
 
         # Open module span -> id() of its module instance, so an adapter span can
         # name the predictor it renders for. And (trace, predictor) -> the last
-        # rendering of each prompt text that serve can rebuild in full, by its
+        # rendering of each prompt text the client can rebuild in full, by its
         # path in the format span's outputs, as (the format span storing it, its
         # full text). Dropped when the trace ends. See
         # _AdapterMixin._extend_previous_rendering.
         self._module_instance_by_span: dict[UUID, int] = {}
         self._last_rendering: dict[tuple[str, int], dict[tuple[str | int, ...], tuple[UUID, str]]] = {}
+
+        self._last_messages: dict[tuple[str, int], tuple[UUID, list[Any]]] = {}
+
+        # Only a finished format span can supply the next adapter turn's prefix.
+        self._history_base: dict[UUID, tuple[UUID, list[Any]]] = {}
+        self._pending_history: dict[UUID, list[Any]] = {}
 
         # Ensure exporter is running
         self._ensure_exporter()
@@ -973,11 +979,13 @@ class _CallbackBase:
 
     def _forget_trace_references(self, trace_id: UUID) -> None:
         """Drop the per-trace state reference encoding keeps, once the trace ends."""
+        self._history_base.pop(trace_id, None)
         for parent, (fmt_span, _) in list(self._rendered_prompts.items()):
             if fmt_span.trace_id == trace_id:
                 self._rendered_prompts.pop(parent, None)
         for key in [k for k in self._last_rendering if k[0] == str(trace_id)]:
             self._last_rendering.pop(key, None)
+            self._last_messages.pop(key, None)
 
     def _track_span(self, span: ClosedSpan) -> None:
         """Register a closed span under its trace, for its body and its totals."""
@@ -1073,6 +1081,8 @@ class _ModuleMixin(_CallbackBase):
 
         # Capture inputs
         if self._capture_inputs:
+            # Optimization examples return Predict inputs without their trace.
+            # Keep the history inline so each example stands on its own.
             cleaned_inputs = helpers.clean_inputs(inputs, dspy, self._max_input_field_size)
             span.set_inputs(cleaned_inputs)
 
@@ -1567,7 +1577,7 @@ class _LMMixin(_CallbackBase):
         ``_same_as`` reference to it. In the typed shape, each of ``prompt.system``
         and ``prompt.messages`` equal to the stored key becomes a reference to that
         key, and the rest of the request stays inline. Values are compared in full,
-        before any truncation, and serve resolves the references on read.
+        before any truncation. Clients expand references on request.
         Anything else, such as messages the adapter changed after rendering or an
         LM call no adapter rendered for, like an RLM ``llm_query``, keeps a full
         copy, so a mismatch costs bytes, never correctness. Each LM call the
@@ -1579,7 +1589,9 @@ class _LMMixin(_CallbackBase):
         fmt_span, rendered = remembered
         fmt_id = str(fmt_span.span_id)
         if "result" in rendered:
-            if "messages" in inputs and models._safe_serialize(inputs["messages"]) == rendered["result"]:
+            if "messages" in inputs and references.same_json(
+                models._safe_serialize(inputs["messages"]), rendered["result"]
+            ):
                 return {**inputs, "messages": references.same_as(fmt_id, "outputs", ["result"])}
             return inputs
         if inputs.get("prompt") is None:
@@ -1589,7 +1601,7 @@ class _LMMixin(_CallbackBase):
             return inputs
         referenced = dict(prompt)
         for key in references.TYPED_PROMPT_KEYS:
-            if key in rendered and key in prompt and prompt[key] == rendered[key]:
+            if key in rendered and key in prompt and references.same_json(prompt[key], rendered[key]):
                 referenced[key] = references.same_as(fmt_id, "outputs", [key])
         return inputs if referenced == prompt else {**inputs, "prompt": referenced}
 
@@ -1880,7 +1892,11 @@ class _AdapterMixin(_CallbackBase):
             if self._capture_inputs and _positional_only(current.inputs) and not _positional_only(inputs):
                 if current.span_id in self._rlm_turn_adapter_spans:
                     inputs = self._thin_rlm_adapter_inputs(current, inputs)
-                current.set_inputs(helpers.clean_inputs(inputs, dspy, self._max_input_field_size))
+                current.set_inputs(
+                    helpers.clean_inputs(
+                        self._adapter_history_inputs(current, inputs), dspy, self._max_input_field_size
+                    )
+                )
             return
 
         # An adapter called with no trace in its context, as by code that formats a
@@ -1903,11 +1919,37 @@ class _AdapterMixin(_CallbackBase):
         if self._capture_inputs:
             if span.span_id in self._rlm_turn_adapter_spans:
                 inputs = self._thin_rlm_adapter_inputs(span, inputs)
-            span.set_inputs(helpers.clean_inputs(inputs, dspy, self._max_input_field_size))
+            span.set_inputs(
+                helpers.clean_inputs(self._adapter_history_inputs(span, inputs), dspy, self._max_input_field_size)
+            )
 
         self._call_id_to_span[call_id] = span
         self._adapter_span_owner[span.span_id] = id(instance)
         context.push_span(span)
+
+    def _adapter_history_inputs(self, span: OpenSpan, inputs: dict[str, Any]) -> dict[str, Any]:
+        """Snapshot a growing History before truncation and before the next tool runs."""
+        if span.span_type != models.SpanType.ADAPTER_FORMAT:
+            return inputs
+        path = ("inputs", "history")
+        if references.value_at(inputs, ("kwargs", *path)) is not None:
+            path = ("kwargs", *path)
+        history = references.value_at(inputs, path)
+        if history is None or not isinstance(history, getattr(_dspy, "History", ())):
+            return inputs
+        snapshot = models._safe_serialize(history)
+        messages = references.value_at(snapshot, ("messages",))
+        if not isinstance(messages, list) or not messages:
+            return inputs
+        self._pending_history[span.span_id] = messages
+        prior = self._history_base.get(span.trace_id)
+        if prior:
+            fmt_id, base = prior
+            ref = references.ref(str(fmt_id), "inputs", ["inputs", "history", "messages"])
+            extension = references.extend_messages(base, messages, ref)
+            if extension is not None:
+                snapshot = {**snapshot, "messages": extension}
+        return references.with_value_at(inputs, path, snapshot)
 
     def _is_rlm_turn(self, span: OpenSpan | None) -> bool:
         """Whether ``span`` is a ``Predict`` directly under the trace's RLM span."""
@@ -1971,7 +2013,13 @@ class _AdapterMixin(_CallbackBase):
         context.pop_span()
 
         # Adapter spans carry the adapter type the trace reports.
-        self._report_span(span.close(at=ended_at, error=exception))
+        closed = span.close(at=ended_at, error=exception)
+        self._report_span(closed)
+        history = self._pending_history.pop(span.span_id, None)
+        if history is not None:
+            stored = references.value_at(closed.content.detail.inputs, ("inputs", "history", "messages"))
+            if stored is not None and references.resolves_in_full(stored):
+                self._history_base[span.trace_id] = (span.span_id, history)
 
     def _rendering_key(self, span: OpenSpan) -> tuple[str, int] | None:
         """The (trace, predictor instance) a ``format`` span renders for, if any."""
@@ -1991,21 +2039,30 @@ class _AdapterMixin(_CallbackBase):
         typed shape this covers the system prompt, which is the same on every turn,
         as well as each message's text parts. Matching compares the full rendered
         text and needs no knowledge of the module. The base may itself be an
-        extension, and serve resolves the chain.
+        extension. The client resolves the chain.
         """
         key = self._rendering_key(span)
         previous = self._last_rendering.get(key) if key else None
-        if not previous:
+        if previous is None:
             return body
         encoded = body
+        prior = self._last_messages.get(key) if key else None
+        if prior and isinstance(body.get("messages"), list):
+            fmt_id, messages = prior
+            extension = references.extend_messages(
+                messages, body["messages"], references.ref(str(fmt_id), "outputs", ["messages"])
+            )
+            if extension is not None:
+                encoded = {**body, "messages": extension}
         for path, text in references.prompt_text_leaves(body):
+            stored_path = references.stored_prompt_path(encoded, path)
             base = previous.get(path)
-            if base is None:
+            if stored_path is None or base is None:
                 continue
             base_span_id, base_text = base
             env = references.extends(base_text, text, references.ref(str(base_span_id), "outputs", list(path)))
             if env is not None:
-                encoded = references.with_value_at(encoded, path, env)
+                encoded = references.with_value_at(encoded, stored_path, env)
         return encoded
 
     def _record_rendering(self, span: OpenSpan, body: dict[str, Any]) -> None:
@@ -2019,10 +2076,15 @@ class _AdapterMixin(_CallbackBase):
         key = self._rendering_key(span)
         if key is None or not references.prompt_keys(body):
             return
+        messages = body.get("messages")
+        stored = references.value_at(span.outputs, ("messages",))
+        if isinstance(messages, list) and stored is not None and references.resolves_in_full(stored):
+            self._last_messages[key] = (span.span_id, messages)
         previous = self._last_rendering.get(key) or {}
         current: dict[tuple[str | int, ...], tuple[UUID, str]] = {}
         for path, text in references.prompt_text_leaves(body):
-            kept = references.value_at(span.outputs, path)
+            stored_path = references.stored_prompt_path(span.outputs, path)
+            kept = references.value_at(span.outputs, stored_path) if stored_path else None
             resolvable = kept == text or (
                 isinstance(kept, dict)
                 and set(kept) == {"_extends", "_prefix_chars", "_suffix"}

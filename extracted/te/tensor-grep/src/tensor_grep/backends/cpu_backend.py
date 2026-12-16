@@ -473,16 +473,14 @@ class CPUBackend(ComputeBackend):
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", FutureWarning)
             try:
-                if config.fixed_strings:
-                    escaped = re.escape(pattern)
-                    return re.compile(escaped, flags), re.compile(escaped.encode("utf-8"), flags)
+                body = re.escape(pattern) if config.fixed_strings else pattern
                 if config.line_regexp:
-                    wrapped = f"^{pattern}$"
-                    return re.compile(wrapped, flags), re.compile(wrapped.encode(), flags)
-                if config.word_regexp:
-                    wrapped = f"\\b{pattern}\\b"
-                    return re.compile(wrapped, flags), re.compile(wrapped.encode(), flags)
-                return re.compile(pattern, flags), re.compile(pattern.encode("utf-8"), flags)
+                    wrapped = f"^(?:{body})\\r?$"
+                elif config.word_regexp:
+                    wrapped = f"(?<!\\w)(?:{body})(?!\\w)"
+                else:
+                    wrapped = body
+                return re.compile(wrapped, flags), re.compile(wrapped.encode("utf-8"), flags)
             except re.error as exc:
                 raise InvalidRegexError(f"invalid regex pattern: {exc}") from exc
 
@@ -986,13 +984,17 @@ class CPUBackend(ComputeBackend):
 
     @staticmethod
     def _build_rust_query(pattern: str, config: SearchConfig) -> tuple[str, bool]:
-        """Mirror `_compile_regexes`'s exact wrapping precedence (fixed_strings takes priority
-        over -w/-x wrapping, matching that method's existing behavior) so the match-set the
-        Rust engine computes is equivalent to what the Python regex path would have matched for
-        the same flag combination. Returns ``(pattern_to_send_to_rust, fixed_strings_flag)``.
+        """Translate ``pattern`` + ``config`` into ``(pattern_to_send_to_rust, fixed_strings_flag)``.
+
+        Pure literal searches (``fixed_strings=True`` without ``line_regexp`` or ``word_regexp``)
+        preserve the fast ``memmem`` path by returning ``(pattern, True)``. Otherwise any
+        ``fixed_strings`` pattern is escaped with ``re.escape`` and wrapped with ``grep-regex``
+        precedence (``line_regexp`` before ``word_regexp``), using ``\\b{start-half}`` /
+        ``\\b{end-half}`` so whole-word semantics match ripgrep on alternations and non-word tokens.
         """
-        if config.fixed_strings:
+        if config.fixed_strings and not config.line_regexp and not config.word_regexp:
             return pattern, True
+        body = re.escape(pattern) if config.fixed_strings else pattern
         if config.line_regexp:
             # The Rust engine splits on '\n' and keeps a trailing '\r' on CRLF files, whereas
             # the old Python path stripped '\r' before applying '^pat$'. To preserve -x's
@@ -1001,9 +1003,9 @@ class CPUBackend(ComputeBackend):
             # CRLF files), allow an optional trailing '\r'. `\r?` is a single-atom, non-nested
             # quantifier -- it cannot itself introduce catastrophic backtracking, and the user
             # pattern is evaluated only by the linear-time Rust engine regardless.
-            return f"^(?:{pattern})\\r?$", False
+            return f"^(?:{body})\\r?$", False
         if config.word_regexp:
-            return f"\\b{pattern}\\b", False
+            return f"\\b{{start-half}}(?:{body})\\b{{end-half}}", False
         return pattern, False
 
     def _rust_match_set(
@@ -1159,11 +1161,12 @@ class CPUBackend(ComputeBackend):
         total_matches_count = 0
         before_queue: deque[tuple[int, str]] = deque(maxlen=before_lines)
         context_after_remaining = 0
+        limit_reached = False
 
         with _open_search_file(path) as file_obj:
             for line_idx, line_bytes in enumerate(file_obj, 1):
                 line_text = self._decode_line(line_bytes)
-                matched = line_idx in matched_line_numbers
+                matched = False if limit_reached else line_idx in matched_line_numbers
 
                 if matched:
                     while before_queue:
@@ -1188,7 +1191,9 @@ class CPUBackend(ComputeBackend):
                     context_after_remaining = after_lines
 
                     if config.max_count and total_matches_count >= config.max_count:
-                        break
+                        limit_reached = True
+                        if context_after_remaining == 0:
+                            break
                 elif context_after_remaining > 0:
                     matches.append(
                         MatchLine(
@@ -1199,6 +1204,10 @@ class CPUBackend(ComputeBackend):
                         )
                     )
                     context_after_remaining -= 1
+                    if limit_reached and context_after_remaining == 0:
+                        break
+                elif limit_reached:
+                    break
                 else:
                     if before_lines > 0:
                         before_queue.append((line_idx, line_text))

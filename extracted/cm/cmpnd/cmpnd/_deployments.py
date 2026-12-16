@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+import builtins
 import io
 import tokenize
+import warnings
 import zipfile
+from collections.abc import Mapping
 from pathlib import Path, PurePosixPath
 from typing import Any, Protocol
 
-from . import _http
+from cmpnd_ingest.endpoints import Endpoints
+
+from . import _http, configuration
 from .deployment_metadata import DeploymentMetadataError, DeploymentSignatureResponse
 
 MAX_DEPLOYMENTS_PER_PAGE = 500
@@ -33,7 +38,7 @@ def get_signature(
     deployment_id: str,
     *,
     api_key: str,
-    endpoint: str,
+    endpoint: str | Endpoints,
     timeout: float | None = None,
 ) -> DeploymentSignatureResponse:
     """Read one deployment's persisted signature with explicit credentials."""
@@ -43,22 +48,45 @@ def get_signature(
     return read_signature(client, deployment_id)
 
 
+class DeploymentList(builtins.list[dict[str, Any]]):
+    """One page of deployments, a list with the cursor of the page after it.
+
+    ``next_cursor`` is ``None`` on the last page. Pass it as ``cursor=`` to read
+    the next page.
+    """
+
+    next_cursor: str | None = None
+
+    @classmethod
+    def of(cls, answer: Mapping[str, Any]) -> DeploymentList:
+        """The page a list answered."""
+        page = cls(answer.get("deployments") or [])
+        cursor = answer.get("next_cursor")
+        page.next_cursor = cursor if isinstance(cursor, str) and cursor else None
+        return page
+
+
 def list_deployments(
     *,
     status: str | None = None,
     since: str | None = None,
     limit: int = 50,
     offset: int = 0,
+    cursor: str | None = None,
     api_key: str,
-    endpoint: str,
+    endpoint: str | Endpoints,
 ) -> dict[str, Any]:
     """List the organization's deployments, newest first.
 
-    Returns ``{"deployments": [...], "has_more": bool, ...}``. ``status`` is one
-    of ``pending``, ``parsing``, ``optimizing``, ``ready`` or ``failed``, and
-    ``since`` is an ISO 8601 timestamp. The route pages by page number, so
-    ``offset`` must be a whole multiple of ``limit``. The route returns at most
-    500 deployments per page, so ``limit`` must not exceed 500.
+    Returns ``{"deployments": [...], "has_more": bool, "next_cursor": ..., ...}``.
+    ``status`` is one of ``pending``, ``parsing``, ``optimizing``, ``ready`` or
+    ``failed``, and ``since`` is an ISO 8601 timestamp. ``limit`` is the page's
+    size, at most 500, the most deployments the route returns per page.
+    ``cursor`` is the ``next_cursor`` of the page before, which continues after
+    that page's last deployment; ``next_cursor`` is null on the last page.
+    ``offset`` is deprecated: it reads by page number, warns, and must be a
+    multiple of ``limit``. A ``cursor`` beside an ``offset`` raises
+    ``ValueError``.
     """
     if limit <= 0:
         raise _http.ApiError("limit must be positive")
@@ -69,13 +97,25 @@ def list_deployments(
         )
     if offset < 0:
         raise _http.ApiError("offset must not be negative")
-    if offset % limit != 0:
-        lower = (offset // limit) * limit
-        raise _http.ApiError(
-            f"offset must be a multiple of limit (the deployments route pages by page number); "
-            f"try offset {lower} or {lower + limit}"
+    if cursor and offset:
+        raise ValueError("pass cursor or offset, not both: cursor continues after the page before")
+    params = {"per_page": str(limit)}
+    if cursor:
+        params["cursor"] = cursor
+    elif offset:
+        warnings.warn(
+            "offset is deprecated: read the next page with cursor=<the page's next_cursor>, "
+            "or walk every page with Client.iter_deployments()",
+            DeprecationWarning,
+            stacklevel=configuration._stacklevel_outside_cmpnd(),
         )
-    params = {"per_page": str(limit), "page": str(offset // limit + 1)}
+        if offset % limit != 0:
+            lower = (offset // limit) * limit
+            raise _http.ApiError(
+                f"offset must be a multiple of limit (offset reads by page number); "
+                f"try offset {lower} or {lower + limit}, or read by cursor"
+            )
+        params["page"] = str(offset // limit + 1)
     if status is not None:
         params["status"] = status
     if since is not None:
@@ -83,12 +123,12 @@ def list_deployments(
     return _http.ApiClient(api_key, endpoint).get("/api/v1/deployments", params=params)
 
 
-def get_deployment(deployment_id: str, *, api_key: str, endpoint: str) -> dict[str, Any]:
+def get_deployment(deployment_id: str, *, api_key: str, endpoint: str | Endpoints) -> dict[str, Any]:
     """Read one deployment's record: its status, program, model and metadata."""
     return _http.ApiClient(api_key, endpoint).get(f"/api/v1/deployments/{deployment_id}")
 
 
-def get_lineage(deployment_id: str, *, api_key: str, endpoint: str) -> dict[str, Any]:
+def get_lineage(deployment_id: str, *, api_key: str, endpoint: str | Endpoints) -> dict[str, Any]:
     """Read the path from one deployment back to the version a user deployed.
 
     Returns ``{"deployment_id": ..., "lineage": [...]}``, nearest first. Each step
@@ -99,7 +139,7 @@ def get_lineage(deployment_id: str, *, api_key: str, endpoint: str) -> dict[str,
     return _http.ApiClient(api_key, endpoint).get(f"/api/v1/deployments/{deployment_id}/lineage")
 
 
-def get_state(deployment_id: str, *, api_key: str, endpoint: str) -> dict[str, Any]:
+def get_state(deployment_id: str, *, api_key: str, endpoint: str | Endpoints) -> dict[str, Any]:
     """Read the program state a deployment runs.
 
     Returns ``{"deployment_id", "outcome", ...}``. A ``recorded`` state carries
@@ -110,7 +150,7 @@ def get_state(deployment_id: str, *, api_key: str, endpoint: str) -> dict[str, A
     return _http.ApiClient(api_key, endpoint).get(f"/api/v1/deployments/{deployment_id}/state")
 
 
-def diff(deployment_id: str, other_id: str, *, api_key: str, endpoint: str) -> dict[str, Any]:
+def diff(deployment_id: str, other_id: str, *, api_key: str, endpoint: str | Endpoints) -> dict[str, Any]:
     """Compare two deployments of one program, section by section.
 
     ``same`` says every section matches, and ``same_program`` says both run the
@@ -123,7 +163,7 @@ def diff(deployment_id: str, other_id: str, *, api_key: str, endpoint: str) -> d
     )
 
 
-def get_source(deployment_id: str, *, path: str | None = None, api_key: str, endpoint: str) -> str:
+def get_source(deployment_id: str, *, path: str | None = None, api_key: str, endpoint: str | Endpoints) -> str:
     """Read one file of a deployment's stored source as text.
 
     Without ``path`` it reads the program file the stored bundle names. With

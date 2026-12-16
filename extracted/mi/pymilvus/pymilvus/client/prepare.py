@@ -6,7 +6,6 @@ import warnings
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Union
 
 import numpy as np
-import orjson
 
 from pymilvus.exceptions import DataNotMatchException, ExceptionsMessage, ParamError
 from pymilvus.function_chain import FunctionChain, FunctionChainStage
@@ -23,7 +22,6 @@ from pymilvus.orm.schema import (
     isVectorDataType,
 )
 from pymilvus.orm.types import infer_dtype_by_scalar_data
-from pymilvus.settings import Config
 
 from . import __version__, blob, check, entity_helper, utils
 from .abstract import BaseRanker
@@ -38,6 +36,7 @@ from .constants import (
     HINTS,
     IS_EMBEDDING_LIST,
     ITER_SEARCH_BATCH_SIZE_KEY,
+    ITER_SEARCH_CURSOR_KEY,
     ITER_SEARCH_ID_KEY,
     ITER_SEARCH_LAST_BOUND_KEY,
     ITER_SEARCH_V2_KEY,
@@ -210,7 +209,7 @@ class Prepare:
                 kv_pair = common_types.KeyValuePair(
                     key=str(k) if k != "mmap_enabled" else "mmap.enabled",
                     value=(
-                        orjson.dumps(v).decode(Config.EncodeProtocol)
+                        json.dumps(v, ensure_ascii=False, separators=(",", ":"))
                         if not isinstance(v, str)
                         else str(v)
                     ),
@@ -249,7 +248,7 @@ class Prepare:
                 kv_pair = common_types.KeyValuePair(
                     key=str(k) if k != "mmap_enabled" else "mmap.enabled",
                     value=(
-                        orjson.dumps(v).decode(Config.EncodeProtocol)
+                        json.dumps(v, ensure_ascii=False, separators=(",", ":"))
                         if not isinstance(v, str)
                         else str(v)
                     ),
@@ -2036,6 +2035,10 @@ class Prepare:
         if search_iter_id is not None:
             search_params[ITER_SEARCH_ID_KEY] = search_iter_id
 
+        search_iter_cursor = kwargs.get(ITER_SEARCH_CURSOR_KEY)
+        if search_iter_cursor:
+            search_params[ITER_SEARCH_CURSOR_KEY] = search_iter_cursor
+
         search_aggregation = kwargs.get(SEARCH_AGGREGATION)
         if search_aggregation is not None and not isinstance(search_aggregation, SearchAggregation):
             raise ParamError(
@@ -3387,7 +3390,9 @@ class Prepare:
 
         if analyzer_params is not None:
             if isinstance(analyzer_params, dict):
-                req.analyzer_params = orjson.dumps(analyzer_params).decode(Config.EncodeProtocol)
+                req.analyzer_params = json.dumps(
+                    analyzer_params, ensure_ascii=False, separators=(",", ":")
+                )
             else:
                 req.analyzer_params = analyzer_params
 

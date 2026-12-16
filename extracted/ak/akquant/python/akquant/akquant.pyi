@@ -778,6 +778,35 @@ class DataFeed:
     @staticmethod
     def create_live() -> "DataFeed": ...
     def sort(self) -> None: ...
+    def is_sorted(self) -> bool:
+        r"""
+        尚未投递的 Bar / Tick 是否已按时间戳不降序排列.
+
+        流式文件与实时数据源无法枚举，视为有序。
+        """
+        ...
+    def pending_bar_index(
+        self,
+    ) -> typing.Optional[
+        typing.Tuple[numpy.ndarray, numpy.ndarray, typing.List[str], numpy.ndarray]
+    ]:
+        r"""
+        尚未投递的 K 线的索引.
+
+        返回 ``(时间戳, 标的编号, 标的名列表, 区间起点)``：前三项逐行对应（标的编号
+        指向标的名列表），区间起点为 int64 最小值表示该行未知。流式文件与实时数据源
+        无法枚举，返回 ``None``。
+        """
+        ...
+    def fill_interval_starts(self, starts: numpy.ndarray) -> int:
+        r"""
+        按 ``pending_bar_index`` 的行序给区间未知的 K 线补区间起点.
+
+        :param starts: 区间起点数组（int64 纳秒）；int64 最小值表示该行不补
+        :return: 补上的行数；已有区间的行不覆盖
+        :raises ValueError: 行数与尚未投递的 K 线数不一致，或起点不早于时间戳
+        """
+        ...
     def add_bar(self, bar: Bar) -> None: ...
     def add_bars(self, bars: typing.Sequence[Bar]) -> None: ...
     def add_tick(self, tick: Tick) -> None: ...
@@ -1016,6 +1045,17 @@ class Engine:
         :param symbols: 白名单标的列表
         """
         ...
+
+    def set_keep_orders_on_zero_volume(self, enabled: bool) -> None:
+        r"""
+        零量 bar 上排队的订单是否继续挂着.
+
+        缺省(关闭)按停牌处理: 下一根 bar 成交的订单遇到该标的的零量 bar 被拒。
+        打开后, 当前交易日内创建的订单留到下一根有量的 bar 撮合; 更早交易日留下的
+        订单照旧拒单。该标的完全没有行情的时间片不受影响, 仍然拒单。
+
+        :param enabled: 是否继续挂着
+        """
 
     def set_simulate_ticks(self, enabled: bool) -> None:
         r"""
@@ -1294,6 +1334,29 @@ class Engine:
         """
         ...
 
+    def set_stock_stamp_tax_schedule(
+        self,
+        schedule: typing.Sequence[typing.Tuple[datetime.date, float]],
+    ) -> None:
+        r"""
+        设置股票印花税时间表.
+
+        按成交日(引擎时区下的日期)取税率: 取生效日不晚于成交日的最后一项, 早于
+        第一项的取第一项。空表即只用 ``set_stock_fee_rules`` 给的固定税率。须在
+        ``use_china_market`` / ``use_simple_market`` 之后调用(切换市场会重置)。
+
+        :param schedule: ``(生效日, 税率)`` 列表, 顺序不限
+        """
+        ...
+
+    def set_stock_slippage_price_bounds(self, clamp_to_bar: bool) -> None:
+        r"""
+        设置股票/基金含滑点成交价的边界.
+
+        :param clamp_to_bar: 为真时 bar 撮合的成交价钳在当根 ``[最低价, 最高价]`` 内
+        """
+        ...
+
     def set_stock_price_limit_options(
         self,
         enabled: bool,
@@ -1404,8 +1467,9 @@ class Engine:
         r"""
         设置滑点模型.
 
-        :param type: 滑点类型 ("fixed" 或 "percent")
-        :param value: 滑点值 (固定金额 或 百分比如 0.001)
+        :param type: 滑点类型 ("fixed"、"percent"、"ticks" 或 "zero")
+        :param value: 滑点值 (固定金额、比例如 0.001、或跳数; "ticks" 按各标的
+                      自己的 tick_size 换算)
         """
         ...
 
@@ -3695,6 +3759,7 @@ class Trade:
     commission: float
     position_effect: akquant.PositionEffect
     owner_strategy_id: typing.Optional[str]
+    raw_price: typing.Optional[float]
     def __new__(
         cls,
         id: str,
@@ -3708,6 +3773,7 @@ class Trade:
         bar_index: int,
         position_effect: typing.Optional[akquant.PositionEffect] = ...,
         owner_strategy_id: typing.Optional[str] = ...,
+        raw_price: typing.Any = ...,
     ) -> "Trade": ...
     def __repr__(self) -> str: ...
     def __reduce__(self) -> tuple[typing.Any, ...]: ...

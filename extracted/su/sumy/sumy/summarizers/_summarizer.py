@@ -1,10 +1,6 @@
-
-
-
 from collections import namedtuple
 from operator import attrgetter
 
-from .._compat import to_unicode
 from ..nlp.stemmers import null_stemmer
 from ..utils import ItemsCount
 
@@ -12,6 +8,8 @@ SentenceInfo = namedtuple("SentenceInfo", ("sentence", "order", "rating",))
 
 
 class AbstractSummarizer:
+    _stop_words = frozenset()
+
     def __init__(self, stemmer=null_stemmer):
         if not callable(stemmer):
             raise TypeError("Stemmer has to be a callable object")
@@ -21,18 +19,27 @@ class AbstractSummarizer:
     def __call__(self, document, sentences_count):
         raise NotImplementedError("This method should be overriden in subclass")
 
+    @property
+    def stop_words(self):
+        return self._stop_words
+
+    @stop_words.setter
+    def stop_words(self, words):
+        self._stop_words = frozenset(map(self.normalize_word, words))
+
     def stem_word(self, word):
         return self._stemmer(self.normalize_word(word))
 
     @staticmethod
     def normalize_word(word):
-        return to_unicode(word).lower()
+        return word.lower()
 
     @staticmethod
     def _get_best_sentences(sentences, count, rating, *args, **kwargs):
         rate = rating
         if isinstance(rating, dict):
-            assert not args and not kwargs
+            assert not args
+            assert not kwargs
             def rate(s): return rating[s]
 
         infos = (SentenceInfo(s, o, rate(s, *args, **kwargs))

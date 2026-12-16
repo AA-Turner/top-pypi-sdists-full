@@ -30,7 +30,9 @@ OUTPUT_MESSAGES = "gen_ai.output.messages"
 SYSTEM_INSTRUCTIONS = "gen_ai.system_instructions"
 INPUT_TOKENS = "gen_ai.usage.input_tokens"
 OUTPUT_TOKENS = "gen_ai.usage.output_tokens"
-# Prompt-cache reads and writes, from semconv 1.40.0. Both are included in input_tokens.
+# Prompt-cache reads and writes, from semconv 1.40.0. Both are included in input_tokens. A
+# platform whose source reports input without cache reads leaves out only the reads (see
+# llm_call()).
 CACHE_READ_INPUT_TOKENS = "gen_ai.usage.cache_read.input_tokens"
 CACHE_CREATION_INPUT_TOKENS = "gen_ai.usage.cache_creation.input_tokens"
 TOOL_NAME = "gen_ai.tool.name"
@@ -48,6 +50,25 @@ DURATION_BASIS = "montecarlo.duration_basis"
 # Semconv 1.37.0 has no gen_ai.agent.version (it arrives in 1.40.0), so the Agent Trace
 # Output Rules say to use montecarlo.agent_version until the pinned version moves.
 AGENT_VERSION = "montecarlo.agent_version"
+# The named alias the source deployed the version under (for example a Cortex agent's
+# "production" alias), and the role the user ran the turn as. Plain strings.
+AGENT_VERSION_ALIAS = "montecarlo.agent_version_alias"
+USER_ROLE = "montecarlo.user_role"
+# The source's own name for the kind of span (for example Cortex's "agent_turn", "planning" or
+# "tool_call"). AO reads it as the span's request type. Without it, AO maps a Cortex span's
+# request type from the span name, which needs raw snow.* keys an adaptor can't write.
+REQUEST_TYPE = "llm.request.type"
+# The source's workflow for the turn (Cortex's export writes "agent"). AO's conversation monitors
+# filter on it and span search facets on it.
+WORKFLOW = "montecarlo.workflow"
+# Cost inputs. AO's cost reads price a span from these when they are set: input tokens not read
+# from or written to the cache, the cache reads and writes, and the warehouse query the span
+# ran (joined to the account's query cost).
+COST_PREFIX = "montecarlo.cost."
+COST_NEW_INPUT_TOKENS = COST_PREFIX + "new_input_tokens"
+COST_CACHE_READ_INPUT_TOKENS = COST_PREFIX + "cache_read_input_tokens"
+COST_CACHE_WRITE_INPUT_TOKENS = COST_PREFIX + "cache_write_input_tokens"
+COST_QUERY_ID = COST_PREFIX + "query_id"
 
 # The evaluation keys first appear in semconv 1.38.0 (evaluator.type is MC's own).
 EVALUATION_NAME = "gen_ai.evaluation.name"

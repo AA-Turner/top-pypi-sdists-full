@@ -382,6 +382,7 @@ impl<'de> Visitor<'de> for FileEntryVisitor<'_> {
             mtime_ns: mtime_ns.ok_or_else(|| de::Error::missing_field("mtime_ns"))?,
             size: size.ok_or_else(|| de::Error::missing_field("size"))?,
             deleted: deleted.unwrap_or(false),
+            content_hash: [0u8; 32],
         })
     }
 }
@@ -747,7 +748,8 @@ pub(super) fn from_serializable(
     Ok(TrigramIndex {
         root: PathBuf::new(),
         canonical_root: PathBuf::new(),
-        tree_fingerprint: 0,
+        tree_fingerprint: [0u8; 32],
+        sampled_file_hashes: HashMap::new(),
         files: s.files,
         file_trigrams,
         postings,

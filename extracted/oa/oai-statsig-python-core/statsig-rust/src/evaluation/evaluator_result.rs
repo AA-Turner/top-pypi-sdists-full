@@ -37,6 +37,8 @@ pub struct EvaluatorResult {
     pub unsupported: bool,
     /// Whether this evaluation selected a blob that failed hydration.
     pub blob_unavailable: bool,
+    /// Actual deferred target selected by this evaluation, including mappings.
+    pub pending_lazy_dynamic_config: Option<InternedString>,
     pub is_experiment_group: bool,
     pub is_experiment_active: bool,
     pub is_in_layer: bool,
@@ -67,6 +69,7 @@ impl EvaluatorResult {
         self.bool_value = false;
         self.unsupported = false;
         self.blob_unavailable = false;
+        self.pending_lazy_dynamic_config = None;
         self.is_experiment_group = false;
         self.is_experiment_active = false;
         self.is_in_layer = false;
@@ -791,6 +794,7 @@ mod tests {
             bool_value: true,
             unsupported: true,
             blob_unavailable: true,
+            pending_lazy_dynamic_config: Some(InternedString::from_str_ref("lazy_config")),
             is_experiment_group: true,
             is_experiment_active: true,
             is_in_layer: true,
@@ -835,6 +839,7 @@ mod tests {
         assert!(!result.bool_value);
         assert!(!result.unsupported);
         assert!(!result.blob_unavailable);
+        assert!(result.pending_lazy_dynamic_config.is_none());
         assert!(!result.is_experiment_group);
         assert!(!result.is_experiment_active);
         assert!(!result.is_in_layer);

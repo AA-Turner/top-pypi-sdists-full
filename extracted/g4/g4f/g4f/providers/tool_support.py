@@ -3,9 +3,9 @@ from __future__ import annotations
 import json
 import re
 import inspect
-from typing import Optional, Union, Any
+from typing import Any, Optional, Union, cast
 
-from ..typing import AsyncResult, Messages, MediaListType
+from ..typing import AsyncResult, Message, Messages, MediaListType
 from ..client.service import get_model_and_provider
 from ..client.helper import filter_json
 from .types import ProviderType
@@ -32,7 +32,7 @@ def _strip_code_fences(text: str) -> str:
     return text
 
 
-def _parse_json_maybe(s: str):
+def _parse_json_maybe(s: str) -> Any:
     """Best-effort extraction of a JSON object/array from a model response."""
     if not s:
         return None
@@ -63,7 +63,7 @@ def _parse_json_maybe(s: str):
             return None
 
 
-def _stringify_tool_calls(tool_calls: list) -> str:
+def _stringify_tool_calls(tool_calls: list[Any]) -> str:
     """Render an assistant ``tool_calls`` list as a human-readable text block."""
     normalized = normalize_tool_calls(tool_calls)
     parts = []
@@ -125,9 +125,9 @@ def _extract_balanced_json(s: str, start: int) -> tuple[str, int]:
     return s[start:].strip(), len(s)
 
 
-def _parse_stringified_tool_calls(text: str) -> list[dict]:
+def _parse_stringified_tool_calls(text: str) -> list[dict[str, Any]]:
     """Parse the human-readable ``[Tool call: NAME] (id=ID)\\nArguments: {JSON}`` format."""
-    calls: list[dict] = []
+    calls: list[dict[str, Any]] = []
     if not text:
         return calls
     for m in _TOOL_CALL_HEADER_RE.finditer(text):
@@ -154,7 +154,7 @@ def _parse_stringified_tool_calls(text: str) -> list[dict]:
     return calls
 
 
-def _stringify_tool_response(message: dict) -> str:
+def _stringify_tool_response(message: dict[str, Any]) -> str:
     """Render a ``role: tool`` or ``role: function`` message as a human-readable text block."""
     content = message.get("content")
     if isinstance(content, list):
@@ -178,7 +178,7 @@ def _stringify_tool_response(message: dict) -> str:
     return f"{header}\n{content}"
 
 
-def _extract_text(content) -> str:
+def _extract_text(content: Any) -> str:
     """Extract plain text from a message ``content`` field (str or multipart list)."""
     if isinstance(content, str):
         return content
@@ -253,7 +253,7 @@ def _preprocess_tool_messages(messages: Messages) -> Messages:
 
         if role == "assistant" and (tool_calls or anthropic_tool_uses):
             calls_to_stringify = tool_calls or anthropic_tool_uses
-            new_msg = {k: v for k, v in msg.items() if k not in ("tool_calls", "function_call")}
+            new_msg = cast(Message, {k: v for k, v in msg.items() if k not in ("tool_calls", "function_call")})
             text_parts = []
             existing_content = new_msg.get("content")
             if isinstance(existing_content, str) and existing_content.strip():
@@ -293,14 +293,14 @@ def _preprocess_tool_messages(messages: Messages) -> Messages:
                     rendered_parts.append(_stringify_tool_response(res_msg))
                 rendered = "\n\n".join(rendered_parts)
             else:
-                rendered = _stringify_tool_response(msg)
+                rendered = _stringify_tool_response(dict(msg))
 
             if pending_system:
                 rendered = "[System]\n" + "\n".join(pending_system) + "\n\n" + rendered
                 pending_system = []
             processed.append({"role": "user", "content": rendered})
         elif role == "user":
-            new_msg = dict(msg)
+            new_msg = cast(Message, dict(msg))
             if pending_system:
                 existing = _extract_text(new_msg.get("content"))
                 new_msg["content"] = (
@@ -343,12 +343,12 @@ class ToolSupportProvider(AsyncGeneratorProvider):
         model: str,
         messages: Messages,
         stream: bool = True,
-        media: MediaListType = None,
-        tools: list = None,
-        tool_choice: Optional[Union[str, dict]] = None,
-        response_format: dict = None,
+        media: Optional[MediaListType] = None,
+        tools: Optional[list[Any]] = None,
+        tool_choice: Optional[Union[str, dict[str, Any]]] = None,
+        response_format: Optional[dict[str, Any]] = None,
         provider: Optional[Union[ProviderType, str]] = None,
-        **kwargs,
+        **kwargs: Any,
     ) -> AsyncResult:
         if provider is None and ":" in model:
             provider, model = model.split(":", 1)
@@ -409,7 +409,8 @@ class ToolSupportProvider(AsyncGeneratorProvider):
                         lines.append(f"You must call the tool `{fn['name']}`.")
                 else:
                     lines.append(f"Tool choice: {tool_choice}")
-            messages = [{"role": "system", "content": "\n".join(lines)}] + messages
+            system: Message = {"role": "system", "content": "\n".join(lines)}
+            messages = [system] + messages
 
         messages = _preprocess_tool_messages(messages)
 

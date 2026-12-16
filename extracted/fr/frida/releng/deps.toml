@@ -1,5 +1,5 @@
 [dependencies]
-version = "20261203"
+version = "20261216"
 bootstrap_version = "20250801"
 
 [ninja]
@@ -442,6 +442,24 @@ dependencies = [
     { id = "compiler-rt", when = "machine.is_freestanding" },
 ]
 
+[cfabric]
+when = """ \
+       not machine.is_freestanding \
+       and ( \
+           (machine.os == 'windows' and machine.arch in {'x86_64', 'arm64'}) \
+           or ( \
+               (machine.is_apple or machine.os in {'linux', 'android'}) \
+               and machine.arch in {'x86_64', 'arm64', 'arm64e', 'arm64eoabi'} \
+           ) \
+       ) \
+       """
+name = "CFabric"
+version = "31ccd8eff641bdc4acd29db6d96a4dc0a1b93097"
+url = "https://github.com/frida-forks/cfabric.git"
+options = [
+    "-Dtests=disabled",
+]
+
 [tinycc]
 when = """ \
        machine.arch in { \
@@ -449,9 +467,24 @@ when = """ \
            'arm', 'armbe8', 'armeabi', 'armhf', \
            'arm64', 'arm64e', 'arm64eoabi' \
        } \
+       and ( \
+           machine.is_freestanding \
+           or not ( \
+               ( \
+                   machine.os == 'windows' \
+                   and machine.arch in {'x86_64', 'arm64'} \
+               ) \
+               or ( \
+                   (machine.is_apple or machine.os in {'linux', 'android'}) \
+                   and machine.arch in { \
+                       'x86_64', 'arm64', 'arm64e', 'arm64eoabi' \
+                   } \
+               ) \
+           ) \
+       ) \
        """
 name = "TinyCC"
-version = "34569171b0204e4805d597cc3d6342e49b7784a4"
+version = "ee77f0169711edd80ad065cfdfec8e34d3c13af1"
 url = "https://github.com/frida-forks/tinycc.git"
 dependencies = [
     { id = "picolibc", when = "machine.is_freestanding" },
@@ -479,7 +512,7 @@ when = """ \
        and not machine.is_freestanding \
        """
 name = "V8"
-version = "f6d7f6610f2f21e2817ed180b72ea750a3f63ce8"
+version = "4ec22453afc6e1f7e855ee01ca691f08302fe54a"
 url = "https://github.com/frida-forks/v8.git"
 options = [
     "-Ddebug=false",

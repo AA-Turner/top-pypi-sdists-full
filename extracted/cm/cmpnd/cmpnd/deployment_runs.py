@@ -23,6 +23,8 @@ import httpx
 # `httpx` attribute, and an exception class reached through it would not be one.
 from httpx import HTTPStatusError
 
+from cmpnd_ingest.endpoints import Endpoints
+
 from . import _http, configuration, provider_failures
 from . import labels as trace_labels
 
@@ -449,8 +451,9 @@ def _raise_for_read(response: httpx.Response, run_id: str) -> None:
 
 
 class _RunClient:
-    def __init__(self, endpoint: str, api_key: str):
-        self.endpoint = endpoint.rstrip("/")
+    def __init__(self, endpoint: str | Endpoints, api_key: str):
+        # The platform, or its address. Every run route is an API route.
+        self.endpoints = (endpoint if isinstance(endpoint, Endpoints) else Endpoints(endpoint)).with_key(api_key)
         self.api_key = api_key
         self.client: httpx.Client | None = None
         self.retry_after = 0.0
@@ -483,7 +486,7 @@ class _RunClient:
     ) -> httpx.Response:
         assert self.client is not None
         return self.client.request(
-            method, self.endpoint + path, json=body, params=params, headers=headers, timeout=timeout
+            method, self.endpoints.url(method, path), json=body, params=params, headers=headers, timeout=timeout
         )
 
     def get(
@@ -546,7 +549,12 @@ class _RunClient:
                 pause = _jitter(_FIRST_CONNECT_DELAY * 2 ** (attempt - 1))
                 left = _remaining(deadline)
                 if attempt >= _CONNECT_ATTEMPTS or (left is not None and left <= pause):
-                    raise RunNotSubmitted(deployment_id, self.endpoint, attempts=attempt, cause=exc) from exc
+                    raise RunNotSubmitted(
+                        deployment_id,
+                        self.endpoints.base_for("POST", path or f"/api/v1/deployments/{deployment_id}/runs"),
+                        attempts=attempt,
+                        cause=exc,
+                    ) from exc
                 _sleep(pause)
             except httpx.RequestError as exc:
                 raise RunSubmissionUncertain(deployment_id) from exc
@@ -670,7 +678,7 @@ class _RunClient:
 
 def client_for(config: configuration.Config) -> _RunClient:
     """A run client on the account and endpoint in ``config``."""
-    return _RunClient(config.endpoint, config.api_key)
+    return _RunClient(config.endpoints, config.api_key)
 
 
 def run_target(target: Any, config: configuration.Config, deadline: float | None = None) -> tuple[str, str | None]:
@@ -684,7 +692,7 @@ def run_target(target: Any, config: configuration.Config, deadline: float | None
     from . import _http, versions
 
     if isinstance(target, versions.ProgramAddress):
-        client = _http.ApiClient(config.api_key, config.endpoint, timeout=lookup_timeout(deadline))
+        client = _http.ApiClient(config.api_key, config.endpoints, timeout=lookup_timeout(deadline))
         return str(target), versions.run_path(client, target)
     return deployment_id_of(target), None
 

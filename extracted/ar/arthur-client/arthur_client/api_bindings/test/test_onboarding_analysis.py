@@ -37,7 +37,7 @@ class TestOnboardingAnalysis(unittest.TestCase):
             return OnboardingAnalysis(
                 analysis_id = '',
                 state = 'queued',
-                result = arthur_client.api_bindings.models.onboarding_analysis_report.OnboardingAnalysisReport(
+                result = arthur_client.api_bindings.models.onboarding_analysis_result.OnboardingAnalysisResult(
                     window = arthur_client.api_bindings.models.onboarding_analysis_window.OnboardingAnalysisWindow(
                         start = datetime.datetime.strptime('2013-10-20 19:20:30.00', '%Y-%m-%d %H:%M:%S.%f'), 
                         end = datetime.datetime.strptime('2013-10-20 19:20:30.00', '%Y-%m-%d %H:%M:%S.%f'), ), 
@@ -60,12 +60,30 @@ class TestOnboardingAnalysis(unittest.TestCase):
                                 hour_utc = 0.0, 
                                 traces = 0.0, )
                             ], 
-                        quietest_hour_utc = 0.0, ), 
+                        quietest_hour_utc = 0.0, 
+                        partial = True, ), 
                     sample = arthur_client.api_bindings.models.onboarding_analysis_sample_summary.OnboardingAnalysisSampleSummary(
                         traces = 0.0, ), 
                     calls_validate = True, 
                     span_names = [
                         ''
+                        ], 
+                    spans = [
+                        arthur_client.api_bindings.models.onboarding_analysis_span.OnboardingAnalysisSpan(
+                            name = '', 
+                            kind = '', 
+                            position = 0.0, 
+                            traces = 0.0, 
+                            reaches_outside = True, 
+                            reference = True, 
+                            model_call = True, 
+                            tool_call = True, 
+                            paths = [
+                                arthur_client.api_bindings.models.onboarding_analysis_span_path.OnboardingAnalysisSpanPath(
+                                    path = '', 
+                                    present = 0.0, 
+                                    total = 0.0, )
+                                ], )
                         ], 
                     findings = [
                         arthur_client.api_bindings.models.onboarding_analysis_finding.OnboardingAnalysisFinding(
@@ -88,7 +106,73 @@ class TestOnboardingAnalysis(unittest.TestCase):
                                 'key' : 1.337
                                 }
                             }
-                        }, ),
+                        }, 
+                    lookup_tools = [
+                        arthur_client.api_bindings.models.onboarding_lookup_tool.OnboardingLookupTool(
+                            name = '', 
+                            span_name = '', 
+                            description = '', )
+                        ], 
+                    suggestions = [
+                        arthur_client.api_bindings.models.onboarding_suggestion.OnboardingSuggestion(
+                            step = 'details', 
+                            field = 'description', 
+                            value = '', 
+                            lookback_period_seconds = 56, 
+                            source = 'analysis', 
+                            reason = '', )
+                        ], 
+                    recommendations = arthur_client.api_bindings.models.onboarding_recommendations.OnboardingRecommendations(
+                        guardrails = [
+                            arthur_client.api_bindings.models.onboarding_guardrail_recommendation.OnboardingGuardrailRecommendation(
+                                name = '', 
+                                description = '', 
+                                enabled = True, 
+                                reason = '', 
+                                basis = 'window', 
+                                strength = 0.0, 
+                                needs_input = True, 
+                                cannot_tell = True, 
+                                finding_kind = '', 
+                                source = 'analysis', 
+                                check = '', 
+                                form = 'guardrail_rule', )
+                            ], 
+                        policies = [
+                            arthur_client.api_bindings.models.onboarding_policy_recommendation.OnboardingPolicyRecommendation(
+                                name = '', 
+                                description = '', 
+                                enabled = True, 
+                                reason = '', 
+                                basis = 'window', 
+                                strength = 0.0, 
+                                needs_input = True, 
+                                cannot_tell = True, 
+                                finding_kind = '', 
+                                source = , 
+                                policy_id = '', )
+                            ], 
+                        evals = [
+                            arthur_client.api_bindings.models.onboarding_eval_recommendation.OnboardingEvalRecommendation(
+                                name = '', 
+                                description = '', 
+                                enabled = True, 
+                                reason = '', 
+                                basis = , 
+                                strength = 0.0, 
+                                needs_input = True, 
+                                cannot_tell = True, 
+                                finding_kind = '', 
+                                source = , 
+                                eval = '', )
+                            ], ), 
+                    judge_sampling = arthur_client.api_bindings.models.onboarding_judge_sampling.OnboardingJudgeSampling(
+                        traces_per_day = 0.0, 
+                        sample_rate = 1.337, 
+                        judge_run_cost_usd = 0.0, 
+                        source = 'analysis', 
+                        reason = '', ), ),
+                min_traces = 56,
                 error = arthur_client.api_bindings.models.onboarding_analysis_error.OnboardingAnalysisError(
                     code = 'provider_error', 
                     message = '', ),
@@ -106,6 +190,7 @@ class TestOnboardingAnalysis(unittest.TestCase):
             return OnboardingAnalysis(
                 analysis_id = '',
                 state = 'queued',
+                min_traces = 56,
                 queued_at = datetime.datetime.strptime('2013-10-20 19:20:30.00', '%Y-%m-%d %H:%M:%S.%f'),
         )
         """

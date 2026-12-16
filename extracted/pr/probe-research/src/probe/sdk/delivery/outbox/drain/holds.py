@@ -6,7 +6,6 @@ import os
 import time
 from pathlib import Path
 
-from .....foundation.os_backend import os_backend as oscompat
 from .....foundation.durable.durable import (
     file_lock,
     fsync_directory,
@@ -48,25 +47,16 @@ def _close_hold_expired(op: dict) -> bool:
 
 def hold_abandoned(hold: dict, *, now: float | None = None) -> bool:
     """Whether the relaunch that set ``hold`` can no longer release it: its deadline passed or,
-    on this host, its process is gone. A relaunch killed hard mid-barrier left the incumbent's
+    on this host and in this PID namespace, its process is gone (`foundation.identity`). A relaunch killed hard mid-barrier left the incumbent's
     close aside until another barrier ran on the same box (review of #2019)."""
     if float(hold.get("until") or 0) < (time.time() if now is None else now):
         return True
-    try:
-        import socket
+    from probe.foundation.identity import Liveness, ProcessIdentity
 
-        same_host = hold.get("host") == socket.gethostname()
-    except OSError:
-        same_host = False
-    if not same_host:
-        return False
-    try:
-        oscompat.probe_pid(int(hold.get("pid")))
-    except ProcessLookupError:
-        return True
-    except (PermissionError, TypeError, ValueError, OverflowError):
-        return False  # alive under another user, or unreadable: keep the hold
-    return False
+    holder = ProcessIdentity.from_record(hold)
+    if holder is None or holder.host is None:
+        return False  # names no process here: keep the hold until its deadline
+    return holder.get_liveness() is Liveness.GONE
 
 
 def restore_held_op(journal: "Journal", path: Path, op: dict) -> bool:

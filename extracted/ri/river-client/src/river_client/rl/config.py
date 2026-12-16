@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import warnings
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from typing import Literal
 
 from ..sampling import TransportOptions
@@ -15,6 +15,24 @@ def _integer(value, name, minimum=0):
     if type(value) is not int or (minimum is not None and value < minimum):
         bound = "" if minimum is None else f" >= {minimum}"
         raise ValueError(f"{name} must be an integer{bound}")
+
+
+def _bucket_segment(remaining: int) -> int:
+    """Quantize a segment cap downward into shared power-of-2 buckets for >= 256.
+
+    Below 256, returns ``remaining`` verbatim (or ``0`` if non-positive) so
+    small budgets and tail segments finish without extra round trips. At or
+    above 256, quantizes downward to the largest power of two not exceeding
+    ``remaining`` (256, 512, 1024, 2048, 4096, ...) so heterogeneous per-row
+    ``segment_tokens`` and remaining budgets coalesce into shared sampling
+    batches in both the Python and Rust dispatchers. Segments that return
+    ``length`` are resumed, so quantization never shortens a trajectory.
+    """
+    if remaining <= 0:
+        return 0
+    if remaining < 256:
+        return remaining
+    return 1 << (remaining.bit_length() - 1)
 
 
 class RLConfigurationWarning(UserWarning):
@@ -196,9 +214,18 @@ class Budget:
         if cap is not None:
             remaining = min(remaining, cap - len(traj.pending_tokens))
         remaining = min(self.segment_tokens, remaining)
-        # Quantize downward, never exceeding the budget. Segments that return
-        # length are resumed; quantization does not shorten the trajectory.
-        return max(0, remaining if remaining < 256 else remaining // 256 * 256)
+        # Quantize downward into shared buckets, never exceeding the budget.
+        # Segments that return length are resumed; quantization does not shorten
+        # the trajectory.
+        return _bucket_segment(remaining)
+
+
+_BUDGET_FIELDS = tuple(item.name for item in fields(Budget))
+
+
+def _budget_state(budget: Budget) -> dict[str, int | None]:
+    """Serialize only canonical ``Budget`` fields so subclasses round-trip cleanly."""
+    return {name: getattr(budget, name) for name in _BUDGET_FIELDS}
 
 
 @dataclass(frozen=True)

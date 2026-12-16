@@ -30,7 +30,7 @@ class ListMigrationsGlobals(BaseModel):
         Optional[str],
         pydantic.Field(alias="x-api-version"),
         FieldMetadata(header=HeaderMetadata(style="simple", explode=False)),
-    ] = "2.6.0"
+    ] = "2.7.0"
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
@@ -117,12 +117,12 @@ ListMigrationsStatus = Union[
 r"""`draft` has no live run yet, `waiting` is queued behind another run, `running` is in progress, and `run`, `no_changes`, `failed` or `canceled` is how its last live run ended."""
 
 
-class SummaryTypedDict(TypedDict):
+class ListMigrationsSummaryTypedDict(TypedDict):
     customer_count: Nullable[float]
     r"""Customers the filter matches now; `null` when `customer_counts` was `false`."""
 
 
-class Summary(BaseModel):
+class ListMigrationsSummary(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True, arbitrary_types_allowed=True, extra="allow"
     )
@@ -175,7 +175,7 @@ class ListMigrationsListTypedDict(TypedDict):
     r"""`draft` has no live run yet, `waiting` is queued behind another run, `running` is in progress, and `run`, `no_changes`, `failed` or `canceled` is how its last live run ended."""
     blocked_by: Nullable[str]
     r"""When `status` is `waiting`, the ID of the migration whose run is ahead of it."""
-    summary: SummaryTypedDict
+    summary: ListMigrationsSummaryTypedDict
     url: NotRequired[str]
     r"""The migration's page in the Autumn dashboard."""
 
@@ -207,7 +207,7 @@ class ListMigrationsList(BaseModel):
     blocked_by: Nullable[str]
     r"""When `status` is `waiting`, the ID of the migration whose run is ahead of it."""
 
-    summary: Summary
+    summary: ListMigrationsSummary
 
     url: Optional[str] = None
     r"""The migration's page in the Autumn dashboard."""

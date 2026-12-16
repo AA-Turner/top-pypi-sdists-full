@@ -110,7 +110,7 @@ class ProjectPicker:
                 row = self._offer_create(answer)
             if row is not None:
                 self._offer_default(row)
-                # A saved default is read only under FROM_ENV (R22): the script's own line is what sticks.
+                # A saved default is read by a run naming no project (B1); the script's own line also sticks.
                 self._say(f'probe: to skip this question, pass project="{row.get("slug")}" to probe.init()')
                 return row
 

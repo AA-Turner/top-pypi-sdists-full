@@ -370,7 +370,12 @@ class AsyncTrainer:
     # Set while backward requests may be sent; the step save clears it until
     # the step's weights save and sampler publication are sent.
     _submit_gate = None
+    # Set once the step save has published the step's sampling snapshot (or
+    # ended); lets deferred rollout admission resume before a background
+    # training save finishes writing to disk.
+    _step_save_published = None
     _boundary_executor = None
+    _backward_submit_executor = None
     _optimized_at = None
     # The publication running (run sets it); None outside run().
     _publishing = None
@@ -952,6 +957,20 @@ class AsyncTrainer:
                 return await asyncio.get_running_loop().run_in_executor(
                     self._boundary_executor, partial(function, *args, **kwargs)
                 )
+            if operation == "backward_submit" and not inspect.iscoroutinefunction(
+                function
+            ):
+                # Their own threads: slow ForwardBackward RPC uploads (or
+                # submissions waiting at the submit gate) must not consume
+                # Python's default executor needed by rollout tools and DNS.
+                if self._backward_submit_executor is None:
+                    self._backward_submit_executor = ThreadPoolExecutor(
+                        max_workers=self.max_concurrent_backward_uploads,
+                        thread_name_prefix="rl-backward-submit",
+                    )
+                return await asyncio.get_running_loop().run_in_executor(
+                    self._backward_submit_executor, partial(function, *args, **kwargs)
+                )
             return await call(function, *args, **kwargs)
 
     async def _model_data(self, data):
@@ -976,6 +995,11 @@ class AsyncTrainer:
             "optimizer": dataclasses.asdict(self.optimizer),
             "completion": dataclasses.asdict(self.completion),
             "budget": dataclasses.asdict(self.engine.budget),
+            **(
+                {"per_row_budget": True}
+                if getattr(self.engine, "_uses_per_row_budget", False)
+                else {}
+            ),
             "sampling_policy": self.engine.sampling_policy,
             **(
                 {"sampling_policy_selection": "latest_snapshot"}
@@ -1443,33 +1467,62 @@ class AsyncTrainer:
         # durable save, at the end, waits for its write.
         await self._save_state(background=not durable)
 
-    async def _save_weights_call(self, *, durable):
-        """Save the training weights; changes no trainer state."""
-        checkpoint = await self._call(
-            "checkpoint_weights",
-            self.engine.model.save_weights,
+    def _save_weights_args(self, *, durable):
+        return (
             self._weights_name("batch", self._n),
-            mode="training",
-            durable=durable,
-            **(
-                {}
-                if durable
-                else {"ttl": timedelta(seconds=self.checkpoint.recovery_ttl_seconds)}
-            ),
-            **(
-                {"immutable": True, **self._policy_guard()}
-                if getattr(self, "_policy", None)
-                else {}
-            ),
+            {
+                "mode": "training",
+                "durable": durable,
+                **(
+                    {}
+                    if durable
+                    else {
+                        "ttl": timedelta(seconds=self.checkpoint.recovery_ttl_seconds)
+                    }
+                ),
+                **(
+                    {"immutable": True, **self._policy_guard()}
+                    if getattr(self, "_policy", None)
+                    else {}
+                ),
+            },
         )
-        if (
-            checkpoint.step != self.engine.model.step
-            or checkpoint.checkpoint_type != "training"
-        ):
+
+    @staticmethod
+    def _validate_training_checkpoint(checkpoint, expected_step):
+        if checkpoint.step != expected_step or checkpoint.checkpoint_type != "training":
             raise ValueError(
                 "saved training weights disagree with the trainer's model step"
             )
         return checkpoint
+
+    async def _save_weights_call(self, *, durable):
+        """Save the training weights; changes no trainer state."""
+        name, kwargs = self._save_weights_args(durable=durable)
+        expected_step = self.engine.model.step
+        checkpoint = await self._call(
+            "checkpoint_weights",
+            self.engine.model.save_weights,
+            name,
+            **kwargs,
+        )
+        return self._validate_training_checkpoint(checkpoint, expected_step)
+
+    async def _submit_save_weights_call(self, *, durable):
+        """Enqueue training weights save in stream order without waiting for disk completion."""
+        name, kwargs = self._save_weights_args(durable=durable)
+        expected_step = self.engine.model.step
+        pending = await self._call(
+            "checkpoint_weights",
+            self.engine.model.submit_save_weights,
+            name,
+            **kwargs,
+        )
+        return pending, expected_step
+
+    async def _await_save_weights_call(self, pending, expected_step):
+        checkpoint = await self._call("checkpoint_weights", pending.result)
+        return self._validate_training_checkpoint(checkpoint, expected_step)
 
     def _adopt_base(self, checkpoint, durable):
         """The saved weights become the base the journal replays onto."""
@@ -1487,24 +1540,44 @@ class AsyncTrainer:
         auxiliary replica to them first. Saving weights and publishing for
         sampling only read them, so the next step's backward need not wait.
 
+        When the model supports ``submit_save_weights``, the non-durable
+        training save is enqueued in stream order BEFORE the sampling publish
+        and next step's backward, while awaiting its durable disk completion
+        overlaps with both. The previous completed checkpoint stays ``_base``
+        until the save resolves cleanly.
+
         The capture is taken under the lock, as a periodic one is: no group
         is received or admitted while it runs, and backward submission pauses
         between groups. The workers' snapshots, most of a capture, are
         gathered before it, while training goes on.
         """
         started = time.monotonic()
+        pending_save = None
+        expected_step = None
         try:
-            checkpoint = await self._save_weights_call(durable=False)
-            self._step_timings["save_weights"] = time.monotonic() - started
+            if callable(getattr(self.engine.model, "submit_save_weights", None)):
+                pending_save, expected_step = await self._submit_save_weights_call(
+                    durable=False
+                )
+            else:
+                checkpoint = await self._save_weights_call(durable=False)
+                self._step_timings["save_weights"] = time.monotonic() - started
             # Published before the capture, at the step boundary: the server
             # runs a model's operations in the order it receives them, and a
             # publication sent among the next step's backward requests would
             # wait for those before it and hold back those after it.
-            started = time.monotonic()
+            publish_started = time.monotonic()
             await self._publish_sampling_snapshot(capture=False)
-            self._step_timings["publish"] = time.monotonic() - started
+            self._step_timings["publish"] = time.monotonic() - publish_started
         finally:
             self._submit_gate.set()
+            if self._step_save_published is not None:
+                self._step_save_published.set()
+        if pending_save is not None:
+            checkpoint = await self._await_save_weights_call(
+                pending_save, expected_step
+            )
+            self._step_timings["save_weights"] = time.monotonic() - started
         started = time.monotonic()
         await self._prepare_engine_state()
         while self._state_write is not None and not self._state_write.done():
@@ -2086,6 +2159,9 @@ class AsyncTrainer:
         if self._backward_executor is not None:
             self._backward_executor.shutdown(wait=True)
             self._backward_executor = None
+        if self._backward_submit_executor is not None:
+            self._backward_submit_executor.shutdown(wait=True)
+            self._backward_submit_executor = None
         if self._boundary_executor is not None:
             self._boundary_executor.shutdown(wait=False)
             self._boundary_executor = None
@@ -3083,10 +3159,25 @@ class AsyncTrainer:
         fails is left to the training loop, which raises it.
         """
         while not self._stop.is_set():
-            # A step save running captures the step, then publishes it.
-            for task in (self._step_save, self._publishing):
-                if task is not None and not task.done():
-                    await asyncio.wait((task,))
+            # A step save running publishes the step's sampling snapshot first,
+            # then may keep awaiting a background training-state write.
+            step_save = self._step_save
+            if step_save is not None and not step_save.done():
+                published = self._step_save_published
+                if published is None:
+                    await asyncio.wait((step_save,))
+                elif not published.is_set():
+                    wait_published = asyncio.create_task(published.wait())
+                    try:
+                        await asyncio.wait(
+                            (step_save, wait_published),
+                            return_when=asyncio.FIRST_COMPLETED,
+                        )
+                    finally:
+                        wait_published.cancel()
+            publishing = self._publishing
+            if publishing is not None and not publishing.done():
+                await asyncio.wait((publishing,))
             async with self._lock:
                 if self._stop.is_set() or not self._admission_deferred:
                     return
@@ -3097,9 +3188,17 @@ class AsyncTrainer:
                     return
                 await self._admit_available(rows)
                 publishing, step_save = self._publishing, self._step_save
+                step_save_publishing = (
+                    step_save is not None
+                    and not step_save.done()
+                    and (
+                        self._step_save_published is None
+                        or not self._step_save_published.is_set()
+                    )
+                )
                 if not self._admission_deferred or (
                     (publishing is None or publishing.done())
-                    and (step_save is None or step_save.done())
+                    and not step_save_publishing
                 ):
                     # Admitted, or admission stopped short of publishing (the
                     # dataset or the sampling budget ran out): nothing new to
@@ -3208,6 +3307,8 @@ class AsyncTrainer:
         self._step_save = None
         self._submit_gate = threading.Event()
         self._submit_gate.set()
+        self._step_save_published = asyncio.Event()
+        self._step_save_published.set()
         # When the last optimizer step returned, until the next backward
         # submission; and the step-save timings the next step reports.
         self._optimized_at = None
@@ -3220,6 +3321,7 @@ class AsyncTrainer:
         self._streamed_chunks, self._streamed_results = [], []
         self._committed_step = None
         self._backward_executor = None
+        self._backward_submit_executor = None
         self._updating = False
         self._fingerprints = {
             "row_order_fingerprint": row_order_fingerprint(rows),
@@ -3498,6 +3600,18 @@ class AsyncTrainer:
                                 await self._save_state()
                             else:
                                 await self._save_state()
+                            if getattr(
+                                self.engine, "needs_checkpoint_before_dispatch", False
+                            ):
+                                self.engine.on_checkpoint_committed()
+                        elif getattr(
+                            self.engine, "needs_checkpoint_before_dispatch", False
+                        ):
+                            # Commit upgraded checkpoint state synchronously to
+                            # disk before releasing the engine to dispatch work.
+                            if self._store:
+                                await self._save_state(background=False)
+                            self.engine.on_checkpoint_committed()
                     else:
                         if self.init_checkpoint is not None:
                             # A full-weight run loads only with its optimizer
@@ -3512,6 +3626,15 @@ class AsyncTrainer:
                             await self._save_state()
                         elif self._store:
                             await self._save_weights()
+                            if (
+                                getattr(
+                                    self.engine,
+                                    "require_durable_initial_checkpoint",
+                                    False,
+                                )
+                                and self._state_write is not None
+                            ):
+                                await self._wait_state_write(self._state_write)
                     # Restored objects now own their data; release the decoded
                     # checkpoint rather than keeping it for the whole run.
                     saved = None
@@ -3904,48 +4027,28 @@ class AsyncTrainer:
                                     }
                                 )
                                 self._step_timings = {}
-                                if (
+                                is_final = self._n == steps or (
+                                    self._dataset_exhausted and not self._pending
+                                )
+                                save_weights_due = (
                                     self._store
                                     and self._updates_since_save
                                     >= self.checkpoint.weights_every
-                                ):
-                                    durable = self._n == steps or (
-                                        self._dataset_exhausted and not self._pending
-                                    )
-                                    if (
-                                        self._overlap
-                                        and not durable
-                                        and not self._full_weight
-                                        and not self.evaluator
-                                    ):
-                                        # Saved and captured while the next
-                                        # step's backward goes on; waited for
-                                        # before its optimizer step. Its
-                                        # weights save and publication reach
-                                        # the server before that backward:
-                                        # requests upload meanwhile, then
-                                        # wait at the gate to be sent.
-                                        self._submit_gate.clear()
-                                        self._step_save = asyncio.create_task(
-                                            self._save_after_step()
-                                        )
-                                        # Opened however the task ends, even
-                                        # cancelled before it starts.
-                                        self._step_save.add_done_callback(
-                                            lambda _: self._submit_gate.set()
-                                        )
-                                    else:
-                                        await self._save_weights(durable=durable)
+                                )
+                                overlap_save = (
+                                    save_weights_due
+                                    and self._overlap
+                                    and not is_final
+                                    and not self._full_weight
+                                )
+                                if save_weights_due and not overlap_save:
+                                    await self._save_weights(durable=is_final)
                                 if self.evaluator:
                                     try:
                                         await self.evaluator.launch(
                                             self.engine.model,
                                             self._n,
-                                            final=self._n == steps
-                                            or (
-                                                self._dataset_exhausted
-                                                and not self._pending
-                                            ),
+                                            final=is_final,
                                             **(
                                                 {"on_checkpoint": self._save_state}
                                                 if self._store and self._full_weight
@@ -3958,6 +4061,27 @@ class AsyncTrainer:
                                         if self._store:
                                             await self._save_state()
                                         raise
+                                if overlap_save:
+                                    # Saved and captured while the next
+                                    # step's backward goes on; waited for
+                                    # before its optimizer step. Its
+                                    # weights save and publication reach
+                                    # the server before that backward:
+                                    # requests upload meanwhile, then
+                                    # wait at the gate to be sent.
+                                    self._submit_gate.clear()
+                                    self._step_save_published.clear()
+                                    self._step_save = asyncio.create_task(
+                                        self._save_after_step()
+                                    )
+                                    # Opened however the task ends, even
+                                    # cancelled before it starts.
+                                    self._step_save.add_done_callback(
+                                        lambda _: (
+                                            self._submit_gate.set(),
+                                            self._step_save_published.set(),
+                                        )
+                                    )
                                 step = Step(
                                     self._n,
                                     self.engine.model.step,
@@ -3985,6 +4109,9 @@ class AsyncTrainer:
                                 stacklevel=2,
                             )
                         if self.evaluator:
+                            # Drain any in-flight overlapped step save before
+                            # launching or waiting on final evaluation.
+                            await self._finish_step_save()
                             try:
                                 if (
                                     self._dataset_exhausted

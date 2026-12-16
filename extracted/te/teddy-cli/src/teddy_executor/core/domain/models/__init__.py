@@ -7,6 +7,7 @@ from .execution_report import (
 )
 from .plan import ActionData, ActionType, Plan
 from .exceptions import (
+    BinaryFileError,
     FileAlreadyExistsError,
     MultipleMatchesFoundError,
     SearchTextNotFoundError,
@@ -18,7 +19,7 @@ from .web_search_results import QueryResult
 from .web_search_results import SearchResult
 from .web_search_results import WebSearchResults
 from .change_set import ChangeSet
-from .project_context import ContextItem, ProjectContext
+from .project_context import ContextItem, ImageAttachment, ProjectContext
 from .report_assembly_data import ReportAssemblyData
 from .action_ports import ActionPorts
 from .token_usage import TokenUsage
@@ -28,6 +29,7 @@ __all__ = [
     "CachedWebContent",
     "ChangeSet",
     "ContextItem",
+    "ImageAttachment",
     "ProjectContext",
     "ReportAssemblyData",
     "TokenUsage",
@@ -39,6 +41,7 @@ __all__ = [
     "RunSummary",
     "RunStatus",
     "ActionStatus",
+    "BinaryFileError",
     "FileAlreadyExistsError",
     "MultipleMatchesFoundError",
     "SearchTextNotFoundError",

@@ -1,5 +1,3 @@
-
-
 from collections import defaultdict
 
 from ..nlp.stemmers import null_stemmer
@@ -63,24 +61,24 @@ class EdmundsonSummarizer(AbstractSummarizer):
 
         if self._cue_weight > 0.0:
             method = self._build_cue_method_instance()
-            ratings = self._update_ratings(ratings, method.rate_sentences(document))
+            ratings = self._update_ratings(ratings, method.rate_sentences(document), self._cue_weight)
         if self._key_weight > 0.0:
             method = self._build_key_method_instance()
-            ratings = self._update_ratings(ratings, method.rate_sentences(document))
+            ratings = self._update_ratings(ratings, method.rate_sentences(document), self._key_weight)
         if self._title_weight > 0.0:
             method = self._build_title_method_instance()
-            ratings = self._update_ratings(ratings, method.rate_sentences(document))
+            ratings = self._update_ratings(ratings, method.rate_sentences(document), self._title_weight)
         if self._location_weight > 0.0:
             method = self._build_location_method_instance()
-            ratings = self._update_ratings(ratings, method.rate_sentences(document))
+            ratings = self._update_ratings(ratings, method.rate_sentences(document), self._location_weight)
 
         return self._get_best_sentences(document.sentences, sentences_count, ratings)
 
-    def _update_ratings(self, ratings, new_ratings):
+    def _update_ratings(self, ratings, new_ratings, weight):
         assert len(ratings) == 0 or len(ratings) == len(new_ratings)
 
         for sentence, rating in new_ratings.items():
-            ratings[sentence] += rating
+            ratings[sentence] += weight * rating
 
         return ratings
 
@@ -90,8 +88,9 @@ class EdmundsonSummarizer(AbstractSummarizer):
             stigma_word_value)
 
     def _build_cue_method_instance(self):
-        self.__check_bonus_words()
-        self.__check_stigma_words()
+        if not (self._bonus_words or self._stigma_words):
+            raise ValueError("The cue method needs bonus or stigma words. Please set attribute "
+                "'bonus_words' or 'stigma_words', or set 'cue_weight' to 0.")
 
         return EdmundsonCueMethod(self._stemmer, self._bonus_words, self._stigma_words)
 
@@ -100,9 +99,8 @@ class EdmundsonSummarizer(AbstractSummarizer):
         return summarization_method(document, sentences_count, weight)
 
     def _build_key_method_instance(self):
-        self.__check_bonus_words()
-
-        return  EdmundsonKeyMethod(self._stemmer, self._bonus_words)
+        cue_words = self._bonus_words | self._stigma_words | self._null_words
+        return EdmundsonKeyMethod(self._stemmer, cue_words)
 
     def title_method(self, document, sentences_count):
         summarization_method = self._build_title_method_instance()
@@ -121,14 +119,6 @@ class EdmundsonSummarizer(AbstractSummarizer):
         self.__check_null_words()
 
         return EdmundsonLocationMethod(self._stemmer, self._null_words)
-
-    def __check_bonus_words(self):
-        if not self._bonus_words:
-            raise ValueError("Set of bonus words is empty. Please set attribute 'bonus_words' with collection of words.")
-
-    def __check_stigma_words(self):
-        if not self._stigma_words:
-            raise ValueError("Set of stigma words is empty. Please set attribute 'stigma_words' with collection of words.")
 
     def __check_null_words(self):
         if not self._null_words:

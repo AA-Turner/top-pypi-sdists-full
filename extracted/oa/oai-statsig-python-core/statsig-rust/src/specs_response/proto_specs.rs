@@ -1,10 +1,13 @@
 use std::{
+    borrow::Cow,
     collections::HashMap,
     io::{Cursor, Read, Write},
     sync::Arc,
     time::Instant,
 };
 
+use crate::spec_store::lazy_dynamic_configs::DeferredConfig;
+use crate::specs_response::dynamic_config_load_mode::DynamicConfigLoadMode;
 use prost::Message;
 use serde_json::json;
 
@@ -44,7 +47,7 @@ use crate::specs_adapter::remote_config_value_hydrator::{
     VerifiedRemoteValues, protobuf_spec_bytes_have_remote_metadata,
     protobuf_top_level_has_hydrated_sidecar_provenance,
     remote_metadata_marker_without_metadata_error, rewrite_decoded_dynamic_config_envelope,
-    rewrite_top_level_envelope,
+    rewrite_top_level_envelope, rewrite_top_level_envelope_with_remote_metadata,
 };
 
 mod parser;
@@ -244,6 +247,74 @@ impl HydratedProtobufDataStoreCapture {
         self.saw_remote_metadata = true;
     }
 
+    // The ordinary capture streams directly into compression. Only mixed
+    // snapshots need a second streaming pass to restore the header's remote
+    // marker; never buffer the entire uncompressed DCS to postpone that choice.
+    fn finish_with_deferred_configs(
+        self,
+        has_deferred: bool,
+    ) -> Result<Option<Vec<u8>>, StatsigErr> {
+        let compression = match &self.writer {
+            HydratedProtobufDataStoreWriter::Brotli(_) => ProtoCompression::Brotli,
+            HydratedProtobufDataStoreWriter::Zstd(_) => ProtoCompression::Zstd,
+        };
+        // Finalize the first compressed copy. With no deferred configs, its
+        // marker=false header is already correct and no second pass is needed.
+        let bytes = self.finish()?;
+        if !has_deferred {
+            return Ok(bytes);
+        }
+        // No rewritten values means there is no hydrated copy to retain;
+        // the datastore writer can use the original response instead.
+        let Some(bytes) = bytes else {
+            return Ok(None);
+        };
+        // Read the captured bytes locally using their original codec. These
+        // headers select the decompressor; this does not issue an HTTP request.
+        let headers = HashMap::from([
+            (
+                "content-type".to_owned(),
+                "application/octet-stream".to_owned(),
+            ),
+            (
+                "content-encoding".to_owned(),
+                compression.content_encoding().to_owned(),
+            ),
+        ]);
+        let mut data = ResponseData::from_bytes_with_headers(bytes, Some(headers));
+        let mut reader = ProtoStreamReader::new_for_response(&mut data)?;
+        // Full snapshots start with the top-level header. Rewrite only that
+        // frame so the saved response advertises its remaining remote refs.
+        let first = reader.read_next_delimited_proto()?;
+        let envelope = pb::SpecsEnvelope::decode_length_delimited(first.as_ref())
+            .map_err(|error| map_decode_err("SpecsEnvelope", error))?;
+        let mut capture = Self::new(compression)?;
+        // The first capture already contained hydrated values. Carry that
+        // fact into the new writer so finish() retains its output.
+        capture.mark_remote_metadata();
+        capture.write_frame(&rewrite_top_level_envelope_with_remote_metadata(
+            first.as_ref(),
+            &envelope,
+            true,
+        )?)?;
+        // Stream the remaining frames into the new compressor unchanged:
+        // eager A keeps its downloaded values and lazy B keeps its reference.
+        // This holds the compressed copies plus frame/codec buffers, without
+        // collecting the full uncompressed response or downloading values again.
+        loop {
+            let frame = reader.read_next_delimited_proto()?;
+            // Full responses may contain malformed envelopes that the parser
+            // deliberately skipped. Preserve them without tightening validation.
+            let is_done = pb::SpecsEnvelope::decode_length_delimited(frame.as_ref())
+                .is_ok_and(|envelope| envelope.kind == pb::SpecsEnvelopeKind::Done as i32);
+            capture.write_frame(frame.as_ref())?;
+            if is_done {
+                break;
+            }
+        }
+        capture.finish()
+    }
+
     fn finish(self) -> Result<Option<Vec<u8>>, StatsigErr> {
         if !self.saw_remote_metadata {
             return Ok(None);
@@ -280,11 +351,14 @@ struct PendingEntityParserContext<'a, 'h> {
     hydrated_sidecar_provenance: bool,
     hydration: &'a mut ProtobufHydrationSession<'h>,
     mmap_project_id: MmapProjectId,
+    // Permission to defer eligible configs during this parse.
+    defer_lazy_dynamic_configs: bool,
+    // Whether this response actually left any config as a remote reference.
+    saw_deferred_config: bool,
     spec_decode_stats: SpecDecodeStats,
     pending_base: Option<&'a PartialBlobRefresh<'a>>,
     parse_base: ProtobufStoreParseBase<'a>,
-    previous_values_initialized: bool,
-    next_verified_values: VerifiedRemoteConfigValues,
+    next_verified_values: Cow<'a, VerifiedRemoteConfigValues>,
     unavailable_values: UnavailableValues,
     failed_by_config: HashMap<InternedString, HashMap<String, HydrationFailureReason>>,
 }
@@ -303,9 +377,10 @@ impl PendingEntityParserContext<'_, '_> {
                     .insert(name.clone(), values.unavailable_slots);
             }
             self.next_verified_values
+                .to_mut()
                 .insert(name.clone(), Arc::new(values.provenance));
         } else {
-            self.next_verified_values.remove(name);
+            self.next_verified_values.to_mut().remove(name);
         }
     }
 }
@@ -336,6 +411,8 @@ enum PendingDynamicConfigUpdate {
     Reused {
         name: InternedString,
         spec_pointer: SpecPointer,
+        // Deferred configs keep their remote references in the cache snapshot.
+        raw_frame: Option<Vec<u8>>,
     },
     Decoded(Box<PendingDecodedDynamicConfigUpdate>),
 }
@@ -471,6 +548,7 @@ pub(crate) async fn prepare_protobuf_store_update(
     let mut hydration =
         hydrator.begin_protobuf_hydration_with_trigger(options.source_url, options.sync_trigger);
     hydration.pending_proofs = options.pending_proofs;
+    hydration.published_values = options.published_values;
     let started_at = Instant::now();
     let partial = base.partial_delta;
     let result = async {
@@ -552,11 +630,12 @@ async fn deserialize_protobuf_for_store_with_hydration_inner<'a>(
         hydrated_sidecar_provenance: false,
         hydration,
         mmap_project_id,
+        defer_lazy_dynamic_configs: parse_options.should_defer_lazy_dynamic_configs(),
+        saw_deferred_config: false,
         spec_decode_stats: SpecDecodeStats::default(),
         pending_base: partial_delta,
         parse_base: base,
-        previous_values_initialized: false,
-        next_verified_values: VerifiedRemoteConfigValues::new(),
+        next_verified_values: Cow::default(),
         unavailable_values: UnavailableValues::new(),
         failed_by_config: HashMap::new(),
     };
@@ -615,6 +694,7 @@ async fn deserialize_protobuf_for_store_with_hydration_inner<'a>(
                 // response before the candidate snapshot can be published.
                 if parser_context.parser.remote_metadata_hint() == Some(true)
                     && !parser_context.hydration.saw_remote_metadata()
+                    && !parser_context.saw_deferred_config
                 {
                     return Err(remote_metadata_marker_without_metadata_error());
                 }
@@ -630,15 +710,27 @@ async fn deserialize_protobuf_for_store_with_hydration_inner<'a>(
                 if let Some(capture) = data_store_capture.as_mut() {
                     capture.write_frame(proto_msg_bytes.as_ref())?;
                 }
+                // All configs have now been seen. Keep any downloaded eager
+                // values alongside deferred references, fixing the header if
+                // needed rather than discarding the mixed cache copy.
                 let hydrated_data_store_bytes = data_store_capture
-                    .map(HydratedProtobufDataStoreCapture::finish)
+                    .map(|capture| {
+                        capture.finish_with_deferred_configs(parser_context.saw_deferred_config)
+                    })
                     .transpose()?
                     .flatten();
+                // A cursor update leaves the store's existing verification index in place.
+                let verified_remote_values = match update {
+                    ProtobufUpdate::CursorOnly { .. } => VerifiedRemoteConfigValues::new(),
+                    ProtobufUpdate::Materialized { .. } => {
+                        parser_context.next_verified_values.into_owned()
+                    }
+                };
                 return Ok(HydratedProtobufStoreUpdate {
                     update,
                     spec_decode_stats: parser_context.spec_decode_stats,
                     hydrated_data_store_bytes,
-                    verified_remote_values: parser_context.next_verified_values,
+                    verified_remote_values,
                     partial_hydration: PartialHydration::from_failures(
                         parser_context.unavailable_values,
                         parser_context
@@ -670,23 +762,29 @@ async fn deserialize_protobuf_for_store_with_hydration_inner<'a>(
                     },
                 )?;
                 if accepted {
-                    parser_context
-                        .hydration
-                        .set_response_type(parser_context.parser.is_delta());
-                    if allow_partial_full_response && !parser_context.parser.is_delta() {
+                    let is_delta = parser_context.parser.is_delta();
+                    let may_have_remote_metadata =
+                        parser_context.parser.remote_metadata_hint() == Some(true);
+                    parser_context.hydration.set_response_type(is_delta);
+                    if allow_partial_full_response && !is_delta {
                         parser_context.hydration.enable_partial_hydration();
                     }
-                    parser_context.next_verified_values = if parser_context.parser.is_delta() {
-                        current_verified_values.clone()
+                    if may_have_remote_metadata {
+                        parser_context
+                            .hydration
+                            .set_previous_configs(current_verified_values);
+                    }
+                    parser_context.next_verified_values = if is_delta {
+                        Cow::Borrowed(current_verified_values)
                     } else {
-                        VerifiedRemoteConfigValues::new()
+                        Cow::default()
                     };
                     parser_context.hydrated_sidecar_provenance =
                         top_level_hydrated_sidecar_provenance;
                     if capture_data_store_bytes
-                        && !parser_context.parser.is_delta()
+                        && !is_delta
                         && !parser_context.hydration.is_degraded()
-                        && parser_context.parser.remote_metadata_hint() == Some(true)
+                        && may_have_remote_metadata
                     {
                         if data_store_capture.is_none() {
                             data_store_capture = Some(HydratedProtobufDataStoreCapture::new(
@@ -815,6 +913,43 @@ fn prepare_pending_entity_update(
         }));
     }
 
+    if context.defer_lazy_dynamic_configs {
+        if let Some(bytes) = envelope.data.as_deref() {
+            if let Ok(spec) = pb::Spec::decode(bytes) {
+                if DynamicConfigLoadMode::from_protobuf_spec(&spec) == DynamicConfigLoadMode::Lazy
+                    && protobuf_spec_has_remote_metadata(&spec)
+                {
+                    if context.parser.remote_metadata_hint() != Some(true) {
+                        return Err(unhydrated_remote_config_metadata_error());
+                    }
+                    context.hydration.mark_remote_metadata();
+                    let deferred = match DeferredConfig::from_protobuf(bytes, &envelope.checksum) {
+                        Ok(config) => config,
+                        Err(error) => {
+                            finish_entity_parse_result(
+                                context.parser.ops_stats,
+                                Err(error),
+                                tolerates_malformed_entity,
+                            )?;
+                            return Ok(None);
+                        }
+                    };
+                    // Publish this config as pending in memory. Its original frame
+                    // must also survive for the datastore copy, which cannot
+                    // serialize the in-memory deferred pointer as ready values.
+                    context.saw_deferred_config = true;
+                    deferred.bind_source(context.hydration.source_url());
+                    return Ok(Some(PendingEntityUpdate::Dynamic(Box::new(
+                        PendingDynamicConfigUpdate::Reused {
+                            name: InternedString::from_str_ref(&envelope.name),
+                            spec_pointer: SpecPointer::from_deferred(deferred),
+                            raw_frame,
+                        },
+                    ))));
+                }
+            }
+        }
+    }
     let (name, candidates) =
         context
             .spec_decode_stats
@@ -849,7 +984,11 @@ fn prepare_pending_entity_update(
             )
         }) {
             return Ok(Some(PendingEntityUpdate::Dynamic(Box::new(
-                PendingDynamicConfigUpdate::Reused { name, spec_pointer },
+                PendingDynamicConfigUpdate::Reused {
+                    name,
+                    spec_pointer,
+                    raw_frame: None,
+                },
             ))));
         }
     }
@@ -885,8 +1024,6 @@ fn prepare_pending_entity_update(
     });
 
     let has_remote_metadata = protobuf_spec_has_remote_metadata(&spec);
-    let mut legacy_candidate_verified = false;
-    let mut published_candidate_verified = false;
     if has_remote_metadata {
         context.hydration.mark_remote_metadata();
         // Remote hydration is an explicit producer opt-in. A missing or false
@@ -894,41 +1031,12 @@ fn prepare_pending_entity_update(
         if context.parser.remote_metadata_hint() != Some(true) {
             return Err(unhydrated_remote_config_metadata_error());
         }
-        if !context.previous_values_initialized {
-            let previous_values = context
-                .parse_base
-                .verified_remote_values
-                .values()
-                .flat_map(|values| {
-                    values
-                        .iter()
-                        .map(|(sha, value)| (sha.clone(), value.clone()))
-                })
-                .collect();
-            context.hydration.set_previous_values(previous_values);
-            context
-                .hydration
-                .set_previous_mmap_values(InternedStore::mmap_verified_remote_values(
-                    context.mmap_project_id,
-                ));
-            context.previous_values_initialized = true;
-        }
+        let mapped_values = InternedStore::mapped_config_values(context.mmap_project_id, &name);
+        context.hydration.set_previous_mmap_values(mapped_values);
         let mut remote_values_ready = context
             .hydration
             .register_config_references(&name, &spec, None)?;
-        if let (Some(candidate), Some(values)) = (
-            reused.as_ref(),
-            InternedStore::mmap_verified_remote_values(context.mmap_project_id),
-        ) {
-            // Whole-config reuse additionally requires proof of the actual
-            // returnables in each incoming remote slot. A producer checksum
-            // alone must never authenticate arbitrary mmap contents.
-            published_candidate_verified = context
-                .spec_decode_stats
-                .with_mmap_project(context.mmap_project_id, || {
-                    existing_verified_values_match(candidate, &spec, values)
-                });
-        }
+        let mut verified = false;
         if let (Some(candidates), Some(values)) = (
             &candidates,
             context.parse_base.verified_remote_values.get(&name),
@@ -959,7 +1067,17 @@ fn prepare_pending_entity_update(
                     });
             if let Some(candidate) = candidate {
                 reused = Some(candidate);
-                published_candidate_verified = true;
+                verified = true;
+            }
+        }
+        // A matching config checksum alone cannot verify the remote value in each slot.
+        if !verified {
+            if let (Some(candidate), Some(values)) = (reused.as_ref(), mapped_values) {
+                verified = context
+                    .spec_decode_stats
+                    .with_mmap_project(context.mmap_project_id, || {
+                        existing_verified_values_match(candidate, &spec, values)
+                    });
             }
         }
         if !remote_values_ready {
@@ -972,21 +1090,13 @@ fn prepare_pending_entity_update(
             }) {
                 // A snapshot loaded before this SDK verified the blob has no
                 // provenance. Keep the conservative exact-wire verification path.
-                legacy_candidate_verified =
-                    context.hydration.seed_verified_values(candidate_values);
+                verified |= context.hydration.seed_verified_values(candidate_values);
             }
         }
+        if !verified {
+            reused = None;
+        }
     }
-    // A registry hit authenticates its saved value, not an arbitrary mmap
-    // pointer with the same config checksum. Preserve whole-config sharing
-    // only for the published pointer with matching slot proofs, or when the
-    // candidate itself passed the legacy exact-byte checks.
-    let reused =
-        if has_remote_metadata && !legacy_candidate_verified && !published_candidate_verified {
-            None
-        } else {
-            reused
-        };
 
     Ok(Some(PendingEntityUpdate::Dynamic(Box::new(
         PendingDynamicConfigUpdate::Decoded(Box::new(PendingDecodedDynamicConfigUpdate {
@@ -1153,7 +1263,16 @@ fn apply_pending_entity_updates(
                 }
             }
             PendingEntityUpdate::Dynamic(pending) => match *pending {
-                PendingDynamicConfigUpdate::Reused { name, spec_pointer } => {
+                PendingDynamicConfigUpdate::Reused {
+                    name,
+                    spec_pointer,
+                    raw_frame,
+                } => {
+                    // Deferred entries carry their original frame so a cache
+                    // reader can discover and resolve the same remote reference.
+                    if let (Some(capture), Some(frame)) = (data_store_capture.as_mut(), raw_frame) {
+                        capture.write_frame(&frame)?;
+                    }
                     context.hydration.clear_pending_config(&name);
                     context.record_remote_values(&name, None);
                     let checksum_name = name.clone();
@@ -1412,7 +1531,17 @@ fn deserialize_protobuf_from_stream<R: Read>(
             | pb::SpecsEnvelopeKind::Condition => {
                 let tolerates_malformed_entity = parser.prepare_entity_update()?;
                 let skip_unhydrated = options.should_skip_unhydrated_dynamic_configs_for_preload();
-                let result = if kind == pb::SpecsEnvelopeKind::DynamicConfig
+                let lazy = options.should_defer_lazy_dynamic_configs()
+                    && kind == pb::SpecsEnvelopeKind::DynamicConfig;
+                let result = if lazy {
+                    let marker = parser.remote_metadata_hint();
+                    apply_dynamic_config_update_with_lazy_policy(
+                        envelope,
+                        parser.next_specs,
+                        &mut parser.next_field_checksums,
+                        marker,
+                    )
+                } else if kind == pb::SpecsEnvelopeKind::DynamicConfig
                     && (skip_unhydrated
                         || base.is_incomplete(&InternedString::from_str_ref(&envelope.name)))
                 {
@@ -1505,6 +1634,39 @@ fn apply_dynamic_config_update_without_reuse(
         pb::SpecsEnvelopeKind::DynamicConfig,
         old_checksum,
         new_checksum,
+    );
+    Ok(())
+}
+
+fn apply_dynamic_config_update_with_lazy_policy(
+    envelope: pb::SpecsEnvelope,
+    next: &mut SpecsResponseFull,
+    checksums: &mut SpecsFieldChecksums,
+    marker: Option<bool>,
+) -> Result<(), StatsigErr> {
+    let name = InternedString::from_str_ref(&envelope.name);
+    let previous = entity_checksum(pb::SpecsEnvelopeKind::DynamicConfig, next, &name);
+    let next_checksum = checksum_str_to_u32(&envelope.checksum);
+    let bytes = validate_envelope_data("DynamicConfig", envelope.data.as_deref())?;
+    let spec = pb::Spec::decode(bytes).map_err(|error| map_decode_err("DynamicConfig", error))?;
+    let pointer = if DynamicConfigLoadMode::from_protobuf_spec(&spec) == DynamicConfigLoadMode::Lazy
+        && protobuf_spec_has_remote_metadata(&spec)
+    {
+        if marker != Some(true) {
+            return Err(unhydrated_remote_config_metadata_error());
+        }
+        SpecPointer::from_deferred(DeferredConfig::from_protobuf(
+            envelope.data.as_deref().unwrap(),
+            &envelope.checksum,
+        )?)
+    } else {
+        SpecPointer::from_spec(spec_from_pb(envelope.checksum, spec)?)
+    };
+    next.dynamic_configs.insert(name, pointer);
+    checksums.replace_for_entity(
+        pb::SpecsEnvelopeKind::DynamicConfig,
+        previous,
+        next_checksum,
     );
     Ok(())
 }
@@ -1827,7 +1989,9 @@ impl SpecsResponseFull {
             &mut field_checksums.layer_configs,
         );
         for name in experiment_to_layer {
-            if self.experiment_to_layer.remove(&name).is_some() {
+            // Missing keys leave both the shared map and its digest untouched.
+            if self.experiment_to_layer.contains_key(&name) {
+                Arc::make_mut(&mut self.experiment_to_layer).remove(&name);
                 field_checksums.experiment_to_layer_sha256 = None;
             }
         }
@@ -1956,6 +2120,12 @@ fn checksum_for_condition(condition: &Condition) -> Option<u32> {
 }
 
 fn checksum_for_spec(pointer: &SpecPointer) -> Option<u32> {
+    // Delta totals describe the producer revision, even while evaluation serves
+    // a previous ready revision during a lazy refresh. Subtracting the serving
+    // checksum here corrupts both replacement and deletion accounting.
+    if let Some(config) = pointer.deferred() {
+        return checksum_to_u32(config.template.checksum.as_ref());
+    }
     pointer
         .view()
         .checksum()
@@ -1991,14 +2161,13 @@ fn validate_envelope_data<T: AsRef<[u8]>>(
 /// A producer checksum can survive changes to the served version and session mode.
 /// Try both sources against the incoming metadata before decoding any rules or values.
 struct SpecCandidates<'a> {
-    checksum: &'a str,
     preloaded: Option<SpecPointer>,
     current: Option<&'a SpecPointer>,
 }
 
 impl<'a> SpecCandidates<'a> {
     fn new(
-        checksum: &'a str,
+        checksum: &str,
         preloaded: Option<SpecPointer>,
         current: Option<&'a SpecPointer>,
     ) -> Option<Self> {
@@ -2006,16 +2175,12 @@ impl<'a> SpecCandidates<'a> {
             return None;
         }
         let matches =
-            |spec: &SpecPointer| spec.view().checksum().map(|s| s.as_str()) == Some(checksum);
+            |spec: &SpecPointer| spec.deferred().is_none() && spec.matches_checksum(Some(checksum));
         let preloaded = preloaded
             .filter(matches)
             .map(SpecPointer::without_archived_mode);
         let current = current.filter(|spec| matches(spec));
-        (preloaded.is_some() || current.is_some()).then_some(Self {
-            checksum,
-            preloaded,
-            current,
-        })
+        (preloaded.is_some() || current.is_some()).then_some(Self { preloaded, current })
     }
 
     fn matching(
@@ -2027,14 +2192,7 @@ impl<'a> SpecCandidates<'a> {
         self.preloaded
             .iter()
             .chain(self.current)
-            .find_map(|candidate| {
-                let mode = if preserve_mode {
-                    mode
-                } else {
-                    candidate.session_update_mode()
-                };
-                candidate.matching_metadata(Some(self.checksum), served_version, mode)
-            })
+            .find_map(|candidate| candidate.matching_metadata(served_version, mode, preserve_mode))
     }
 
     fn match_wire(&self, envelope: &pb::SpecsEnvelope, preserve_mode: bool) -> Option<SpecPointer> {
@@ -2266,7 +2424,7 @@ fn condition_type_from_pb(condition_type: pb::ConditionType) -> Result<InternedS
     }
 }
 
-fn spec_with_remote_values(
+pub(crate) fn spec_with_remote_values(
     checksum: String,
     spec: pb::Spec,
     values: Option<&ResolvedSpecValues>,

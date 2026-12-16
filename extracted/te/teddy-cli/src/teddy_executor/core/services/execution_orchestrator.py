@@ -180,7 +180,7 @@ class ExecutionOrchestrator(IRunPlanUseCase):
             return (
                 self._action_executor.handle_skipped_action(
                     action,
-                    "Skipped because a previous action failed. (Hint: use 'Allow Failure: true' in EXECUTE actions to proceed even with non-zero exit codes.)",
+                    "Skipped because a previous action failed. (Hint: use 'Allow Failure: true' in EXECUTE, READ, MOVE, or DELETE actions to continue.)",
                 ),
                 True,
             )
@@ -369,6 +369,25 @@ class ExecutionOrchestrator(IRunPlanUseCase):
         marker_path = (Path(marker_source).parent / EXECUTION_STARTED_MARKER).as_posix()
         self._file_system_manager.write_file(marker_path, "")
 
+    def _validate_or_raise(self, plan: Plan) -> None:
+        """Run the pre-flight validator and raise on any reported error.
+
+        Extracted so ``execute`` can skip the pass when the caller already
+        recorded a passing verdict, without growing ``execute`` past the
+        complexity ceiling.
+        """
+        validation_errors = self._plan_validator.validate(plan)
+        if not validation_errors:
+            return
+        error_msgs = "\n---\n".join(e.message for e in validation_errors)
+        raise InvalidPlanError(
+            f"Plan failed logical validation:\n{error_msgs}",
+            offending_nodes=[
+                e.offending_node for e in validation_errors if e.offending_node
+            ],
+            validation_errors=validation_errors,
+        )
+
     def execute(  # noqa: PLR0913
         self,
         plan: Optional[Plan] = None,
@@ -378,6 +397,8 @@ class ExecutionOrchestrator(IRunPlanUseCase):
         message: Optional[str] = None,
         project_context: Optional[Any] = None,
         pipeline: bool = False,
+        *,
+        pre_validated: bool = False,
     ) -> ExecutionReport:
         import os
 
@@ -386,16 +407,8 @@ class ExecutionOrchestrator(IRunPlanUseCase):
             plan, temp_plan_path = self._resolve_plan(plan, plan_content, plan_path)
             start_time = datetime.now()
 
-            validation_errors = self._plan_validator.validate(plan)
-            if validation_errors:
-                error_msgs = "\n---\n".join(e.message for e in validation_errors)
-                raise InvalidPlanError(
-                    f"Plan failed logical validation:\n{error_msgs}",
-                    offending_nodes=[
-                        e.offending_node for e in validation_errors if e.offending_node
-                    ],
-                    validation_errors=validation_errors,
-                )
+            if not pre_validated:
+                self._validate_or_raise(plan)
 
             reviewed_plan = self._perform_interactive_review(
                 plan, require_approval, project_context=project_context

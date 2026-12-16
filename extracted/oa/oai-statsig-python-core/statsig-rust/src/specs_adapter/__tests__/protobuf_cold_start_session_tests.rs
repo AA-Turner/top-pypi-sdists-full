@@ -28,7 +28,7 @@ rusty_fork_test! {
                     let mut session = hydrator.begin_protobuf_hydration(
                         "http://localhost/v2/download_config_specs/key.json",
                     );
-                    let strict_deadline = TokioInstant::from_std(session.started_at + HYDRATION_TIMEOUT);
+                    let strict_deadline = TokioInstant::from_std(session.started_at + Duration::from_secs(30));
                     assert_eq!(session.hydration_deadline(), strict_deadline);
                     session.enable_partial_hydration();
                     session.register_spec_references(&healthy).unwrap();

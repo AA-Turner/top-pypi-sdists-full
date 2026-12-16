@@ -119,6 +119,65 @@ class lib_agw_hypertreelist_Tests(wtc.WidgetTestCase):
         tree.SetItemBackgroundColour(root, wx.RED)
         tree.SetItemBackgroundColour(root, wx.GREEN, column=1)
 
+    def test_lib_agw_hypertreelistEllipsizeMainColumn(self):
+        tree = HTL.HyperTreeList(self.frame, agwStyle=HTL.TR_DEFAULT_STYLE|
+                                                      HTL.TR_ELLIPSIZE_LONG_ITEMS)
+        tree.AddColumn("First column", width=150)
+        tree.AddColumn("Second column", width=150)
+        tree.SetMainColumn(1)
+        root = tree.AddRoot('root')
+        tree.SetItemText(root, 'first', 0)
+        self.frame.SendSizeEvent()
+
+        chopped = []
+        def chopText(dc, text, maxsize):
+            chopped.append(origChopText(dc, text, maxsize))
+            return chopped[-1]
+        origChopText = HTL.ChopText
+        HTL.ChopText = chopText
+        try:
+            tree.GetMainWindow().Refresh()
+            tree.GetMainWindow().Update()
+            self.waitFor(50)
+        finally:
+            HTL.ChopText = origChopText
+
+        self.assertIn('root', chopped)
+
+    def test_lib_agw_hypertreelistItemToolTip(self):
+        tree = HTL.HyperTreeList(self.frame, size=(300, 200),
+                                 agwStyle=wx.TR_DEFAULT_STYLE | wx.TR_HIDE_ROOT)
+        tree.AddColumn('Main')
+        root = tree.AddRoot('root')
+        item = tree.AppendItem(root, 'item')
+        calls = []
+        def onGetToolTip(evt):
+            calls.append(evt.GetItem())
+            evt.SetToolTip('tip for ' + tree.GetItemText(evt.GetItem()))
+        tree.Bind(wx.EVT_TREE_ITEM_GETTOOLTIP, onGetToolTip)
+        self.myYield()
+
+        main = tree.GetMainWindow()
+        rect = main.GetBoundingRect(item)
+        evt = wx.MouseEvent(wx.wxEVT_MOTION)
+        evt.SetPosition(rect.GetPosition() + (5, rect.height // 2))
+        evt.SetEventObject(main)
+        main.GetEventHandler().ProcessEvent(evt)
+        self.assertEqual(calls, [item])
+        self.assertEqual(main.GetToolTipText(), 'tip for item')
+
+    def test_lib_agw_hypertreelistSmallerThanHeader(self):
+        tree = HTL.HyperTreeList(self.frame, size=(200, 200))
+        tree.AddColumn('column')
+        main = tree.GetMainWindow()
+        self.assertGreater(main.GetSize().height, 0)
+        # Exactly the header's height would make the main window's height -1,
+        # which SetSize() takes as "don't change it"
+        for height in (tree._headerHeight, tree._headerHeight // 2):
+            tree.SetClientSize((200, height))
+            tree.DoHeaderLayout()
+            self.assertEqual(main.GetSize().height, 0)
+
 #---------------------------------------------------------------------------
 
 if __name__ == '__main__':

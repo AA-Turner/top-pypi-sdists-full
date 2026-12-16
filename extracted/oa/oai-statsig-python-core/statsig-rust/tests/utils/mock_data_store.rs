@@ -24,10 +24,12 @@ pub struct MockDataStore {
     response: Mutex<Option<DataStoreResponse>>,
     byte_cache: Mutex<MockDataStoreByteCache>,
     get_bytes_error: Mutex<Option<String>>,
+    pub last_get_bytes_request: Mutex<Option<DataStoreGetBytesRequest>>,
     supports_polling: bool,
     byte_cache_enabled: bool,
     read_only: bool,
     write_once: bool,
+    initialize_gate: Option<(Arc<Semaphore>, Arc<Semaphore>)>,
     set_bytes_failures: AtomicUsize,
     set_bytes_gate: Option<Semaphore>,
     set_bytes_started: Semaphore,
@@ -48,10 +50,12 @@ impl MockDataStore {
             response: Mutex::new(None),
             byte_cache: Mutex::new(MockDataStoreByteCache::default()),
             get_bytes_error: Mutex::new(None),
+            last_get_bytes_request: Mutex::new(None),
             supports_polling,
             byte_cache_enabled: false,
             read_only: false,
             write_once: false,
+            initialize_gate: None,
             set_bytes_failures: AtomicUsize::new(0),
             set_bytes_gate: None,
             set_bytes_started: Semaphore::new(0),
@@ -81,6 +85,15 @@ impl MockDataStore {
 
     pub fn with_write_once(mut self) -> Self {
         self.write_once = true;
+        self
+    }
+
+    pub fn with_blocked_initialize(
+        mut self,
+        started: Arc<Semaphore>,
+        gate: Arc<Semaphore>,
+    ) -> Self {
+        self.initialize_gate = Some((started, gate));
         self
     }
 
@@ -224,6 +237,10 @@ impl DataStoreTrait for MockDataStore {
     }
 
     async fn initialize(&self) -> Result<(), StatsigErr> {
+        if let Some((started, gate)) = &self.initialize_gate {
+            started.add_permits(1);
+            drop(gate.acquire().await.unwrap());
+        }
         Ok(())
     }
 
@@ -263,8 +280,9 @@ impl DataStoreTrait for MockDataStore {
     async fn get_bytes(
         &self,
         key: &str,
-        _request: DataStoreGetBytesRequest,
+        request: DataStoreGetBytesRequest,
     ) -> Result<DataStoreBytesResponse, StatsigErr> {
+        *self.last_get_bytes_request.lock().unwrap() = Some(request);
         self.get_bytes_call_count.fetch_add(1, Ordering::SeqCst);
         if key.contains("|statsig-zstd|") {
             self.zstd_get_bytes_call_count

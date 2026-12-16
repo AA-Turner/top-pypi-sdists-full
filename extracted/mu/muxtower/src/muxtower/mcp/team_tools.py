@@ -4,6 +4,7 @@ answered for all projects, since it is no session."""
 
 from collections import defaultdict
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -11,6 +12,7 @@ from pydantic import BaseModel, Field
 from muxtower.errors import Invalid, Unavailable
 from muxtower.mcp.caller import CALLER
 from muxtower.mcp.describe import NOT_THE_CONCIERGE, device, named, owner_mark
+from muxtower.mcp.fresh_start import FreshArgs, fresh_start
 from muxtower.mcp.tool import Tool
 from muxtower.playbook.service import PlaybookStore, headed, pointer, render
 from muxtower.sessions.models import Session
@@ -36,6 +38,7 @@ muxtower runs the owner's coding agent sessions, on this machine and others, and
   rules go in its note. muxtower only keeps them: decide whom to ask for what by their roles.
 - Your team is every session of your project; it has no name of its own. Your project and role stay as
   they are when you cd elsewhere or edit files in another repository.
+- a teammate stuck or confused: fresh_start it, don't start a new one
 - Starting a teammate? It joins your project unless you give another (its exact name, as list_sessions shows it).
 - Wrong project? Move a session with set_project, or rename yours for all its sessions (rename=true).
 - Messages that start with "[muxtower task from …]" are work a teammate sent you; "[muxtower message from …]"
@@ -44,7 +47,8 @@ muxtower runs the owner's coding agent sessions, on this machine and others, and
   role and project.
 - Writing to a teammate: send_task by default (work, reports, anything long: it waits while they are on a
   prompt, and is kept on record). send_message types in at once: only to answer the prompt they are stopped
-  on, send a slash command, or pass on the owner's words; it can cut in or be taken as their answer.
+  on, send a slash command (only those its runtime lets agents send; others are the owner's), or pass on
+  the owner's words; it can cut in or be taken as their answer.
 - Only this machine shown, or a machine missing? This machine's link to its hub may be down for a moment
   (the tools say so with a NOTE): try again shortly. Never conclude another machine has no muxtower.
 - Watch something for the owner: create_trigger, then your own script runs `muxtower trigger NAME --data -`
@@ -157,7 +161,13 @@ class TeamTools:
                 return here(args)
             try:
                 answered = self.forward(name, args.model_dump(), CALLER.get().session_id)
+            except Invalid as exc:
+                if name == "fresh_start" and "no team tool" in str(exc):
+                    raise Unavailable("update the hub to use fresh_start") from exc
+                raise
             except Unavailable as exc:
+                if name == "fresh_start":
+                    raise Unavailable("the hub did not answer: check the session before retrying") from exc
                 if name not in READS:  # the hub keeps team data: written here, the two would part ways
                     raise Unavailable(
                         f"the hub is unreachable now ({exc}): try again when it is back; nothing was changed"
@@ -183,11 +193,21 @@ class TeamTools:
         ]  # fmt: skip
         if self.tasks is not None:
             found.append(
+                Tool(
+                    "fresh_start",
+                    "Clear a teammate's conversation context. It may lose sight of commands still running "
+                    "in its shell. force interrupts a busy turn.",
+                    FreshArgs,
+                    lambda args: fresh_start(self.teams, args),
+                    sessions_only=True,
+                )
+            )
+            found.append(
                 Tool("send_task", "Write to a teammate (the default): work, reports, anything long. Arrives headed "
                      "[muxtower task from <you>]; queued while it is on a prompt; kept on record.", TaskArgs,
                      self.send_task)
             )  # fmt: skip
-        return [Tool(t.name, t.description, t.args, self._via_hub(t.name, t.run)) for t in found]
+        return [replace(t, run=self._via_hub(t.name, t.run)) for t in found]
 
     def _target(self, session_id: str | None) -> str:
         target = session_id or CALLER.get().session_id

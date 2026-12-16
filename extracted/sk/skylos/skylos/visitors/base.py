@@ -17,10 +17,12 @@ from skylos.analysis.implicit_refs import (
     is_specific_name_pattern,
     pattern_tracker,
 )
+from skylos.analysis.python_imports import is_lazy_import, lazy_module_settings
 from skylos.visitors.registration_decorators import (
     collect_local_registration_decorators,
 )
 from skylos.visitors.framework_aware import is_registration_decorator
+from skylos.visitors.stdlib_callbacks import local_callbacks
 from typing import Any, NamedTuple, Optional, Union
 
 # Django field constructors used by the class metaclass.
@@ -994,7 +996,8 @@ class Definition:
         "references",
         "is_exported",
         "is_private_member",
-        "go_proven_unused_test_helper",
+        "go_proven_unused",
+        "python_rebound_at",
         "in_init",
         "binding_name",
         "node",
@@ -1050,7 +1053,8 @@ class Definition:
         self.references = 0
         self.is_exported = False
         self.is_private_member = False
-        self.go_proven_unused_test_helper = False
+        self.go_proven_unused = False
+        self.python_rebound_at = None
         self.in_init = "__init__.py" in str(filename)
         self.binding_name = self.simple_name
 
@@ -1112,6 +1116,8 @@ class Definition:
             "references": self.references,
         }
 
+        if self.python_rebound_at is not None:
+            result["replaced_at_line"] = self.python_rebound_at
         if self.calls:
             result["calls"] = list(self.calls)
         if self.called_by:
@@ -1196,6 +1202,7 @@ class Visitor(ast.NodeVisitor):
         self._class_body_depths: list[int] = []
         self._shadowed_module_aliases = {}
         self._alternative_import_names: set[str] = set()
+        self._lazy_modules: dict[ast.AST, frozenset[str]] = {}
         self._module_import_bindings: dict[str, set[str]] = {}
         self._module_import_loads: list[tuple[str, str, int, tuple]] = []
         self._module_binding_path: list = []
@@ -1393,6 +1400,7 @@ class Visitor(ast.NodeVisitor):
         self._type_checking_function_ids = type_checking_function_ids(node)
         self._module_shadows_getattr = _module_binds_name(node, "getattr")
         self._alternative_import_names = _module_alternative_import_names(node)
+        self._lazy_modules = lazy_module_settings(node)
         self._module_wrapper_names = _module_wrapper_names(node)
         for stmt in node.body:
             if (
@@ -1815,7 +1823,9 @@ class Visitor(ast.NodeVisitor):
                     getattr(node, "end_lineno", line),
                 },
             )
-            if full in _IMPORT_EFFECT_STDLIB_MODULES:
+            if full in _IMPORT_EFFECT_STDLIB_MODULES and not is_lazy_import(
+                node, full, self._lazy_modules
+            ):
                 scope = self._current_function_qname
                 if alias_name in self._global_names:
                     scope = None
@@ -2232,21 +2242,14 @@ class Visitor(ast.NodeVisitor):
             self.visit_annotation(getattr(type_param, "bound", None))
             self.visit_annotation(getattr(type_param, "default_value", None))
 
+    def _function_name(self, name: str) -> str:
+        parts = (self.mod, self.cls, *self.current_function_scope, name)
+        return ".".join(filter(None, parts))
+
     def visit_FunctionDef(
         self, node: Union[ast.FunctionDef, ast.AsyncFunctionDef]
     ) -> None:
-        outer_scope_prefix = (
-            ".".join(self.current_function_scope) + "."
-            if self.current_function_scope
-            else ""
-        )
-
-        if self.cls:
-            name_parts = [self.mod, self.cls, outer_scope_prefix + node.name]
-        else:
-            name_parts = [self.mod, outer_scope_prefix + node.name]
-
-        qualified_name = ".".join(filter(None, name_parts))
+        qualified_name = self._function_name(node.name)
         if self.cls:
             def_type = "method"
         else:
@@ -2643,6 +2646,14 @@ class Visitor(ast.NodeVisitor):
             for p in pattern.patterns:
                 self._visit_pattern(p)
 
+    def _callback_import(self, expr: ast.expr) -> str | None:
+        root = expr
+        while isinstance(root, ast.Attribute):
+            root = root.value
+        if not isinstance(root, ast.Name) or not self._alias_binding_is_active(root.id):
+            return None
+        return self._resolve_alias_prefix(self._get_attr_chain(expr))
+
     def visit_ClassDef(self, node: ast.ClassDef) -> None:
         cname = f"{self.mod}.{node.name}"
         if self.cls is not None or self.current_function_scope:
@@ -2843,6 +2854,11 @@ class Visitor(ast.NodeVisitor):
             self.in_cst_class += 1
 
         self.cls = node.name
+        if self._function_node_stack:
+            for callback in local_callbacks(
+                node, self._function_node_stack[-1], self._callback_import
+            ):
+                self.add_ref(self._function_name(callback))
         self._dataclass_stack.append(is_dc)
 
         for stmt in node.body:
@@ -2971,7 +2987,7 @@ class Visitor(ast.NodeVisitor):
         ):
             return True
         if (
-            name_simple == "__all__"
+            name_simple in {"__all__", "__lazy_modules__"}
             and not self.current_function_scope
             and not self.cls
         ):

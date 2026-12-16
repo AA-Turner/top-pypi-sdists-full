@@ -5,7 +5,8 @@ from __future__ import annotations
 import asyncio
 import concurrent.futures
 import datetime
-from functools import partial
+from functools import partial, wraps
+import inspect
 from collections.abc import (
     Callable,
     Generator,
@@ -60,7 +61,7 @@ from river_client.sampling import (
     submit_batch,
 )
 from river_client.tokenizers import load_tokenizer
-from river_client import _resumable_upload
+from river_client import _env_overrides, _resumable_upload
 from river_client.types import (
     AuthenticationError,
     ChatCompleteResult,
@@ -1963,7 +1964,9 @@ def _http_exchange(
     """Send ``request``: its HTTP error code (None on success), the error's
     headers, and the body."""
     try:
-        with _urlopen(request, timeout=timeout) as response:
+        opener = _env_overrides.river_proxy_opener()
+        send = _urlopen if opener is None else opener.open
+        with send(request, timeout=timeout) as response:
             return None, None, response.read()
     except HTTPError as error:
         with error:
@@ -6224,6 +6227,41 @@ class SessionContext:
         self._close_session(exc_val)
 
 
+_CONNECTION_ARGS = ("endpoint", "port", "use_ssl")
+
+
+def _endpoint_from_env_unless_passed(init):
+    """Fill ``endpoint``, ``port`` and ``use_ssl`` from ``RIVER_GRPC_URL`` when
+    the caller passes none of them; the signature and defaults are unchanged."""
+    signature = inspect.signature(init)
+
+    @wraps(init)
+    def wrapper(self, *args, **kwargs):
+        # Reject a malformed RIVER_PROXY_URL here rather than on the first call.
+        _env_overrides.river_proxy_opener()
+        try:
+            bound = signature.bind(self, *args, **kwargs).arguments
+        except TypeError:
+            return init(self, *args, **kwargs)
+        passed = [name for name in _CONNECTION_ARGS if name in bound]
+        if passed:
+            _env_overrides.log_grpc_url_ignored(passed)
+            return init(self, *args, **kwargs)
+        target = _env_overrides.grpc_target_from_env()
+        if target is None:
+            return init(self, *args, **kwargs)
+        return init(
+            self,
+            *args,
+            endpoint=target.endpoint,
+            port=target.port,
+            use_ssl=target.use_ssl,
+            **kwargs,
+        )
+
+    return wrapper
+
+
 class Client:
     """River API client.
 
@@ -6231,6 +6269,7 @@ class Client:
     transient failures and connection keepalive.
     """
 
+    @_endpoint_from_env_unless_passed
     def __init__(
         self,
         api_key: str,
@@ -6252,6 +6291,16 @@ class Client:
             port: API port
             timeout: Default timeout for operations
             use_ssl: Whether to use SSL
+
+        When none of ``endpoint``, ``port`` and ``use_ssl`` is passed and
+        ``RIVER_GRPC_URL`` is set, the endpoint comes from it: ``host:port``
+        or ``https://`` / ``grpcs://host[:port]`` for TLS (default port 443),
+        ``http://`` / ``grpc://host[:port]`` for plaintext (default 80).
+        Passing any of the three ignores the variable. The REST API uses the
+        same endpoint. ``RIVER_PROXY_URL`` (``http://[user:pass@]host:port``)
+        sends this client's REST calls and River Console metrics through an
+        HTTP proxy; gRPC does not use it.
+
             image_upload_concurrency: Maximum simultaneous async image RPCs (default 4).
             enable_retries: Whether submit RPCs and gRPC transport may retry
                 transient failures. Disable this for fail-closed evaluation

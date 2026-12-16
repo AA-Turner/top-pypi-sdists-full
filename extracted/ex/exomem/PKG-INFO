@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: exomem
-Version: 0.245.0
+Version: 0.246.0
 Summary: Memory and knowledge for AI assistants, over owned markdown/Obsidian vaults, exposed through MCP, REST, and CLI with multimodal OCR/ASR/CLIP search
 Project-URL: Homepage, https://evermatter.ai
 Project-URL: Documentation, https://github.com/substrate-systems/evermatter/blob/main/QUICKSTART.md
@@ -88,7 +88,7 @@ Requires-Dist: yt-dlp>=2026.11.23; extra == 'link'
 Provides-Extra: media
 Requires-Dist: av<19,>=11; extra == 'media'
 Requires-Dist: ctranslate2<5,>=4.6.3; extra == 'media'
-Requires-Dist: faster-whisper>=1.1; extra == 'media'
+Requires-Dist: faster-whisper<2,>=1.2; extra == 'media'
 Requires-Dist: markitdown[docx,pptx,xlsx]>=0.1.1; extra == 'media'
 Requires-Dist: nvidia-cublas-cu12<13,>=12.8.4.1; (sys_platform == 'linux' or sys_platform == 'win32') and extra == 'media'
 Requires-Dist: nvidia-cuda-runtime-cu12<13,>=12.8.90; (sys_platform == 'linux' or sys_platform == 'win32') and extra == 'media'

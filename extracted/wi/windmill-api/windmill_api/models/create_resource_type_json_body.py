@@ -24,6 +24,8 @@ class CreateResourceTypeJsonBody:
         is_fileset (Union[Unset, bool]):
         display_name (Union[Unset, str]): The name the product goes by, e.g. "Google Sheets" for gsheets. Absent where
             nobody named the type.
+        deprecated (Union[Unset, bool]): Set by the hub sync for a type the hub has deprecated; its description names
+            the replacement. Absent when false.
     """
 
     name: str
@@ -35,6 +37,7 @@ class CreateResourceTypeJsonBody:
     format_extension: Union[Unset, str] = UNSET
     is_fileset: Union[Unset, bool] = UNSET
     display_name: Union[Unset, str] = UNSET
+    deprecated: Union[Unset, bool] = UNSET
     additional_properties: Dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
@@ -50,6 +53,7 @@ class CreateResourceTypeJsonBody:
         format_extension = self.format_extension
         is_fileset = self.is_fileset
         display_name = self.display_name
+        deprecated = self.deprecated
 
         field_dict: Dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -74,6 +78,8 @@ class CreateResourceTypeJsonBody:
             field_dict["is_fileset"] = is_fileset
         if display_name is not UNSET:
             field_dict["display_name"] = display_name
+        if deprecated is not UNSET:
+            field_dict["deprecated"] = deprecated
 
         return field_dict
 
@@ -103,6 +109,8 @@ class CreateResourceTypeJsonBody:
 
         display_name = d.pop("display_name", UNSET)
 
+        deprecated = d.pop("deprecated", UNSET)
+
         create_resource_type_json_body = cls(
             name=name,
             workspace_id=workspace_id,
@@ -113,6 +121,7 @@ class CreateResourceTypeJsonBody:
             format_extension=format_extension,
             is_fileset=is_fileset,
             display_name=display_name,
+            deprecated=deprecated,
         )
 
         create_resource_type_json_body.additional_properties = d

@@ -6,14 +6,16 @@ import typing
 from importlib import import_module
 
 if typing.TYPE_CHECKING:
-    from . import projects, rule_sets
-    from .projects import GetProjectsResponse, ListProjectsResponse
+    from . import project_searches, projects, rule_sets
+    from .project_searches import ProjectSearchRequestOrganizeBy
+    from .projects import ListProjectsResponse
     from .rule_sets import ListRuleSetsRequestFeature, ListRuleSetsResponse
 _dynamic_imports: typing.Dict[str, str] = {
-    "GetProjectsResponse": ".projects",
     "ListProjectsResponse": ".projects",
     "ListRuleSetsRequestFeature": ".rule_sets",
     "ListRuleSetsResponse": ".rule_sets",
+    "ProjectSearchRequestOrganizeBy": ".project_searches",
+    "project_searches": ".project_searches",
     "projects": ".projects",
     "rule_sets": ".rule_sets",
 }
@@ -41,10 +43,11 @@ def __dir__():
 
 
 __all__ = [
-    "GetProjectsResponse",
     "ListProjectsResponse",
     "ListRuleSetsRequestFeature",
     "ListRuleSetsResponse",
+    "ProjectSearchRequestOrganizeBy",
+    "project_searches",
     "projects",
     "rule_sets",
 ]

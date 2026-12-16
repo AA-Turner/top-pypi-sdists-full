@@ -29,7 +29,7 @@ class UpdateCustomerGlobals(BaseModel):
         Optional[str],
         pydantic.Field(alias="x-api-version"),
         FieldMetadata(header=HeaderMetadata(style="simple", explode=False)),
-    ] = "2.6.0"
+    ] = "2.7.0"
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
@@ -2996,7 +2996,7 @@ class UpdateCustomerResponseTypedDict(TypedDict):
     flags: Dict[str, UpdateCustomerFlagsTypedDict]
     r"""Boolean feature flags keyed by feature ID, showing enabled access for on/off features."""
     legal_entity_id: NotRequired[str]
-    r"""ID of the legal entity this customer is billed through, or an empty string if legal entities aren't configured."""
+    r"""ID of the legal entity this customer is billed through. Omitted when legal entities aren't configured."""
     config: NotRequired[UpdateCustomerConfigResponseTypedDict]
     r"""Configuration for the customer."""
     processors: NotRequired[UpdateCustomerProcessorsTypedDict]
@@ -3055,7 +3055,7 @@ class UpdateCustomerResponse(BaseModel):
     r"""Boolean feature flags keyed by feature ID, showing enabled access for on/off features."""
 
     legal_entity_id: Optional[str] = None
-    r"""ID of the legal entity this customer is billed through, or an empty string if legal entities aren't configured."""
+    r"""ID of the legal entity this customer is billed through. Omitted when legal entities aren't configured."""
 
     config: Optional[UpdateCustomerConfigResponse] = None
     r"""Configuration for the customer."""

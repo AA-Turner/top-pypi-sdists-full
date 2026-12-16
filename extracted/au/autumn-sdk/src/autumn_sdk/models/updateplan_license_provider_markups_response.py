@@ -1967,7 +1967,7 @@ class UpdatePlanVariantDetailsUpsertLicenseAdditionalCurrency(BaseModel):
     r"""Price amount in this currency. Set explicitly per currency, not converted from the base amount."""
 
 
-class UpdatePlanUpsertLicenseBasePriceResponseTypedDict(TypedDict):
+class UpdatePlanVariantDetailsUpsertLicenseBasePriceTypedDict(TypedDict):
     r"""Base price configuration for a plan."""
 
     amount: float
@@ -1982,7 +1982,7 @@ class UpdatePlanUpsertLicenseBasePriceResponseTypedDict(TypedDict):
     r"""Base price amounts in additional currencies. The base 'amount' is in the org's default currency."""
 
 
-class UpdatePlanUpsertLicenseBasePriceResponse(BaseModel):
+class UpdatePlanVariantDetailsUpsertLicenseBasePrice(BaseModel):
     r"""Base price configuration for a plan."""
 
     amount: float
@@ -2356,7 +2356,7 @@ class UpdatePlanVariantDetailsUpsertLicensePrice(BaseModel):
         return m
 
 
-UpdatePlanUpsertLicenseOnIncreaseResponse = Union[
+UpdatePlanVariantDetailsUpsertLicenseOnIncrease = Union[
     Literal[
         "bill_immediately",
         "prorate_immediately",
@@ -2368,7 +2368,7 @@ UpdatePlanUpsertLicenseOnIncreaseResponse = Union[
 r"""Billing behavior when quantity increases mid-cycle."""
 
 
-UpdatePlanUpsertLicenseOnDecreaseResponse = Union[
+UpdatePlanVariantDetailsUpsertLicenseOnDecrease = Union[
     Literal[
         "prorate",
         "prorate_immediately",
@@ -2381,22 +2381,22 @@ UpdatePlanUpsertLicenseOnDecreaseResponse = Union[
 r"""Credit behavior when quantity decreases mid-cycle."""
 
 
-class UpdatePlanUpsertLicenseProrationResponseTypedDict(TypedDict):
+class UpdatePlanVariantDetailsUpsertLicenseProrationTypedDict(TypedDict):
     r"""Proration settings for prepaid features. Controls mid-cycle quantity change billing."""
 
-    on_increase: UpdatePlanUpsertLicenseOnIncreaseResponse
+    on_increase: UpdatePlanVariantDetailsUpsertLicenseOnIncrease
     r"""Billing behavior when quantity increases mid-cycle."""
-    on_decrease: UpdatePlanUpsertLicenseOnDecreaseResponse
+    on_decrease: UpdatePlanVariantDetailsUpsertLicenseOnDecrease
     r"""Credit behavior when quantity decreases mid-cycle."""
 
 
-class UpdatePlanUpsertLicenseProrationResponse(BaseModel):
+class UpdatePlanVariantDetailsUpsertLicenseProration(BaseModel):
     r"""Proration settings for prepaid features. Controls mid-cycle quantity change billing."""
 
-    on_increase: UpdatePlanUpsertLicenseOnIncreaseResponse
+    on_increase: UpdatePlanVariantDetailsUpsertLicenseOnIncrease
     r"""Billing behavior when quantity increases mid-cycle."""
 
-    on_decrease: UpdatePlanUpsertLicenseOnDecreaseResponse
+    on_decrease: UpdatePlanVariantDetailsUpsertLicenseOnDecrease
     r"""Credit behavior when quantity decreases mid-cycle."""
 
 
@@ -2898,7 +2898,7 @@ class UpdatePlanVariantDetailsUpsertLicenseFeatureOverride(BaseModel):
         return m
 
 
-class UpdatePlanUpsertLicensePlanItemResponseTypedDict(TypedDict):
+class UpdatePlanVariantDetailsUpsertLicensePlanItemTypedDict(TypedDict):
     r"""Configuration for a feature item in a plan, including usage limits, pricing, and rollover settings."""
 
     feature_id: str
@@ -2917,7 +2917,7 @@ class UpdatePlanUpsertLicensePlanItemResponseTypedDict(TypedDict):
     r"""Reset configuration for consumable features. Omit for non-consumable features like seats."""
     price: NotRequired[UpdatePlanVariantDetailsUpsertLicensePriceTypedDict]
     r"""Pricing for usage beyond included units. Omit for free features."""
-    proration: NotRequired[UpdatePlanUpsertLicenseProrationResponseTypedDict]
+    proration: NotRequired[UpdatePlanVariantDetailsUpsertLicenseProrationTypedDict]
     r"""Proration settings for prepaid features. Controls mid-cycle quantity change billing."""
     rollover: NotRequired[UpdatePlanVariantDetailsUpsertLicenseRolloverTypedDict]
     r"""Rollover config for unused units. If set, unused included units carry over."""
@@ -2929,7 +2929,7 @@ class UpdatePlanUpsertLicensePlanItemResponseTypedDict(TypedDict):
     r"""Overrides fields of this item's feature for customers on this plan (e.g. a credit system's credit_schema)."""
 
 
-class UpdatePlanUpsertLicensePlanItemResponse(BaseModel):
+class UpdatePlanVariantDetailsUpsertLicensePlanItem(BaseModel):
     r"""Configuration for a feature item in a plan, including usage limits, pricing, and rollover settings."""
 
     feature_id: str
@@ -2955,7 +2955,7 @@ class UpdatePlanUpsertLicensePlanItemResponse(BaseModel):
     price: Optional[UpdatePlanVariantDetailsUpsertLicensePrice] = None
     r"""Pricing for usage beyond included units. Omit for free features."""
 
-    proration: Optional[UpdatePlanUpsertLicenseProrationResponse] = None
+    proration: Optional[UpdatePlanVariantDetailsUpsertLicenseProration] = None
     r"""Proration settings for prepaid features. Controls mid-cycle quantity change billing."""
 
     rollover: Optional[UpdatePlanVariantDetailsUpsertLicenseRollover] = None
@@ -3067,7 +3067,7 @@ UpdatePlanVariantDetailsUpsertLicenseIntervalUnion = TypeAliasType(
 r"""Match items with this interval. Accepts either a BillingInterval (price-side) or a ResetInterval (reset-side, includes day/hour/minute) so price-less items keyed by reset.interval can be disambiguated."""
 
 
-class UpdatePlanUpsertLicensePlanItemFilterResponseTypedDict(TypedDict):
+class UpdatePlanVariantDetailsUpsertLicensePlanItemFilterTypedDict(TypedDict):
     r"""Filter for matching plan items. All provided fields must match (AND)."""
 
     feature_id: NotRequired[str]
@@ -3084,7 +3084,7 @@ class UpdatePlanUpsertLicensePlanItemFilterResponseTypedDict(TypedDict):
     r"""Match items whose grant equals this included usage. Omitted is a wildcard."""
 
 
-class UpdatePlanUpsertLicensePlanItemFilterResponse(BaseModel):
+class UpdatePlanVariantDetailsUpsertLicensePlanItemFilter(BaseModel):
     r"""Filter for matching plan items. All provided fields must match (AND)."""
 
     feature_id: Optional[str] = None
@@ -3123,20 +3123,24 @@ class UpdatePlanUpsertLicensePlanItemFilterResponse(BaseModel):
         return m
 
 
-class UpdatePlanUpsertLicenseCustomizeResponseTypedDict(TypedDict):
-    price: NotRequired[Nullable[UpdatePlanUpsertLicenseBasePriceResponseTypedDict]]
-    add_items: NotRequired[List[UpdatePlanUpsertLicensePlanItemResponseTypedDict]]
+class UpdatePlanVariantDetailsUpsertLicenseCustomizeTypedDict(TypedDict):
+    price: NotRequired[
+        Nullable[UpdatePlanVariantDetailsUpsertLicenseBasePriceTypedDict]
+    ]
+    add_items: NotRequired[List[UpdatePlanVariantDetailsUpsertLicensePlanItemTypedDict]]
     remove_items: NotRequired[
-        List[UpdatePlanUpsertLicensePlanItemFilterResponseTypedDict]
+        List[UpdatePlanVariantDetailsUpsertLicensePlanItemFilterTypedDict]
     ]
 
 
-class UpdatePlanUpsertLicenseCustomizeResponse(BaseModel):
-    price: OptionalNullable[UpdatePlanUpsertLicenseBasePriceResponse] = UNSET
+class UpdatePlanVariantDetailsUpsertLicenseCustomize(BaseModel):
+    price: OptionalNullable[UpdatePlanVariantDetailsUpsertLicenseBasePrice] = UNSET
 
-    add_items: Optional[List[UpdatePlanUpsertLicensePlanItemResponse]] = None
+    add_items: Optional[List[UpdatePlanVariantDetailsUpsertLicensePlanItem]] = None
 
-    remove_items: Optional[List[UpdatePlanUpsertLicensePlanItemFilterResponse]] = None
+    remove_items: Optional[
+        List[UpdatePlanVariantDetailsUpsertLicensePlanItemFilter]
+    ] = None
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
@@ -3169,7 +3173,9 @@ class UpdatePlanUpsertLicenseResponseTypedDict(TypedDict):
     version_slug: NotRequired[str]
     included: NotRequired[int]
     prepaid_only: NotRequired[bool]
-    customize: NotRequired[Nullable[UpdatePlanUpsertLicenseCustomizeResponseTypedDict]]
+    customize: NotRequired[
+        Nullable[UpdatePlanVariantDetailsUpsertLicenseCustomizeTypedDict]
+    ]
     metadata: NotRequired[Dict[str, Any]]
 
 
@@ -3182,7 +3188,7 @@ class UpdatePlanUpsertLicenseResponse(BaseModel):
 
     prepaid_only: Optional[bool] = None
 
-    customize: OptionalNullable[UpdatePlanUpsertLicenseCustomizeResponse] = UNSET
+    customize: OptionalNullable[UpdatePlanVariantDetailsUpsertLicenseCustomize] = UNSET
 
     metadata: Optional[Dict[str, Any]] = None
 

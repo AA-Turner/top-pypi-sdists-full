@@ -47,7 +47,6 @@ from __future__ import annotations
 
 import json
 import os
-import socket
 import time
 from pathlib import Path
 from typing import Any
@@ -106,10 +105,9 @@ def pid_namespace() -> str | None:
     where the platform has none to name. Two processes can only judge each
     other's pids inside the same one: a container sharing HOME with its host
     sees a different pid space under the same directory."""
-    try:
-        return os.readlink("/proc/self/ns/pid")
-    except OSError:
-        return None
+    from probe.foundation.identity import get_pid_namespace
+
+    return get_pid_namespace()
 
 
 def is_local(entry: dict[str, Any]) -> bool:
@@ -119,10 +117,13 @@ def is_local(entry: dict[str, Any]) -> bool:
     that mount it; judging another machine's pid here reads a live run as
     dead (review of #2049). An entry that names no namespace (an older SDK)
     is judged by its host alone."""
-    if entry.get("host") != socket.gethostname():
+    from probe.foundation.identity import ProcessIdentity
+
+    host, pidns = entry.get("host"), entry.get("pidns")
+    if not isinstance(host, str) or not host:
         return False
-    recorded = entry.get("pidns")
-    return recorded is None or recorded == pid_namespace()
+    pid = entry.get("pid")
+    return ProcessIdentity(host, pidns if isinstance(pidns, str) else None, pid if isinstance(pid, int) else 0).is_local()
 
 
 def _create_time(pid: int) -> float | None:
@@ -160,6 +161,8 @@ def register(
     process's death to the server, not only as a span. ``ppid`` (this process's
     parent when ``pid`` is not given) lets a `probe exec` launcher find its own
     child's entry (`Run._release_dead_writer`)."""
+    from probe.foundation.identity import get_host_name  # first use: off the service's import path
+
     try:
         d = Path(directory) if directory is not None else default_dir()
         d.mkdir(parents=True, exist_ok=True)
@@ -173,7 +176,7 @@ def register(
             # Together with the pid, this is the identity. See the module note.
             "create_time": _create_time(this_pid),
             "registered_at": time.time(),
-            "host": socket.gethostname(),
+            "host": get_host_name(),
             # With the host, where the pid means anything (see `is_local`).
             "pidns": pid_namespace(),
             # WHERE to report what happens to this run. The agent is a separate

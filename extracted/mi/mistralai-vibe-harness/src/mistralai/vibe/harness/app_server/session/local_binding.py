@@ -140,6 +140,8 @@ class SessionResidency:
     journal: SessionJournal | None
     workspace: LocalSessionWorkspace
     session_resources: tuple[LocalSessionResource, ...]
+    # This Session's own process gateway (falls back to the root workspace's when unset).
+    process_gateway: BackgroundProcessGateway | None = None
     # The loaded execution; ``None`` while the Session is unloaded or ended.
     worker: LocalSessionExecution | None = None
     # The binding of a Session reopened without restoring its Runtime, which its first command

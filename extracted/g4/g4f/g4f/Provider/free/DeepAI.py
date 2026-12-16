@@ -4,7 +4,7 @@ import uuid
 import re
 import hashlib
 from aiohttp import ClientSession, FormData
-from typing import AsyncGenerator
+from typing import Any, Optional, AsyncGenerator
 
 from ...typing import AsyncResult, Messages
 from ..base_provider import AsyncGeneratorProvider, ProviderModelMixin
@@ -32,7 +32,7 @@ class DeepAI(AsyncGeneratorProvider, ProviderModelMixin):
     model_aliases = {"gpt-4": "standard"}
 
     @classmethod
-    def get_model(cls, model: str) -> str:
+    def get_model(cls, model: str, **kwargs: Any) -> str:
         if model in cls.models:
             return model
         return cls.default_model
@@ -41,10 +41,10 @@ class DeepAI(AsyncGeneratorProvider, ProviderModelMixin):
     async def upload_file(
         cls,
         session: ClientSession,
-        headers: dict,
+        headers: dict[str, Any],
         file_data: bytes,
         filename: str,
-        proxy: str = None,
+        proxy: Optional[str] = None,
     ) -> str:
         import mimetypes
 
@@ -71,7 +71,7 @@ class DeepAI(AsyncGeneratorProvider, ProviderModelMixin):
                 )
             res_json = await response.json()
             if res_json.get("success"):
-                return res_json["attachment"]["uuid"]
+                return str(res_json["attachment"]["uuid"])
             raise RuntimeError(f"Failed to upload file: {res_json}")
 
     @classmethod
@@ -96,10 +96,10 @@ class DeepAI(AsyncGeneratorProvider, ProviderModelMixin):
         cls,
         model: str,
         messages: Messages,
-        proxy: str = None,
-        api_key: str = None,
-        **kwargs,
-    ) -> AsyncGenerator:
+        proxy: Optional[str] = None,
+        api_key: Optional[str] = None,
+        **kwargs: Any,
+    ) -> AsyncGenerator[Any, Any]:
         model = cls.get_model(model)
 
         user_agent = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36"
@@ -137,7 +137,7 @@ class DeepAI(AsyncGeneratorProvider, ProviderModelMixin):
                     img_resp.raise_for_status()
                     img_res_json = await img_resp.json()
                     if "output_url" in img_res_json:
-                        yield ImageResponse(img_res_json["output_url"], alt=prompt)
+                        yield ImageResponse(img_res_json["output_url"], alt=str(prompt))
                 return
 
             # Extract files from kwargs (g4f standard for image uploads)
@@ -153,9 +153,10 @@ class DeepAI(AsyncGeneratorProvider, ProviderModelMixin):
 
             # Also extract any images hidden directly in messages (if structured that way)
             for msg in messages:
-                if "image" in msg and msg.get("image"):
-                    file_data = to_bytes(msg["image"])
-                    name = msg.get("filename", "image.png")
+                raw_msg: dict[str, Any] = dict(msg)
+                if raw_msg.get("image"):
+                    file_data = to_bytes(raw_msg["image"])
+                    name = str(raw_msg.get("filename", "image.png"))
                     file_uuid = await cls.upload_file(
                         session, headers, file_data, name, proxy=proxy
                     )
@@ -252,7 +253,7 @@ class DeepAI(AsyncGeneratorProvider, ProviderModelMixin):
                                     img_res_json = await img_resp.json()
                                     if "output_url" in img_res_json:
                                         yield ImageResponse(
-                                            img_res_json["output_url"], alt=image_prompt
+                                            img_res_json["output_url"], alt=str(image_prompt)
                                         )
                             except Exception as e:
                                 pass

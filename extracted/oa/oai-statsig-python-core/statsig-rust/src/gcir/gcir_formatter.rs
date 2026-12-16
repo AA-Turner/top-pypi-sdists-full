@@ -48,7 +48,7 @@ pub enum GCIRResponseFormat {
 }
 
 pub trait GCIRHashable {
-    fn create_hash(&self, name: &InternedString) -> u64;
+    fn create_hash(&self, name: &InternedString, omit_gate_versions: bool) -> u64;
 }
 
 impl GCIRResponseFormat {
@@ -167,7 +167,7 @@ impl GCIRFormatter {
                 time: context.specs_data.time,
                 has_updates: true,
                 hash_used: options.get_hash_algorithm().to_string(),
-                user: context.user.to_loggable(),
+                user: context.user.with_snapshot(context.specs_data).to_loggable(),
                 sdk_params: HashMap::new(),
                 sdk_configs,
                 evaluated_keys,
@@ -223,7 +223,7 @@ impl GCIRFormatter {
             time: context.specs_data.time,
             has_updates: true,
             hash_used: options.get_hash_algorithm().to_string(),
-            user: context.user.to_loggable(),
+            user: context.user.with_snapshot(context.specs_data).to_loggable(),
             pa_hash: context.user.get_hashed_private_attributes(),
             sdk_params: HashMap::new(),
             sdk_configs: get_client_sdk_configs(context),
@@ -283,7 +283,7 @@ impl GCIRFormatter {
             time: context.specs_data.time,
             has_updates: true,
             hash_used: options.get_hash_algorithm().to_string(),
-            user: context.user.to_loggable(),
+            user: context.user.with_snapshot(context.specs_data).to_loggable(),
             pa_hash: context.user.get_hashed_private_attributes(),
             sdk_params: HashMap::new(),
             evaluated_keys,
@@ -346,7 +346,7 @@ pub struct GCIRSessionReplayInfo {
 }
 
 impl GCIRHashable for GCIRSessionReplayInfo {
-    fn create_hash(&self, _: &InternedString) -> u64 {
+    fn create_hash(&self, _: &InternedString, _: bool) -> u64 {
         let mut hash_array = vec![
             opt_bool_to_hashable(&self.can_record_session),
             opt_bool_to_hashable(&self.recording_blocked),
@@ -440,7 +440,7 @@ fn get_session_replay_info(
                     Some(passes_session_replay_sampling(session_replay_bucket, *rate));
             }
             if options.previous_response_hash.is_some() {
-                event_triggers_hash.push(new_trigger.create_hash(key));
+                event_triggers_hash.push(new_trigger.create_hash(key, false));
             }
             new_event_triggers.insert(key.unperformant_to_string(), new_trigger);
         }
@@ -461,7 +461,7 @@ fn get_session_replay_info(
                     Some(passes_session_replay_sampling(session_replay_bucket, *rate));
             }
             if options.previous_response_hash.is_some() {
-                exposure_triggers_hash.push(new_trigger.create_hash(key));
+                exposure_triggers_hash.push(new_trigger.create_hash(key, false));
             }
             new_exposure_triggers.insert(
                 context
@@ -478,7 +478,7 @@ fn get_session_replay_info(
 
     if options.previous_response_hash.is_some() {
         let combined_hashes = vec![
-            session_replay_info.create_hash(InternedString::empty_ref()),
+            session_replay_info.create_hash(InternedString::empty_ref(), false),
             hashing::hash_unordered(event_triggers_hash),
             hashing::hash_unordered(exposure_triggers_hash),
         ];

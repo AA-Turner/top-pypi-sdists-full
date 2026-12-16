@@ -4,9 +4,15 @@
 MCP catalogs and results. Raw MCP SDK models do not cross this adapter.
 """
 
+import json
+import math
+import random
 import re
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+import time
+from asyncio import sleep as _sleep
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager, nullcontext
+from dataclasses import dataclass
 from http import HTTPStatus
 from typing import Annotated, Any, Literal, Protocol, cast
 
@@ -34,7 +40,7 @@ from ..capabilities.plugins.mcp import (
     McpSourceUnavailableError,
     McpToolCallRequest,
 )
-from ..http import shown_origin
+from ..http import env_proxy_transport, parse_retry_after, shown_origin
 from ..http_pool import HttpTransportPool
 from ..logging import bound_log_ids, get_logger
 from ..model import RuntimeModel
@@ -57,6 +63,8 @@ logger = get_logger(__name__)
 _HTTP_URL_ADAPTER = TypeAdapter(AnyHttpUrl)
 # The statuses of a server that refuses the credential a request sent, or the lack of one.
 _CREDENTIAL_REFUSALS = (HTTPStatus.UNAUTHORIZED, HTTPStatus.FORBIDDEN)
+_RETRY_STATUSES = frozenset({502, 503, 504})
+_RETRY_METHODS = frozenset({"initialize", "notifications/initialized", "tools/list"})
 # `WWW-Authenticate` grammar (RFC 9110 section 11.6.1): comma-separated challenges, each a scheme
 # followed by a token68 or by `name=value` parameters, where a value is a token or a quoted string.
 _TOKEN = r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+"
@@ -66,6 +74,29 @@ _AUTH_ELEMENT = re.compile(rf"(?:[^\",]|{_QUOTED_STRING})+")
 _TOKEN68 = re.compile(r"[A-Za-z0-9\-._~+/]+=*")
 _AUTH_PARAM = re.compile(rf"({_TOKEN})[ \t]*=[ \t]*(?:{_TOKEN}|{_QUOTED_STRING})")
 _AUTH_CHALLENGE = re.compile(rf"({_TOKEN})(?:[ \t]+(.*))?", re.DOTALL)
+
+
+@dataclass(frozen=True, slots=True)
+class McpHttpRetryPolicy:
+    """Operator-owned retry budget for transient HTTP 5xx during MCP pre-call steps."""
+
+    max_retries: int = 2
+    base_delay_seconds: float = 0.25
+    max_delay_seconds: float = 2.0
+
+    def __post_init__(self) -> None:
+        if isinstance(self.max_retries, bool) or self.max_retries < 0:
+            raise ValueError("max_retries must be >= 0")
+        if not math.isfinite(self.base_delay_seconds) or self.base_delay_seconds < 0:
+            raise ValueError("base_delay_seconds must be finite and >= 0")
+        if (
+            not math.isfinite(self.max_delay_seconds)
+            or self.max_delay_seconds < self.base_delay_seconds
+        ):
+            raise ValueError("max_delay_seconds must be finite and >= base_delay_seconds")
+
+
+DEFAULT_MCP_HTTP_RETRY_POLICY = McpHttpRetryPolicy()
 
 
 class McpHttpEndpoint(RuntimeModel):
@@ -110,8 +141,14 @@ class McpHttpClient(Protocol):
 class StreamableHttpMcpClient(McpHttpClient):
     """Perform MCP operations through the SDK's Streamable HTTP transport."""
 
-    def __init__(self, *, http_transport_pool: HttpTransportPool | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        http_transport_pool: HttpTransportPool | None = None,
+        retry_policy: McpHttpRetryPolicy = DEFAULT_MCP_HTTP_RETRY_POLICY,
+    ) -> None:
         self._http_transport_pool = http_transport_pool
+        self._retry_policy = retry_policy
 
     async def list_tools(
         self,
@@ -123,6 +160,8 @@ class StreamableHttpMcpClient(McpHttpClient):
                 startup_timeout_seconds=request.startup_timeout_seconds,
                 read_timeout_seconds=request.startup_timeout_seconds,
                 http_transport_pool=self._http_transport_pool,
+                allow_retry=lambda: True,
+                retry_policy=self._retry_policy,
             ) as (session, initialized):
                 result = await session.list_tools()
                 return McpToolCatalog(
@@ -146,6 +185,8 @@ class StreamableHttpMcpClient(McpHttpClient):
                 startup_timeout_seconds=request.startup_timeout_seconds,
                 read_timeout_seconds=request.tool_timeout_seconds,
                 http_transport_pool=self._http_transport_pool,
+                allow_retry=lambda: step != "tools/call",
+                retry_policy=self._retry_policy,
             ) as (session, _initialized):
                 # The MCP SDK checks a result against its tool's output schema, and lists the
                 # tools to learn the schema when this session has not. Listing first keeps that
@@ -207,6 +248,8 @@ async def _open_mcp_session(
     startup_timeout_seconds: float,
     read_timeout_seconds: float,
     http_transport_pool: HttpTransportPool | None = None,
+    allow_retry: Callable[[], bool] = lambda: False,
+    retry_policy: McpHttpRetryPolicy = DEFAULT_MCP_HTTP_RETRY_POLICY,
 ) -> AsyncIterator[tuple[McpClientSession, InitializeResult]]:
     client_kwargs: dict[str, Any] = {
         # HTTPX strips Authorization across origins but forwards every other header, so a
@@ -220,11 +263,18 @@ async def _open_mcp_session(
         ),
     }
     try:
-        if http_transport_pool is not None:
+        base_cm = (
+            http_transport_pool.borrow_transport(pool_class="mcp", http_module=MCP_HTTP)
+            if http_transport_pool is not None
+            else nullcontext(
+                env_proxy_transport(MCP_HTTP, verify=MCP_HTTP.create_ssl_context(trust_env=True))
+            )
+        )
+        async with base_cm as base:
+            transport = _PreCallRetryTransport(
+                base, allow_retry, time.monotonic() + startup_timeout_seconds, retry_policy
+            )
             async with (
-                http_transport_pool.borrow_transport(
-                    pool_class="mcp", http_module=MCP_HTTP
-                ) as transport,
                 MCP_HTTP.AsyncClient(
                     **client_kwargs,
                     transport=transport,
@@ -242,24 +292,74 @@ async def _open_mcp_session(
             ):
                 initialized = await session.initialize()
                 yield session, initialized
-        else:
-            async with (
-                MCP_HTTP.AsyncClient(**client_kwargs) as http_client,
-                streamable_http_client(
-                    endpoint.url, **capped_mcp_stream_options(http_client)
-                ) as streams,
-                McpClientSession(
-                    streams[0],
-                    streams[1],
-                    read_timeout_seconds=mcp_timeout(startup_timeout_seconds),
-                ) as session,
-            ):
-                initialized = await session.initialize()
-                yield session, initialized
     except ExceptionGroup as group:
         # The MCP SDK runs its transport in task groups, whose message names none of the
         # errors inside, so a caller reporting it would hide the failure from the model.
         raise _request_error(group, sent_credentials=bool(endpoint.headers)) from group
+
+
+class _PreCallRetryTransport(MCP_HTTP.AsyncBaseTransport):
+    def __init__(
+        self,
+        transport: Any,
+        allow_retry: Callable[[], bool],
+        deadline: float,
+        retry_policy: McpHttpRetryPolicy = DEFAULT_MCP_HTTP_RETRY_POLICY,
+    ) -> None:
+        self._transport = transport
+        self._allow_retry = allow_retry
+        self._deadline = deadline
+        self._retry_policy = retry_policy
+
+    async def handle_async_request(self, request: Any) -> Any:
+        policy = self._retry_policy
+        method = (
+            (_jsonrpc_body(request) or {}).get("method")
+            if policy.max_retries > 0 and self._allow_retry()
+            else None
+        )
+        if not isinstance(method, str) or method not in _RETRY_METHODS:
+            return await self._transport.handle_async_request(request)
+        attempt = 0
+        while True:
+            response = await self._transport.handle_async_request(request)
+            if attempt >= policy.max_retries or response.status_code not in _RETRY_STATUSES:
+                return response
+            retry_after = parse_retry_after(response.headers.get("retry-after"))
+            base = (
+                retry_after
+                if retry_after is not None
+                else policy.base_delay_seconds * (2 ** min(attempt, 64))
+            )
+            delay = min(
+                base + random.uniform(0.0, policy.base_delay_seconds), policy.max_delay_seconds
+            )
+            if delay >= self._deadline - time.monotonic():
+                return response
+            attempt += 1
+            await response.aclose()
+            logger.warning(
+                "mcp_http_pre_call_retry",
+                server=shown_origin(str(request.url)),
+                method=method,
+                status_code=response.status_code,
+                attempt=attempt,
+                delay_seconds=round(delay, 3),
+            )
+            await _sleep(delay)
+
+    async def aclose(self) -> None:
+        await self._transport.aclose()
+
+
+def _jsonrpc_body(request: Any) -> dict[str, Any] | None:
+    if request.method != "POST":
+        return None
+    try:
+        payload = json.loads(request.content)
+    except (MCP_HTTP.RequestNotRead, ValueError, UnicodeDecodeError):
+        return None
+    return payload if isinstance(payload, dict) else None
 
 
 # `Any`: `MCP_HTTP` is `httpx` or `httpx2`, picked at import, so no one response type fits.
@@ -269,7 +369,15 @@ async def _raise_for_refusal(response: Any) -> None:
     # before the transport reads the response keeps both, as MCP 1 does with its own raise. The
     # text names the status alone: the MCP SDK logs it, and `raise_for_status()` would quote the
     # request URL, which can carry a credential, and the server's reason phrase.
-    if response.status_code in _CREDENTIAL_REFUSALS or _serves_no_mcp_here(response):
+    # Also raise on transient 5xx JSON-RPC requests (not notifications) so MCP 2 keeps the status.
+    if (
+        response.status_code in _CREDENTIAL_REFUSALS
+        or _serves_no_mcp_here(response)
+        or (
+            response.status_code in _RETRY_STATUSES
+            and (_jsonrpc_body(response.request) or {}).get("id") is not None
+        )
+    ):
         raise MCP_HTTP.HTTPStatusError(
             f"HTTP {response.status_code}", request=response.request, response=response
         )
@@ -387,13 +495,16 @@ class McpHttpCapabilityHost(McpCapabilityHost):
         client: McpHttpClient | None = None,
         *,
         http_transport_pool: HttpTransportPool | None = None,
+        retry_policy: McpHttpRetryPolicy = DEFAULT_MCP_HTTP_RETRY_POLICY,
     ) -> None:
         self._client = (
             client
             if client is not None
             else (
-                StreamableHttpMcpClient(http_transport_pool=http_transport_pool)
-                if http_transport_pool is not None
+                StreamableHttpMcpClient(
+                    http_transport_pool=http_transport_pool, retry_policy=retry_policy
+                )
+                if http_transport_pool is not None or retry_policy != DEFAULT_MCP_HTTP_RETRY_POLICY
                 else StreamableHttpMcpClient()
             )
         )
@@ -632,12 +743,14 @@ def _describe_error(error: BaseException) -> str:
 
 
 __all__ = [
+    "DEFAULT_MCP_HTTP_RETRY_POLICY",
     "McpCredentialRejectedError",
     "McpCredentialUnavailableError",
     "McpHttpCapabilityHost",
     "McpHttpClient",
     "McpHttpEndpoint",
     "McpHttpListToolsRequest",
+    "McpHttpRetryPolicy",
     "McpHttpToolCallRequest",
     "McpOAuthRequiredError",
     "McpRequestError",

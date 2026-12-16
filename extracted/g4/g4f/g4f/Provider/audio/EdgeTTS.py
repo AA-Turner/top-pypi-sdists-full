@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import random
 import asyncio
+from typing import Any, Optional
 
 try:
     import edge_tts
@@ -29,12 +30,12 @@ class EdgeTTS(AsyncGeneratorProvider, ProviderModelMixin):
     default_format = "mp3"
 
     @classmethod
-    def get_models(cls) -> list[str]:
+    def get_models(cls, **kwargs: Any) -> list[str]:
         if not cls.models:
             voices = run_async(VoicesManager.create())
             cls.default_model = voices.find(Locale=cls.default_locale)[0]["Name"]
             cls.models = [voice["Name"] for voice in voices.voices]
-            cls.audio_models = cls.models
+            cls.audio_models = cls.models  # type: ignore[assignment]  # a list of voices
         return cls.models
 
     @classmethod
@@ -42,10 +43,10 @@ class EdgeTTS(AsyncGeneratorProvider, ProviderModelMixin):
         cls,
         model: str,
         messages: Messages,
-        proxy: str = None,
-        prompt: str = None,
-        audio: dict = {},
-        **kwargs,
+        proxy: Optional[str] = None,
+        prompt: Optional[str] = None,
+        audio: dict[str, Any] = {},
+        **kwargs: Any,
     ) -> AsyncResult:
         prompt = get_last_message(messages, prompt)
         if not prompt:
@@ -56,7 +57,7 @@ class EdgeTTS(AsyncGeneratorProvider, ProviderModelMixin):
             if "locale" in audio:
                 voices = voices.find(Locale=audio["locale"])
             elif audio.get("language", cls.default_language) != cls.default_language:
-                if "-" in audio.get("language"):
+                if "-" in str(audio.get("language")):
                     voices = voices.find(Locale=audio.get("language"))
                 else:
                     voices = voices.find(Language=audio.get("language"))

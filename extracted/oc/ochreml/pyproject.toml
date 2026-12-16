@@ -4,14 +4,14 @@ build-backend = "maturin"
 
 [project]
 name = "ochreml"
-version = "0.3.7"
+version = "1.0.0"
 description = "Fast Rust Machine Learning & Deep Learning library for Python with zero-dependency CLI & MCP server (*^▽^*)"
 readme = "README.md"
 requires-python = ">=3.9"
 license = { text = "MIT OR Apache-2.0" }
 keywords = ["machine-learning", "deep-learning", "scikit-learn", "rust", "pyo3", "cuda", "wgpu", "tpu", "cli", "mcp"]
 classifiers = [
-    "Development Status :: 4 - Beta",
+    "Development Status :: 5 - Production/Stable",
     "Intended Audience :: Developers",
     "Intended Audience :: Science/Research",
     "Programming Language :: Rust",
@@ -31,6 +31,7 @@ Donate = "https://trakteer.id/arufafa/tip"
 ochreml = "ochreml._cli:main"
 
 [tool.maturin]
+manifest-path = "crates/ochreml-py/Cargo.toml"
 python-source = "python"
 module-name = "ochreml._ochreml"
-features = ["pyo3/extension-module"]
+features = ["extension-module"]

@@ -22,7 +22,9 @@ class PartnerCustomerCreate:
         external_id (str): Your own id for the customer.
         email (str):
         name (str | Unset):
-        country (str | Unset): ISO 3166-1 alpha-2. Used for tax determination and on the invoice.
+        country (str | Unset): ISO 3166-1 alpha-2. Used for tax determination and on the invoice. On a re-POST for a
+            customer already linked, it fills a country we do not yet hold and is otherwise ignored (a held country is never
+            overwritten; the fill is audited).
         currency (str | Unset):  Default: 'USD'.
         attribution (PartnerCustomerCreateAttribution | Unset): Optional. Where YOU say this customer came from — your
             own first-party attribution: `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content`, `gclid`,

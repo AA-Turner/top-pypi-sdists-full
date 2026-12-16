@@ -85,6 +85,7 @@ SPEC_ROUTES_WITHOUT_SDK = {
     "/api/v2/ai/llm/complete": "Completion (wrapped via utils/chat/complete.py)",
     "/api/v2/ai/llm/detokenize": "Detokenize (wrapped via utils/chat/detokenize.py)",
     "/api/v2/ai/llm/tokenize": "Tokenize (wrapped via utils/chat/tokenize.py)",
+    "/api/v2/ai/embeddings/text": "Text embedding for semantic search in the UI (no SDK flow)",
     # File operations (multipart upload/download, not yet SDK-wrapped)
     "/api/v1/files/content/{os_workspace}/{entity_id}": "Database-stored file content",
     "/api/v1/files/download-blob/{filename}": "Blob download",

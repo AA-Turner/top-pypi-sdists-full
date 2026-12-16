@@ -18,6 +18,8 @@ class RunView:
     pending_bytes: int = 0
     held: int = 0
     failed: int = 0
+    #: Of ``failed``: kept unsent, as they may already be in Probe (`RunCount.unsent`; counted from the folders only).
+    unsent: int = 0
     discarded: int = 0
     #: Writes the server refused for good, dead letters or in discarded/ (counted from the folders only).
     set_aside: int = 0
@@ -86,19 +88,25 @@ def read_records(queues: list, run_ref: str) -> RunView:
 
 
 def count_run(
-    queues: list, run_ref: str, tallies: dict | None = None, *, min_epoch: int | None = None
+    queues: list,
+    run_ref: str,
+    tallies: dict | None = None,
+    *,
+    min_epoch: int | None = None,
+    lock_timeout: float | None = None,
 ) -> RunView:
     """This run counted from the folders themselves: the one full check (R10). Each queue under
     its append lock, the lock `outbox/held` moves writes under, so a write let out of held/
     between two listings is never read as gone. ``tallies``: kept across counts (each file parsed
-    once). ``min_epoch``: leave out an older attempt's writes (the server refuses them)."""
+    once). ``min_epoch``: leave out an older attempt's writes (the server refuses them). ``lock_timeout``: raise
+    `AppendLockBusy` past it instead of waiting on a held append lock."""
     from probe.foundation.durable.durable import file_lock
 
     view = RunView()
     tallies = {} if tallies is None else tallies
     for queue in queues:
         tally = tallies.setdefault(str(queue.dir), QueueTally(queue))
-        with file_lock(queue.append_lock):
+        with file_lock(queue.append_lock, timeout=lock_timeout):
             counts, _ = tally.count({run_ref: min_epoch} if min_epoch is not None else None)
         run = counts.get(run_ref)
         if run is None:
@@ -107,10 +115,19 @@ def count_run(
         view.pending_bytes += run.pending_bytes
         view.held += run.held
         view.failed += run.failed
+        view.unsent += run.unsent
         view.discarded += run.discarded
         view.set_aside += run.set_aside
         view.best_effort += run.best_effort
     return view
+
+
+def has_nothing_left(journal: Any, run_ref: str, *, min_epoch: int | None = None, lock_timeout: float = 1.0) -> bool:
+    """Whether this machine's outbox holds nothing of the run (`count_run`): nothing to send, held, refused or set
+    aside. What lets a job end its run token (audit 12-13 T3b): a retry or a drain would send with it. A queue lock
+    held past ``lock_timeout`` raises `AppendLockBusy` (the caller then does not end the token)."""
+    left = count_run(worker_queues(journal), run_ref, min_epoch=min_epoch, lock_timeout=lock_timeout)
+    return not (left.pending or left.held or left.best_effort or left.failed or left.set_aside)
 
 
 def queues_holding(queues: list, run_ref: str, *, min_epoch: int | None = None) -> list:

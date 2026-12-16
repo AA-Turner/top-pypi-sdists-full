@@ -9,6 +9,7 @@ pub struct SpecsResponseParseOptions {
     preserve_session_update_mode: bool,
     skip_unhydrated_dynamic_configs_for_preload: bool,
     strict_full: bool,
+    defer_lazy_dynamic_configs: bool,
 }
 
 impl Default for SpecsResponseParseOptions {
@@ -22,7 +23,17 @@ impl SpecsResponseParseOptions {
         preserve_session_update_mode: false,
         skip_unhydrated_dynamic_configs_for_preload: false,
         strict_full: false,
+        defer_lazy_dynamic_configs: false,
     };
+
+    pub(crate) const fn with_lazy_dynamic_configs(mut self, enabled: bool) -> Self {
+        self.defer_lazy_dynamic_configs = enabled;
+        self
+    }
+
+    pub(crate) const fn should_defer_lazy_dynamic_configs(self) -> bool {
+        self.defer_lazy_dynamic_configs
+    }
 
     pub const fn preserving_session_update_mode() -> Self {
         Self {
@@ -89,6 +100,12 @@ pub(crate) fn with_parse_options<T>(
     let previous = CURRENT_PARSE_OPTIONS.with(|current| current.replace(options));
     let _guard = ParseOptionsGuard { previous };
     callback()
+}
+
+pub(crate) fn should_defer_lazy_dynamic_configs() -> bool {
+    CURRENT_PARSE_OPTIONS
+        .with(Cell::get)
+        .should_defer_lazy_dynamic_configs()
 }
 
 pub(crate) fn is_strict_full() -> bool {

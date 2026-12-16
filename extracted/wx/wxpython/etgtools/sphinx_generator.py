@@ -39,7 +39,7 @@ from sphinxtools.utilities import ODict
 from sphinxtools.utilities import convertToPython
 from sphinxtools.utilities import writeSphinxOutput
 from sphinxtools.utilities import findWidgetScreenshots, makeSummary, pickleItem
-from sphinxtools.utilities import chopDescription, pythonizeType, wx2Sphinx
+from sphinxtools.utilities import chopDescription, pythonizeType, pythonizeTypeHint, wx2Sphinx
 from sphinxtools.utilities import pickleClassInfo, pickleFunctionInfo, isNumeric
 from sphinxtools.utilities import underscore2Capitals, countSpaces
 from sphinxtools.utilities import formatContributedSnippets
@@ -48,7 +48,7 @@ from sphinxtools.utilities import textfile_open
 
 from sphinxtools.constants import VERSION, REMOVED_LINKS, SECTIONS
 from sphinxtools.constants import MAGIC_METHODS, MODULENAME_REPLACE
-from sphinxtools.constants import IGNORE
+from sphinxtools.constants import IGNORE, SECTION_ENUMS
 from sphinxtools.constants import SPHINXROOT, DOXYROOT
 from sphinxtools.constants import SNIPPETROOT, TABLEROOT, OVERVIEW_IMAGES_ROOT
 from sphinxtools.constants import DOCSTRING_KEY
@@ -521,6 +521,20 @@ class ParameterList(Node):
             name = pdef.name
             parameter = Parameter(self, pdef)
             self.py_parameters[name] = parameter
+
+        # Methods added by the etg scripts have no parameters from the XML, so
+        # use the type hints from their signature
+        if not self.py_parameters and isinstance(xml_item, extractors.CppMethodDef):
+            if xml_item.signature is None:
+                xml_item.makePyArgsString()
+            for arg in xml_item.signature:
+                if (arg.is_fake or arg.name == 'self' or
+                        arg.position_type in (ParameterType.VAR_ARGS, ParameterType.KWARGS)):
+                    continue
+                pdef = extractors.ParamDef(name=arg.name)
+                parameter = Parameter(self, pdef)
+                parameter.type = pythonizeTypeHint(arg.type_hint or '')
+                self.py_parameters[arg.name] = parameter
 
 
     # -----------------------------------------------------------------------
@@ -1530,7 +1544,11 @@ class XRef(Node):
         if stripped in IGNORE:
             return space_before + text + space_after + tail
 
-        if ' ' in stripped or 'overview' in values:
+        section = refid.split('_1')[-1]
+        if section in SECTION_ENUMS:
+            text = ':ref:`%s <%s>`' % (stripped, SECTION_ENUMS[section])
+
+        elif ' ' in stripped or 'overview' in values:
             if 'classwx_' in refid:
                 ref = 1000
                 if '_1' in refid:
@@ -1608,7 +1626,18 @@ class XRef(Node):
         else:
             text = ':ref:`%s`' % wx2Sphinx(stripped)[1]
 
-        return space_before + text + space_after + convertToPython(tail)
+        tail = convertToPython(tail)
+        if (tail[:1].isalnum() and not original[-1:].isspace()
+                and text.rstrip().endswith('`')):
+            if original.endswith(')'):
+                # A suffix after a function, like "Show()s", which ReST only
+                # accepts after an escaped space
+                return space_before + text.rstrip() + '\\ ' + tail
+            # Doxygen ends a reference's quoted text at a line break, so the
+            # space before the rest of it is lost
+            return space_before + text.rstrip() + ' ' + tail
+
+        return space_before + text + space_after + tail
 
 
 # ----------------------------------------------------------------------- #

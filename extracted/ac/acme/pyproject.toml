@@ -8,7 +8,7 @@ dynamic = ["version"]
 description = "ACME protocol implementation in Python"
 readme = "README.rst"
 license = "Apache-2.0"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 authors = [
     { name = "Certbot Project" },
 ]
@@ -18,7 +18,6 @@ classifiers = [
     "Programming Language :: Python",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.13",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.14",
@@ -27,7 +26,7 @@ classifiers = [
 ]
 dependencies = [
     "cryptography>=47.0.0",
-    "josepy>=2.0.0",
+    "josepy>=2.4.0",
     # PyOpenSSL>=25.0.0 is just needed to satisfy mypy right now so this dependency can probably be
     # relaxed to >=24.0.0 if needed.
     "PyOpenSSL>=25.0.0",

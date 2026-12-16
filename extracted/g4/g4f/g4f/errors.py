@@ -1,3 +1,5 @@
+from typing import Optional
+
 class G4FError(Exception):
     """Base exception for all g4f-related errors."""
 
@@ -89,9 +91,17 @@ class ResponseError(G4FError):
 
 
 class ResponseStatusError(ResponseError):
-    """Raised when an HTTP response returns a non-success status code."""
+    """Raised when an HTTP response returns a non-success status code.
 
-    pass
+    ``retry_after`` holds the seconds the upstream asked to wait (from its
+    ``Retry-After`` header), or None.
+    """
+
+    def __init__(self, *args: object, retry_after: Optional["float | None"] = None,
+                 status_code: Optional["int | None"] = None) -> None:
+        super().__init__(*args)
+        self.retry_after = retry_after
+        self.status_code = status_code
 
 
 class CloudflareError(ResponseStatusError):

@@ -1,31 +1,28 @@
 Metadata-Version: 2.4
 Name: pytest-regressions
-Version: 2.11.0
+Version: 3.0.0
 Summary: Easy to use fixtures to write regression tests.
-Home-page: https://github.com/ESSS/pytest-regressions
-Author: ESSS
-Author-email: foss@esss.co
-Maintainer: Bruno Oliveira
-Maintainer-email: bruno@esss.co
-License: MIT
+Author-email: ESSS <foss@esss.co>
+Maintainer-email: Bruno Oliveira <bruno@esss.co>
+License-Expression: MIT
+Project-URL: Homepage, https://github.com/ESSS/pytest-regressions
 Classifier: Development Status :: 5 - Production/Stable
 Classifier: Framework :: Pytest
 Classifier: Intended Audience :: Developers
 Classifier: Topic :: Software Development :: Testing
 Classifier: Programming Language :: Python :: 3
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Programming Language :: Python :: Implementation :: CPython
 Classifier: Operating System :: OS Independent
-Classifier: License :: OSI Approved :: MIT License
-Requires-Python: >=3.10
+Requires-Python: >=3.11
 Description-Content-Type: text/x-rst
 License-File: LICENSE
 Requires-Dist: pytest-datadir>=1.7.0
-Requires-Dist: pytest>=6.2.0
+Requires-Dist: pytest>=7.0
 Requires-Dist: pyyaml
 Provides-Extra: dev
 Requires-Dist: matplotlib; extra == "dev"
@@ -46,20 +43,7 @@ Requires-Dist: numpy; extra == "image"
 Provides-Extra: dataframe
 Requires-Dist: numpy; extra == "dataframe"
 Requires-Dist: pandas; extra == "dataframe"
-Dynamic: author
-Dynamic: author-email
-Dynamic: classifier
-Dynamic: description
-Dynamic: description-content-type
-Dynamic: home-page
-Dynamic: license
 Dynamic: license-file
-Dynamic: maintainer
-Dynamic: maintainer-email
-Dynamic: provides-extra
-Dynamic: requires-dist
-Dynamic: requires-python
-Dynamic: summary
 
 ==================
 pytest-regressions

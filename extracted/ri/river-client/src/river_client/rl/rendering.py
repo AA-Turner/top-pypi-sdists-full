@@ -3,6 +3,7 @@
 import weakref
 
 from river_client.client import _image_placeholder_token_id
+from river_client.renderers.harmony_v1 import HarmonyV1Renderer
 
 # Stop strings encode the same way every turn: tokenizer -> {stop: ids}.
 _STOP_IDS: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
@@ -18,6 +19,12 @@ def _stop_ids(tokenizer, stop):
     if ids is None:
         ids = cache[stop] = list(tokenizer.encode(stop, add_special_tokens=False))
     return ids
+
+
+def sampler_stops(renderer):
+    """The stop strings to send the sampler (renderers may send fewer)."""
+    stops = getattr(renderer, "get_sampler_stop_strings", None)
+    return list(stops() if stops is not None else renderer.get_stop_strings())
 
 
 def prompt_chunks(renderer, messages, *, tools=None):
@@ -57,6 +64,34 @@ def sample_stop(renderer, tokens):
     return None
 
 
+def _named_tool_results(traj, messages):
+    """Name tool results that carry only their call's id, from the calls of
+    the trajectory's latest assistant message, which they answer. Only that
+    message is read, so released history stays unloaded."""
+    wanted = {
+        m.get("tool_call_id")
+        for m in messages
+        if m.get("role") == "tool" and not m.get("name") and m.get("tool_call_id")
+    }
+    if not wanted:
+        return messages
+    names = {}
+    for message in reversed(getattr(traj, "messages", None) or []):
+        if message.get("role") == "assistant":
+            for call in message.get("tool_calls") or []:
+                if isinstance(call, dict) and call.get("id") in wanted:
+                    names[call["id"]] = (call.get("function") or call).get("name")
+            break
+    return [
+        {**m, "name": names[m["tool_call_id"]]}
+        if m.get("role") == "tool"
+        and not m.get("name")
+        and names.get(m.get("tool_call_id"))
+        else m
+        for m in messages
+    ]
+
+
 def continuation_chunks(renderer, traj, messages):
     if any(message["role"] == "assistant" for message in messages):
         raise ValueError("continuations accept only new environment messages")
@@ -68,6 +103,10 @@ def continuation_chunks(renderer, traj, messages):
         if span.kind != "generated" or len(last) >= limit:
             break
         last = [t for c in span.chunks for t in c["tokens"]][-limit:] + last
+    if isinstance(renderer, HarmonyV1Renderer):
+        # harmony-v1 addresses a tool result from its function: name results
+        # that carry only their call's id from the trajectory's calls.
+        messages = _named_tool_results(traj, messages)
     prompt = renderer.build_continuation_prompt(
         messages, last_stop=sample_stop(renderer, last)
     )

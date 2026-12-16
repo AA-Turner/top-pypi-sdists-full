@@ -8,6 +8,8 @@ use parking_lot::Mutex;
 use sha2::{Digest, Sha256};
 
 use crate::log_d;
+#[path = "snapshot.rs"]
+mod snapshot;
 use crate::{
     StatsigErr, log_e, log_w,
     networking::{
@@ -18,6 +20,7 @@ use crate::{
         is_id_list_membership_endpoint, url_path_has_suffix,
     },
 };
+use snapshot::{BUFFER_BUDGET, collect_snapshot, snapshot_length};
 
 use crate::networking::proxy_config::ProxyConfig;
 use reqwest::{Method, redirect::Policy};
@@ -573,7 +576,7 @@ impl ReqwestTransport {
                     .await
             }
             None => ResponseLimitOutcome::Response(
-                self.read_unlimited_response(request.args, response).await,
+                self.read_unlimited_response(request, response).await,
             ),
         }
     }
@@ -716,7 +719,7 @@ impl ReqwestTransport {
 
     async fn read_unlimited_response(
         &self,
-        args: &RequestArgs,
+        request: NetworkRequest<'_>,
         result: Result<reqwest::Response, String>,
     ) -> Response {
         let mut error = None;
@@ -727,11 +730,22 @@ impl ReqwestTransport {
             Ok(mut response) => {
                 status_code = Some(response.status().as_u16());
 
+                let args = request.args;
                 let data_result = if status_code == Some(204) && args.accepts_no_update_204() {
                     Ok(with_response_headers(
                         ResponseData::from_bytes(Vec::new()),
                         std::mem::take(response.headers_mut()),
                     ))
+                } else if let Some(length) =
+                    snapshot_length(request, response.status(), response.headers())
+                {
+                    collect_snapshot(
+                        response,
+                        length,
+                        &BUFFER_BUDGET,
+                        self.can_stream_to_file(args),
+                    )
+                    .await
                 } else if self.can_stream_to_file(args) {
                     Self::write_unlimited_response_to_temp_file(response).await
                 } else {

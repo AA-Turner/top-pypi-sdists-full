@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=61.0.0", "wheel"]
+requires = ["setuptools>=64", "setuptools-scm>=8", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -22,8 +22,6 @@ classifiers = [
 keywords = [
     "gpt4free",
     "gpt4free.js",
-    "g4f",
-    "g4f.dev",
     "javascript",
     "npm",
     "browser",
@@ -181,4 +179,26 @@ include-package-data = true
 include = ["g4f*", "tools*"]
 
 [tool.setuptools.package-data]
-g4f = ["providers.json"]
+g4f = ["providers.json", "py.typed"]
+
+# The version comes from the git tag (v9.2.6 -> 9.2.6). Release builds set
+# SETUPTOOLS_SCM_PRETEND_VERSION; trees without .git (Docker, Android)
+# fall back to 0.0.0 (g4f.version still prefers G4F_VERSION at runtime).
+[tool.setuptools_scm]
+fallback_version = "0.0.0"
+
+# Strict typing: `mypy` (config below) checks the whole package in strict
+# mode, with no per-module exemptions. Keep it that way: fix new errors
+# rather than adding [[tool.mypy.overrides]] with ignore_errors.
+[tool.mypy]
+python_version = "3.10"
+files = ["g4f"]
+strict = true
+ignore_missing_imports = true
+warn_unused_configs = true
+# The check installs only mypy, so third-party classes and decorators
+# (FastAPI, markitdown, langchain, ...) are Any: subclassing or decorating
+# with them says nothing about g4f's own code.
+disallow_subclassing_any = false
+disallow_untyped_decorators = false
+

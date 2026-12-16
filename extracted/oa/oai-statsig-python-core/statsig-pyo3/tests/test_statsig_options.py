@@ -9,8 +9,23 @@ from mock_scrapi import MockScrapi
 from utils import get_test_data_resource
 
 
+@pytest.mark.parametrize("enabled", [None, False, True])
+def test_lazy_dynamic_config_options(enabled):
+    options = StatsigOptions(enable_lazy_load_dc_to_lazy_load=enabled)
+    assert options.enable_lazy_load_dc_to_lazy_load is enabled
+    options.enable_lazy_load_dc_to_lazy_load = False
+    assert options.enable_lazy_load_dc_to_lazy_load is False
+
+
+@pytest.mark.parametrize("enabled", ["true", "false", 1, {}])
+def test_invalid_lazy_dynamic_config_control_is_rejected(enabled):
+    with pytest.raises(TypeError):
+        StatsigOptions(enable_lazy_load_dc_to_lazy_load=enabled)
+
+
 def test_default_statsig_options():
     options = StatsigOptions()
+    assert options.enable_lazy_load_dc_to_lazy_load is None
     assert options.specs_url is None
     assert options.service_name is None
     assert options.runtime_thread_start_callback is None
@@ -68,6 +83,8 @@ def test_positional_statsig_options_preserve_existing_order():
     options = StatsigOptions(None, 1000)
 
     assert options.specs_sync_interval_ms == 1000
+    with pytest.raises(TypeError):
+        StatsigOptions(*([None] * 10), True)
 
 
 def test_evaluation_cache_option():
@@ -110,7 +127,6 @@ def test_full_statsig_options():
         disable_all_logging=True,
         event_logging_flush_interval_ms=1000,
         event_logging_max_queue_size=1000,
-        enable_id_lists=False,
         wait_for_user_agent_init=False,
         wait_for_country_lookup_init=False,
         id_lists_url="https://statsigcdn.openai.com/v1/id_lists",
@@ -159,9 +175,16 @@ def test_remote_telemetry_option_reaches_core(httpserver, disabled):
         statsig.shutdown().wait()
 
 
-def test_appended_statsig_options_preserve_existing_positions():
+def test_keyword_only_statsig_options():
     options = StatsigOptions(
-        *([None] * 39), True, 3, "/tmp/shared-id-lists", False, True, 8, False, True
+        prefer_http2=True,
+        state_read_primary_attempts=3,
+        shared_id_lists_dir="/tmp/shared-id-lists",
+        enable_id_list_elias_fano=False,
+        disable_remote_telemetry=True,
+        id_list_init_build_concurrency=8,
+        enable_id_list_access_metrics=False,
+        lazy_load_id_lists=True,
     )
     assert options.prefer_http2 is True
     assert options.state_read_primary_attempts == 3

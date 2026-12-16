@@ -88,12 +88,14 @@ class RuntimeCapabilityBinder:
         *,
         prepared_callable_adapters: Mapping[str, CapabilityCallableAdapter] | None = None,
         tolerate_unbound: bool = False,
+        pending_action_ids: frozenset[str] = frozenset(),
     ) -> LiveCapabilityBindings:
         """Bind every materialized route to a live handler for this Host.
 
         A route with no registration raises `UnboundCapabilityRouteError`. With
         `tolerate_unbound`, it is bound to an `UnavailableCapabilityHandler` instead, and
-        listed in the bindings' `unavailable`.
+        listed in the bindings' `unavailable`. `pending_action_ids`: the Actions the Session
+        left pending when it was saved, which such a handler refuses at a pre-tool-call Hook.
         """
 
         describe_tool = partial(describe_callback_tool, [materialization])
@@ -102,15 +104,22 @@ class RuntimeCapabilityBinder:
             for binding_id, adapter in (prepared_callable_adapters or {}).items()
         }
         unavailable: set[str] = set()
+        resolved = self._registry.resolve_all(
+            route.binding
+            for route in materialization.routes.values()
+            if route.binding.id not in handlers
+        )
         for route in materialization.routes.values():
             binding_id = route.binding.id
             if binding_id in handlers:
                 continue
-            registration = self._registry.resolve(route.binding)
+            registration = resolved.get(binding_id)
             if registration is None:
                 if not tolerate_unbound:
                     raise UnboundCapabilityRouteError(binding_id)
-                handlers[binding_id] = UnavailableCapabilityHandler()
+                handlers[binding_id] = UnavailableCapabilityHandler(
+                    pending_action_ids=pending_action_ids
+                )
                 unavailable.add(binding_id)
                 continue
             handlers[binding_id] = self._build_handler(registration, describe_tool=describe_tool)

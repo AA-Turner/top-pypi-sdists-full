@@ -157,7 +157,7 @@ def read_cloud_init_key(cloud_init: Path = CLOUD_INIT_DATA, dpkg_status: Path = 
         return None
     lambda_id = instance_id.replace("-", "")
     # Lambda Stack brings the same package to people's own servers, and Proxmox boots VMs from NoCloud too:
-    # only a Lambda API id (a UUID) makes it Lambda Cloud (the daemon's identity/cloudinit.go agrees).
+    # only a Lambda API id (a UUID) makes it Lambda Cloud (the daemon's identity/cloud/local/lambda.go agrees).
     if v1.get("platform") == "nocloud" and _LAMBDA_ID.match(lambda_id) and _has_lambda_image(dpkg_status):
         return clean_node_key(lambda_id)
     if str(v1.get("cloud_name") or "").lower() in ("", "unknown", "none", "nocloud"):

@@ -23,6 +23,11 @@ Responsibilities (design section in parentheses):
   leakage and fails the run (D5.2 session-relative abort rule).
 - Key captures by pytest nodeid; per-capture classification happens in
   ``conformance/record/emit.py`` at session finish (D1.3/D10).
+- Keep the provenance of a library warning. A wrapped seam adds a frame,
+  which would shift the frame that ``stacklevel`` blames, so
+  :func:`_warn_past_seam_wrappers` replaces ``warnings.warn`` for the
+  session and skips those frames. The recorder must not change what the
+  library reports.
 """
 
 from __future__ import annotations
@@ -33,11 +38,15 @@ import dataclasses
 import functools
 import inspect
 import os
+import sys
 import threading
+import time
 import unittest.mock as umock
+import warnings
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from types import CodeType, FrameType
 from typing import TYPE_CHECKING, Any
 
 import httpx
@@ -100,6 +109,97 @@ class RecordOptions:
     out_dir: Path
     extraction_date: str
     source_commit: str
+
+
+_SEAM_WRAPPER_CODE: set[CodeType] = set()
+"""Code objects of the seam wrappers, for the warning-provenance shim.
+
+Every wrapper that :meth:`RecordSession._build_wrapper` returns shares one
+code object, so this set holds one entry however many seams are wrapped.
+"""
+
+_ORIGINAL_WARN = warnings.warn
+"""The unpatched ``warnings.warn``, captured at import time."""
+
+
+def _register_seam_wrapper(wrapper: Callable[..., Any]) -> None:
+    """Record a seam wrapper's code object for the provenance shim.
+
+    ``functools.wraps`` hides ``__code__`` from the static type, so the
+    lookup goes through ``getattr`` and the result is checked.
+
+    Args:
+        wrapper: The replacement callable installed on a seam.
+    """
+    code = getattr(wrapper, "__code__", None)
+    if isinstance(code, CodeType):
+        _SEAM_WRAPPER_CODE.add(code)
+
+
+def _warn_past_seam_wrappers(
+    message: Warning | str,
+    category: type[Warning] | None = None,
+    stacklevel: int = 1,
+    source: Any = None,
+    **kwargs: Any,
+) -> None:
+    """Raise a warning as if no seam wrapper sat in the call chain.
+
+    A library warning picks the frame to blame by counting ``stacklevel``
+    frames, and the count assumes the unwrapped call chain. A wrapped seam
+    adds one frame per wrapper, so an unadjusted count blames
+    ``conformance/record/plugin.py`` and the recorder changes what the
+    library reports. This shim counts the wrapper frames inside the span
+    that ``stacklevel`` covers and skips past them.
+
+    Installed on ``warnings.warn`` for the life of the record session, so
+    the correction applies at warn time. A correction at display time would
+    not work: a caller that uses ``warnings.catch_warnings(record=True)``
+    replaces the display hook and reads the provenance that warn recorded.
+
+    The shim reads only its arguments and the live stack of its own thread,
+    so parallel seam calls do not interfere.
+
+    Known limit: a caller that passes ``skip_file_prefixes`` (Python 3.12
+    and later) and whose prefixes match at least one frame gets a warning
+    one frame too far up. CPython composes ``stacklevel`` and the prefix
+    search in a way that the frame count here cannot mirror. Empty
+    prefixes and prefixes that match nothing are correct. No code in this
+    repository, and no installed dependency, passes the argument, so the
+    record run does not reach this case.
+
+    Args:
+        message: The warning message or a warning instance.
+        category: The warning class; ``None`` means ``UserWarning``, as in
+            ``warnings.warn``. Ignored when ``message`` is an instance.
+        stacklevel: Frames to count, as the caller means them without any
+            wrapper in the chain. Zero and negative values count as 1,
+            which is what ``warnings.warn`` does with them.
+        source: The destroyed object, for ``ResourceWarning``.
+        **kwargs: Later keyword-only arguments of ``warnings.warn``, such
+            as ``skip_file_prefixes`` on Python 3.12 and later.
+    """
+    # warnings.warn blames the caller of warn for any value below 1, so
+    # clamp before the arithmetic. Adding to a raw 0 or -1 would blame the
+    # line below instead, even with no wrapper in the chain.
+    level = max(stacklevel, 1)
+    extra = 0
+    frame: FrameType | None = sys._getframe(1)
+    steps = level - 1
+    while steps > 0 and frame is not None:
+        frame = frame.f_back
+        while frame is not None and frame.f_code in _SEAM_WRAPPER_CODE:
+            extra += 1
+            frame = frame.f_back
+        steps -= 1
+    # +1 for this shim's own frame, which the real warn also counts.
+    _ORIGINAL_WARN(
+        message,
+        category if category is not None else UserWarning,
+        level + extra + 1,
+        source,
+        **kwargs,
+    )
 
 
 class _ThreadState(threading.local):
@@ -602,6 +702,7 @@ class RecordSession:
         self._current: TestCapture | None = None
         self._thread_state = _ThreadState()
         self._patchers: list[Any] = []
+        self._seam_installs: list[tuple[Any, str, Any]] = []
         self._active = False
 
     # ------------------------------------------------------------------
@@ -621,6 +722,7 @@ class RecordSession:
             self._wrap_registry()
             self._patch_transport()
             self._patch_cli_runner()
+            self._patch_warnings()
         except Exception:
             self.deactivate()
             raise
@@ -634,7 +736,57 @@ class RecordSession:
                 patcher.stop()
         if self.clock.active:
             self.clock.stop()
+        self._seam_installs.clear()
         self._active = False
+
+    def _monotonic_shadowed(self) -> bool:
+        """Report whether a test replaced the frozen ``time.monotonic``.
+
+        The record clock freezes ``time.monotonic`` for the whole run. A
+        test that installs its own clock drives library timing that the
+        runner cannot reproduce, because the test usually moves that
+        clock from inside its own transport handler, and the handler does
+        not run at replay. The library then sends a different number of
+        requests, and the replay runs past the recorded sequence.
+
+        Returns:
+            True when the live ``time.monotonic`` is not the one the
+            freeze installed.
+        """
+        frozen = self.clock.frozen_monotonic
+        return frozen is not None and time.monotonic is not frozen
+
+    def _seam_replaced(self) -> bool:
+        """Report whether a test replaced a seam the recorder wrapped.
+
+        A mock standing in for a library method suppresses the traffic
+        the real method would send, so the recorded interactions are
+        short and a replay runs past the end of them. The sweep compares
+        every wrapped target against the replacement installed for it.
+
+        One sweep costs about 170 microseconds over the whole registry,
+        which is about two seconds across a full record run.
+
+        Returns:
+            True when any wrapped target no longer holds the recorder's
+            own replacement.
+        """
+        return any(
+            inspect.getattr_static(owner, attr, None) is not replacement
+            for owner, attr, replacement in self._seam_installs
+        )
+
+    def _patch_warnings(self) -> None:
+        """Install the warning-provenance shim for the session.
+
+        A wrapped seam adds a frame, which shifts the frame that a library
+        warning blames. :func:`_warn_past_seam_wrappers` skips those
+        frames, so a test reads the same provenance under the recorder as
+        it does without it. ``deactivate`` restores the original.
+        """
+        patcher = umock.patch.object(warnings, "warn", _warn_past_seam_wrappers)
+        patcher.start()
+        self._patchers.append(patcher)
 
     def _wrap_registry(self) -> None:
         """Wrap every registry entry once per session (design D1.2).
@@ -664,6 +816,8 @@ class RecordSession:
             patcher = umock.patch.object(owner, attr, replacement)
             patcher.start()
             self._patchers.append(patcher)
+            # _seam_replaced() compares the live attribute against this.
+            self._seam_installs.append((owner, attr, replacement))
 
     def _patch_transport(self) -> None:
         """Patch ``httpx.MockTransport`` handlers at the class level (D1.1)."""
@@ -867,6 +1021,8 @@ class RecordSession:
             self._record_result(call, result)
             return result
 
+        # The warning-provenance shim skips these frames when it counts.
+        _register_seam_wrapper(wrapper)
         return wrapper
 
     def _open_entry_call(
@@ -961,6 +1117,10 @@ class RecordSession:
             and _module_clock_mocked(func)
         ):
             excluded = "test_local_clock"
+        if excluded is None and self._monotonic_shadowed():
+            excluded = "test_local_clock"
+        if excluded is None and self._seam_replaced():
+            excluded = "patched_library_seam"
         call = EntryCallCapture(
             index=len(capture.entry_calls),
             entry=entry,

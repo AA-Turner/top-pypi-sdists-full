@@ -16,14 +16,13 @@ use crate::evaluation::evaluator_result::{
     EvaluatorResult, result_to_dynamic_config_eval, result_to_experiment_eval,
     result_to_extra_exposure_info, result_to_gate_eval, result_to_layer_eval,
 };
+use crate::evaluation::user_agent_parsing::first_party_ua_parser::UserAgentCache;
 use crate::evaluation::user_agent_parsing::{ParsedUserAgentValue, UserAgentParser};
 #[cfg(feature = "ffi-support")]
 use crate::event_logging::delayed_exposure_store::DelayedExposureStore;
 use crate::event_logging::event_logger::{EventLogger, ExposureTrigger};
 use crate::event_logging::event_queue::queued_config_expo::EnqueueConfigExpoOp;
 use crate::event_logging::event_queue::queued_experiment_expo::EnqueueExperimentExpoOp;
-#[cfg(feature = "ffi-support")]
-use crate::event_logging::event_queue::queued_expo::BorrowedLayerParamExposureOp;
 use crate::event_logging::event_queue::queued_expo::EnqueueExposureOp;
 use crate::event_logging::event_queue::queued_gate_expo::EnqueueGateExpoOp;
 use crate::event_logging::event_queue::queued_layer_param_expo::EnqueueLayerParamExpoOp;
@@ -40,6 +39,9 @@ use crate::initialize_v2_response::InitializeV2Response;
 use crate::interned_string::InternedString;
 use crate::observability::console_capture_observer::ConsoleCaptureObserver;
 use crate::observability::diagnostics_observer::DiagnosticsObserver;
+use crate::observability::dynamic_config_getter_timing::{
+    AsyncDynamicConfigTimer, DynamicConfigGetterTiming,
+};
 use crate::observability::observability_client_adapter::{MetricType, ObservabilityEvent};
 use crate::observability::ops_stats::{OPS_STATS, OpsStatsForInstance};
 use crate::observability::sdk_errors_observer::{ErrorBoundaryEvent, SDKErrorsObserver};
@@ -50,7 +52,7 @@ use crate::sdk_diagnostics::marker::{ActionType, KeyType, Marker};
 use crate::sdk_event_emitter::{SdkEvent, SdkEventEmitter};
 #[cfg(test)]
 use crate::snapshot_evaluation_session::SnapshotEvaluationSession;
-use crate::spec_store::{SpecStore, SpecStoreData};
+use crate::spec_store::{MmapSpecs, SpecStore, SpecStoreData};
 use crate::specs_adapter::remote_config_value_hydrator::init_failures;
 use crate::specs_adapter::{StatsigCustomizedSpecsAdapter, StatsigHttpSpecsAdapter};
 use crate::specs_response::{param_store_types::Parameter, spec_types::SpecsResponseFull};
@@ -61,21 +63,13 @@ use crate::statsig_runtime::StatsigRuntime;
 use crate::statsig_type_factories::{
     make_dynamic_config, make_experiment, make_feature_gate, make_layer,
 };
-#[cfg(feature = "ffi-support")]
-use crate::statsig_types::{
-    BulkDynamicConfigEvaluation, BulkEvaluationCommonFields, BulkEvaluationOptions,
-    BulkEvaluationResponse, BulkExperimentEvaluation, BulkFeatureGateEvaluation,
-    BulkLayerEvaluation, ResolvedBulkEvaluationOptions,
-};
 use crate::statsig_types::{DynamicConfig, Experiment, FeatureGate, Layer, ParameterStore};
-#[cfg(feature = "ffi-support")]
-use crate::statsig_types_raw::{DynamicConfigRaw, ExperimentRaw, FeatureGateRaw, LayerRaw};
 use crate::user::StatsigUserInternal;
 use crate::utils::get_loggable_sdk_key;
 use crate::{
-    ClientInitResponseOptions, GCIRResponseFormat, IdListsAdapter, InitializeDetails,
-    OpsStatsEventObserver, OverrideAdapter, PreparedUser, SpecsAdapter, SpecsSource,
-    StatsigLocalOverrideAdapter, StatsigUser, dyn_value, log_d, log_e, log_w,
+    ClientInitResponseOptions, FailureDetails, GCIRResponseFormat, IdListsAdapter,
+    InitializeDetails, OpsStatsEventObserver, OverrideAdapter, PreparedUser, SpecsAdapter,
+    SpecsSource, StatsigLocalOverrideAdapter, StatsigUser, dyn_value, log_d, log_e, log_w,
 };
 use crate::{
     log_error_to_statsig_and_console,
@@ -85,6 +79,10 @@ use crate::{
     },
 };
 use chrono::Utc;
+use futures::{
+    FutureExt,
+    future::{BoxFuture, Shared},
+};
 use local_id_lists::{
     LazyIdListLoadOutcome, LazyIdListLoadStatus, LocalIdLists, mark_partial_id_list_evaluation,
 };
@@ -95,10 +93,11 @@ use serde_json::Value;
 use serde_json::json;
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
+#[cfg(feature = "ffi-support")]
+mod raw_evaluation;
 #[cfg(feature = "ffi-support")]
 mod saved_experiment_exposure;
 
@@ -109,28 +108,22 @@ use tokio::try_join;
 
 const TAG: &str = stringify!(Statsig);
 
-#[cfg(feature = "ffi-support")]
-enum RawExposureLogging {
-    Immediate,
-    Delayed,
+const MAX_LAZY_DYNAMIC_CONFIG_RESOLUTION_ATTEMPTS: usize = 16;
+
+#[derive(Default)]
+struct DynamicConfigEvaluationState {
+    required_targets: Vec<InternedString>,
+    local_wait: local_id_lists::LocalIdListWait,
+    remote_answers: remote_id_lists::RemoteIdListAnswers,
 }
 
-#[cfg(feature = "ffi-support")]
-type TypedConfigRevision = (String, Option<u32>, Option<String>);
-
-#[cfg(feature = "ffi-support")]
-struct RawDynamicConfigOptions {
-    include_local_override: bool,
-    exposure_logging: RawExposureLogging,
-    allow_packaged_fallback: bool,
+struct DynamicConfigEvaluationOutcome {
+    details: EvaluationDetails,
+    evaluation: Option<EvaluatorResult>,
+    // Retain the snapshot until the returnable has been consumed by the caller.
+    data: Arc<SpecStoreData>,
 }
 
-#[cfg(feature = "ffi-support")]
-struct RawExperimentExposureOptions {
-    include_local_override: bool,
-    exposure_logging: RawExposureLogging,
-    exposure_metadata: Option<HashMap<String, Value>>,
-}
 const ERROR_SDK_KEY: &str = "__STATSIG_ERROR_SDK_KEY__";
 const INIT_IP_TAG: &str = "INIT_COUNTRY_LOOKUP";
 const INIT_UA_TAG: &str = "INIT_UA";
@@ -143,10 +136,17 @@ mod remote_id_list_metrics;
 mod remote_id_list_revisions;
 pub(crate) mod remote_id_lists;
 
+type BackgroundTaskStartup = Shared<BoxFuture<'static, bool>>;
+
 pub struct Statsig {
     remote_id_list_resolver: Option<Arc<remote_id_lists::RemoteIdListResolver>>,
     output_policy: crate::output_policy::OutputPolicy,
     reuse_default_only_layer_values: bool,
+    dynamic_config_getter_timing: DynamicConfigGetterTiming,
+    native_layer_values: bool,
+    skip_pure_failed_rule_conditions: bool,
+    stop_after_rule_failure: bool,
+    pub(crate) user_agent_cache: OnceLock<UserAgentCache>,
     pub statsig_runtime: Arc<StatsigRuntime>,
     pub options: Arc<StatsigOptions>,
     pub event_emitter: Arc<SdkEventEmitter>,
@@ -155,7 +155,7 @@ pub struct Statsig {
     event_logger: Arc<EventLogger>,
     #[cfg(feature = "ffi-support")]
     delayed_exposure_store: Arc<DelayedExposureStore>,
-    specs_adapter: SpecsAdapterHousing,
+    specs_adapter: SpecsAdapterHandle,
     event_logging_adapter: Arc<dyn EventLoggingAdapter>,
     id_lists_adapter: LocalIdLists,
     override_adapter: Option<Arc<dyn OverrideAdapter>>,
@@ -168,7 +168,7 @@ pub struct Statsig {
     error_observer: Arc<dyn OpsStatsEventObserver>,
     diagnostics_observer: Arc<dyn OpsStatsEventObserver>,
     console_capture_observer: Arc<dyn OpsStatsEventObserver>,
-    background_tasks_started: Arc<AtomicBool>,
+    background_tasks: OnceLock<BackgroundTaskStartup>,
     persistent_values_manager: Option<Arc<PersistentValuesManager>>,
     initialize_details: Mutex<InitializeDetails>,
 }
@@ -198,7 +198,7 @@ impl Drop for Statsig {
 
         self.id_lists_adapter.force_shutdown();
 
-        if let Some(adapter) = &self.specs_adapter.as_default_adapter {
+        if let SpecsAdapterHandle::DefaultHttp(adapter) = &self.specs_adapter {
             adapter.force_shutdown();
         }
 
@@ -209,7 +209,20 @@ impl Drop for Statsig {
 }
 
 impl Statsig {
+    /// Construct an SDK, attaching a compatible V3 snapshot if
+    /// [`MmapSpecs::preload_keys`] registered one for this key.
+    ///
+    /// In a prefork server, construct the SDK in the child. Call
+    /// [`Self::initialize`] whether or not the SDK attached a snapshot.
     pub fn new(sdk_key: &str, options: Option<Arc<StatsigOptions>>) -> Self {
+        let instance = Self::new_unattached(sdk_key, options);
+        if let Some(specs) = instance.spec_store.worker_bootstrap_specs() {
+            instance.attach_mmap_specs(Some(specs), None);
+        }
+        instance
+    }
+
+    fn new_unattached(sdk_key: &str, options: Option<Arc<StatsigOptions>>) -> Self {
         let output_policy = crate::output_policy::OutputPolicy::from_options(options.as_deref());
         let _output_scope = output_policy.enter();
         let options = options.map(|o| o.validate_and_fix()).unwrap_or_default();
@@ -278,8 +291,16 @@ impl Statsig {
             Some(&options),
         ));
 
-        let (id_lists_adapter, remote_id_list_resolver) =
-            LocalIdLists::initialize(sdk_key, &options, &spec_store, &statsig_runtime, &ops_stats);
+        spec_store.bind_lazy_refresh_store();
+
+        let (id_lists_adapter, remote_id_list_resolver) = LocalIdLists::initialize(
+            sdk_key,
+            &options,
+            specs_adapter.clone_adapter().as_ref(),
+            &spec_store,
+            &statsig_runtime,
+            &ops_stats,
+        );
 
         let environment = options
             .environment
@@ -300,11 +321,25 @@ impl Statsig {
         Statsig {
             remote_id_list_resolver,
             output_policy,
+            dynamic_config_getter_timing: DynamicConfigGetterTiming::from_options(&options),
             sdk_key: sdk_key.to_string(),
+            user_agent_cache: OnceLock::new(),
             reuse_default_only_layer_values: options
                 .experimental_flags
                 .as_ref()
                 .is_some_and(|flags| flags.contains("reuse_default_only_layer_values")),
+            native_layer_values: options
+                .experimental_flags
+                .as_ref()
+                .is_some_and(|flags| flags.contains("native_layer_values")),
+            skip_pure_failed_rule_conditions: options
+                .experimental_flags
+                .as_ref()
+                .is_some_and(|flags| flags.contains("skip_pure_failed_rule_conditions")),
+            stop_after_rule_failure: options
+                .experimental_flags
+                .as_ref()
+                .is_some_and(|flags| flags.contains("stop_after_rule_failure")),
             options,
             hashing,
             statsig_environment: environment,
@@ -323,28 +358,109 @@ impl Statsig {
             error_observer,
             diagnostics_observer,
             console_capture_observer,
-            background_tasks_started: Arc::new(AtomicBool::new(false)),
+            background_tasks: OnceLock::new(),
             persistent_values_manager,
             initialize_details: Mutex::new(InitializeDetails::default()),
             event_emitter,
         }
     }
 
-    /// Initializes the Statsig client and returns an error if initialization fails.
+    /// Attach the registered snapshot or open a V3 archive of any age from disk.
+    /// The archive supplies specs immediately. For eager ID-list rules, wait until
+    /// `initialize_with_details` reports `is_id_list_ready == Some(true)`.
+    /// Reading is enabled only by `STATSIG_ENABLE_MMAP_SPECS=1`. Missing,
+    /// unreadable, or incompatible publications fall back to ordinary initialization.
+    pub fn new_from_mmap(sdk_key: &str, options: Option<Arc<StatsigOptions>>) -> Self {
+        Self::new_with_mmap_specs(sdk_key, options, None)
+    }
+
+    /// Like [`Self::new_from_mmap`], with an optional worker age limit.
+    /// A worker can shorten the limit set at preload but cannot extend it.
+    pub fn new_with_mmap_specs(
+        sdk_key: &str,
+        options: Option<Arc<StatsigOptions>>,
+        max_age: impl Into<Option<Duration>>,
+    ) -> Self {
+        let instance = Self::new_unattached(sdk_key, options);
+        instance.attach_mmap_specs(instance.spec_store.preloaded_mmap_specs(), max_age.into());
+        instance
+    }
+
+    /// Constructs a worker SDK from an archive indexed by [`MmapSpecs::load`].
+    /// A disabled, expired, or mismatched handle falls back to ordinary initialization.
+    /// Call `initialize` in each worker to start its refresh, ID list, and logging services.
+    /// For eager ID-list rules, wait until `initialize_with_details` reports
+    /// `is_id_list_ready == Some(true)` before serving those evaluations.
+    pub fn new_with_preloaded_mmap_specs(
+        sdk_key: &str,
+        options: Option<Arc<StatsigOptions>>,
+        specs: &MmapSpecs,
+    ) -> Self {
+        let instance = Self::new_unattached(sdk_key, options);
+        instance.attach_mmap_specs(Some(specs), None);
+        instance
+    }
+
+    #[doc(hidden)]
+    pub fn has_mmap_bootstrap(&self) -> bool {
+        self.spec_store.has_mmap_bootstrap()
+    }
+
+    fn attach_mmap_specs(&self, specs: Option<&MmapSpecs>, max_age: Option<Duration>) {
+        let result = self.check_mmap_bootstrap().and_then(|()| {
+            self.spec_store
+                .attach_mmap_specs(&self.sdk_key, specs, max_age)
+        });
+        let _scope = self.output_policy.enter();
+        if let Err(reason) = result {
+            crate::log_i!(
+                TAG,
+                "V3 mmap bootstrap skipped pid={} reason={reason}",
+                std::process::id()
+            );
+        } else {
+            crate::log_i!(
+                TAG,
+                "event=mmap_bootstrap attached=true pid={}",
+                std::process::id()
+            );
+        }
+    }
+
+    fn check_mmap_bootstrap(&self) -> Result<(), &'static str> {
+        if !MmapSpecs::enabled() {
+            return Err("reads_disabled");
+        }
+        if self.options.disable_disk_access == Some(true) {
+            return Err("disk_access_disabled");
+        }
+        if matches!(self.specs_adapter, SpecsAdapterHandle::Provided(_)) {
+            // A supplied adapter owns its transport, even when SDK networking is disabled.
+            return Ok(());
+        }
+        if self.options.disable_network == Some(true) {
+            return Err("network_disabled");
+        }
+        StatsigCustomizedSpecsAdapter::check_mmap_bootstrap(&self.options)
+    }
+
+    /// Start background services and wait for the initial specs check.
+    /// Workers with a preloaded evaluator still check for updates.
     ///
-    /// This method performs the client initialization and returns `Ok(())` if successful.
-    /// If the initialization completes with failure details, it returns a [`StatsigErr`]
-    /// describing the failure.
-    ///
-    /// For detailed information about the initialization process—regardless of success or failure—
-    /// use [`initialize_with_details`] instead.
+    /// For eager ID-list loading, check `is_id_list_ready` with
+    /// [`Self::initialize_with_details`] before serving list-dependent rules.
     ///
     /// # Errors
     ///
-    /// Returns a [`StatsigErr`] if the client fails to initialize successfully.
+    /// A failed first refresh is recoverable if preloaded specs are ready and
+    /// background services started with specs retries scheduled. See [`Self::get_initialize_details`]
+    /// for the refresh error. An overall initialization timeout still fails.
     pub async fn initialize(&self) -> Result<(), StatsigErr> {
         let details = self.initialize_with_details().await?;
 
+        if self.recovered_initial_refresh(&details) {
+            return Ok(());
+        }
         if let Some(failure_details) = details.failure_details {
             Err(failure_details
                 .error
@@ -370,21 +486,36 @@ impl Statsig {
                 }
 
                 // Listener registration must survive cancellation of initialization fetches.
-                self.spec_store.set_source(SpecsSource::Loading);
-                if let Some(adapter) = &self.specs_adapter.as_default_adapter {
-                    adapter.initialize_spec_store(self.spec_store.clone());
-                } else if let Some(adapter) = &self.specs_adapter.as_customized_adapter {
-                    adapter.initialize_spec_store(self.spec_store.clone());
-                } else {
-                    self.specs_adapter.inner.initialize(self.spec_store.clone());
+                let mmap_attached = self.has_mmap_bootstrap();
+                if !mmap_attached {
+                    self.spec_store.set_source(SpecsSource::Loading);
+                }
+                self.specs_adapter.initialize(self.spec_store.clone());
+                if mmap_attached {
+                    self.spec_store.announce_mmap_bootstrap();
                 }
 
+                let mut background_tasks = self
+                    .background_tasks
+                    .get_or_init(|| {
+                        Self::start_background_tasks(
+                            self.statsig_runtime.clone(),
+                            self.id_lists_adapter.adapter(),
+                            self.specs_adapter.clone_adapter(),
+                            self.ops_stats.clone(),
+                        )
+                        .boxed()
+                        .shared()
+                    })
+                    .clone();
                 let init_details =
                     init_failures::report_if_unready(&self.spec_store, &self.ops_stats, async {
                         if let Some(timeout_ms) = self.options.init_timeout_ms {
-                            self.apply_timeout_to_init(timeout_ms).await
+                            self.apply_timeout_to_init(timeout_ms, background_tasks)
+                                .await
                         } else {
-                            self.initialize_impl_with_details().await
+                            self.initialize_impl_with_details(&mut background_tasks)
+                                .await
                         }
                     })
                     .await;
@@ -467,10 +598,11 @@ impl Statsig {
 
                 shutdown_output_logger();
 
+                let specs_adapter = self.specs_adapter.clone_adapter();
                 try_join!(
                     id_list_shutdown,
                     self.event_logger.shutdown(),
-                    self.specs_adapter.inner.shutdown(timeout, &self.statsig_runtime),
+                    specs_adapter.shutdown(timeout, &self.statsig_runtime),
                 )
             } => {
                 match sub_result {
@@ -611,11 +743,14 @@ impl Statsig {
         let plan = data.gcir_evaluation_plan(&self.hashing);
 
         let mut context = self.create_gcir_eval_context(user_internal, &data, options);
+        // Capture freshness before a concurrent lazy load can finish after its
+        // config was omitted from this response.
+        let response_lcut = data.bootstrap_lcut();
 
         match GCIRFormatter::generate_v1_format_with_plan(&mut context, options, plan) {
             Ok(mut response) => {
                 if response.has_updates {
-                    response.time = data.evaluation_lcut();
+                    response.time = response_lcut;
                 }
                 response
             }
@@ -625,7 +760,7 @@ impl Statsig {
                     TAG,
                     StatsigErr::GCIRError(e.to_string())
                 );
-                InitializeResponse::blank(user_internal.clone())
+                InitializeResponse::blank(user_internal.with_snapshot(&data.snapshot))
             }
         }
     }
@@ -658,7 +793,7 @@ impl Statsig {
         let data = self.spec_store.load_data();
 
         let mut context = self.create_gcir_eval_context(user_internal, &data, options);
-        let response_lcut = data.evaluation_lcut();
+        let response_lcut = data.bootstrap_lcut();
 
         match options.response_format {
             Some(GCIRResponseFormat::InitializeWithSecondaryExposureMapping) => self
@@ -669,7 +804,11 @@ impl Statsig {
                         }
                         response
                     }),
-                    || InitializeEvaluationsResponse::blank(user_internal.clone()),
+                    || {
+                        InitializeEvaluationsResponse::blank(
+                            user_internal.with_snapshot(&data.snapshot),
+                        )
+                    },
                 ),
             Some(GCIRResponseFormat::InitializeV2) => self.stringify_gcir_response(
                 GCIRFormatter::generate_init_v2_format(&mut context, options).map(
@@ -680,7 +819,7 @@ impl Statsig {
                         response
                     },
                 ),
-                || InitializeV2Response::blank(user_internal.clone()),
+                || InitializeV2Response::blank(user_internal.with_snapshot(&data.snapshot)),
             ),
             _ => {
                 let plan = data.gcir_evaluation_plan(&self.hashing);
@@ -694,7 +833,7 @@ impl Statsig {
                             response
                         },
                     ),
-                    || InitializeResponse::blank(user_internal.clone()),
+                    || InitializeResponse::blank(user_internal.with_snapshot(&data.snapshot)),
                 )
             }
         }
@@ -1241,13 +1380,7 @@ impl Statsig {
 
         let data = self.spec_store.load_data();
         let user_internal = self.internalize_user(user);
-        let mut context = self.create_standard_eval_context(
-            &user_internal,
-            &data,
-            data.snapshot.app_id.as_ref(),
-            self.override_adapter.as_ref(),
-            false,
-        );
+        let mut context = self.create_standard_eval_context(&user_internal, &data, true, false);
         get_cmab_ranked_list(&mut context, cmab_name)
     }
 
@@ -1260,13 +1393,9 @@ impl Statsig {
         let _output_scope = self.output_policy.enter();
         let user_internal = self.internalize_user(user);
 
-        let mut experiment = self.get_experiment_impl(
-            &user_internal,
-            cmab_name,
-            None,
-            None,
-            LazyIdListLoadStatus::Ready,
-        );
+        let (mut experiment, _, data) =
+            self.get_experiment_impl(&user_internal, cmab_name, None, None);
+        let user_internal = user_internal.with_snapshot(&data.snapshot);
         experiment.rule_id = group_id;
 
         self.event_logger.enqueue(EnqueueExperimentExpoOp {
@@ -1394,11 +1523,27 @@ impl Statsig {
 // ------------------------------------------------------------------------------- [ Debugging ]
 
 impl Statsig {
-    /// Returns the current hydrated config-spec snapshot without cloning it.
+    /// Returns the current diagnostic config-spec snapshot without cloning it.
+    /// Lazy configs may remain unresolved; check
+    /// [`SpecPointer::has_pending_lazy_values`](crate::specs_response::specs_hash_map::SpecPointer::has_pending_lazy_values).
+    /// Use the evaluation APIs to retrieve config values. Snapshot serialization fails
+    /// while lazy configs are pending, so unresolved references cannot be exported as values.
     #[doc(hidden)]
     pub fn specs_snapshot(&self) -> Arc<SpecsResponseFull> {
         let _output_scope = self.output_policy.enter();
         Arc::clone(&self.spec_store.load_data().snapshot)
+    }
+
+    /// Serialize the installed values for replay. Incomplete snapshots cannot be exported.
+    #[cfg(feature = "ffi-support")]
+    #[doc(hidden)]
+    pub fn specs_snapshot_json(&self) -> Option<String> {
+        let _output_scope = self.output_policy.enter();
+        let data = self.spec_store.load_data();
+        if data.snapshot.time == 0 {
+            return None;
+        }
+        data.snapshot_json()
     }
 
     #[cfg(test)]
@@ -1510,13 +1655,13 @@ impl Statsig {
         let _output_scope = self.output_policy.enter();
         let disable_exposure_logging = options.disable_exposure_logging;
         let load = self.ensure_spec_id_lists(gate_name, &SpecType::Gate);
-        let (details, evaluation) = self.get_gate_evaluation(
+        let (details, evaluation, data) = self.get_gate_evaluation(
             user_internal,
             gate_name,
             Some(options.disable_exposure_logging),
-            Some(load.data),
-            load.status,
+            Some(load),
         );
+        let user_internal = &user_internal.with_snapshot(&data.snapshot);
 
         let value = evaluation.as_ref().map(|e| e.value).unwrap_or_default();
         let rule_id = evaluation
@@ -1558,13 +1703,13 @@ impl Statsig {
         let user_internal = self.internalize_user(user);
         let disable_exposure_logging = options.disable_exposure_logging;
         let load = self.ensure_spec_id_lists(gate_name, &SpecType::Gate);
-        let (details, evaluation) = self.get_gate_evaluation(
+        let (details, evaluation, data) = self.get_gate_evaluation(
             &user_internal,
             gate_name,
             Some(options.disable_exposure_logging),
-            Some(load.data),
-            load.status,
+            Some(load),
         );
+        let user_internal = user_internal.with_snapshot(&data.snapshot);
 
         if disable_exposure_logging {
             log_d!(TAG, "Exposure logging is disabled for gate {}", gate_name);
@@ -1599,12 +1744,14 @@ impl Statsig {
         gate_name: &InternedString,
     ) {
         let _output_scope = self.output_policy.enter();
-        let (details, evaluation) = self.evaluate_spec_raw_for_manual_exposure(
+        let (details, evaluation, _, data) = self.evaluate_spec_raw::<true>(
             user_internal,
             gate_name.as_str(),
             &SpecType::Gate,
             None,
+            None,
         );
+        let user_internal = &user_internal.with_snapshot(&data.snapshot);
 
         self.event_logger.enqueue(EnqueueExposureOp::gate_exposure(
             user_internal,
@@ -1649,6 +1796,79 @@ impl Statsig {
         self.get_dynamic_config_for_internal_user(&user_internal, dynamic_config_name, options)
     }
 
+    /// Resolves the lazy config selected by this evaluation before returning its value.
+    /// Cached values need no network request. Failure or removal returns an unavailable
+    /// result with normal exposure controls; local disable preserves eager behavior.
+    pub async fn get_dynamic_config_async(
+        &self,
+        user: &StatsigUser,
+        dynamic_config_name: &str,
+    ) -> DynamicConfig {
+        self.get_dynamic_config_with_options_async(
+            user,
+            dynamic_config_name,
+            DynamicConfigEvaluationOptions::default(),
+        )
+        .await
+    }
+
+    /// Scope binding task registration and failures to this client's diagnostic policy.
+    /// Runtime tasks scheduled by the callback inherit the same policy.
+    #[doc(hidden)]
+    pub fn with_diagnostic_output_policy<T>(&self, operation: impl FnOnce() -> T) -> T {
+        self.output_policy.run(operation)
+    }
+
+    /// Async dynamic config evaluation with the same exposure options as the sync getter.
+    pub async fn get_dynamic_config_with_options_async(
+        &self,
+        user: &StatsigUser,
+        dynamic_config_name: &str,
+        options: DynamicConfigEvaluationOptions,
+    ) -> DynamicConfig {
+        self.output_policy
+            .scope(async {
+                let mut timing = self.dynamic_config_getter_timing.start(&self.ops_stats);
+                let user_internal = self.internalize_user(user);
+                let dynamic_config = if !self.options.lazy_dynamic_configs_enabled()
+                    && self.remote_id_list_resolver.is_none()
+                    && self.options.lazy_load_id_lists != Some(true)
+                {
+                    self.get_dynamic_config_for_internal_user(
+                        &user_internal,
+                        dynamic_config_name,
+                        options,
+                    )
+                } else {
+                    let outcome = self
+                        .resolve_dynamic_config_evaluation(
+                            &user_internal,
+                            dynamic_config_name,
+                            options.disable_exposure_logging,
+                            true,
+                            &mut timing,
+                        )
+                        .await;
+                    let data = Arc::clone(&outcome.data);
+                    let user_internal = user_internal.with_snapshot(&data.snapshot);
+                    let dynamic_config =
+                        Self::dynamic_config_from_outcome(dynamic_config_name, outcome);
+                    self.finish_dynamic_config_evaluation(
+                        &user_internal,
+                        dynamic_config_name,
+                        options.disable_exposure_logging,
+                        dynamic_config,
+                    )
+                };
+                if let Some(timing) = timing.as_mut() {
+                    timing.set_evaluation_details(&dynamic_config.details);
+                    timing.complete();
+                }
+                dynamic_config
+            })
+            .await
+    }
+
     /// Gets a dynamic config using the prepared user's shared and request attributes.
     pub fn get_dynamic_config_prepared(
         &self,
@@ -1669,14 +1889,27 @@ impl Statsig {
     ) -> DynamicConfig {
         let disable_exposure_logging = options.disable_exposure_logging;
         let load = self.ensure_spec_id_lists(dynamic_config_name, &SpecType::DynamicConfig);
-        let dynamic_config = self.get_dynamic_config_impl(
+        let (dynamic_config, data) = self.get_dynamic_config_impl(
             user_internal,
             dynamic_config_name,
             Some(options.disable_exposure_logging),
-            Some(load.data),
-            load.status,
+            Some(load),
         );
+        self.finish_dynamic_config_evaluation(
+            &user_internal.with_snapshot(&data.snapshot),
+            dynamic_config_name,
+            disable_exposure_logging,
+            dynamic_config,
+        )
+    }
 
+    fn finish_dynamic_config_evaluation(
+        &self,
+        user_internal: &StatsigUserInternal<'_, '_>,
+        dynamic_config_name: &str,
+        disable_exposure_logging: bool,
+        dynamic_config: DynamicConfig,
+    ) -> DynamicConfig {
         if disable_exposure_logging {
             log_d!(
                 TAG,
@@ -1720,12 +1953,14 @@ impl Statsig {
         dynamic_config_name: &InternedString,
     ) {
         let _output_scope = self.output_policy.enter();
-        let (details, evaluation) = self.evaluate_spec_raw_for_manual_exposure(
+        let (details, evaluation, _, data) = self.evaluate_spec_raw::<true>(
             user_internal,
             dynamic_config_name.as_str(),
             &SpecType::DynamicConfig,
             None,
+            None,
         );
+        let user_internal = &user_internal.with_snapshot(&data.snapshot);
 
         self.event_logger
             .enqueue(EnqueueExposureOp::dynamic_config_exposure(
@@ -1766,19 +2001,19 @@ impl Statsig {
         let user_internal = self.internalize_user(user);
         let disable_exposure_logging = options.disable_exposure_logging;
         let load = self.ensure_spec_id_lists(experiment_name, &SpecType::Experiment);
-        let mut experiment = self.get_experiment_impl(
+        let (mut experiment, saw_unlisted_id_list, data) = self.get_experiment_impl(
             &user_internal,
             experiment_name,
             Some(options.disable_exposure_logging),
-            Some(load.data),
-            load.status,
+            Some(load),
         );
-        mark_partial_id_list_evaluation(&mut experiment.details, load.status);
+        let user_internal = user_internal.with_snapshot(&data.snapshot);
 
         experiment = PersistentValuesManager::try_apply_sticky_value_to_experiment(
             &self.persistent_values_manager,
             &user_internal,
             &options,
+            !saw_unlisted_id_list,
             experiment,
         );
 
@@ -1836,12 +2071,14 @@ impl Statsig {
         exposure_metadata: Option<HashMap<String, Value>>,
     ) {
         let _output_scope = self.output_policy.enter();
-        let (details, evaluation) = self.evaluate_spec_raw_for_manual_exposure(
+        let (details, evaluation, _, data) = self.evaluate_spec_raw::<true>(
             user_internal,
             experiment_name.as_str(),
             &SpecType::Experiment,
             None,
+            None,
         );
+        let user_internal = &user_internal.with_snapshot(&data.snapshot);
 
         self.event_logger.enqueue(
             EnqueueExposureOp::experiment_exposure(
@@ -2005,39 +2242,6 @@ impl Statsig {
     }
 }
 
-#[cfg(feature = "ffi-support")]
-fn experiment_group_to_raw_json(
-    experiment_name: &str,
-    spec: Option<SpecView<'_>>,
-    rule: Option<RuleRef<'_>>,
-    details: EvaluationDetails,
-) -> String {
-    use crate::statsig_types_raw::{ExperimentRaw, SuffixedRuleId};
-
-    let (Some(spec), Some(rule)) = (spec, rule) else {
-        return ExperimentRaw::empty(experiment_name, &details).unperformant_to_json_string();
-    };
-
-    let value = rule.return_value().to_owned();
-    let rule_id = rule.id().to_interned();
-    let id_type = InternedString::from_str_ref(rule.id_type().value());
-    let group_name = rule.group_name().map(|name| name.to_interned());
-    ExperimentRaw {
-        name: experiment_name,
-        value: Some(&value),
-        rule_id: SuffixedRuleId {
-            rule_id: &rule_id,
-            rule_id_suffix: None,
-        },
-        id_type: Some(&id_type),
-        group_name: group_name.as_ref(),
-        is_experiment_active: Some(spec.is_active().unwrap_or(false)),
-        details: &details,
-        secondary_exposures: None,
-    }
-    .unperformant_to_json_string()
-}
-
 // ------------------------------------------------------------------------------- [ Layer ]
 
 impl Statsig {
@@ -2101,14 +2305,20 @@ impl Statsig {
     ) {
         let _output_scope = self.output_policy.enter();
         let scoped_user = user_internal.clone().with_membership_deadline(self);
-        let (details, evaluation) = self.evaluate_spec_raw_for_manual_exposure(
+        let load = self.ensure_spec_id_lists(layer_name.as_str(), &SpecType::Layer);
+        let load_status = load.status;
+        let (details, evaluation, _, data) = self.evaluate_spec_raw::<true>(
             &scoped_user,
             layer_name.as_str(),
             &SpecType::Layer,
             None,
+            Some(load),
         );
+        let user_internal = &scoped_user.with_snapshot(&data.snapshot);
         let shared_control_exposures = self.build_shared_control_layer_exposures(
-            &scoped_user,
+            &data,
+            load_status,
+            user_internal,
             evaluation
                 .as_ref()
                 .and_then(|result| result.shared_control_experiments.as_deref()),
@@ -2169,1212 +2379,28 @@ impl Statsig {
     }
 }
 
-// ------------------------------------------------------------------------------- [ Feat: ffi-support ]
-
-#[cfg(feature = "ffi-support")]
-impl Statsig {
-    pub fn use_raw_feature_gate_with_delayed_exposure<T>(
-        &self,
-        user: &StatsigUser,
-        gate_name: &str,
-        callback: impl FnOnce(&FeatureGateRaw<'_>) -> T,
-    ) -> (T, Option<String>) {
-        let _output_scope = self.output_policy.enter();
-        self.use_raw_feature_gate_with_delayed_exposure_with_options(
-            user, gate_name, true, callback,
-        )
-    }
-
-    pub fn use_raw_feature_gate_with_delayed_exposure_with_options<T>(
-        &self,
-        user: &StatsigUser,
-        gate_name: &str,
-        include_local_override: bool,
-        callback: impl FnOnce(&FeatureGateRaw<'_>) -> T,
-    ) -> (T, Option<String>) {
-        let _output_scope = self.output_policy.enter();
-        let user_internal = self.internalize_user(user);
-        self.use_raw_feature_gate_impl(
-            &user_internal,
-            gate_name,
-            FeatureGateEvaluationOptions::default(),
-            include_local_override,
-            RawExposureLogging::Delayed,
-            callback,
-        )
-    }
-
-    #[doc(hidden)]
-    pub fn use_raw_feature_gate_with_delayed_exposure_with_options_for_internal_user<T>(
-        &self,
-        user_internal: &StatsigUserInternal<'_, '_>,
-        gate_name: &str,
-        include_local_override: bool,
-        callback: impl FnOnce(&FeatureGateRaw<'_>) -> T,
-    ) -> (T, Option<String>) {
-        let _output_scope = self.output_policy.enter();
-        self.use_raw_feature_gate_impl(
-            user_internal,
-            gate_name,
-            FeatureGateEvaluationOptions::default(),
-            include_local_override,
-            RawExposureLogging::Delayed,
-            callback,
-        )
-    }
-
-    pub fn use_raw_feature_gate_with_options<T>(
-        &self,
-        user: &StatsigUser,
-        gate_name: &str,
-        options: FeatureGateEvaluationOptions,
-        callback: impl FnOnce(&FeatureGateRaw<'_>) -> T,
-    ) -> T {
-        let _output_scope = self.output_policy.enter();
-        let user_internal = self.internalize_user(user);
-        self.use_raw_feature_gate_with_options_for_internal_user(
-            &user_internal,
-            gate_name,
-            options,
-            callback,
-        )
-    }
-
-    #[doc(hidden)]
-    pub fn use_raw_feature_gate_with_options_for_internal_user<T>(
-        &self,
-        user_internal: &StatsigUserInternal<'_, '_>,
-        gate_name: &str,
-        options: FeatureGateEvaluationOptions,
-        callback: impl FnOnce(&FeatureGateRaw<'_>) -> T,
-    ) -> T {
-        let _output_scope = self.output_policy.enter();
-        self.use_raw_feature_gate_impl(
-            user_internal,
-            gate_name,
-            options,
-            true,
-            RawExposureLogging::Immediate,
-            callback,
-        )
-        .0
-    }
-
-    fn use_raw_feature_gate_impl<T>(
-        &self,
-        user_internal: &StatsigUserInternal<'_, '_>,
-        gate_name: &str,
-        options: FeatureGateEvaluationOptions,
-        include_local_override: bool,
-        exposure_logging: RawExposureLogging,
-        callback: impl FnOnce(&FeatureGateRaw<'_>) -> T,
-    ) -> (T, Option<String>) {
-        use crate::evaluation::evaluator_result::result_to_gate_raw;
-
-        let interned_gate_name = InternedString::from_str_ref(gate_name);
-        let load = self.ensure_spec_id_lists(gate_name, &SpecType::Gate);
-        let (details, evaluation, _) = self.evaluate_spec_raw_with_include_local_override::<false>(
-            user_internal,
-            gate_name,
-            &SpecType::Gate,
-            None,
-            include_local_override,
-            Some(load.data),
-            load.status,
-        );
-
-        let raw = result_to_gate_raw(gate_name, &details, evaluation.as_ref());
-        let result = callback(&raw);
-
-        self.emit_gate_evaluated_parts(gate_name, details.reason.as_str(), evaluation.as_ref());
-
-        let token = match exposure_logging {
-            RawExposureLogging::Immediate => {
-                if options.disable_exposure_logging {
-                    log_d!(TAG, "Exposure logging is disabled for gate {}", gate_name);
-                    self.event_logger.increment_non_exposure_checks(gate_name);
-                    None
-                } else {
-                    self.event_logger.enqueue(EnqueueExposureOp::gate_exposure(
-                        user_internal,
-                        &interned_gate_name,
-                        ExposureTrigger::Auto,
-                        details,
-                        evaluation,
-                    ));
-                    None
-                }
-            }
-            RawExposureLogging::Delayed => self
-                .event_logger
-                .prepare_event(EnqueueExposureOp::gate_exposure(
-                    user_internal,
-                    &interned_gate_name,
-                    ExposureTrigger::Auto,
-                    details,
-                    evaluation,
-                ))
-                .map(|prepared| self.delayed_exposure_store.insert_prepared(prepared)),
-        };
-
-        (result, token)
-    }
-
-    pub fn use_raw_dynamic_config_with_delayed_exposure<T>(
-        &self,
-        user: &StatsigUser,
-        dynamic_config_name: &str,
-        callback: impl FnOnce(&DynamicConfigRaw<'_>) -> T,
-    ) -> (T, Option<String>) {
-        let _output_scope = self.output_policy.enter();
-        self.use_raw_dynamic_config_with_delayed_exposure_with_options(
-            user,
-            dynamic_config_name,
-            true,
-            callback,
-        )
-    }
-
-    pub fn use_raw_dynamic_config_with_delayed_exposure_with_options<T>(
-        &self,
-        user: &StatsigUser,
-        dynamic_config_name: &str,
-        include_local_override: bool,
-        callback: impl FnOnce(&DynamicConfigRaw<'_>) -> T,
-    ) -> (T, Option<String>) {
-        let _output_scope = self.output_policy.enter();
-        let user_internal = self.internalize_user(user);
-        self.use_raw_dynamic_config_impl(
-            &user_internal,
-            dynamic_config_name,
-            DynamicConfigEvaluationOptions::default(),
-            RawDynamicConfigOptions {
-                include_local_override,
-                exposure_logging: RawExposureLogging::Delayed,
-                allow_packaged_fallback: false,
-            },
-            |raw, _, _, _| callback(raw),
-        )
-    }
-
-    #[doc(hidden)]
-    pub fn use_raw_dynamic_config_with_delayed_exposure_with_options_for_internal_user<T>(
-        &self,
-        user_internal: &StatsigUserInternal<'_, '_>,
-        dynamic_config_name: &str,
-        include_local_override: bool,
-        callback: impl FnOnce(&DynamicConfigRaw<'_>) -> T,
-    ) -> (T, Option<String>) {
-        let _output_scope = self.output_policy.enter();
-        self.use_raw_dynamic_config_impl(
-            user_internal,
-            dynamic_config_name,
-            DynamicConfigEvaluationOptions::default(),
-            RawDynamicConfigOptions {
-                include_local_override,
-                exposure_logging: RawExposureLogging::Delayed,
-                allow_packaged_fallback: false,
-            },
-            |raw, _, _, _| callback(raw),
-        )
-    }
-
-    pub fn use_raw_dynamic_config_with_options<T>(
-        &self,
-        user: &StatsigUser,
-        dynamic_config_name: &str,
-        options: DynamicConfigEvaluationOptions,
-        callback: impl FnOnce(&DynamicConfigRaw<'_>) -> T,
-    ) -> T {
-        let _output_scope = self.output_policy.enter();
-        let user_internal = self.internalize_user(user);
-        self.use_raw_dynamic_config_with_options_for_internal_user(
-            &user_internal,
-            dynamic_config_name,
-            options,
-            callback,
-        )
-    }
-
-    #[doc(hidden)]
-    pub fn use_raw_dynamic_config_with_options_for_internal_user<T>(
-        &self,
-        user_internal: &StatsigUserInternal<'_, '_>,
-        dynamic_config_name: &str,
-        options: DynamicConfigEvaluationOptions,
-        callback: impl FnOnce(&DynamicConfigRaw<'_>) -> T,
-    ) -> T {
-        let _output_scope = self.output_policy.enter();
-        self.use_raw_dynamic_config_impl(
-            user_internal,
-            dynamic_config_name,
-            options,
-            RawDynamicConfigOptions {
-                include_local_override: true,
-                exposure_logging: RawExposureLogging::Immediate,
-                allow_packaged_fallback: false,
-            },
-            |raw, _, _, _| callback(raw),
-        )
-        .0
-    }
-
-    fn use_raw_dynamic_config_impl<T>(
-        &self,
-        user_internal: &StatsigUserInternal<'_, '_>,
-        dynamic_config_name: &str,
-        options: DynamicConfigEvaluationOptions,
-        raw_options: RawDynamicConfigOptions,
-        callback: impl FnOnce(
-            &DynamicConfigRaw<'_>,
-            &SpecStoreData,
-            Option<&EvaluatorResult>,
-            bool,
-        ) -> T,
-    ) -> (T, Option<String>) {
-        use crate::evaluation::evaluator_result::result_to_dynamic_config_raw;
-
-        let interned_dynamic_config_name = InternedString::from_str_ref(dynamic_config_name);
-        let disable_exposure_logging: bool = options.disable_exposure_logging;
-        let load = self.ensure_spec_id_lists(dynamic_config_name, &SpecType::DynamicConfig);
-        let (details, evaluation, data) = self
-            .evaluate_spec_raw_with_include_local_override::<false>(
-                user_internal,
-                dynamic_config_name,
-                &SpecType::DynamicConfig,
-                Some(disable_exposure_logging),
-                raw_options.include_local_override,
-                Some(load.data),
-                load.status,
-            );
-
-        let raw = result_to_dynamic_config_raw(dynamic_config_name, &details, evaluation.as_ref());
-        // Accepted snapshots, including empty ones, retain their receipt time across failures.
-        let packaged_fallback_eligible = raw_options.allow_packaged_fallback
-            && data.time_received_at.is_none()
-            && raw.value.is_none()
-            && evaluation
-                .as_ref()
-                .is_some_and(|result| !result.unsupported && result.override_reason.is_none());
-        let result = callback(&raw, &data, evaluation.as_ref(), packaged_fallback_eligible);
-
-        if !packaged_fallback_eligible {
-            self.emit_dynamic_config_evaluated_parts(
-                dynamic_config_name,
-                details.reason.as_str(),
-                evaluation.as_ref(),
-            );
-        }
-
-        let token = match raw_options.exposure_logging {
-            RawExposureLogging::Immediate => {
-                if packaged_fallback_eligible {
-                    None
-                } else if disable_exposure_logging {
-                    log_d!(
-                        TAG,
-                        "Exposure logging is disabled for Dynamic Config {}",
-                        dynamic_config_name
-                    );
-                    self.event_logger
-                        .increment_non_exposure_checks(dynamic_config_name);
-                    None
-                } else {
-                    self.event_logger
-                        .enqueue(EnqueueExposureOp::dynamic_config_exposure(
-                            user_internal,
-                            &interned_dynamic_config_name,
-                            ExposureTrigger::Auto,
-                            details,
-                            evaluation,
-                        ));
-                    None
-                }
-            }
-            RawExposureLogging::Delayed => self
-                .event_logger
-                .prepare_event(EnqueueExposureOp::dynamic_config_exposure(
-                    user_internal,
-                    &interned_dynamic_config_name,
-                    ExposureTrigger::Auto,
-                    details,
-                    evaluation,
-                ))
-                .map(|prepared| self.delayed_exposure_store.insert_prepared(prepared)),
-        };
-
-        (result, token)
-    }
-
-    #[doc(hidden)]
-    pub fn typed_config_updates(&self) -> Arc<crate::ConfigUpdates> {
-        self.spec_store.config_updates()
-    }
-
-    #[doc(hidden)]
-    pub fn use_typed_config<T>(
-        &self,
-        user: &StatsigUserInternal<'_, '_>,
-        name: &str,
-        options: DynamicConfigEvaluationOptions,
-        callback: impl FnOnce(
-            &DynamicConfigRaw<'_>,
-            &str,
-            &[(String, Option<u32>, Option<String>)],
-        ) -> T,
-    ) -> T {
-        self.use_typed_config_with_packaged_fallback(
-            user,
-            name,
-            options,
-            false,
-            |raw, source, revisions, _, _| callback(raw, source, revisions),
-        )
-    }
-
-    /// Private binding entry point. Eligibility and exposure suppression use the
-    /// same pinned snapshot; the tier follows normal rule evaluation precedence.
-    /// Bindings load packaged resources after this returns.
-    #[doc(hidden)]
-    pub fn use_typed_config_with_packaged_fallback<T>(
-        &self,
-        user: &StatsigUserInternal<'_, '_>,
-        name: &str,
-        options: DynamicConfigEvaluationOptions,
-        allow_packaged_fallback: bool,
-        callback: impl FnOnce(
-            &DynamicConfigRaw<'_>,
-            &str,
-            &[(String, Option<u32>, Option<String>)],
-            bool,
-            Option<String>,
-        ) -> T,
-    ) -> T {
-        let _output_scope = self.output_policy.enter();
-        self.use_raw_dynamic_config_impl(
-            user,
-            name,
-            options,
-            RawDynamicConfigOptions {
-                include_local_override: true,
-                exposure_logging: RawExposureLogging::Immediate,
-                allow_packaged_fallback,
-            },
-            |raw, data, evaluation, eligible| {
-                let (source, revisions) =
-                    Self::collect_typed_config_metadata(name, data, evaluation);
-                let tier = if eligible {
-                    let explicit_tier = user
-                        .statsig_environment()
-                        .and_then(|environment| environment.get("tier"))
-                        .or_else(|| self.statsig_environment.as_ref()?.get("tier"));
-                    match explicit_tier {
-                        Some(value) => value
-                            .string_value
-                            .as_ref()
-                            .map(|tier| tier.value.to_string()),
-                        None => data.snapshot.default_environment.clone(),
-                    }
-                } else {
-                    None
-                };
-                callback(raw, &source, &revisions, eligible, tier)
-            },
-        )
-        .0
-    }
-
-    fn collect_typed_config_metadata(
-        name: &str,
-        data: &SpecStoreData,
-        evaluation: Option<&EvaluatorResult>,
-    ) -> (String, Vec<TypedConfigRevision>) {
-        let source = evaluation
-            .and_then(|result| result.override_reason)
-            .map(str::to_string)
-            .unwrap_or_else(|| data.source.to_string());
-        let mut revisions = Vec::new();
-        for spec_name in [
-            Some(name),
-            evaluation.and_then(|result| result.override_config_name.as_deref()),
-            evaluation.and_then(|result| result.config_delegate.as_deref()),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            if revisions.iter().any(|(seen, _, _)| seen == spec_name) {
-                continue;
-            }
-            if let Some(spec) = data
-                .snapshot
-                .dynamic_configs
-                .get(&InternedString::from_str_ref(spec_name))
-            {
-                let view = spec.view();
-                revisions.push((
-                    spec_name.to_string(),
-                    view.version(),
-                    view.checksum()
-                        .map(|checksum| checksum.as_str().to_string()),
-                ));
-            }
-        }
-        (source, revisions)
-    }
-
-    pub fn get_raw_experiment_by_group_name(
-        &self,
-        experiment_name: &str,
-        group_name: &str,
-    ) -> String {
-        let _output_scope = self.output_policy.enter();
-        self.get_experiment_by_group_name_impl(
-            experiment_name,
-            group_name,
-            |spec, rule, details| {
-                experiment_group_to_raw_json(experiment_name, spec, rule, details)
-            },
-        )
-    }
-
-    pub fn get_raw_experiment_by_group_id_advanced(
-        &self,
-        experiment_name: &str,
-        group_id: &str,
-    ) -> String {
-        let _output_scope = self.output_policy.enter();
-        self.get_experiment_by_group_id_advanced_impl(
-            experiment_name,
-            group_id,
-            |spec, rule, details| {
-                experiment_group_to_raw_json(experiment_name, spec, rule, details)
-            },
-        )
-    }
-
-    pub fn use_raw_experiment_with_delayed_exposure<T>(
-        &self,
-        user: &StatsigUser,
-        experiment_name: &str,
-        options: ExperimentEvaluationOptions,
-        callback: impl FnOnce(&ExperimentRaw<'_>) -> T,
-    ) -> (T, Option<String>) {
-        let _output_scope = self.output_policy.enter();
-        self.use_raw_experiment_with_delayed_exposure_with_options(
-            user,
-            experiment_name,
-            options,
-            true,
-            callback,
-        )
-    }
-
-    pub fn use_raw_experiment_with_delayed_exposure_with_options<T>(
-        &self,
-        user: &StatsigUser,
-        experiment_name: &str,
-        options: ExperimentEvaluationOptions,
-        include_local_override: bool,
-        callback: impl FnOnce(&ExperimentRaw<'_>) -> T,
-    ) -> (T, Option<String>) {
-        let _output_scope = self.output_policy.enter();
-        let user_internal = self.internalize_user(user);
-        self.use_raw_experiment_impl(
-            &user_internal,
-            experiment_name,
-            options,
-            RawExperimentExposureOptions {
-                include_local_override,
-                exposure_logging: RawExposureLogging::Delayed,
-                exposure_metadata: None,
-            },
-            callback,
-        )
-    }
-
-    #[doc(hidden)]
-    pub fn use_raw_experiment_with_delayed_exposure_with_options_for_internal_user<T>(
-        &self,
-        user_internal: &StatsigUserInternal<'_, '_>,
-        experiment_name: &str,
-        options: ExperimentEvaluationOptions,
-        include_local_override: bool,
-        callback: impl FnOnce(&ExperimentRaw<'_>) -> T,
-    ) -> (T, Option<String>) {
-        let _output_scope = self.output_policy.enter();
-        self.use_raw_experiment_impl(
-            user_internal,
-            experiment_name,
-            options,
-            RawExperimentExposureOptions {
-                include_local_override,
-                exposure_logging: RawExposureLogging::Delayed,
-                exposure_metadata: None,
-            },
-            callback,
-        )
-    }
-
-    pub fn use_raw_experiment_with_options<T>(
-        &self,
-        user: &StatsigUser,
-        experiment_name: &str,
-        options: ExperimentEvaluationOptions,
-        callback: impl FnOnce(&ExperimentRaw<'_>) -> T,
-    ) -> T {
-        let _output_scope = self.output_policy.enter();
-        let user_internal = self.internalize_user(user);
-        self.use_raw_experiment_with_options_for_internal_user(
-            &user_internal,
-            experiment_name,
-            options,
-            callback,
-        )
-    }
-
-    #[doc(hidden)]
-    pub fn use_raw_experiment_with_options_for_internal_user<T>(
-        &self,
-        user_internal: &StatsigUserInternal<'_, '_>,
-        experiment_name: &str,
-        options: ExperimentEvaluationOptions,
-        callback: impl FnOnce(&ExperimentRaw<'_>) -> T,
-    ) -> T {
-        let _output_scope = self.output_policy.enter();
-        self.use_raw_experiment_with_options_for_internal_user_with_metadata(
-            user_internal,
-            experiment_name,
-            options,
-            None,
-            callback,
-        )
-    }
-
-    #[doc(hidden)]
-    pub fn use_raw_experiment_with_options_for_internal_user_with_metadata<T>(
-        &self,
-        user_internal: &StatsigUserInternal<'_, '_>,
-        experiment_name: &str,
-        options: ExperimentEvaluationOptions,
-        exposure_metadata: Option<HashMap<String, Value>>,
-        callback: impl FnOnce(&ExperimentRaw<'_>) -> T,
-    ) -> T {
-        let _output_scope = self.output_policy.enter();
-        self.use_raw_experiment_impl(
-            user_internal,
-            experiment_name,
-            options,
-            RawExperimentExposureOptions {
-                include_local_override: true,
-                exposure_logging: RawExposureLogging::Immediate,
-                exposure_metadata,
-            },
-            callback,
-        )
-        .0
-    }
-
-    fn use_raw_experiment_impl<T>(
-        &self,
-        user_internal: &StatsigUserInternal<'_, '_>,
-        experiment_name: &str,
-        options: ExperimentEvaluationOptions,
-        exposure_options: RawExperimentExposureOptions,
-        callback: impl FnOnce(&ExperimentRaw<'_>) -> T,
-    ) -> (T, Option<String>) {
-        use crate::evaluation::evaluator_result::result_to_experiment_raw;
-
-        let RawExperimentExposureOptions {
-            include_local_override,
-            exposure_logging,
-            exposure_metadata,
-        } = exposure_options;
-        let interned_experiment_name = InternedString::from_str_ref(experiment_name);
-        let disable_exposure_logging: bool = options.disable_exposure_logging;
-
-        let load = self.ensure_spec_id_lists(experiment_name, &SpecType::Experiment);
-        let (mut details, evaluation, _) = self
-            .evaluate_spec_raw_with_include_local_override::<false>(
-                user_internal,
-                experiment_name,
-                &SpecType::Experiment,
-                Some(disable_exposure_logging),
-                include_local_override,
-                Some(load.data),
-                load.status,
-            );
-        mark_partial_id_list_evaluation(&mut details, load.status);
-
-        let (evaluation, details) =
-            PersistentValuesManager::try_apply_sticky_value_to_raw_experiment(
-                &self.persistent_values_manager,
-                user_internal,
-                &options,
-                details,
-                evaluation,
-            );
-
-        let raw = result_to_experiment_raw(experiment_name, &details, evaluation.as_ref());
-        let result = callback(&raw);
-
-        self.emit_experiment_evaluated_parts(
-            experiment_name,
-            details.reason.as_str(),
-            evaluation.as_ref(),
-        );
-
-        let token = match exposure_logging {
-            RawExposureLogging::Immediate => {
-                if disable_exposure_logging {
-                    log_d!(
-                        TAG,
-                        "Exposure logging is disabled for Experiment {}",
-                        experiment_name
-                    );
-                    self.event_logger
-                        .increment_non_exposure_checks(experiment_name);
-                    None
-                } else {
-                    self.event_logger.enqueue(
-                        EnqueueExposureOp::experiment_exposure(
-                            user_internal,
-                            &interned_experiment_name,
-                            ExposureTrigger::Auto,
-                            details,
-                            evaluation,
-                        )
-                        .with_extra_metadata(exposure_metadata),
-                    );
-                    None
-                }
-            }
-            RawExposureLogging::Delayed => self
-                .event_logger
-                .prepare_event(
-                    EnqueueExposureOp::experiment_exposure(
-                        user_internal,
-                        &interned_experiment_name,
-                        ExposureTrigger::Auto,
-                        details,
-                        evaluation,
-                    )
-                    .with_extra_metadata(exposure_metadata),
-                )
-                .map(|prepared| self.delayed_exposure_store.insert_prepared(prepared)),
-        };
-
-        (result, token)
-    }
-
-    pub fn use_raw_layer_with_delayed_exposure<T>(
-        &self,
-        user: &StatsigUser,
-        layer_name: &str,
-        options: LayerEvaluationOptions,
-        callback: impl FnOnce(&LayerRaw<'_>) -> T,
-    ) -> (T, Option<String>) {
-        let _output_scope = self.output_policy.enter();
-        self.use_raw_layer_with_delayed_exposure_with_options(
-            user, layer_name, options, true, callback,
-        )
-    }
-
-    pub fn use_raw_layer_with_delayed_exposure_with_options<T>(
-        &self,
-        user: &StatsigUser,
-        layer_name: &str,
-        options: LayerEvaluationOptions,
-        include_local_override: bool,
-        callback: impl FnOnce(&LayerRaw<'_>) -> T,
-    ) -> (T, Option<String>) {
-        let _output_scope = self.output_policy.enter();
-        let user_internal = self.internalize_user(user);
-        self.use_raw_layer_impl(
-            &user_internal,
-            layer_name,
-            options,
-            include_local_override,
-            RawExposureLogging::Delayed,
-            callback,
-        )
-    }
-
-    #[doc(hidden)]
-    pub fn use_raw_layer_with_delayed_exposure_with_options_for_internal_user<T>(
-        &self,
-        user_internal: &StatsigUserInternal<'_, '_>,
-        layer_name: &str,
-        options: LayerEvaluationOptions,
-        include_local_override: bool,
-        callback: impl FnOnce(&LayerRaw<'_>) -> T,
-    ) -> (T, Option<String>) {
-        let _output_scope = self.output_policy.enter();
-        self.use_raw_layer_impl(
-            user_internal,
-            layer_name,
-            options,
-            include_local_override,
-            RawExposureLogging::Delayed,
-            callback,
-        )
-    }
-
-    pub fn use_raw_layer_with_options<T>(
-        &self,
-        user: &StatsigUser,
-        layer_name: &str,
-        options: LayerEvaluationOptions,
-        callback: impl FnOnce(&LayerRaw<'_>) -> T,
-    ) -> T {
-        let _output_scope = self.output_policy.enter();
-        let user_internal = self.internalize_user(user);
-        self.use_raw_layer_with_options_for_internal_user(
-            &user_internal,
-            layer_name,
-            options,
-            callback,
-        )
-    }
-
-    #[doc(hidden)]
-    pub fn use_raw_layer_with_options_for_internal_user<T>(
-        &self,
-        user_internal: &StatsigUserInternal<'_, '_>,
-        layer_name: &str,
-        options: LayerEvaluationOptions,
-        callback: impl FnOnce(&LayerRaw<'_>) -> T,
-    ) -> T {
-        let _output_scope = self.output_policy.enter();
-        self.use_raw_layer_impl(
-            user_internal,
-            layer_name,
-            options,
-            true,
-            RawExposureLogging::Immediate,
-            callback,
-        )
-        .0
-    }
-
-    fn use_raw_layer_impl<T>(
-        &self,
-        user_internal: &StatsigUserInternal<'_, '_>,
-        layer_name: &str,
-        options: LayerEvaluationOptions,
-        include_local_override: bool,
-        exposure_logging: RawExposureLogging,
-        callback: impl FnOnce(&LayerRaw<'_>) -> T,
-    ) -> (T, Option<String>) {
-        use crate::evaluation::evaluator_result::result_to_layer_raw;
-
-        let disable_exposure_logging: bool = options.disable_exposure_logging;
-
-        let scoped_user = user_internal.clone().with_membership_deadline(self);
-        let load = self.ensure_spec_id_lists(layer_name, &SpecType::Layer);
-        let (mut details, evaluation, _) = self
-            .evaluate_spec_raw_with_include_local_override::<false>(
-                &scoped_user,
-                layer_name,
-                &SpecType::Layer,
-                Some(disable_exposure_logging),
-                include_local_override,
-                Some(load.data),
-                load.status,
-            );
-        mark_partial_id_list_evaluation(&mut details, load.status);
-
-        let (evaluation, details) = PersistentValuesManager::try_apply_sticky_value_to_raw_layer(
-            &self.persistent_values_manager,
-            user_internal,
-            &options,
-            &self.spec_store,
-            &self.ops_stats,
-            details,
-            evaluation,
-        );
-
-        let shared_control_exposures = self.build_shared_control_layer_exposures(
-            &scoped_user,
-            evaluation
-                .as_ref()
-                .and_then(|result| result.shared_control_experiments.as_deref()),
-            include_local_override,
-        );
-
-        let raw = result_to_layer_raw(
-            user_internal,
-            layer_name,
-            options,
-            &details,
-            evaluation.as_ref(),
-            (!shared_control_exposures.is_empty()).then_some(&shared_control_exposures),
-        );
-
-        let token = match exposure_logging {
-            RawExposureLogging::Immediate => {
-                if disable_exposure_logging {
-                    log_d!(TAG, "Exposure logging is disabled for Layer {}", layer_name);
-                    self.event_logger.increment_non_exposure_checks(layer_name);
-                }
-                None
-            }
-            RawExposureLogging::Delayed => {
-                if raw.disable_exposure || self.options.disable_all_logging == Some(true) {
-                    None
-                } else {
-                    Some(
-                        self.delayed_exposure_store
-                            .insert_layer(crate::statsig_types_raw::PartialLayerRaw::from(&raw)),
-                    )
-                }
-            }
-        };
-
-        let result = callback(&raw);
-
-        self.emit_layer_evaluated_parts(layer_name, details.reason.as_str(), evaluation.as_ref());
-
-        (result, token)
-    }
-
-    pub fn bulk_evaluate_with_delayed_exposures(
-        &self,
-        user: &StatsigUser,
-        options: BulkEvaluationOptions,
-    ) -> BulkEvaluationResponse {
-        let _output_scope = self.output_policy.enter();
-        let mut response = BulkEvaluationResponse::default();
-        let resolved = self.resolve_bulk_evaluation_options(options);
-        let include_local_override = resolved.include_local_override;
-        let user = self.internalize_user(user).with_membership_deadline(self);
-
-        macro_rules! insert_bulk_evaluations {
-            ($destination:expr, $names:expr, |$name:ident| $evaluate:expr) => {
-                for $name in $names {
-                    let (mut evaluation, exposure_token) = $evaluate;
-                    evaluation.common.exposure_token = exposure_token;
-                    $destination.insert($name, evaluation);
-                }
-            };
-        }
-
-        insert_bulk_evaluations!(response.feature_gates, resolved.feature_gates, |name| self
-            .use_raw_feature_gate_with_delayed_exposure_with_options_for_internal_user(
-                &user,
-                &name,
-                include_local_override,
-                |raw| BulkFeatureGateEvaluation {
-                    value: raw.value,
-                    common: bulk_common_fields_from_raw_parts(
-                        interned_rule_id_from_raw(&raw.rule_id),
-                        raw.id_type.cloned(),
-                        raw.details.clone(),
-                    ),
-                },
-            ));
-
-        insert_bulk_evaluations!(response.dynamic_configs, resolved.dynamic_configs, |name| {
-            self.use_raw_dynamic_config_with_delayed_exposure_with_options_for_internal_user(
-                &user,
-                &name,
-                include_local_override,
-                |raw| BulkDynamicConfigEvaluation {
-                    value: raw
-                        .value
-                        .and_then(|value| value.get_json())
-                        .unwrap_or_default(),
-                    common: bulk_common_fields_from_raw_parts(
-                        interned_rule_id_from_raw(&raw.rule_id),
-                        raw.id_type.cloned(),
-                        raw.details.clone(),
-                    ),
-                },
-            )
-        });
-
-        insert_bulk_evaluations!(response.experiments, resolved.experiments, |name| self
-            .use_raw_experiment_with_delayed_exposure_with_options_for_internal_user(
-                &user,
-                &name,
-                ExperimentEvaluationOptions::default(),
-                include_local_override,
-                |raw| BulkExperimentEvaluation {
-                    value: raw
-                        .value
-                        .and_then(|value| value.get_json())
-                        .unwrap_or_default(),
-                    group_name: raw.group_name.map(|name| name.unperformant_to_string()),
-                    common: bulk_common_fields_from_raw_parts(
-                        interned_rule_id_from_raw(&raw.rule_id),
-                        raw.id_type.cloned(),
-                        raw.details.clone(),
-                    ),
-                },
-            ));
-
-        insert_bulk_evaluations!(response.layer_configs, resolved.layers, |name| self
-            .use_raw_layer_with_delayed_exposure_with_options_for_internal_user(
-                &user,
-                &name,
-                LayerEvaluationOptions::default(),
-                include_local_override,
-                |raw| BulkLayerEvaluation {
-                    value: raw
-                        .value
-                        .and_then(|value| value.get_json())
-                        .unwrap_or_default(),
-                    group_name: raw.group_name.map(|name| name.unperformant_to_string()),
-                    allocated_experiment_name: raw
-                        .allocated_experiment_name
-                        .map(|name| name.unperformant_to_string()),
-                    common: bulk_common_fields_from_raw_parts(
-                        interned_rule_id_from_raw(&raw.rule_id),
-                        raw.id_type.cloned(),
-                        raw.details.clone(),
-                    ),
-                },
-            ));
-
-        response
-    }
-
-    pub fn resolve_bulk_evaluation_options(
-        &self,
-        options: BulkEvaluationOptions,
-    ) -> ResolvedBulkEvaluationOptions {
-        let _output_scope = self.output_policy.enter();
-        let feature_gates = options.feature_gate_filter.unwrap_or_else(|| {
-            self.spec_store
-                .unperformant_keys_entity_filter("feature_gates", "feature_gate")
-        });
-        let dynamic_configs = options.dynamic_config_filter.unwrap_or_else(|| {
-            let mut dynamic_config_names = self
-                .spec_store
-                .unperformant_keys_entity_filter("dynamic_configs", "dynamic_config");
-            dynamic_config_names.extend(
-                self.spec_store
-                    .unperformant_keys_entity_filter("dynamic_configs", "autotune"),
-            );
-            dynamic_config_names
-        });
-        let experiments = options.experiment_filter.unwrap_or_else(|| {
-            self.spec_store
-                .unperformant_keys_entity_filter("dynamic_configs", "experiment")
-        });
-        let layers = options.layer_filter.unwrap_or_else(|| {
-            self.spec_store
-                .unperformant_keys_entity_filter("layer_configs", "*")
-        });
-
-        ResolvedBulkEvaluationOptions {
-            feature_gates,
-            dynamic_configs,
-            experiments,
-            layers,
-            include_local_override: options.include_local_override,
-        }
-    }
-
-    pub fn log_delayed_exposure(&self, token: &str) -> bool {
-        let _output_scope = self.output_policy.enter();
-        self.delayed_exposure_store
-            .log_delayed_exposure(token, &self.event_logger)
-    }
-
-    pub fn log_delayed_layer_parameter_exposure(&self, token: &str, parameter_name: &str) -> bool {
-        let _output_scope = self.output_policy.enter();
-        self.delayed_exposure_store
-            .log_delayed_layer_parameter_exposure(token, parameter_name, &self.event_logger)
-    }
-
-    pub fn release_delayed_exposure(&self, token: &str) -> bool {
-        let _output_scope = self.output_policy.enter();
-        self.delayed_exposure_store.release(token)
-    }
-
-    pub fn release_delayed_exposures(&self, tokens: &[String]) -> usize {
-        let _output_scope = self.output_policy.enter();
-        self.delayed_exposure_store.release_many(tokens)
-    }
-
-    pub fn log_layer_param_exposure_from_raw(&self, raw: String, param_name: String) {
-        let _output_scope = self.output_policy.enter();
-        use crate::statsig_types_raw::PartialLayerRaw;
-
-        let partial_raw = match serde_json::from_str::<PartialLayerRaw>(&raw) {
-            Ok(partial_raw) => partial_raw,
-            Err(e) => {
-                log_e!(TAG, "Failed to parse partial layer raw: {}", e);
-                return;
-            }
-        };
-
-        self.log_layer_param_exposure_from_partial_raw(partial_raw, param_name);
-    }
-
-    pub fn log_layer_param_exposure_from_partial_raw(
-        &self,
-        partial_raw: crate::statsig_types_raw::PartialLayerRaw,
-        param_name: String,
-    ) {
-        let _output_scope = self.output_policy.enter();
-        self.log_layer_param_exposure_from_partial_raw_with_metadata(partial_raw, param_name, None);
-    }
-
-    pub fn log_layer_param_exposure_from_partial_raw_with_metadata(
-        &self,
-        partial_raw: crate::statsig_types_raw::PartialLayerRaw,
-        param_name: String,
-        exposure_metadata: Option<HashMap<String, Value>>,
-    ) {
-        let _output_scope = self.output_policy.enter();
-        if partial_raw.disable_exposure {
-            self.event_logger
-                .increment_non_exposure_checks(&partial_raw.name);
-            return;
-        }
-
-        let interned_parameter_name = InternedString::from_string(param_name);
-
-        if partial_raw
-            .shared_control_exposures
-            .as_ref()
-            .is_none_or(Vec::is_empty)
-        {
-            self.event_logger.enqueue(
-                EnqueueExposureOp::layer_param_exposure_from_partial_raw(
-                    interned_parameter_name,
-                    ExposureTrigger::Auto,
-                    partial_raw,
-                )
-                .with_extra_metadata(exposure_metadata),
-            );
-            return;
-        }
-
-        self.event_logger.enqueue(BorrowedLayerParamExposureOp::new(
-            interned_parameter_name.clone(),
-            ExposureTrigger::Auto,
-            &partial_raw,
-            exposure_metadata.clone(),
-        ));
-
-        if let Some(shared_control_exposures) = &partial_raw.shared_control_exposures {
-            for shared_control_exposure in shared_control_exposures {
-                if shared_control_exposure
-                    .explicit_parameters
-                    .contains(interned_parameter_name.as_str())
-                {
-                    self.event_logger
-                        .enqueue(BorrowedLayerParamExposureOp::shared_control(
-                            interned_parameter_name.clone(),
-                            ExposureTrigger::Auto,
-                            &partial_raw,
-                            shared_control_exposure,
-                            exposure_metadata.as_ref(),
-                        ));
-                }
-            }
-        }
-    }
-
-    pub fn log_layer_param_exposure_from_partial_raw_ref_with_metadata(
-        &self,
-        partial_raw: &crate::statsig_types_raw::PartialLayerRaw,
-        param_name: String,
-        exposure_metadata: Option<HashMap<String, Value>>,
-    ) {
-        let _output_scope = self.output_policy.enter();
-        if partial_raw.disable_exposure {
-            self.event_logger
-                .increment_non_exposure_checks(&partial_raw.name);
-            return;
-        }
-
-        if partial_raw
-            .shared_control_exposures
-            .as_ref()
-            .is_none_or(Vec::is_empty)
-        {
-            self.event_logger.enqueue(BorrowedLayerParamExposureOp::new(
-                InternedString::from_string(param_name),
-                ExposureTrigger::Auto,
-                partial_raw,
-                exposure_metadata,
-            ));
-            return;
-        }
-
-        self.event_logger.enqueue(BorrowedLayerParamExposureOp::new(
-            InternedString::from_string(param_name.clone()),
-            ExposureTrigger::Auto,
-            partial_raw,
-            exposure_metadata.clone(),
-        ));
-
-        if let Some(shared_control_exposures) = &partial_raw.shared_control_exposures {
-            let interned_parameter_name = InternedString::from_string(param_name);
-            for shared_control_exposure in shared_control_exposures {
-                if shared_control_exposure
-                    .explicit_parameters
-                    .contains(interned_parameter_name.as_str())
-                {
-                    self.event_logger
-                        .enqueue(BorrowedLayerParamExposureOp::shared_control(
-                            interned_parameter_name.clone(),
-                            ExposureTrigger::Auto,
-                            partial_raw,
-                            shared_control_exposure,
-                            exposure_metadata.as_ref(),
-                        ));
-                }
-            }
-        }
-    }
-}
-
-#[cfg(feature = "ffi-support")]
-fn bulk_common_fields_from_raw_parts(
-    rule_id: InternedString,
-    id_type: Option<InternedString>,
-    details: EvaluationDetails,
-) -> BulkEvaluationCommonFields {
-    BulkEvaluationCommonFields {
-        rule_id,
-        id_type,
-        details,
-        exposure_token: None,
-    }
-}
-
-#[cfg(feature = "ffi-support")]
-fn interned_rule_id_from_raw(
-    rule_id: &crate::statsig_types_raw::SuffixedRuleId<'_>,
-) -> InternedString {
-    match rule_id.try_as_unprefixed_str() {
-        Some(_) => rule_id.rule_id.clone(),
-        None => InternedString::from_string(rule_id.unperformant_to_string()),
-    }
-}
-
 // ------------------------------------------------------------------------------- [ Internal ]
 
 impl Statsig {
-    pub(crate) fn get_from_statsig_env(&self, key: &str) -> Option<DynamicValue> {
-        if let Some(env) = &self.statsig_environment {
-            return env.get(key).cloned();
-        }
+    pub(crate) fn uses_snapshot_default_environment(&self) -> bool {
+        self.has_mmap_bootstrap() && self.statsig_environment.is_none()
+    }
 
-        if let Some(fallback_env) = self
-            .fallback_environment
-            .try_lock_for(Duration::from_secs(5))
-        {
-            if let Some(env) = &*fallback_env {
-                return env.get(key).cloned();
-            }
+    pub(crate) fn get_from_statsig_env(
+        &self,
+        key: &str,
+        snapshot: Option<&SpecsResponseFull>,
+    ) -> Option<DynamicValue> {
+        if let Some(snapshot) = snapshot.filter(|_| self.uses_snapshot_default_environment()) {
+            return match key {
+                "tier" => snapshot
+                    .default_environment
+                    .as_deref()
+                    .map(DynamicValue::from),
+                _ => None,
+            };
         }
-
-        None
+        self.use_statsig_env(|env| env?.get(key).cloned())
     }
 
     pub(crate) fn get_value_from_global_custom_fields(&self, key: &str) -> Option<&DynamicValue> {
@@ -3400,6 +2426,10 @@ impl Statsig {
             return f(Some(env));
         }
 
+        if self.has_mmap_bootstrap() {
+            return self.spec_store.use_snapshot_default_environment(f);
+        }
+
         if let Some(fallback_env) = self
             .fallback_environment
             .try_lock_for(Duration::from_secs(5))
@@ -3421,12 +2451,7 @@ impl Statsig {
         id_lists_adapter: Option<Arc<dyn IdListsAdapter>>,
         specs_adapter: Arc<dyn SpecsAdapter>,
         ops_stats: Arc<OpsStatsForInstance>,
-        bg_tasks_started: Arc<AtomicBool>,
     ) -> bool {
-        if bg_tasks_started.load(Ordering::SeqCst) {
-            return true;
-        }
-
         let mut success = true;
 
         if let Some(adapter) = &id_lists_adapter {
@@ -3441,7 +2466,6 @@ impl Statsig {
         }
 
         if let Err(e) = specs_adapter
-            .clone()
             .schedule_background_sync(&statsig_runtime)
             .await
         {
@@ -3455,50 +2479,46 @@ impl Statsig {
             );
         }
 
-        bg_tasks_started.store(true, Ordering::SeqCst);
-
         success
+    }
+
+    fn timeout_details(&self, timeout_ms: u64) -> InitializeDetails {
+        let mut details = InitializeDetails::from_timeout_failure(timeout_ms);
+        if self.has_mmap_bootstrap() {
+            let info = self.spec_store.readiness_specs_info();
+            details.is_config_spec_ready = info.lcut.is_some_and(|lcut| lcut != 0);
+            details.source = info.source;
+            details.spec_source_api = info.source_api;
+        }
+        details
     }
 
     async fn apply_timeout_to_init(
         &self,
         timeout_ms: u64,
+        mut background_tasks: BackgroundTaskStartup,
     ) -> Result<InitializeDetails, StatsigErr> {
         let timeout = Duration::from_millis(timeout_ms);
 
         let deadline = tokio::time::Instant::now() + timeout;
-        let init_future = crate::networking::retry::INITIALIZATION_DEADLINE
-            .scope(deadline, self.initialize_impl_with_details());
+        // The timeout handler takes over the same future if scheduling has already begun.
+        let init_future = crate::networking::retry::INITIALIZATION_DEADLINE.scope(
+            deadline,
+            self.initialize_impl_with_details(&mut background_tasks),
+        );
         let timeout_future = tokio::time::sleep_until(deadline);
-
-        let statsig_runtime = self.statsig_runtime.clone();
-        let id_lists_adapter = self.id_lists_adapter.adapter();
-        let specs_adapter = self.specs_adapter.inner.clone();
-        let ops_stats = self.ops_stats.clone();
-        let background_tasks_started = self.background_tasks_started.clone();
-        // Create another clone specifically for the closure
-        let statsig_runtime_for_closure = statsig_runtime.clone();
 
         tokio::select! {
             biased;
             _ = timeout_future => {
-                statsig_runtime.spawn(
-                    "start_background_tasks",
-                    |_shutdown_notify| async move {
-                        Self::start_background_tasks(
-                            statsig_runtime_for_closure,
-                            id_lists_adapter,
-                            specs_adapter,
-                            ops_stats,
-                            background_tasks_started,
-                        ).await;
-                    }
-                )?;
-                Ok(InitializeDetails::from_timeout_failure(timeout_ms))
+                self.statsig_runtime.spawn("start_background_tasks", move |_| async move {
+                    background_tasks.await;
+                })?;
+                Ok(self.timeout_details(timeout_ms))
             },
             result = init_future => {
                 if tokio::time::Instant::now() >= deadline {
-                    Ok(InitializeDetails::from_timeout_failure(timeout_ms))
+                    Ok(self.timeout_details(timeout_ms))
                 } else {
                     result
                 }
@@ -3506,12 +2526,12 @@ impl Statsig {
         }
     }
 
-    async fn initialize_impl_with_details(&self) -> Result<InitializeDetails, StatsigErr> {
+    async fn initialize_impl_with_details(
+        &self,
+        background_tasks: &mut BackgroundTaskStartup,
+    ) -> Result<InitializeDetails, StatsigErr> {
         let start_time = Instant::now();
         let use_third_party_ua_parser = self.should_user_third_party_parser();
-
-        let mut error_message = None;
-        let mut id_list_ready = None;
 
         let init_country_lookup = if !self.options.disable_country_lookup.unwrap_or_default()
             && !CountryLookup::is_loaded()
@@ -3531,36 +2551,28 @@ impl Statsig {
             None
         };
 
-        let init_res = match self
+        let init_res = self
             .specs_adapter
-            .inner
-            .clone()
+            .clone_adapter()
             .start(&self.statsig_runtime)
             .await
-        {
-            Ok(()) => Ok(()),
-            Err(e) => {
-                self.spec_store.set_source(SpecsSource::NoValues);
-                error_message = Some(format!("Failed to start specs adapter: {e}"));
-                Err(e)
-            }
-        };
+            .inspect_err(|_| {
+                if !self.has_mmap_bootstrap() {
+                    self.spec_store.set_source(SpecsSource::NoValues);
+                }
+            });
         init_failures::record_start_result(&init_res);
 
-        if let Some(adapter) = self.id_lists_adapter.adapter() {
-            match adapter
-                .start(&self.statsig_runtime, self.spec_store.clone())
-                .await
-            {
-                Ok(()) => {
-                    id_list_ready = Some(true);
-                }
-                Err(e) => {
-                    id_list_ready = Some(false);
-                    error_message.get_or_insert_with(|| format!("Failed to sync ID lists: {e}"));
-                }
-            }
-        }
+        let id_list_ready = if let Some(adapter) = self.id_lists_adapter.adapter() {
+            Some(
+                adapter
+                    .start(&self.statsig_runtime, self.spec_store.clone())
+                    .await
+                    .is_ok(),
+            )
+        } else {
+            None
+        };
 
         if let Err(e) = self
             .event_logging_adapter
@@ -3582,7 +2594,9 @@ impl Statsig {
         };
         let duration = start_time.elapsed().as_millis() as u64;
 
-        self.set_default_environment_from_server();
+        if !self.has_mmap_bootstrap() {
+            self.set_default_environment_from_server();
+        }
 
         if self.options.wait_for_country_lookup_init.unwrap_or(false) {
             match init_country_lookup {
@@ -3625,31 +2639,51 @@ impl Statsig {
             }
         }
 
-        let error = init_res.clone().err();
-
-        let success = Self::start_background_tasks(
-            self.statsig_runtime.clone(),
-            self.id_lists_adapter.adapter(),
-            self.specs_adapter.inner.clone(),
-            self.ops_stats.clone(),
-            self.background_tasks_started.clone(),
-        )
-        .await;
-
-        Ok(InitializeDetails::new(
-            success,
+        let background_started = background_tasks.await;
+        let mut details = InitializeDetails::new(
+            background_started,
             duration,
             spec_info,
             id_list_ready,
-            error,
-        ))
+            init_res.err(),
+        );
+        if self.has_mmap_bootstrap() {
+            details.init_success = background_started
+                && details.is_config_spec_ready
+                && (details.failure_details.is_none()
+                    || self.specs_adapter.clone_adapter().retries_failed_start());
+            if !background_started {
+                details.failure_details = Some(FailureDetails::initialization_error(
+                    "Failed to start background sync",
+                ));
+            } else if !details.is_config_spec_ready && details.failure_details.is_none() {
+                details.failure_details = Some(FailureDetails::initialization_error(
+                    "No complete config specs after initial refresh",
+                ));
+            }
+        }
+        Ok(details)
+    }
+
+    // Older initialization paths can report success without usable specs.
+    // Only a preloaded evaluator can turn a refresh error into a warning.
+    fn recovered_initial_refresh(&self, details: &InitializeDetails) -> bool {
+        details.failure_details.is_some() && details.init_success && self.has_mmap_bootstrap()
     }
 
     fn log_init_details(&self, init_details: &Result<InitializeDetails, StatsigErr>) {
         match init_details {
             Ok(details) => {
                 self.log_init_finish(details);
-                if let Some(failure) = &details.failure_details {
+                if self.recovered_initial_refresh(details) {
+                    log_w!(TAG, "First refresh failed. Serving preloaded specs.");
+                    self.ops_stats.log(ObservabilityEvent::new_event(
+                        MetricType::Increment,
+                        "initialization.mmap_refresh_failed".to_owned(),
+                        1.0,
+                        None,
+                    ));
+                } else if let Some(failure) = &details.failure_details {
                     log_error_to_statsig_and_console!(
                         self.ops_stats,
                         TAG,
@@ -3658,7 +2692,6 @@ impl Statsig {
                 }
             }
             Err(err) => {
-                // we store errors on init details so we should never return error and thus do not need to log
                 log_w!(TAG, "Initialization error: {:?}", err);
             }
         }
@@ -3668,8 +2701,7 @@ impl Statsig {
         &'a self,
         user_internal: &'a StatsigUserInternal,
         data: &'a SpecStoreData,
-        app_id: Option<&'a DynamicValue>,
-        override_adapter: Option<&'a Arc<dyn OverrideAdapter>>,
+        include_local_override: bool,
         unresolved_lazy_id_lists: bool,
     ) -> EvaluatorContext<'a> {
         let mut context = EvaluatorContext::new(
@@ -3677,8 +2709,10 @@ impl Statsig {
             &data.snapshot,
             IdListResolution::MapLookup(data.id_lists.as_ref()),
             &self.hashing,
-            app_id,
-            override_adapter,
+            data.snapshot.app_id.as_ref(),
+            self.override_adapter
+                .as_ref()
+                .filter(|_| include_local_override),
             self.should_user_third_party_parser(),
             true,
         );
@@ -3689,8 +2723,12 @@ impl Statsig {
             .id_list_access_recorder(self.output_policy);
         context.unresolved_missing_id_lists = unresolved_lazy_id_lists;
         context.remote_id_lists = self.remote_id_list_session(user_internal.membership_deadline);
+        context.compiled = data.compiled.as_deref();
         // GCIR v2 hashes the original assembled returnable. Keep its context on that path.
         context.reuse_default_only_layer_values = self.reuse_default_only_layer_values;
+        context.native_layer_values = self.native_layer_values;
+        context.skip_pure_failed_rule_conditions = self.skip_pure_failed_rule_conditions;
+        context.stop_after_rule_failure = self.stop_after_rule_failure;
         context
     }
 
@@ -3727,26 +2765,29 @@ impl Statsig {
         context
     }
 
-    fn evaluate_spec_raw_for_manual_exposure(
+    fn evaluate_spec_raw<const MANUAL_EXPOSURE: bool>(
         &self,
         user_internal: &StatsigUserInternal,
         spec_name: &str,
         spec_type: &SpecType,
         disable_exposure_logging: Option<bool>,
-    ) -> (EvaluationDetails, Option<EvaluatorResult>) {
-        let (details, evaluation, _) = self.evaluate_spec_raw_with_include_local_override::<true>(
+        load: Option<LazyIdListLoadOutcome>,
+    ) -> (
+        EvaluationDetails,
+        Option<EvaluatorResult>,
+        bool,
+        Arc<SpecStoreData>,
+    ) {
+        self.evaluate_spec_raw_with_include_local_override::<MANUAL_EXPOSURE>(
             user_internal,
             spec_name,
             spec_type,
             disable_exposure_logging,
             true,
-            None,
-            LazyIdListLoadStatus::Ready,
-        );
-        (details, evaluation)
+            load,
+        )
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn evaluate_spec_raw_with_include_local_override<const MANUAL_EXPOSURE: bool>(
         &self,
         user_internal: &StatsigUserInternal,
@@ -3754,91 +2795,72 @@ impl Statsig {
         spec_type: &SpecType,
         disable_exposure_logging: Option<bool>,
         include_local_override: bool,
-        pinned_data: Option<Arc<SpecStoreData>>,
-        list_status: LazyIdListLoadStatus,
+        load: Option<LazyIdListLoadOutcome>,
     ) -> (
         EvaluationDetails,
         Option<EvaluatorResult>,
+        bool,
         Arc<SpecStoreData>,
     ) {
-        let data = pinned_data.unwrap_or_else(|| self.spec_store.load_data());
+        let LazyIdListLoadOutcome { data, status } =
+            load.unwrap_or_else(|| LazyIdListLoadOutcome {
+                data: self.spec_store.load_data(),
+                status: LazyIdListLoadStatus::Ready,
+            });
 
-        let override_adapter = if include_local_override {
-            self.override_adapter.as_ref()
-        } else {
-            None
-        };
-
-        let mut context = self.create_standard_eval_context(
+        let context = self.create_standard_eval_context(
             user_internal,
             &data,
-            data.snapshot.app_id.as_ref(),
-            override_adapter,
-            list_status.has_unresolved_lists(),
+            include_local_override,
+            status.has_unresolved_lists(),
         );
+        let (mut details, result, saw_unlisted_id_list) = self
+            .evaluate_in_context::<MANUAL_EXPOSURE>(
+                context,
+                &data,
+                spec_name,
+                spec_type,
+                disable_exposure_logging,
+                status,
+            );
+        if matches!(spec_type, SpecType::Experiment | SpecType::Layer) {
+            mark_partial_id_list_evaluation(&mut details, status);
+        }
+        (details, result, saw_unlisted_id_list, data)
+    }
 
+    fn evaluate_in_context<const MANUAL_EXPOSURE: bool>(
+        &self,
+        mut context: EvaluatorContext,
+        data: &SpecStoreData,
+        spec_name: &str,
+        spec_type: &SpecType,
+        disable_exposure_logging: Option<bool>,
+        list_status: LazyIdListLoadStatus,
+    ) -> (EvaluationDetails, Option<EvaluatorResult>, bool) {
         context.manual_layer_exposure_only =
             MANUAL_EXPOSURE && matches!(spec_type, SpecType::Layer);
         let evaluation =
-            Self::evaluate_with_details(&mut context, &data, spec_name, spec_type, list_status);
+            Self::evaluate_with_details(&mut context, data, spec_name, spec_type, list_status);
         self.report_nested_experiment_evaluations(
-            &data,
+            data,
             &mut context,
             disable_exposure_logging.unwrap_or(false),
         );
 
         match evaluation {
-            Ok(eval_details) => (eval_details, Some(context.result), data),
+            Ok(eval_details) => (
+                eval_details,
+                Some(context.result),
+                context.saw_unlisted_id_list,
+            ),
             Err(e) => {
                 log_error_to_statsig_and_console!(
                     &self.ops_stats,
                     TAG,
                     StatsigErr::EvaluationError(e.to_string())
                 );
-                (EvaluationDetails::error(&e.to_string()), None, data)
-            }
-        }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn evaluate_spec<T>(
-        &self,
-        user_internal: &StatsigUserInternal,
-        spec_name: &str,
-        make_empty_result: impl FnOnce(EvaluationDetails) -> T,
-        make_result: impl FnOnce(EvaluatorResult, EvaluationDetails) -> T,
-        spec_type: &SpecType,
-        disable_exposure_logging: Option<bool>,
-        pinned_data: Option<Arc<SpecStoreData>>,
-        list_status: LazyIdListLoadStatus,
-    ) -> T {
-        let data = pinned_data.unwrap_or_else(|| self.spec_store.load_data());
-
-        let mut context = self.create_standard_eval_context(
-            user_internal,
-            &data,
-            data.snapshot.app_id.as_ref(),
-            self.override_adapter.as_ref(),
-            list_status.has_unresolved_lists(),
-        );
-
-        let evaluation =
-            Self::evaluate_with_details(&mut context, &data, spec_name, spec_type, list_status);
-        self.report_nested_experiment_evaluations(
-            &data,
-            &mut context,
-            disable_exposure_logging.unwrap_or(false),
-        );
-
-        match evaluation {
-            Ok(eval_details) => make_result(context.result, eval_details),
-            Err(e) => {
-                log_error_to_statsig_and_console!(
-                    &self.ops_stats,
-                    TAG,
-                    StatsigErr::EvaluationError(e.to_string())
-                );
-                make_empty_result(EvaluationDetails::error(&e.to_string()))
+                (EvaluationDetails::error(&e.to_string()), None, false)
             }
         }
     }
@@ -3965,22 +2987,227 @@ impl Statsig {
         user_internal: &StatsigUserInternal,
         gate_name: &str,
         disable_exposure_logging: Option<bool>,
-        pinned_data: Option<Arc<SpecStoreData>>,
-        list_status: LazyIdListLoadStatus,
-    ) -> (EvaluationDetails, Option<GateEvaluation>) {
-        self.evaluate_spec(
+        load: Option<LazyIdListLoadOutcome>,
+    ) -> (
+        EvaluationDetails,
+        Option<GateEvaluation>,
+        Arc<SpecStoreData>,
+    ) {
+        let (details, result, _, data) = self.evaluate_spec_raw::<false>(
             user_internal,
             gate_name,
-            |eval_details| (eval_details, None),
-            |mut result, eval_details| {
-                let evaluation = result_to_gate_eval(gate_name, &mut result);
-                (eval_details, Some(evaluation))
-            },
             &SpecType::Gate,
             disable_exposure_logging,
-            pinned_data,
-            list_status,
-        )
+            load,
+        );
+        let evaluation = result.map(|mut r| result_to_gate_eval(gate_name, &mut r));
+        (details, evaluation, data)
+    }
+
+    fn dynamic_config_from_outcome(
+        config_name: &str,
+        outcome: DynamicConfigEvaluationOutcome,
+    ) -> DynamicConfig {
+        let _data = outcome.data;
+        let evaluation = outcome
+            .evaluation
+            .map(|mut result| result_to_dynamic_config_eval(config_name, &mut result));
+        make_dynamic_config(config_name, evaluation, outcome.details)
+    }
+
+    fn unavailable_dynamic_config_outcome(&self) -> DynamicConfigEvaluationOutcome {
+        let data = self.spec_store.load_data();
+        DynamicConfigEvaluationOutcome {
+            details: data.unavailable_details(),
+            evaluation: None,
+            data,
+        }
+    }
+
+    async fn resolve_dynamic_config_evaluation(
+        &self,
+        user_internal: &StatsigUserInternal<'_, '_>,
+        config_name: &str,
+        disable_exposure_logging: bool,
+        include_local_override: bool,
+        timing: &mut Option<AsyncDynamicConfigTimer<'_>>,
+    ) -> DynamicConfigEvaluationOutcome {
+        let mut state = DynamicConfigEvaluationState::default();
+        for attempt in 0..=MAX_LAZY_DYNAMIC_CONFIG_RESOLUTION_ATTEMPTS {
+            let (outcome, pending) = self
+                .evaluate_lazy_dynamic_config_attempt(
+                    user_internal,
+                    config_name,
+                    disable_exposure_logging,
+                    include_local_override,
+                    &mut state,
+                )
+                .await;
+            let Some(pending) = pending else {
+                return outcome;
+            };
+            if let Some(timing) = timing.as_mut() {
+                timing.mark_waited();
+            }
+            // Resolve only the target actually reached by the user's evaluation.
+            // Re-evaluate after loading so mappings and refreshed versions remain authoritative.
+            if attempt == MAX_LAZY_DYNAMIC_CONFIG_RESOLUTION_ATTEMPTS {
+                return self.unavailable_dynamic_config_outcome();
+            }
+            if self
+                .spec_store
+                .resolve_dynamic_config(pending.as_str())
+                .await
+                .is_err()
+            {
+                return self.unavailable_dynamic_config_outcome();
+            }
+        }
+        // Bound retries if updates or targeting repeatedly change the required config.
+        self.unavailable_dynamic_config_outcome()
+    }
+
+    async fn evaluate_lazy_dynamic_config_attempt(
+        &self,
+        user_internal: &StatsigUserInternal<'_, '_>,
+        config_name: &str,
+        disable_exposure_logging: bool,
+        include_local_override: bool,
+        state: &mut DynamicConfigEvaluationState,
+    ) -> (DynamicConfigEvaluationOutcome, Option<InternedString>) {
+        let load = self
+            .ensure_spec_id_lists_async(
+                config_name,
+                &SpecType::DynamicConfig,
+                &mut state.local_wait,
+            )
+            .await;
+        let data = load.data;
+        if state
+            .required_targets
+            .iter()
+            .any(|name| data.snapshot.dynamic_configs.get(name).is_none())
+        {
+            return (
+                DynamicConfigEvaluationOutcome {
+                    details: data.unavailable_details(),
+                    evaluation: None,
+                    data,
+                },
+                None,
+            );
+        }
+        let mut remote = self.remote_id_list_session(None);
+        if let Some(session) = remote.as_mut() {
+            session.enable_async_wait();
+            session.restore_answers(std::mem::take(&mut state.remote_answers));
+        }
+        loop {
+            // Keep evaluator callbacks and other non-Send context state inside
+            // this synchronous scope; only the membership session crosses await.
+            remote = {
+                let mut context = self.create_standard_eval_context(
+                    user_internal,
+                    &data,
+                    include_local_override,
+                    load.status.has_unresolved_lists(),
+                );
+                context.remote_id_lists = remote.take();
+                context.lazy_dynamic_config_targets =
+                    self.options.lazy_dynamic_configs_enabled().then(Vec::new);
+                context.missing_id_list = MissingIdList::UseSpecDefault;
+                let recognition =
+                    Evaluator::evaluate(&mut context, config_name, &SpecType::DynamicConfig);
+                if recognition.is_ok()
+                    && context
+                        .remote_id_lists
+                        .as_ref()
+                        .is_some_and(|session| session.has_pending())
+                {
+                    context.remote_id_lists.take()
+                } else {
+                    // Do not report evaluation callbacks or exposures for incomplete attempts.
+                    let recognized = match recognition {
+                        Ok(recognized) => recognized == Recognition::Recognized,
+                        Err(error) => {
+                            self.report_nested_experiment_evaluations(
+                                &data,
+                                &mut context,
+                                disable_exposure_logging,
+                            );
+                            log_error_to_statsig_and_console!(
+                                &self.ops_stats,
+                                TAG,
+                                StatsigErr::EvaluationError(error.to_string())
+                            );
+                            let details = EvaluationDetails::error(&error.to_string());
+                            return (
+                                DynamicConfigEvaluationOutcome {
+                                    details,
+                                    evaluation: None,
+                                    data,
+                                },
+                                None,
+                            );
+                        }
+                    };
+                    if let Some(pending) = context.result.pending_lazy_dynamic_config.clone() {
+                        if let Some(session) = context.remote_id_lists.take() {
+                            state.remote_answers = session.into_answers();
+                        }
+                        if !state.required_targets.contains(&pending) {
+                            state.required_targets.push(pending.clone());
+                        }
+                        // Retain the full selected chain, including inline delegates;
+                        // losing any dependency during hydration must stay unavailable.
+                        for name in context
+                            .lazy_dynamic_config_targets
+                            .take()
+                            .unwrap_or_default()
+                        {
+                            if !state.required_targets.contains(&name) {
+                                state.required_targets.push(name);
+                            }
+                        }
+                        return (
+                            DynamicConfigEvaluationOutcome {
+                                details: data.unavailable_details(),
+                                evaluation: None,
+                                data,
+                            },
+                            Some(pending),
+                        );
+                    }
+                    let mut details = Self::evaluation_details(&data, recognized, &context.result);
+                    if context.result.blob_unavailable {
+                        context.result.clear_for_reuse();
+                    } else if context.missing_id_list == MissingIdList::Required {
+                        let reason = load
+                            .status
+                            .partial_evaluation_reason()
+                            .unwrap_or(EvaluationDetails::ID_LIST_UNAVAILABLE);
+                        details.reason.push_str(":PartialEvaluation:");
+                        details.reason.push_str(reason);
+                    }
+                    self.report_nested_experiment_evaluations(
+                        &data,
+                        &mut context,
+                        disable_exposure_logging,
+                    );
+                    return (
+                        DynamicConfigEvaluationOutcome {
+                            details,
+                            evaluation: Some(context.result),
+                            data,
+                        },
+                        None,
+                    );
+                }
+            };
+            if let Some(session) = remote.as_mut() {
+                session.resolve_pending().await;
+            }
+        }
     }
 
     fn get_dynamic_config_impl(
@@ -3988,22 +3215,17 @@ impl Statsig {
         user_internal: &StatsigUserInternal,
         config_name: &str,
         disable_exposure_logging: Option<bool>,
-        pinned_data: Option<Arc<SpecStoreData>>,
-        list_status: LazyIdListLoadStatus,
-    ) -> DynamicConfig {
-        self.evaluate_spec(
+        load: Option<LazyIdListLoadOutcome>,
+    ) -> (DynamicConfig, Arc<SpecStoreData>) {
+        let (details, result, _, data) = self.evaluate_spec_raw::<false>(
             user_internal,
             config_name,
-            |eval_details| make_dynamic_config(config_name, None, eval_details),
-            |mut result, eval_details| {
-                let evaluation = result_to_dynamic_config_eval(config_name, &mut result);
-                make_dynamic_config(config_name, Some(evaluation), eval_details)
-            },
             &SpecType::DynamicConfig,
             disable_exposure_logging,
-            pinned_data,
-            list_status,
-        )
+            load,
+        );
+        let evaluation = result.map(|mut r| result_to_dynamic_config_eval(config_name, &mut r));
+        (make_dynamic_config(config_name, evaluation, details), data)
     }
 
     fn get_experiment_impl(
@@ -4011,21 +3233,21 @@ impl Statsig {
         user_internal: &StatsigUserInternal,
         experiment_name: &str,
         disable_exposure_logging: Option<bool>,
-        pinned_data: Option<Arc<SpecStoreData>>,
-        list_status: LazyIdListLoadStatus,
-    ) -> Experiment {
-        self.evaluate_spec(
+        load: Option<LazyIdListLoadOutcome>,
+    ) -> (Experiment, bool, Arc<SpecStoreData>) {
+        let (details, result, saw_unlisted_id_list, data) = self.evaluate_spec_raw::<false>(
             user_internal,
             experiment_name,
-            |eval_details| make_experiment(experiment_name, None, eval_details),
-            |mut result, eval_details| {
-                let evaluation = result_to_experiment_eval(experiment_name, None, &mut result);
-                make_experiment(experiment_name, Some(evaluation), eval_details)
-            },
             &SpecType::Experiment,
             disable_exposure_logging,
-            pinned_data,
-            list_status,
+            load,
+        );
+        let evaluation =
+            result.map(|mut r| result_to_experiment_eval(experiment_name, None, &mut r));
+        (
+            make_experiment(experiment_name, evaluation, details),
+            saw_unlisted_id_list,
+            data,
         )
     }
 
@@ -4043,49 +3265,39 @@ impl Statsig {
             self.event_logger.increment_non_exposure_checks(layer_name);
         }
 
-        let mut layer = self.evaluate_spec(
+        let load_status = load.status;
+        let (details, result, saw_unlisted_id_list, data) = self.evaluate_spec_raw::<false>(
             &user_internal,
             layer_name,
-            |eval_details| {
-                make_layer(
-                    user_internal.to_loggable(),
-                    layer_name,
-                    None,
-                    eval_details,
-                    None,
-                    disable_exposure_logging,
-                )
-            },
-            |mut result, eval_details| {
-                let evaluation = result_to_layer_eval(layer_name, &mut result);
-                let event_logger_ptr = Arc::downgrade(&self.event_logger);
-
-                make_layer(
-                    user_internal.to_loggable(),
-                    layer_name,
-                    Some(evaluation),
-                    eval_details,
-                    Some(event_logger_ptr),
-                    disable_exposure_logging,
-                )
-            },
             &SpecType::Layer,
             Some(evaluation_options.disable_exposure_logging),
-            Some(load.data),
-            load.status,
+            Some(load),
         );
-        mark_partial_id_list_evaluation(&mut layer.details, load.status);
+        let evaluation = result.map(|mut r| result_to_layer_eval(layer_name, &mut r));
+        let logger = evaluation
+            .as_ref()
+            .map(|_| Arc::downgrade(&self.event_logger));
+        let mut layer = make_layer(
+            user_internal.with_snapshot(&data.snapshot).to_loggable(),
+            layer_name,
+            evaluation,
+            details,
+            logger,
+            disable_exposure_logging,
+        );
 
         layer = PersistentValuesManager::try_apply_sticky_value_to_layer(
             &self.persistent_values_manager,
             &user_internal,
             &evaluation_options,
-            &self.spec_store,
-            &self.ops_stats,
+            &data,
+            !saw_unlisted_id_list,
             layer,
         );
 
         layer.__shared_control_exposures = self.build_shared_control_layer_exposures(
+            &data,
+            load_status,
             &user_internal,
             layer
                 .__evaluation
@@ -4101,6 +3313,8 @@ impl Statsig {
 
     fn build_shared_control_layer_exposures(
         &self,
+        data: &SpecStoreData,
+        load_status: LazyIdListLoadStatus,
         user_internal: &StatsigUserInternal<'_, '_>,
         shared_control_experiments: Option<
             &[crate::specs_response::spec_types::SharedControlExperiment],
@@ -4114,18 +3328,37 @@ impl Statsig {
         shared_control_experiments
             .iter()
             .filter_map(|shared_control_experiment| {
-                let (_, result, _) = self.evaluate_spec_raw_with_include_local_override::<false>(
+                let context = self.create_standard_eval_context(
                     user_internal,
+                    data,
+                    include_local_override,
+                    self.options.lazy_load_id_lists == Some(true),
+                );
+                let (_, result, _) = self.evaluate_in_context::<false>(
+                    context,
+                    data,
                     shared_control_experiment.name.as_str(),
                     &SpecType::Experiment,
                     None,
-                    include_local_override,
-                    None,
-                    LazyIdListLoadStatus::Ready,
+                    load_status,
                 );
                 let mut result = result?;
                 if !result.is_experiment_group
                     || result.rule_id.as_ref() != Some(&shared_control_experiment.control_group_id)
+                {
+                    return None;
+                }
+
+                // A missing local list can make an override fall back to the base
+                // experiment's control. Remote membership is resolved during evaluation.
+                if load_status.has_unresolved_lists()
+                    && data
+                        .id_list_dependencies(
+                            shared_control_experiment.name.as_str(),
+                            &SpecType::Experiment,
+                        )
+                        .iter()
+                        .any(|name| self.needs_id_list_body(data, name))
                 {
                     return None;
                 }
@@ -4222,59 +3455,58 @@ fn initialize_specs_adapter(
     sdk_key: &str,
     data_store_key: &str,
     options: &StatsigOptions,
-) -> SpecsAdapterHousing {
+) -> SpecsAdapterHandle {
     if let Some(adapter) = options.specs_adapter.clone() {
         log_d!(TAG, "Using provided SpecsAdapter: {}", sdk_key);
-        return SpecsAdapterHousing {
-            inner: adapter,
-            as_default_adapter: None,
-            as_customized_adapter: None,
-        };
+        return SpecsAdapterHandle::Provided(adapter);
     }
 
-    if let Some(adapter_config) = options.spec_adapters_config.clone() {
-        let adapter = Arc::new(StatsigCustomizedSpecsAdapter::new_from_config(
+    let configured = if let Some(adapter_config) = options.spec_adapters_config.clone() {
+        StatsigCustomizedSpecsAdapter::new_from_config(
             sdk_key,
             data_store_key,
             adapter_config,
             options,
-        ));
-
-        return SpecsAdapterHousing {
-            inner: adapter.clone(),
-            as_default_adapter: None,
-            as_customized_adapter: Some(adapter),
-        };
-    }
-
-    if let Some(data_store) = options.data_store.clone() {
-        let adapter = Arc::new(StatsigCustomizedSpecsAdapter::new_from_data_store(
+        )
+    } else if let Some(data_store) = options.data_store.clone() {
+        StatsigCustomizedSpecsAdapter::new_from_data_store(
             sdk_key,
             data_store_key,
             data_store,
             options,
-        ));
-
-        return SpecsAdapterHousing {
-            inner: adapter.clone(),
-            as_default_adapter: None,
-            as_customized_adapter: Some(adapter),
-        };
-    }
-
-    let adapter = Arc::new(StatsigHttpSpecsAdapter::new(sdk_key, Some(options), None));
-
-    SpecsAdapterHousing {
-        inner: adapter.clone(),
-        as_default_adapter: Some(adapter),
-        as_customized_adapter: None,
-    }
+        )
+    } else {
+        return SpecsAdapterHandle::DefaultHttp(Arc::new(StatsigHttpSpecsAdapter::new(
+            sdk_key,
+            Some(options),
+            None,
+        )));
+    };
+    SpecsAdapterHandle::Configured(Arc::new(configured))
 }
 
-struct SpecsAdapterHousing {
-    inner: Arc<dyn SpecsAdapter>,
-    as_default_adapter: Option<Arc<StatsigHttpSpecsAdapter>>,
-    as_customized_adapter: Option<Arc<StatsigCustomizedSpecsAdapter>>,
+enum SpecsAdapterHandle {
+    DefaultHttp(Arc<StatsigHttpSpecsAdapter>),
+    Configured(Arc<StatsigCustomizedSpecsAdapter>),
+    Provided(Arc<dyn SpecsAdapter>),
+}
+
+impl SpecsAdapterHandle {
+    fn initialize(&self, store: Arc<SpecStore>) {
+        match self {
+            Self::DefaultHttp(adapter) => adapter.initialize_spec_store(store),
+            Self::Configured(adapter) => adapter.initialize_spec_store(store),
+            Self::Provided(adapter) => adapter.initialize(store),
+        }
+    }
+
+    fn clone_adapter(&self) -> Arc<dyn SpecsAdapter> {
+        match self {
+            Self::DefaultHttp(adapter) => adapter.clone(),
+            Self::Configured(adapter) => adapter.clone(),
+            Self::Provided(adapter) => adapter.clone(),
+        }
+    }
 }
 
 fn setup_ops_stats(
@@ -4322,6 +3554,10 @@ mod typed_config_tests;
 #[cfg(test)]
 #[path = "__tests__/statsig_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "statsig/lazy_dynamic_config_evaluation_tests.rs"]
+mod lazy_dynamic_config_evaluation_tests;
 
 #[cfg(test)]
 #[path = "__tests__/lazy_id_list_timing_tests.rs"]

@@ -64,7 +64,10 @@ def sync_detailed(
     importing them, once nothing those tests read (the tested items, the test scripts and
     their imports) still has a dependency job queued or running. While one does, nothing is
     queued and `pending` lists those paths: call again later, or pass `ignore_pending` to
-    queue them anyway. The tests run as the caller, who must be able to deploy each item.
+    queue them anyway. The caller must be able to deploy each item. Each test runs as its
+    own script's identity (its on-behalf-of identity, else its last deployer); a test whose
+    identity is no longer an active member, or cannot write the tested item, is not queued
+    and is listed in `skipped` with the reason.
 
     Args:
         workspace (str):
@@ -102,7 +105,10 @@ def sync(
     importing them, once nothing those tests read (the tested items, the test scripts and
     their imports) still has a dependency job queued or running. While one does, nothing is
     queued and `pending` lists those paths: call again later, or pass `ignore_pending` to
-    queue them anyway. The tests run as the caller, who must be able to deploy each item.
+    queue them anyway. The caller must be able to deploy each item. Each test runs as its
+    own script's identity (its on-behalf-of identity, else its last deployer); a test whose
+    identity is no longer an active member, or cannot write the tested item, is not queued
+    and is listed in `skipped` with the reason.
 
     Args:
         workspace (str):
@@ -135,7 +141,10 @@ async def asyncio_detailed(
     importing them, once nothing those tests read (the tested items, the test scripts and
     their imports) still has a dependency job queued or running. While one does, nothing is
     queued and `pending` lists those paths: call again later, or pass `ignore_pending` to
-    queue them anyway. The tests run as the caller, who must be able to deploy each item.
+    queue them anyway. The caller must be able to deploy each item. Each test runs as its
+    own script's identity (its on-behalf-of identity, else its last deployer); a test whose
+    identity is no longer an active member, or cannot write the tested item, is not queued
+    and is listed in `skipped` with the reason.
 
     Args:
         workspace (str):
@@ -171,7 +180,10 @@ async def asyncio(
     importing them, once nothing those tests read (the tested items, the test scripts and
     their imports) still has a dependency job queued or running. While one does, nothing is
     queued and `pending` lists those paths: call again later, or pass `ignore_pending` to
-    queue them anyway. The tests run as the caller, who must be able to deploy each item.
+    queue them anyway. The caller must be able to deploy each item. Each test runs as its
+    own script's identity (its on-behalf-of identity, else its last deployer); a test whose
+    identity is no longer an active member, or cannot write the tested item, is not queued
+    and is listed in `skipped` with the reason.
 
     Args:
         workspace (str):

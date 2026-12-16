@@ -332,9 +332,18 @@ def _upsert_audit_destination_credential(
     credential = apiclient.credentials_api.get_object_credential(
         credential_id, org_id=org_id
     )
+    before = credential.to_dict()
     credential.spec.secrets = secrets
-    return apiclient.credentials_api.replace_object_credential(
-        credential_id, object_credential=credential
+    patch = diff_model(before, credential.to_dict())
+    if patch is NO_CHANGE:
+        return before
+    effective_org_id = (
+        org_id
+        if org_id is not None
+        else getattr(getattr(credential, "spec", None), "org_id", None)
+    )
+    return apiclient.credentials_api.patch_object_credential_merge(
+        credential_id, effective_org_id, patch
     ).to_dict()
 
 

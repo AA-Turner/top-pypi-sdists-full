@@ -42,6 +42,7 @@ pub mod ids;
 #[cfg(feature = "mux-bin")]
 pub mod integrations;
 pub mod ipc;
+pub mod json_strict;
 pub mod layout;
 #[cfg(feature = "mux-bin")]
 #[path = "agent/machine_config.rs"]
@@ -102,14 +103,23 @@ pub use scrape::{scrape_tick, ScrapeEngine};
 pub use server::MuxServer;
 pub use tree::{MuxSession, MuxTree, MuxWindow, MuxWorkspace, WorktreeLink};
 
-/// `s` without its control characters (C0, DEL, C1 — `char::is_control`).
-/// User-supplied names and titles are echoed into the status row and
-/// `par-mux -c` stdout verbatim, so an embedded ESC or BEL would reach the
-/// viewer's terminal as a live sequence (SEC-209). Borrowed when `s` is
-/// already clean.
+/// `s` without its control characters (C0, DEL, C1 — `char::is_control`)
+/// and without the bidi/invisible format characters
+/// ([`is_spoofing_format_char`]). User-supplied names and titles are
+/// echoed into the status row and `par-mux -c` stdout verbatim, so an
+/// embedded ESC or BEL would reach the viewer's terminal as a live
+/// sequence (SEC-209), and a bidi override reorders everything after it
+/// (PM-027: `safe\u{202E}txt.exe` reads as `exe.txt.fats`). Borrowed
+/// when `s` is already clean.
 pub(crate) fn strip_controls(s: &str) -> std::borrow::Cow<'_, str> {
-    if s.chars().any(char::is_control) {
-        std::borrow::Cow::Owned(s.chars().filter(|c| !c.is_control()).collect())
+    if s.chars()
+        .any(|c| char::is_control(c) || is_spoofing_format_char(c))
+    {
+        std::borrow::Cow::Owned(
+            s.chars()
+                .filter(|c| !char::is_control(*c) && !is_spoofing_format_char(*c))
+                .collect(),
+        )
     } else {
         std::borrow::Cow::Borrowed(s)
     }

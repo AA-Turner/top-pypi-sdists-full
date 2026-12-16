@@ -204,7 +204,8 @@ class EvaluationCache:
             return
 
         if cache_hit:
-            cached = call_keys._get_hit_value(cache_key) if call_keys else None
+            # The live view may now be empty, but still retains this call's hit.
+            cached = call_keys._get_hit_value(cache_key) if call_keys is not None else None
             with self._lock:
                 if cached is None and cache_key in self._entries:
                     cached = self._values.get(cache_key)

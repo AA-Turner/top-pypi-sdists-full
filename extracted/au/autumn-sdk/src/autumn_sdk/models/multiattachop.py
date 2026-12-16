@@ -31,7 +31,7 @@ class MultiAttachGlobals(BaseModel):
         Optional[str],
         pydantic.Field(alias="x-api-version"),
         FieldMetadata(header=HeaderMetadata(style="simple", explode=False)),
-    ] = "2.6.0"
+    ] = "2.7.0"
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
@@ -1819,6 +1819,8 @@ class MultiAttachParamsTypedDict(TypedDict):
     r"""Only applicable when the customer has an existing Stripe subscription. If true, creates a new separate subscription instead of merging into the existing one."""
     enable_plan_immediately: NotRequired[bool]
     r"""If true, the cusProducts are activated immediately even when payment is pending via Stripe checkout."""
+    payment_method_id: NotRequired[str]
+    r"""The ID of a payment method saved to the customer. Charges it instead of the customer's default payment method, without changing that default. On a new subscription it becomes the subscription's payment method for renewals."""
     customer_data: NotRequired[CustomerDataTypedDict]
     r"""Customer details to set when creating a customer"""
     entity_data: NotRequired[MultiAttachEntityDataTypedDict]
@@ -1873,6 +1875,9 @@ class MultiAttachParams(BaseModel):
     enable_plan_immediately: Optional[bool] = None
     r"""If true, the cusProducts are activated immediately even when payment is pending via Stripe checkout."""
 
+    payment_method_id: Optional[str] = None
+    r"""The ID of a payment method saved to the customer. Charges it instead of the customer's default payment method, without changing that default. On a new subscription it becomes the subscription's payment method for renewals."""
+
     customer_data: Optional[CustomerData] = None
     r"""Customer details to set when creating a customer"""
 
@@ -1895,6 +1900,7 @@ class MultiAttachParams(BaseModel):
                 "redirect_mode",
                 "new_billing_subscription",
                 "enable_plan_immediately",
+                "payment_method_id",
                 "customer_data",
                 "entity_data",
             ]

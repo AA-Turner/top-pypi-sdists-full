@@ -113,7 +113,7 @@ class PaymentCryptographyDataPlaneClient(BaseClient):
     def decrypt_data(self, **kwargs: Unpack[DecryptDataInputTypeDef]) -> DecryptDataOutputTypeDef:
         """
         Decrypts ciphertext data to plaintext using a symmetric (TDES, AES), asymmetric
-        (RSA), or derived (DUKPT or EMV) encryption key scheme.
+        (RSA), or derived (DUKPT, EMV, or DK (ZKA)) encryption key scheme.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/payment-cryptography-data/client/decrypt_data.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_payment_cryptography_data/client/#decrypt_data)
@@ -122,7 +122,7 @@ class PaymentCryptographyDataPlaneClient(BaseClient):
     def encrypt_data(self, **kwargs: Unpack[EncryptDataInputTypeDef]) -> EncryptDataOutputTypeDef:
         """
         Encrypts plaintext data to ciphertext using a symmetric (TDES, AES), asymmetric
-        (RSA), or derived (DUKPT or EMV) encryption key scheme.
+        (RSA), or derived (DUKPT, EMV, or DK (ZKA)) encryption key scheme.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/payment-cryptography-data/client/encrypt_data.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_payment_cryptography_data/client/#encrypt_data)

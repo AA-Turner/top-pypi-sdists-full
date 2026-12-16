@@ -1,16 +1,15 @@
 Metadata-Version: 2.4
 Name: josepy
-Version: 2.3.0
+Version: 2.4.0
 Summary: JOSE protocol implementation in Python
 License-Expression: Apache-2.0
 License-File: LICENSE.txt
 Author: Certbot Project
-Requires-Python: >=3.10
+Requires-Python: >=3.11
 Classifier: Development Status :: 5 - Production/Stable
 Classifier: Intended Audience :: Developers
 Classifier: Programming Language :: Python
 Classifier: Programming Language :: Python :: 3
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13

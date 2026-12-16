@@ -88,22 +88,31 @@ def _file_matches(rule: Dict[str, Any], rel: str, all_paths: Iterable[str]) -> b
 
 
 def parse_diff(raw_diff: str) -> Dict[str, Dict[str, List[Tuple[int, str]]]]:
-    """Per-file added/removed lines with new-file line numbers."""
+    """Per-file added/removed lines with new-file (or old-file on delete) line numbers."""
     parsed: Dict[str, Dict[str, List[Tuple[int, str]]]] = {}
     current = ""
+    old_file = ""
     new_line = 0
+    old_line = 0
     for line in str(raw_diff or "").splitlines():
+        if line.startswith("--- "):
+            src = line[4:].strip()
+            if src.startswith("a/"):
+                src = src[2:]
+            old_file = "" if src == "/dev/null" else _norm(src)
+            continue
         if line.startswith("+++ "):
             target = line[4:].strip()
             if target.startswith("b/"):
                 target = target[2:]
-            current = "" if target == "/dev/null" else _norm(target)
+            current = old_file if target == "/dev/null" else _norm(target)
             if current:
                 parsed.setdefault(current, {"added": [], "removed": []})
             continue
-        hunk = re.match(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@", line)
+        hunk = re.match(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@", line)
         if hunk:
-            new_line = int(hunk.group(1))
+            old_line = int(hunk.group(1))
+            new_line = int(hunk.group(2))
             continue
         if not current:
             continue
@@ -112,20 +121,41 @@ def parse_diff(raw_diff: str) -> Dict[str, Dict[str, List[Tuple[int, str]]]]:
             entry["added"].append((new_line, line[1:]))
             new_line += 1
         elif line.startswith("-") and not line.startswith("---"):
-            entry["removed"].append((new_line, line[1:]))
+            entry["removed"].append((old_line or new_line, line[1:]))
+            old_line += 1
         elif line.startswith(" "):
+            old_line += 1
             new_line += 1
     return parsed
 
 
-def _first_match(pattern: Optional[str], lines: List[Tuple[int, str]]) -> Optional[Dict[str, Any]]:
+_COMMENT_LINE_RE = re.compile(r"^\s*(?:#(?!!)|//|/\*|\*|<!--|--\s)")
+
+
+def _first_match(
+    pattern: Optional[str],
+    lines: List[Tuple[int, str]],
+    *,
+    ignore_comments: bool = False,
+    ignore_regex: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
     if not pattern:
         return None
     try:
         regex = re.compile(pattern)
     except re.error:
         return None
+    ignore_re = None
+    if ignore_regex:
+        try:
+            ignore_re = re.compile(ignore_regex)
+        except re.error:
+            ignore_re = None
     for line_no, text in lines:
+        if ignore_comments and _COMMENT_LINE_RE.match(text):
+            continue
+        if ignore_re is not None and ignore_re.search(text):
+            continue
         if regex.search(text):
             return {"line": int(line_no), "snippet": text.strip()[:160]}
     return None
@@ -199,12 +229,24 @@ def _evaluate_parsed(
             tier = "tier_1"
         evidence: List[Dict[str, Any]] = []
         has_regex = bool(rule.get("added_regex") or rule.get("removed_regex"))
+        ignore_comments = bool(rule.get("ignore_comments", False))
+        ignore_regex = rule.get("ignore_regex")
         for path in all_paths:
             if not _file_matches(rule, path, all_paths):
                 continue
             entry = parsed.get(path) or {"added": [], "removed": []}
-            added = _first_match(rule.get("added_regex"), entry["added"])
-            removed = _first_match(rule.get("removed_regex"), entry["removed"])
+            added = _first_match(
+                rule.get("added_regex"),
+                entry["added"],
+                ignore_comments=ignore_comments,
+                ignore_regex=ignore_regex,
+            )
+            removed = _first_match(
+                rule.get("removed_regex"),
+                entry["removed"],
+                ignore_comments=ignore_comments,
+                ignore_regex=ignore_regex,
+            )
             if has_regex and not (added or removed):
                 continue
             hit = {"file": path, "line": 0, "snippet": ""}
@@ -229,7 +271,12 @@ def _evaluate_parsed(
     if critical_patterns:
         patterns = [str(p) for p in critical_patterns if str(p).strip()]
         if patterns:
-            evidence = [{"file": path, "line": 0, "snippet": "critical path"} for path in all_paths if matches_any(path, patterns)]
+            from tokensafe.review_router import _is_critical_path
+            evidence = [
+                {"file": path, "line": 0, "snippet": "critical path"}
+                for path in all_paths
+                if _is_critical_path(path, patterns)
+            ]
             if evidence:
                 hits.append(
                     {

@@ -1,4 +1,5 @@
 import os
+from collections.abc import Mapping
 from collections.abc import Sequence
 from typing import Any
 from typing import Optional
@@ -17,7 +18,7 @@ class NumericRegressionFixture(DataFrameRegressionFixture):
         data_dict: dict[str, Any],
         basename: str | None = None,
         fullpath: Optional["os.PathLike[str]"] = None,
-        tolerances: dict[str, dict[str, float]] | None = None,
+        tolerances: Mapping[Any, Mapping[str, float]] | None = None,
         default_tolerance: dict[str, float] | None = None,
         data_index: Sequence[int] | None = None,
         fill_different_shape_with_nan: bool = True,
@@ -42,9 +43,8 @@ class NumericRegressionFixture(DataFrameRegressionFixture):
         :param basename: basename of the file to test/record. If not given the name
             of the test is used.
 
-        :param fullpath: complete path to use as a reference file. This option
-            will ignore embed_data completely, being useful if a reference file is located
-            in the session data dir for example.
+        :param fullpath: complete path to the recorded reference, overriding the default path
+            under ``original_datadir``. Obtained files are still written to ``lazy_datadir``.
 
         :param tolerances: dict mapping keys from the data_dict to tolerance settings for the
             given data. Example::
@@ -87,9 +87,9 @@ class NumericRegressionFixture(DataFrameRegressionFixture):
 
         data_shapes1 = []
         for obj in data_dict.values():
-            assert type(obj) in [
-                np.ndarray
-            ], "Only objects that can be coerced to numpy arrays are valid for numeric_data_regression fixture.\n"
+            assert type(obj) in [np.ndarray], (
+                "Only objects that can be coerced to numpy arrays are valid for numeric_data_regression fixture.\n"
+            )
             shape = obj.shape
 
             assert len(shape) == 1, (
@@ -101,9 +101,9 @@ class NumericRegressionFixture(DataFrameRegressionFixture):
         data_shapes2 = np.array(data_shapes1)
         if not np.all(data_shapes2 == data_shapes2[0]):
             if not fill_different_shape_with_nan:
-                assert (
-                    False
-                ), "Data dict with different array lengths will not be accepted. Try setting fill_different_shape_with_nan=True."
+                assert False, (
+                    "Data dict with different array lengths will not be accepted. Try setting fill_different_shape_with_nan=True."
+                )
             elif len(data_dict) > 1 and not all(
                 np.issubdtype(a.dtype, np.floating) for a in data_dict.values()
             ):

@@ -11,19 +11,24 @@ Example usage::
 
     client = river.Client(api_key="...", endpoint="api.river.ai")
 
-    # Data-free Round-To-Nearest (RTN) fusion
-    job = ptq.run_ptq_job(client, "river://run-id/weights/final", mode="rtn")
-    print(job.output_uri)
-
-    # Data-aware GPTQ fusion with tokenized calibration sequences (or a .jsonl path)
+    # Data-aware GPTQ fusion (recommended default): pass in-memory token ID
+    # sequences (list[list[int]], 2D np.ndarray, or train_step datum dicts),
+    # serialized directly to protobuf PtqCalibrationData over gRPC.
+    calibration_tokens = [
+        tokenizer.encode(text, add_special_tokens=False) for text in sample_texts
+    ]
     job = ptq.run_ptq_job(
         client,
         "river://run-id/weights/final",
         mode="gptq",
-        calibration="calibration.jsonl",
+        calibration=calibration_tokens,
         name="fused-v1",
     )
-    print(job.output_uri, job.billed_tokens)
+    print(job.output_uri)
+
+    # Data-free Round-To-Nearest (RTN) fusion
+    job = ptq.run_ptq_job(client, "river://run-id/weights/final", mode="rtn")
+    print(job.output_uri)
 """
 
 from __future__ import annotations
@@ -74,7 +79,10 @@ except ImportError:  # pragma: no cover - non-POSIX platforms
 _T = TypeVar("_T")
 
 CalibrationInput = (
-    Sequence[Sequence[int] | np.ndarray] | np.ndarray | str | os.PathLike[str]
+    Sequence[Sequence[int] | np.ndarray | Mapping[str, Any]]
+    | np.ndarray
+    | str
+    | os.PathLike[str]
 )
 
 DEFAULT_INLINE_BYTE_LIMIT = 16 * 1024 * 1024
@@ -452,7 +460,9 @@ def _validate_limit(limit: int, *, name: str = "limit") -> int:
     return limit
 
 
-def _coerce_token_sequence(raw_seq: Any, *, seq_index: int) -> list[int]:
+def _coerce_token_sequence(
+    raw_seq: Any, *, seq_index: int, min_len: int = 2
+) -> list[int]:
     if isinstance(
         raw_seq, (str, bytes, bytearray, memoryview, Mapping)
     ) or not isinstance(raw_seq, Iterable):
@@ -482,10 +492,10 @@ def _coerce_token_sequence(raw_seq: Any, *, seq_index: int) -> list[int]:
                 f"Calibration sequence {seq_index} contains out-of-range token id {token_id}"
             )
         tokens.append(token_id)
-    if len(tokens) < 2:
+    if len(tokens) < min_len:
         raise ValueError(
             f"Calibration sequence {seq_index} has {len(tokens)} token(s); "
-            "at least 2 tokens are required"
+            f"at least {min_len} tokens are required"
         )
     return tokens
 
@@ -518,6 +528,76 @@ def _append_calibration_chunk(
     return accumulated_bytes
 
 
+def _extract_model_input_tokens(raw_chunks: Any, *, seq_index: int) -> list[int]:
+    if isinstance(
+        raw_chunks, (str, bytes, bytearray, memoryview, Mapping)
+    ) or not isinstance(raw_chunks, Sequence):
+        raise ValueError(
+            f"Calibration item {seq_index} 'model_input' must be a sequence of "
+            f"text chunk dicts, got {type(raw_chunks).__name__}"
+        )
+    tokens: list[int] = []
+    for chunk_idx, chunk in enumerate(raw_chunks):
+        if not isinstance(chunk, Mapping):
+            raise ValueError(
+                f"Calibration item {seq_index} 'model_input' chunk {chunk_idx} must be "
+                f"a dict, got {type(chunk).__name__}"
+            )
+        chunk_type = chunk.get("type")
+        if chunk_type != "text":
+            raise ValueError(
+                f"Calibration item {seq_index} 'model_input' chunk {chunk_idx} has "
+                f"unsupported type {chunk_type!r}; PTQ calibration supports text-only "
+                "chunks"
+            )
+        if "tokens" not in chunk:
+            raise ValueError(
+                f"Calibration item {seq_index} 'model_input' text chunk {chunk_idx} "
+                "must contain a 'tokens' key"
+            )
+        tokens.extend(
+            _coerce_token_sequence(chunk["tokens"], seq_index=seq_index, min_len=0)
+        )
+    if len(tokens) < 2:
+        raise ValueError(
+            f"Calibration sequence {seq_index} has {len(tokens)} token(s); "
+            "at least 2 tokens are required"
+        )
+    return tokens
+
+
+def _extract_mapping_tokens(
+    record: Mapping[str, Any],
+    *,
+    label: str,
+    seq_index: int,
+    allow_model_input: bool = False,
+) -> list[int]:
+    has_tokens = "tokens" in record
+    has_input_ids = "input_ids" in record
+    has_model_input = allow_model_input and "model_input" in record
+    present = int(has_tokens) + int(has_input_ids) + int(has_model_input)
+    if present > 1:
+        if has_tokens and has_input_ids and not has_model_input:
+            raise ValueError(
+                f"{label} contains both 'tokens' and 'input_ids'; supply only one"
+            )
+        raise ValueError(
+            f"{label} must contain only one of 'tokens', 'input_ids', or 'model_input'"
+        )
+    if has_tokens:
+        return _coerce_token_sequence(record["tokens"], seq_index=seq_index)
+    if has_input_ids:
+        return _coerce_token_sequence(record["input_ids"], seq_index=seq_index)
+    if has_model_input:
+        return _extract_model_input_tokens(record["model_input"], seq_index=seq_index)
+    if allow_model_input:
+        raise ValueError(
+            f"{label} must contain a 'tokens', 'input_ids', or 'model_input' key"
+        )
+    raise ValueError(f"{label} must contain a 'tokens' or 'input_ids' key")
+
+
 def _load_calibration_jsonl(
     path: Path, *, max_bytes: int
 ) -> list[pb2.EncodedTextChunk]:
@@ -539,22 +619,9 @@ def _load_calibration_jsonl(
                     f"Expected JSON object on line {line_no} of {path}, "
                     f"got {type(record).__name__}"
                 )
-            has_tokens = "tokens" in record
-            has_input_ids = "input_ids" in record
-            if has_tokens and has_input_ids:
-                raise ValueError(
-                    f"Line {line_no} of {path} contains both 'tokens' and 'input_ids'; "
-                    "supply only one"
-                )
-            if has_tokens:
-                raw_tokens = record["tokens"]
-            elif has_input_ids:
-                raw_tokens = record["input_ids"]
-            else:
-                raise ValueError(
-                    f"Line {line_no} of {path} must contain a 'tokens' or 'input_ids' key"
-                )
-            tokens = _coerce_token_sequence(raw_tokens, seq_index=len(chunks))
+            tokens = _extract_mapping_tokens(
+                record, label=f"Line {line_no} of {path}", seq_index=len(chunks)
+            )
             accumulated_bytes = _append_calibration_chunk(
                 chunks, tokens, accumulated_bytes, max_bytes=max_bytes
             )
@@ -574,18 +641,28 @@ def _build_calibration_proto(
         chunks = _load_calibration_jsonl(Path(raw_path), max_bytes=max_bytes)
     elif isinstance(calibration, (bytes, bytearray, memoryview, Mapping)):
         raise ValueError(
-            "calibration must be a sequence of token-ID sequences or a path to a .jsonl file"
+            "calibration must be a sequence of token-ID sequences, datum dicts, "
+            "or a path to a .jsonl file"
         )
     else:
         ndim = getattr(calibration, "ndim", None)
         if not isinstance(calibration, Sequence) and ndim != 2:
             raise ValueError(
-                "calibration must be a sequence of token-ID sequences or a path to a .jsonl file"
+                "calibration must be a sequence of token-ID sequences, datum dicts, "
+                "or a path to a .jsonl file"
             )
         chunks = []
         accumulated_bytes = 0
-        for idx, seq in enumerate(calibration):
-            tokens = _coerce_token_sequence(seq, seq_index=idx)
+        for idx, item in enumerate(calibration):
+            if isinstance(item, Mapping):
+                tokens = _extract_mapping_tokens(
+                    item,
+                    label=f"Calibration item {idx}",
+                    seq_index=idx,
+                    allow_model_input=True,
+                )
+            else:
+                tokens = _coerce_token_sequence(item, seq_index=idx)
             accumulated_bytes = _append_calibration_chunk(
                 chunks, tokens, accumulated_bytes, max_bytes=max_bytes
             )
@@ -1112,10 +1189,15 @@ def create_ptq_job(
         source_checkpoint: Owned LoRA checkpoint URI (``river://<run_id>/...``)
             or :class:`river_client.Checkpoint`.
         mode: ``"gptq"`` (data-aware, default) or ``"rtn"`` (data-free).
-        calibration: For ``mode="gptq"``, either a sequence of token-ID
-            sequences (each with at least 2 non-negative integer tokens) or a
-            path to a ``.jsonl`` file whose rows each carry ``"tokens"`` or
-            ``"input_ids"``. Forbidden for ``mode="rtn"``.
+        calibration: For ``mode="gptq"``, in-memory tokenized calibration data
+            serialized directly to protobuf ``PtqCalibrationData`` over gRPC:
+            a sequence of token-ID sequences (``list[list[int]]`` or 1D
+            ``np.ndarray`` elements), a 2D ``np.ndarray`` of token IDs, or a
+            sequence of ``train_step``-style datum dicts each containing
+            ``"input_ids"``, ``"tokens"``, or text-only ``"model_input"``
+            chunks (as emitted by ``renderer.build_training_example(...).to_dict()``).
+            Each sequence must have at least 2 non-negative integer tokens.
+            Forbidden for ``mode="rtn"``.
         calibration_upload_id: Pre-uploaded ``PtqCalibrationData`` upload ID for
             ``mode="gptq"``. Mutually exclusive with ``calibration`` and
             forbidden for ``mode="rtn"``.
@@ -1499,7 +1581,42 @@ def run_ptq_job(
     create_timeout: float | None = None,
     raise_on_error: bool = True,
 ) -> PtqJob:
-    """Create a PTQ job and wait until it reaches a terminal state."""
+    """Create a PTQ job and wait until it reaches a terminal state.
+
+    Convenience wrapper combining :func:`create_ptq_job` and
+    :func:`wait_for_ptq_job`. For ``mode="gptq"``, pass in-memory tokenized
+    calibration sequences (``list[list[int]]``, a 2D ``np.ndarray``, or
+    ``train_step``-style datum dicts containing ``"input_ids"``, ``"tokens"``,
+    or text-only ``"model_input"`` chunks), which are serialized directly to
+    protobuf ``PtqCalibrationData`` over gRPC (with automatic parallel chunked
+    upload above ``inline_byte_limit``).
+
+    Args:
+        client: Connected :class:`river_client.Client`.
+        source_checkpoint: Owned LoRA checkpoint URI (``river://<run_id>/...``)
+            or :class:`river_client.Checkpoint`.
+        mode: ``"gptq"`` (data-aware, default) or ``"rtn"`` (data-free).
+        calibration: In-memory calibration sequences, 2D ``np.ndarray``, or
+            datum dicts for ``mode="gptq"``. Forbidden for ``mode="rtn"``.
+        calibration_upload_id: Pre-uploaded ``PtqCalibrationData`` upload ID
+            for ``mode="gptq"``. Mutually exclusive with ``calibration``.
+        name: Optional output checkpoint name (single path segment, no ``"/"``).
+        idempotency_key: Optional caller-supplied idempotency key.
+        ttl_seconds: Optional output checkpoint lifetime from completion in
+            seconds.
+        durable: Optional durability flag (defaults to server default ``True``).
+        inline_byte_limit: Maximum inline ``PtqCalibrationData`` payload size
+            in bytes before switching to automatic parallel chunked upload.
+        poll_interval: Seconds to sleep between status polls.
+        timeout: Optional total seconds covering job creation and polling before
+            raising :class:`river_client.RiverTimeoutError`.
+        create_timeout: Optional cap in seconds for the creation/upload phase.
+        raise_on_error: When ``True`` (default), raises :class:`PtqJobError` if
+            the job finishes in ``failed`` or ``cancelled``.
+
+    Returns:
+        The terminal :class:`PtqJob`.
+    """
     validated_interval = _validate_poll_interval(poll_interval)
     validated_timeout = _validate_positive_timeout(timeout)
     validated_create_timeout = _validate_positive_timeout(

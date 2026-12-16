@@ -12,10 +12,12 @@ from ...typing import AsyncResult, Messages
 from ...requests.raise_for_status import raise_for_status
 from ...requests.aiohttp import get_connector
 from ...requests import get_nodriver
+from ...requests.defaults import DEFAULT_HEADERS
 from ..openai.har_file import get_headers, get_har_files
 from ..base_provider import AsyncGeneratorProvider, ProviderModelMixin
 from ..helper import get_random_hex, format_media_prompt
 from ... import debug
+from typing import Any, Optional
 
 
 class MicrosoftDesigner(AsyncGeneratorProvider, ProviderModelMixin):
@@ -33,9 +35,9 @@ class MicrosoftDesigner(AsyncGeneratorProvider, ProviderModelMixin):
         cls,
         model: str,
         messages: Messages,
-        prompt: str = None,
-        proxy: str = None,
-        **kwargs,
+        prompt: Optional[str] = None,
+        proxy: Optional[str] = None,
+        **kwargs: Any,
     ) -> AsyncResult:
         image_size = "1024x1024"
         if model != cls.default_image_model and model in cls.image_models:
@@ -46,7 +48,7 @@ class MicrosoftDesigner(AsyncGeneratorProvider, ProviderModelMixin):
 
     @classmethod
     async def generate(
-        cls, prompt: str, image_size: str, proxy: str = None
+        cls, prompt: str, image_size: str, proxy: Optional[str] = None
     ) -> ImageResponse:
         try:
             access_token, user_agent = readHAR(
@@ -61,7 +63,7 @@ class MicrosoftDesigner(AsyncGeneratorProvider, ProviderModelMixin):
             except MissingRequirementsError:
                 raise h
         images = await create_images(
-            prompt, access_token, user_agent, image_size, proxy
+            prompt, access_token, user_agent or DEFAULT_HEADERS["user-agent"], image_size, proxy
         )
         return ImageResponse(images, prompt)
 
@@ -71,9 +73,9 @@ async def create_images(
     access_token: str,
     user_agent: str,
     image_size: str,
-    proxy: str = None,
-    seed: int = None,
-):
+    proxy: Optional[str] = None,
+    seed: Optional[int] = None,
+) -> list[str]:
     url = "https://designerapp.officeapps.live.com/designerapp/DallE.ashx?action=GetDallEImagesCogSci"
     if seed is None:
         seed = random.randint(0, 10000)
@@ -145,7 +147,7 @@ async def create_images(
                 return images
 
 
-def readHAR(url: str) -> tuple[str, str]:
+def readHAR(url: str) -> tuple[str, Optional[str]]:
     api_key = None
     user_agent = None
     for path in get_har_files():
@@ -168,7 +170,7 @@ def readHAR(url: str) -> tuple[str, str]:
     return api_key, user_agent
 
 
-async def get_access_token_and_user_agent(url: str, proxy: str = None):
+async def get_access_token_and_user_agent(url: str, proxy: Optional[str] = None) -> tuple[Any, Any]:
     browser, stop_browser = await get_nodriver(proxy=proxy, user_data_dir="designer")
     try:
         page = await browser.get(url)

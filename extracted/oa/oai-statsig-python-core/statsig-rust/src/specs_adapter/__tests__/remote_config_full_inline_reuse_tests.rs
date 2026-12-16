@@ -781,3 +781,77 @@ async fn superseded_blob_failure_only_retries_a_discarded_sidecar() {
         }
     }
 }
+
+#[tokio::test]
+async fn mixed_sidecar_replaces_same_checksum_placeholder_without_loading_lazy_values() {
+    let server = MockServer::start().await;
+    let body = br#"{"hydrated":true}"#;
+    let sha = lowercase_hex(&Sha256::digest(body));
+    let download_path = format!("{DOWNLOAD_PATH_PREFIX}{sha}");
+    mount_json_blob(&server, &download_path, body, 1).await;
+    let mut lazy = remote_config("lazy", "20", b"{}");
+    let mut lazy_spec = pb::Spec::decode(lazy.data.as_deref().unwrap()).unwrap();
+    lazy_spec.load_mode = Some(pb::LoadMode::Lazy as i32);
+    lazy.data = Some(lazy_spec.encode_to_vec());
+    let mut data = protobuf_response_data(full_response(
+        true,
+        &[remote_config("config", "10", body), lazy],
+    ));
+    let hydrator = test_hydrator("mixed-sidecar");
+    let source = server.uri();
+    let project = MmapProjectId::for_sdk_key("mixed-sidecar");
+    let ops = OPS_STATS.get_for_instance("mixed-sidecar");
+    let mut next = SpecsResponseFull::default();
+    let update = deserialize_protobuf_for_store_with_hydration(
+        ops.as_ref(),
+        &SpecsResponseFull::default(),
+        Default::default(),
+        &mut next,
+        &mut data,
+        &hydrator,
+        StoreHydrationOptions::new(&source, project)
+            .with_lazy_dynamic_configs(true)
+            .with_data_store_capture(true),
+    )
+    .await
+    .unwrap();
+    let sidecar = update.hydrated_data_store_bytes.unwrap();
+    assert_eq!(
+        protobuf_top_level_marker(&mut protobuf_response_data(sidecar.clone())),
+        Some(true)
+    );
+    let current = current_inline_configs(
+        &[inline_config(
+            "config",
+            "10",
+            serde_json::json!({"value": download_path}),
+        )],
+        false,
+    );
+    let pointer = config_pointer(&current, "config");
+    let mut replay = SpecsResponseFull::default();
+    deserialize_protobuf_for_store_with_hydration(
+        ops.as_ref(),
+        &current,
+        Default::default(),
+        &mut replay,
+        &mut protobuf_response_data(sidecar),
+        &hydrator,
+        StoreHydrationOptions::new(&source, project).with_lazy_dynamic_configs(true),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        serde_json::to_value(config_pointer(&replay, "config").as_ref()).unwrap()["defaultValue"],
+        serde_json::json!({"hydrated": true})
+    );
+    assert!(!Arc::ptr_eq(&pointer, &config_pointer(&replay, "config")));
+    assert!(
+        replay
+            .dynamic_configs
+            .get(&InternedString::from_str_ref("lazy"))
+            .unwrap()
+            .has_pending_lazy_values()
+    );
+    assert_blob_requests(&server, 1).await;
+}

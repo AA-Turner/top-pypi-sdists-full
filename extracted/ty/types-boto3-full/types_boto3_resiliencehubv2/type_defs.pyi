@@ -71,6 +71,8 @@ from .literals import (
     SortOrderType,
     StopConditionSourceType,
     SystemEventTypeType,
+    TestBoundaryType,
+    TestEvaluationCriteriaType,
     TestRunDependencySourceType,
     TestRunReasonCodeType,
     TestRunSourceEventErrorCodeType,
@@ -78,6 +80,9 @@ from .literals import (
     TestRunStatusType,
     TestSourceOutcomeType,
     TestSourceTypeType,
+    TestTemplateEvaluationCriteriaType,
+    TestTemplateSourceType,
+    TestTemplateTestBoundaryType,
     TopologyTypeType,
 )
 
@@ -117,6 +122,10 @@ __all__ = (
     "CreateSystemResponseTypeDef",
     "CreateTestRequestTypeDef",
     "CreateTestResponseTypeDef",
+    "CreateTestTemplateRequestTypeDef",
+    "CreateTestTemplateResponseTypeDef",
+    "CreateTestTemplateVersionRequestTypeDef",
+    "CreateTestTemplateVersionResponseTypeDef",
     "CreateUserJourneyRequestTypeDef",
     "CreateUserJourneyResponseTypeDef",
     "CrossAccountRoleTypeDef",
@@ -138,6 +147,8 @@ __all__ = (
     "DeleteTestRequestTypeDef",
     "DeleteTestResponseTypeDef",
     "DeleteTestSourcesRequestTypeDef",
+    "DeleteTestTemplateRequestTypeDef",
+    "DeleteTestTemplateResponseTypeDef",
     "DeleteUserJourneyRequestTypeDef",
     "DeleteUserJourneyResponseTypeDef",
     "DependencyDiscoveryConfigTypeDef",
@@ -272,6 +283,9 @@ __all__ = (
     "ListTestSourcesRequestPaginateTypeDef",
     "ListTestSourcesRequestTypeDef",
     "ListTestSourcesResponseTypeDef",
+    "ListTestTemplateVersionsRequestPaginateTypeDef",
+    "ListTestTemplateVersionsRequestTypeDef",
+    "ListTestTemplateVersionsResponseTypeDef",
     "ListTestTemplatesRequestPaginateTypeDef",
     "ListTestTemplatesRequestTypeDef",
     "ListTestTemplatesResponseTypeDef",
@@ -401,9 +415,11 @@ __all__ = (
     "TestSourceInputTypeDef",
     "TestSourceSummaryTypeDef",
     "TestSummaryTypeDef",
+    "TestTemplateActionInputTypeDef",
     "TestTemplateParameterTypeDef",
     "TestTemplateSummaryTypeDef",
     "TestTemplateTypeDef",
+    "TestTemplateVersionSummaryTypeDef",
     "TestTypeDef",
     "TestingRecommendationTypeDef",
     "TimestampTypeDef",
@@ -424,6 +440,8 @@ __all__ = (
     "UpdateSystemResponseTypeDef",
     "UpdateTestRequestTypeDef",
     "UpdateTestResponseTypeDef",
+    "UpdateTestTemplateRequestTypeDef",
+    "UpdateTestTemplateResponseTypeDef",
     "UpdateUserJourneyRequestTypeDef",
     "UpdateUserJourneyResponseTypeDef",
     "UserJourneyChangesTypeDef",
@@ -508,6 +526,7 @@ class MultiRegionTargetsTypeDef(TypedDict):
 class CreateReportRequestTypeDef(TypedDict):
     serviceArn: str
     reportType: ReportTypeType
+    testRunId: NotRequired[str]
     clientToken: NotRequired[str]
 
 class CreateServiceFunctionRequestTypeDef(TypedDict):
@@ -566,6 +585,12 @@ class StopConditionTypeDef(TypedDict):
     source: StopConditionSourceType
     value: str
 
+class TestTemplateActionInputTypeDef(TypedDict):
+    actionName: str
+    actionId: str
+    parameters: NotRequired[Mapping[str, str]]
+    startAfter: NotRequired[Sequence[str]]
+
 class CreateUserJourneyRequestTypeDef(TypedDict):
     systemArn: str
     name: str
@@ -614,6 +639,9 @@ class DeleteSystemRequestTypeDef(TypedDict):
 class DeleteTestRequestTypeDef(TypedDict):
     testId: str
     serviceArn: str
+
+class DeleteTestTemplateRequestTypeDef(TypedDict):
+    testTemplateArn: str
 
 class DeleteUserJourneyRequestTypeDef(TypedDict):
     systemArn: str
@@ -782,6 +810,7 @@ class GetTestRunRequestTypeDef(TypedDict):
 
 class GetTestTemplateRequestTypeDef(TypedDict):
     testTemplateArn: str
+    testTemplateVersion: NotRequired[str]
 
 class GetUserJourneyRequestTypeDef(TypedDict):
     systemArn: str
@@ -954,6 +983,7 @@ class TestRunSummaryTypeDef(TypedDict):
     startedAt: datetime
     testTemplateArn: str
     endedAt: NotRequired[datetime]
+    testTemplateVersion: NotRequired[str]
     serviceArn: NotRequired[str]
     errorMessage: NotRequired[str]
     reasonCode: NotRequired[TestRunReasonCodeType]
@@ -970,7 +1000,21 @@ ListTestSourcesRequestTypeDef = TypedDict(
     },
 )
 
+class ListTestTemplateVersionsRequestTypeDef(TypedDict):
+    testTemplateArn: str
+    maxResults: NotRequired[int]
+    nextToken: NotRequired[str]
+
+class TestTemplateVersionSummaryTypeDef(TypedDict):
+    testTemplateArn: str
+    name: str
+    description: NotRequired[str]
+    versionDescription: NotRequired[str]
+    versionCreatedAt: NotRequired[datetime]
+    version: NotRequired[str]
+
 class ListTestTemplatesRequestTypeDef(TypedDict):
+    source: NotRequired[TestTemplateSourceType]
     maxResults: NotRequired[int]
     nextToken: NotRequired[str]
 
@@ -978,6 +1022,12 @@ class TestTemplateSummaryTypeDef(TypedDict):
     testTemplateArn: str
     name: str
     description: str
+    testBoundary: NotRequired[TestTemplateTestBoundaryType]
+    latestVersion: NotRequired[str]
+    source: NotRequired[TestTemplateSourceType]
+    createdAt: NotRequired[datetime]
+    sharingEnabled: NotRequired[bool]
+    organizationId: NotRequired[str]
 
 class ListTestsRequestTypeDef(TypedDict):
     serviceArn: str
@@ -991,6 +1041,7 @@ class TestSummaryTypeDef(TypedDict):
     totalTestRuns: int
     successfulTestRuns: int
     creationTime: datetime
+    testTemplateVersion: NotRequired[str]
 
 class ListUserJourneysRequestTypeDef(TypedDict):
     systemArn: str
@@ -1200,6 +1251,9 @@ class TestActionTypeDef(TypedDict):
     actionId: str
     resourceType: str
     description: NotRequired[str]
+    actionName: NotRequired[str]
+    parameters: NotRequired[dict[str, str]]
+    startAfter: NotRequired[list[str]]
 
 class TestRunObservabilityAlarmSummaryTypeDef(TypedDict):
     alarmArn: str
@@ -1261,6 +1315,11 @@ class UpdateServiceFunctionRequestTypeDef(TypedDict):
 
 class UpdateSystemRequestTypeDef(TypedDict):
     systemArn: str
+    description: NotRequired[str]
+    sharingEnabled: NotRequired[bool]
+
+class UpdateTestTemplateRequestTypeDef(TypedDict):
+    testTemplateArn: str
     description: NotRequired[str]
     sharingEnabled: NotRequired[bool]
 
@@ -1344,6 +1403,10 @@ class DeleteSystemResponseTypeDef(TypedDict):
 
 class DeleteTestResponseTypeDef(TypedDict):
     testId: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class DeleteTestTemplateResponseTypeDef(TypedDict):
+    testTemplateArn: str
     ResponseMetadata: ResponseMetadataTypeDef
 
 class DeleteUserJourneyResponseTypeDef(TypedDict):
@@ -1485,6 +1548,7 @@ class CreateTestRequestTypeDef(TypedDict):
     stopConditions: NotRequired[Sequence[StopConditionTypeDef]]
     roleName: NotRequired[str]
     parameters: NotRequired[Mapping[str, Sequence[str]]]
+    testTemplateVersion: NotRequired[str]
 
 class UpdateTestRequestTypeDef(TypedDict):
     testId: str
@@ -1493,6 +1557,24 @@ class UpdateTestRequestTypeDef(TypedDict):
     stopConditions: NotRequired[Sequence[StopConditionTypeDef]]
     roleName: NotRequired[str]
     parameters: NotRequired[Mapping[str, Sequence[str]]]
+    testTemplateVersion: NotRequired[str]
+
+class CreateTestTemplateRequestTypeDef(TypedDict):
+    name: str
+    description: str
+    testBoundary: TestTemplateTestBoundaryType
+    evaluationCriteria: TestTemplateEvaluationCriteriaType
+    actions: Sequence[TestTemplateActionInputTypeDef]
+    tags: NotRequired[Mapping[str, str]]
+    sharingEnabled: NotRequired[bool]
+    clientToken: NotRequired[str]
+
+class CreateTestTemplateVersionRequestTypeDef(TypedDict):
+    testTemplateArn: str
+    evaluationCriteria: NotRequired[TestTemplateEvaluationCriteriaType]
+    actions: NotRequired[Sequence[TestTemplateActionInputTypeDef]]
+    versionDescription: NotRequired[str]
+    clientToken: NotRequired[str]
 
 class CreateUserJourneyResponseTypeDef(TypedDict):
     userJourney: UserJourneyTypeDef
@@ -1707,7 +1789,12 @@ ListTestSourcesRequestPaginateTypeDef = TypedDict(
     },
 )
 
+class ListTestTemplateVersionsRequestPaginateTypeDef(TypedDict):
+    testTemplateArn: str
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
 class ListTestTemplatesRequestPaginateTypeDef(TypedDict):
+    source: NotRequired[TestTemplateSourceType]
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 class ListTestsRequestPaginateTypeDef(TypedDict):
@@ -1861,6 +1948,11 @@ class ListTestRunsResponseTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
     nextToken: NotRequired[str]
 
+class ListTestTemplateVersionsResponseTypeDef(TypedDict):
+    testTemplateVersions: list[TestTemplateVersionSummaryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    nextToken: NotRequired[str]
+
 class ListTestTemplatesResponseTypeDef(TypedDict):
     testTemplates: list[TestTemplateSummaryTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
@@ -1989,11 +2081,15 @@ class TestTypeDef(TypedDict):
     totalTestRuns: int
     successfulTestRuns: int
     creationTime: datetime
+    testTemplateVersion: NotRequired[str]
     actions: NotRequired[list[TestActionTypeDef]]
     loggingConfiguration: NotRequired[LoggingConfigurationTypeDef]
     stopConditions: NotRequired[list[StopConditionTypeDef]]
     roleName: NotRequired[str]
     parameters: NotRequired[dict[str, list[str]]]
+    evaluationCriteria: NotRequired[TestEvaluationCriteriaType]
+    testBoundary: NotRequired[TestBoundaryType]
+    maxDurationInMinutes: NotRequired[int]
 
 class TestRunSourceEventDetailTypeDef(TypedDict):
     alarmStateChange: NotRequired[AlarmStateChangeDetailTypeDef]
@@ -2006,9 +2102,20 @@ class TestRunSourceSummaryTypeDef(TypedDict):
 class TestTemplateTypeDef(TypedDict):
     testTemplateArn: str
     name: str
+    testBoundary: NotRequired[TestTemplateTestBoundaryType]
+    evaluationCriteria: NotRequired[TestTemplateEvaluationCriteriaType]
     description: NotRequired[str]
+    versionDescription: NotRequired[str]
     parameters: NotRequired[list[TestTemplateParameterTypeDef]]
     actions: NotRequired[list[TestActionTypeDef]]
+    maxDurationInMinutes: NotRequired[int]
+    version: NotRequired[str]
+    createdAt: NotRequired[datetime]
+    updatedAt: NotRequired[datetime]
+    versionCreatedAt: NotRequired[datetime]
+    tags: NotRequired[dict[str, str]]
+    sharingEnabled: NotRequired[bool]
+    organizationId: NotRequired[str]
 
 class ListFailureModeAssessmentsResponseTypeDef(TypedDict):
     assessmentSummaries: list[AssessmentSummaryTypeDef]
@@ -2180,7 +2287,19 @@ class ListTestRunSourcesResponseTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
     nextToken: NotRequired[str]
 
+class CreateTestTemplateResponseTypeDef(TypedDict):
+    testTemplate: TestTemplateTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class CreateTestTemplateVersionResponseTypeDef(TypedDict):
+    testTemplate: TestTemplateTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
 class GetTestTemplateResponseTypeDef(TypedDict):
+    testTemplate: TestTemplateTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class UpdateTestTemplateResponseTypeDef(TypedDict):
     testTemplate: TestTemplateTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
 
@@ -2236,11 +2355,13 @@ class TestRunTypeDef(TypedDict):
     experiments: NotRequired[list[ExperimentDetailsTypeDef]]
     eventCount: NotRequired[int]
     parameters: NotRequired[dict[str, list[str]]]
+    maxDurationInMinutes: NotRequired[int]
     errorMessage: NotRequired[str]
     reasonCode: NotRequired[TestRunReasonCodeType]
     stopConditions: NotRequired[list[StopConditionTypeDef]]
     loggingConfiguration: NotRequired[LoggingConfigurationTypeDef]
     roleName: NotRequired[str]
+    testTemplateVersion: NotRequired[str]
     reportConfiguration: NotRequired[TestRunReportConfigurationTypeDef]
     policy: NotRequired[TestRunPolicySnapshotTypeDef]
     effectivePolicyValues: NotRequired[TestRunEffectivePolicyValuesTypeDef]

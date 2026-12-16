@@ -82,6 +82,9 @@ class LaneStall:
     path: "Path | None" = None
     #: The server answered that another write of this run held its lock (`ops.classify.is_write_busy`).
     is_busy: bool = False
+    #: Held because the run waits for its chat's project (daemon-files-runs B4): waiting by design, not an error
+    #: (no `DeliveryErrorKind`, never status.json's `last_error`).
+    is_waiting_for_chat: bool = False
 
 
 @dataclass
@@ -199,6 +202,17 @@ class DrainReport:
     lane_refs: dict = field(default_factory=dict)
     #: Writes set aside to ``held/`` this pass: a write let out of it that failed again (R9).
     held_again: int = 0
+    #: Ops left queued because their run waits on this machine for its chat's project (daemon-files-runs B4): a
+    #: `create_waiting_run` with none set yet (`RunWaitsForChatProject`) and its run's later writes. Counted in
+    #: ``remaining``. Nothing a pass can change: a worker left with only these exits as an idle one does
+    #: (`_WorkerEpisode.wait_for_chat_projects`).
+    chat_held: int = 0
+    #: Their lanes, each with the chat (session id) it waits for: a waiting run's, and a lane whose op waits for one
+    #: (a child's create, the run's upload in a lane of its own).
+    chat_lanes: dict = field(default_factory=dict)
+    #: Each of those chats with its project record as the pass read it (`waiting_creates.get_session_home_mark`: None while
+    #: unset, else one set for another Probe server or team): the worker passes again only once it changed.
+    chat_homes: dict = field(default_factory=dict)
     #: Ops left queued because their run's lane is held (`outbox/held`): nothing of that run passes
     #: its stuck write. Counted in ``remaining``.
     lane_held: int = 0

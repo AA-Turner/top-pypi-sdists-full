@@ -132,6 +132,7 @@ __all__ = (
     "DataDistributionTypeType",
     "DataSourceNameType",
     "DatabaseConfigurationRollbackStatusType",
+    "DcgmMetricLevelType",
     "DeepHealthCheckTypeType",
     "DescribeResourceAssociationsPaginatorName",
     "DescribeTrainingPlanExtensionHistoryPaginatorName",
@@ -178,6 +179,7 @@ __all__ = (
     "GlobalInferenceGatewayMemberStatusType",
     "GlobalInferenceGatewayStatusType",
     "HomeEfsFileSystemCreationType",
+    "HostMetricLevelType",
     "HubContentSortByType",
     "HubContentStatusType",
     "HubContentSupportStatusType",
@@ -389,6 +391,8 @@ __all__ = (
     "MonitoringScheduleSortKeyType",
     "MonitoringTypeType",
     "MoveClusterNodesErrorCodeType",
+    "NcclMetricLevelType",
+    "NetworkMetricLevelType",
     "NodeUnavailabilityTypeType",
     "NotebookInstanceAcceleratorTypeType",
     "NotebookInstanceDeletedWaiterName",
@@ -1286,6 +1290,7 @@ CustomizationTechniqueType = Literal["DPO", "RLAIF", "RLVR", "SFT"]
 DataDistributionTypeType = Literal["FullyReplicated", "ShardedByS3Key"]
 DataSourceNameType = Literal["SalesforceGenie", "Snowflake"]
 DatabaseConfigurationRollbackStatusType = Literal["NotApplicable", "RevertFailed", "Reverted"]
+DcgmMetricLevelType = Literal["ADVANCED", "BASIC", "DISABLED"]
 DeepHealthCheckTypeType = Literal[
     "InstanceConnectivity", "InstanceStress", "MultiNodeTrainingValidation"
 ]
@@ -1383,6 +1388,7 @@ GlobalInferenceGatewayMemberFilterNameType = Literal["ClusterArn", "Status"]
 GlobalInferenceGatewayMemberStatusType = Literal["ACTIVE", "ADDING", "FAILED", "REMOVING"]
 GlobalInferenceGatewayStatusType = Literal["ACTIVE", "CREATING", "DELETING", "FAILED", "UPDATING"]
 HomeEfsFileSystemCreationType = Literal["Disabled", "Enabled"]
+HostMetricLevelType = Literal["ADVANCED", "BASIC", "DISABLED"]
 HubContentSortByType = Literal["CreationTime", "HubContentName", "HubContentStatus"]
 HubContentStatusType = Literal[
     "Available",
@@ -1942,6 +1948,8 @@ MonitoringTypeType = Literal["DataQuality", "ModelBias", "ModelExplainability", 
 MoveClusterNodesErrorCodeType = Literal[
     "InvalidNodeStatus", "NodeIdInUse", "NodeIdNotFound", "NodeInstanceTypeMismatch"
 ]
+NcclMetricLevelType = Literal["DISABLED", "ENABLED"]
+NetworkMetricLevelType = Literal["DISABLED", "ENABLED"]
 NodeUnavailabilityTypeType = Literal["CAPACITY_PERCENTAGE", "INSTANCE_COUNT"]
 NotebookInstanceAcceleratorTypeType = Literal[
     "ml.eia1.large",

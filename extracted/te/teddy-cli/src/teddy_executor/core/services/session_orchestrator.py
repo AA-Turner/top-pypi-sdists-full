@@ -23,6 +23,7 @@ from teddy_executor.core.utils.io import Tee as _Tee
 from teddy_executor.core.utils.money import resolve_session_cost
 from teddy_executor.core.utils.paths import session_root_from_plan_path
 from teddy_executor.core.utils.session_notices import format_termination_notice
+from teddy_executor.core.utils.string import canonical_agent_name
 from teddy_executor.core.utils.terminal import emit_user_message
 from teddy_executor.core.utils.message_renderer import (
     inline_code_theme,
@@ -54,6 +55,37 @@ def _extract_status_emoji(raw_status: str) -> str:
         if emoji in raw_status:
             return emoji
     return ""
+
+
+def _resolve_canonical_persona(
+    project_context: Optional[Any], plan: Optional[Plan]
+) -> Optional[str]:
+    """Resolve the persona that authored the turn, canonicalized for display.
+
+    The turn's ``meta.yaml`` identity is canonical and authoritative, so
+    ``project_context.agent_name`` wins when it names a real persona. The
+    plan's model-authored ``- **Agent:**`` header is only a stateless
+    fallback: a persona prompt may state a role that resolves no prompt or
+    overlay, so the header is used verbatim and never trusted over the
+    canonical record. An absent, blank, or ``Unknown`` identity falls through
+    the chain, and a non-string identity (an unstubbed double) is ignored so
+    no double ever leaks into ``plan.metadata``.
+    """
+    context_name = (
+        getattr(project_context, "agent_name", None)
+        if project_context is not None
+        else None
+    )
+    if isinstance(context_name, str):
+        candidate = context_name.strip()
+        if candidate and candidate != "Unknown":
+            return canonical_agent_name(candidate)
+    metadata = getattr(plan, "metadata", None) if plan is not None else None
+    if isinstance(metadata, dict):
+        header = metadata.get("Agent")
+        if isinstance(header, str) and header.strip():
+            return header.strip()
+    return None
 
 
 def _print_initial_request(
@@ -112,15 +144,23 @@ def _print_header_bar(plan: Any, is_session: bool) -> None:
         typer.secho(" ".join(parts))
 
 
-def _print_message_from_teddy(content: str, console: Optional[Console] = None) -> None:
-    """Print the agent's MESSAGE under the shared TeDDy framing.
+def _print_agent_message(
+    content: str,
+    console: Optional[Console] = None,
+    agent_name: Optional[str] = None,
+) -> None:
+    """Print the agent's MESSAGE under the shared persona framing.
 
-    Renders a blank separator, the CYAN `--- MESSAGE from TeDDy ---`
-    framing, a blank line, then the message body. This is the single source
-    of truth shared by the pipeline-start MESSAGE print
-    (`SessionOrchestrator.execute`) and the `resume -p` stop-again
-    re-print (`SessionLifecycleManager._consume_awaiting_reply`), so the
-    two presentations stay byte-identical (Bug 54 / defect 4a).
+    Renders a blank separator, the CYAN `--- MESSAGE from <Persona> ---`
+    framing, a blank line, then the message body. ``agent_name`` names the
+    persona that authored the message and is canonicalized for display
+    (``developer`` -> ``Developer``); an absent or blank name falls back to
+    the product name ``TeDDy``, which is rendered verbatim (never capitalized
+    to ``Teddy``). This is the single source of truth shared by the
+    pipeline-start MESSAGE print (`SessionOrchestrator.execute`) and the
+    `resume -p` stop-again re-print
+    (`SessionLifecycleManager._consume_awaiting_reply`), so the two
+    presentations stay byte-identical (Bug 54 / defect 4a).
 
     On a terminal the body is rendered for display; otherwise the raw
     Markdown is emitted unchanged so pipeline and redirected output stay
@@ -128,8 +168,10 @@ def _print_message_from_teddy(content: str, console: Optional[Console] = None) -
     CLI runs under a non-TTY capture and cannot exercise the formatted path
     through the real entry point.
     """
+    supplied_name = agent_name.strip() if agent_name else ""
+    display_name = canonical_agent_name(supplied_name) if supplied_name else "TeDDy"
     typer.secho("")
-    typer.secho("--- MESSAGE from TeDDy ---", fg=typer.colors.CYAN)
+    typer.secho(f"--- MESSAGE from {display_name} ---", fg=typer.colors.CYAN)
     typer.secho("")
     active = console if console is not None else Console(theme=inline_code_theme())
     if active.is_terminal:
@@ -282,6 +324,17 @@ class SessionOrchestrator(IRunPlanUseCase):
                 _tee = None
 
         try:
+            # Erase the held wait region at the single point ahead of every
+            # terminal write this turn: the plan header on success and the replan
+            # notice on a parse or validation failure. rich erases a transient
+            # line with a cursor-relative control, so a header or notice written
+            # while the region still owns the current row fuses with the spinner;
+            # closing the region once here keeps every later write on a clean
+            # line. The region (opened during session planning) spans generation
+            # -> erase; parse and validation emit nothing, so no silent tail.
+            if is_session:
+                self._user_interactor.end_waiting()
+
             # 1. Resolve Plan (Parse only)
             result = self._prepare_plan_parsing(
                 plan, plan_content, plan_path, is_session
@@ -311,6 +364,14 @@ class SessionOrchestrator(IRunPlanUseCase):
                 plan=plan,
             )
 
+            # Resolve the persona that authored this turn so both the
+            # interactive MESSAGE dispatch and the pipeline MESSAGE print
+            # name it. The canonical session identity wins; the plan's
+            # model-authored header is a stateless fallback.
+            canonical_persona = _resolve_canonical_persona(project_context, plan)
+            if canonical_persona:
+                plan.metadata["Agent"] = canonical_persona
+
             # 3. Validation (passing refined context)
             result = self._validate_plan_with_context(
                 plan, plan_path, is_session, project_context
@@ -318,11 +379,14 @@ class SessionOrchestrator(IRunPlanUseCase):
             if isinstance(result, ExecutionReport):
                 return result
 
-            # Print header bar (emoji + title) before execution logs (only for session mode)
+            # Print the header bar (emoji + title) before execution logs (only
+            # for session mode). The held wait region was already erased at the
+            # top of this method, so the header lands on a clean line.
             if is_session:
                 _print_header_bar(plan, is_session)
 
-            # 4. Execution
+            # 4. Execution — the plan was validated above, so record that verdict
+            # and skip the execution orchestrator's identical second pass.
             report = self._execution_orchestrator.execute(
                 plan=plan,
                 plan_content=plan_content,
@@ -331,6 +395,7 @@ class SessionOrchestrator(IRunPlanUseCase):
                 message=message,
                 project_context=project_context,
                 pipeline=pipeline,
+                pre_validated=True,
             )
 
             # 4a. Empty user reply after communication turn → terminate session immediately (no report.md)
@@ -415,7 +480,9 @@ class SessionOrchestrator(IRunPlanUseCase):
                         if log_type == "MESSAGE":
                             content = (getattr(log, "details", "") or "").strip()
                             if content:
-                                _print_message_from_teddy(content)
+                                _print_agent_message(
+                                    content, agent_name=canonical_persona
+                                )
                             break
                 else:
                     # Non-pipeline mode (interactive, YOLO): existing behavior unchanged

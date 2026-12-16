@@ -411,10 +411,10 @@ fn write_atomic_json_file(path: &Path, bytes: &[u8]) -> Result<(), StatsigErr> {
 }
 
 fn stage_json_file(path: &Path, bytes: &[u8]) -> Result<tempfile::NamedTempFile, StatsigErr> {
-    let mut file = new_manifest_temp_file(path)?;
+    let mut file = new_mmap_temp_file(path)?;
     file.write_all(bytes)
         .map_err(|error| StatsigErr::FileError(error.to_string()))?;
-    sync_manifest_temp_file(&file)?;
+    finish_mmap_temp_file(&file)?;
     Ok(file)
 }
 
@@ -711,16 +711,17 @@ fn inspect_mmap_v2_publication_with_remote_values(
     Ok((MmapV2Publication::Absent, None))
 }
 
-fn new_manifest_temp_file(path: &Path) -> Result<tempfile::NamedTempFile, StatsigErr> {
+pub(super) fn new_mmap_temp_file(path: &Path) -> Result<tempfile::NamedTempFile, StatsigErr> {
     let parent = path
         .parent()
-        .ok_or_else(|| StatsigErr::FileError("Mmap manifest path has no parent".to_string()))?;
+        .ok_or_else(|| StatsigErr::FileError("Mmap path has no parent".to_string()))?;
     create_dir_all(parent).map_err(|error| StatsigErr::FileError(error.to_string()))?;
     tempfile::NamedTempFile::new_in(parent)
         .map_err(|error| StatsigErr::FileError(error.to_string()))
 }
 
-fn sync_manifest_temp_file(file: &tempfile::NamedTempFile) -> Result<(), StatsigErr> {
+/// Make the completed file readable across UIDs before it is renamed into place.
+pub(super) fn finish_mmap_temp_file(file: &tempfile::NamedTempFile) -> Result<(), StatsigErr> {
     #[cfg(unix)]
     file.as_file()
         .set_permissions(std::fs::Permissions::from_mode(0o644))

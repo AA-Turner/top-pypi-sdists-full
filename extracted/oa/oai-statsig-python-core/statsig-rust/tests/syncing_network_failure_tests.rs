@@ -41,7 +41,16 @@ async fn test_initial_success_with_background_failure() {
         })
         .await;
 
+    mock_scrapi
+        .stub(EndpointStub {
+            method: mock_scrapi::Method::POST,
+            response: StubData::String("{}".into()),
+            ..EndpointStub::with_endpoint(Endpoint::GetIdLists)
+        })
+        .await;
+
     let options = StatsigOptions {
+        id_lists_url: Some(mock_scrapi.url_for_endpoint(Endpoint::GetIdLists)),
         specs_url: Some(mock_scrapi.url_for_endpoint(Endpoint::DownloadConfigSpecs)),
         specs_sync_interval_ms: Some(10),
         output_log_level: Some(LogLevel::Debug),

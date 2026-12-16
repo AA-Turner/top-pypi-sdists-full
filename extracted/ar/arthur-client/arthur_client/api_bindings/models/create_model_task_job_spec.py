@@ -22,6 +22,7 @@ from typing import Any, ClassVar, Dict, List, Optional
 from arthur_client.api_bindings.models.agent_metadata import AgentMetadata
 from arthur_client.api_bindings.models.new_metric_request import NewMetricRequest
 from arthur_client.api_bindings.models.new_rule_request import NewRuleRequest
+from arthur_client.api_bindings.models.trace_source import TraceSource
 from typing import Optional, Set
 from typing_extensions import Self
 
@@ -36,7 +37,8 @@ class CreateModelTaskJobSpec(BaseModel):
     initial_rules: List[NewRuleRequest] = Field(description="The initial rules to apply to the created model.")
     initial_metrics: Optional[List[NewMetricRequest]] = Field(default=None, description="The initial metrics to apply to the created task.")
     agent_metadata: Optional[AgentMetadata] = None
-    __properties: ClassVar[List[str]] = ["job_type", "connector_id", "task_name", "onboarding_identifier", "initial_rules", "initial_metrics", "agent_metadata"]
+    trace_source: Optional[TraceSource] = None
+    __properties: ClassVar[List[str]] = ["job_type", "connector_id", "task_name", "onboarding_identifier", "initial_rules", "initial_metrics", "agent_metadata", "trace_source"]
 
     @field_validator('job_type')
     def job_type_validate_enum(cls, value):
@@ -104,6 +106,9 @@ class CreateModelTaskJobSpec(BaseModel):
         # override the default output from pydantic by calling `to_dict()` of agent_metadata
         if self.agent_metadata:
             _dict['agent_metadata'] = self.agent_metadata.to_dict()
+        # override the default output from pydantic by calling `to_dict()` of trace_source
+        if self.trace_source:
+            _dict['trace_source'] = self.trace_source.to_dict()
         # set to None if onboarding_identifier (nullable) is None
         # and model_fields_set contains the field
         if self.onboarding_identifier is None and "onboarding_identifier" in self.model_fields_set:
@@ -113,6 +118,11 @@ class CreateModelTaskJobSpec(BaseModel):
         # and model_fields_set contains the field
         if self.agent_metadata is None and "agent_metadata" in self.model_fields_set:
             _dict['agent_metadata'] = None
+
+        # set to None if trace_source (nullable) is None
+        # and model_fields_set contains the field
+        if self.trace_source is None and "trace_source" in self.model_fields_set:
+            _dict['trace_source'] = None
 
         return _dict
 
@@ -132,7 +142,8 @@ class CreateModelTaskJobSpec(BaseModel):
             "onboarding_identifier": obj.get("onboarding_identifier"),
             "initial_rules": [NewRuleRequest.from_dict(_item) for _item in obj["initial_rules"]] if obj.get("initial_rules") is not None else None,
             "initial_metrics": [NewMetricRequest.from_dict(_item) for _item in obj["initial_metrics"]] if obj.get("initial_metrics") is not None else None,
-            "agent_metadata": AgentMetadata.from_dict(obj["agent_metadata"]) if obj.get("agent_metadata") is not None else None
+            "agent_metadata": AgentMetadata.from_dict(obj["agent_metadata"]) if obj.get("agent_metadata") is not None else None,
+            "trace_source": TraceSource.from_dict(obj["trace_source"]) if obj.get("trace_source") is not None else None
         })
         return _obj
 

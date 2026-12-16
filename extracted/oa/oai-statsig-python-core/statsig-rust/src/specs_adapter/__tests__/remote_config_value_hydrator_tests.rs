@@ -36,6 +36,77 @@ use url::Url;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
+#[test]
+fn sdk_hydration_limits_default_independently_and_reject_invalid_pairs() {
+    for (download_concurrency, hydration_timeout_ms, expected) in [
+        (None, None, (8, 30_000)),
+        (Some(1), None, (1, 30_000)),
+        (None, Some(1), (8, 1)),
+        (Some(16), Some(60_000), (16, 60_000)),
+        (Some(0), Some(1), (8, 30_000)),
+        (Some(17), Some(1), (8, 30_000)),
+        (Some(12), Some(0), (8, 30_000)),
+        (Some(12), Some(60_001), (8, 30_000)),
+    ] {
+        let options = crate::StatsigOptions::builder()
+            .dynamic_values(Some(crate::DynamicValuesOptions {
+                download_concurrency,
+                hydration_timeout_ms,
+            }))
+            .build();
+        let adapter = crate::StatsigHttpSpecsAdapter::new("hydration", Some(&options), None);
+        let hydrator = adapter.remote_config_value_hydrator();
+        assert_eq!(
+            (
+                hydrator.download_concurrency,
+                hydrator.hydration_timeout.as_millis()
+            ),
+            expected
+        );
+    }
+}
+
+rusty_fork_test! {
+    #[test]
+    fn json_and_protobuf_windows_share_download_permits() {
+        use futures::FutureExt;
+
+        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
+            let provider = DeadlineProvider::new(String::new(), b"");
+            let hydrator = |n| provider.hydrator().with_options(&crate::StatsigOptions {
+                dynamic_values: Some(crate::DynamicValuesOptions {
+                    download_concurrency: Some(n),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            });
+            let small = hydrator(4);
+            let large = hydrator(16);
+            let mut protobuf = large.begin_protobuf_hydration("http://localhost/v2/download_config_specs/key.json");
+            let mut references = Vec::new();
+            for i in 0..17 {
+                let body = format!(r#"{{"i":{i}}}"#);
+                let (spec, sha) = remote_spec(body.as_bytes());
+                protobuf.register_spec_references(&spec).unwrap();
+                references.push(RemoteValueReference {
+                    download_url: Url::parse(&format!("http://localhost{DOWNLOAD_PATH_PREFIX}{sha}")).unwrap(),
+                    metadata: valid_metadata(sha, body.len() as u64),
+                    occurrences: 1,
+                });
+            }
+            let mut json = Box::pin(small.download_all(references));
+            assert!(json.as_mut().now_or_never().is_none());
+            assert_eq!(provider.starts.swap(0, Ordering::Relaxed), 4);
+            assert!(protobuf.advance_download_window().now_or_never().is_none());
+            assert_eq!(provider.starts.load(Ordering::Relaxed), 8);
+            drop(json);
+            tokio::task::yield_now().await;
+            assert!(protobuf.advance_download_window().now_or_never().is_none());
+            assert_eq!(provider.starts.load(Ordering::Relaxed), 16);
+        });
+    }
+}
+
 #[tokio::test]
 async fn response_hydration_budget_is_atomic_and_cancellation_safe() {
     let budget = Arc::new(ResponseHydrationBudget::new(12));

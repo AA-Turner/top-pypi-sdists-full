@@ -44,14 +44,27 @@ def line(items: list) -> list:
     (the owner, 2026-11-02: Watch it "should keep it on the walk") - it sits below Tasks, so the walk reaches it after them (watch.py)."""
     # ...SORTED ONCE A PRESS (2026-12-10): a move, its words (_present) and where it stands (_stand) each asked for the line of the same
     # rows, and a quiet Next sorted the whole rail five times - 19,283 order keys, most of its 65 ms. The line of the rows last asked is kept
+    # ...AND ITS ORDER KEYS KEPT WITH IT (keys_of; the owner, 2026-12-14: "next is still not instant why?"): Back and Next made the key of
+    # every row on the rail again, twice a press, to find the row above and below - 700-1,000 keys a press on top of the sort's own
+    # ...AND A ROW OF THE LAST LINE KEEPS ITS KEY (the owner, 2026-12-14: "all buttons instant"): a close answers off the line it had less the
+    # row it closed - a new list of the same rows - and every row's key was made again for it. The last line holds its rows, so a row met
+    # again here is that same row, its key the one made for it
     global _LINE
     if (hit := _LINE)[0] is items and hit[1] == len(items or ()): return hit[2]
-    ln = sorted((r for r in items or () if not r.get('settling') and lanes.level_of(r) not in AWAY), key=funnel.order_key)
-    _LINE = (items, len(items or ()), ln)
+    had = {id(r): k for r, k in zip(hit[2], hit[3])}
+    keyed = sorted(((had.get(id(r)) or funnel.order_key(r), r) for r in items or () if not r.get('settling') and lanes.level_of(r) not in AWAY),
+                   key=lambda kr: kr[0])
+    ln = [r for _, r in keyed]
+    _LINE = (items, len(items or ()), ln, [k for k, _ in keyed])
     return ln
 
 
-_LINE = (None, 0, [])                                 # (the rows, how many, their line): one slot, swapped whole - never written in place
+def keys_of(ln: list) -> list:
+    "The order key of each row of `ln`, in its order: the line's own, kept with it (line) - made here only for rows that are no line."
+    return hit[3] if (hit := _LINE)[2] is ln else [funnel.order_key(r) for r in ln]
+
+
+_LINE = (None, 0, [], [])                             # (the rows, how many, their line, its keys): one slot, swapped whole - never written in place
 
 
 AWAY = ('later',)                                     # the section the walk never stands on: put away with a date
@@ -65,6 +78,12 @@ def _rows(store) -> list:
     real home of 5,600 rows, twice a Next (2026-10-31). Spec 7.3: the walk reads the rail, it never builds it."""
     # ...and no older than the pile's own cache may be: a Later row comes due with nothing written
     if (hand := _in_hand(store)) is not None: return hand
+    # ...AND BEFORE THIS RUN HAS BUILT ONE, THE RAIL HE SEES (funnel.kept, the last run's): the first build after a restart ran 11.7 s beside the
+    # tasks the start warms, and Walk me through tasks waited it out (the owner, 2026-12-14: "walk me through tasks takes too long") - the walk
+    # moves on the rows on his screen, the build wakes the page when done
+    if (k := funnel.kept(store)) is not None:
+        if not funnel.building(): threading.Thread(target=funnel.pile, args=(store,), daemon=True, name='taskuary-kept-rail').start()
+        return list(k['items'])
     return list(funnel.pile(store)['items'])
 
 
@@ -229,11 +248,11 @@ def _below(ln: list, place, skip=()) -> int | None:
     """Where Next goes: the row below, and at the bottom nothing - the walk's end (rules 2 and 6). A row's +N says on the rail what landed
     on it since he looked; it never moves the walk (spec 7.1). Next at the bottom went back up to the first row with a +N (2026-11-18), and
     the owner's Next on his last FYI landed on the task he had open, its sender having written again (the owner, 2026-11-30)."""
-    return _first((n for n, r in enumerate(ln) if funnel.order_key(r) > place and not any(_is(r, k) for k in skip)), None)
+    return _first((n for n, (r, k) in enumerate(zip(ln, keys_of(ln))) if k > place and not any(_is(r, s) for s in skip)), None)
 
 
 def _above(ln: list, place, inclusive: bool = False) -> int | None:
-    hits = [n for n, r in enumerate(ln) if (funnel.order_key(r) <= place if inclusive else funnel.order_key(r) < place)]
+    hits = [n for n, k in enumerate(keys_of(ln)) if (k <= place if inclusive else k < place)]
     return hits[-1] if hits else None
 
 
@@ -340,7 +359,9 @@ def _walk(store, st: dict, rows: list) -> dict:
     # `reads`: Next on the row on screen reads it and it leaves the rail (rule 4, its kind as it was put up) - so the page takes it off at
     # the press, not when the answer lands: a slow answer held a read FYI batch in its heading's count, an idea passed on the rail (2026-11-01)
     return {'on': st.get('on'), 'members': st.get('members') or [], 'ended': bool(st.get('ended')), 'reads': st.get('kind') == 'reads',
-            'above': (as_key(store, ln, n, down=False) if n is not None else None), 'below': as_key(store, ln, b) if b is not None else None}
+            'above': (as_key(store, ln, n, down=False) if n is not None else None), 'below': as_key(store, ln, b) if b is not None else None,
+            # ...`top`: the row Walk me through puts up (start: row 0, wherever the walk stands) - drawn at its press, from the end page too
+            'top': as_key(store, ln, 0) if ln else None}
 
 
 def as_key(store, ln, n, down=True) -> str:
@@ -364,7 +385,15 @@ def _dock(store, actor):
 
 
 def _present(store, item, actor, *, picked, record=True, llm=None, rows=None):
+    """The row's words, chips and card (concierge.present_turn). A PRESS ON THE DESK WRITES NO LINE (the owner, 2026-12-14: "Instant is the
+    goal for every freaking button" - of the Assistant's line on a move: "I don't care about the dumb assistant. It's just a way to
+    navigate"): "Next up: TQ-0001." was kept in the Assistant's chat, copied onto the task it named and kept against it once more - three
+    writes a move, a quarter of its time, and the copy on the task moved that task's chat (store.CHAT_INPUTS), so the read the page held of
+    it ahead of the press was let go by the press itself and every Next waited on the task read again. The row on the table is the walk's
+    own state (state), read from there on a reload. A line is kept where the chat IS the screen or his words asked for the move: a phone
+    (it has no card), a turn he typed (concierge._TURN), a model wording it."""
     from . import concierge
+    record = record and (llm is not None or not concierge.routes() or concierge._TURN.get() is not None)
     return concierge.present_turn(store, item, actor=actor, picked=picked, record=record, llm=llm, left=max(0, len(line(rows or [])) - len(item.get('members') or [item.get('key')])))   # how many besides this one
 
 

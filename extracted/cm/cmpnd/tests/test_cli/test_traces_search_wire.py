@@ -41,6 +41,7 @@ def _build_parser() -> argparse.ArgumentParser:
 POSTABLE_KEYS = {
     "page",
     "page_size",
+    "cursor",
     "status",
     "q",
     "model",
@@ -144,7 +145,14 @@ class TestProgramFilter:
         args = _build_parser().parse_args(["traces", "list", "--program", "f0e1d2c3b4a59687"])
         args.func(mock_client, args)
         body = mock_client.post.call_args[1]["json"]
-        assert body == {"page": 1, "page_size": 50, "program_name": "f0e1d2c3b4a59687"}
+        assert body == {"page_size": 50, "program_name": "f0e1d2c3b4a59687"}
+
+    def test_a_cursor_reads_the_page_after(self, mock_client):
+        mock_client.post.return_value = {"traces": [], "next_cursor": None}
+        args = _build_parser().parse_args(["traces", "list", "--limit", "5", "--cursor", "2026-08-01T00:00:00Z~abc"])
+        args.func(mock_client, args)
+        body = mock_client.post.call_args[1]["json"]
+        assert body == {"page_size": 5, "cursor": "2026-08-01T00:00:00Z~abc"}
 
     def test_no_flag_takes_a_hash(self):
         with pytest.raises(SystemExit):

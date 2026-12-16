@@ -188,7 +188,7 @@ async fn apply_background(
         .await
 }
 
-fn inline_proto(value: Value) -> pb::Spec {
+pub(super) fn inline_proto(value: Value) -> pb::Spec {
     pb::Spec {
         enabled: true,
         entity: pb::EntityType::EntityDynamicConfig as i32,
@@ -255,7 +255,7 @@ fn raw_return_value(value: Value) -> pb::ReturnValue {
     }
 }
 
-fn proto_update(
+pub(super) fn proto_update(
     time: u64,
     configs: Vec<(&str, u32, pb::Spec)>,
     delta: bool,
@@ -1514,5 +1514,121 @@ rusty_fork_test! {
             assert_backing_counts(&mut receiver, 1.0, 0.0);
             server.verify().await;
         });
+    }
+}
+
+#[cfg(feature = "with_grpc")]
+mod grpc_delta {
+    use super::*;
+    use crate::specs_adapter::grpc_delta_apply::{apply_frame, stream_cursor};
+    use oai_statsig_grpc::statsig_forward_proxy::ConfigSpecResponse;
+
+    fn frame(time: u64, mut update: SpecsUpdate) -> ConfigSpecResponse {
+        // The shared HTTP fixture uses Brotli. SFP streams the same envelopes as Zstd.
+        let raw = brotli::Decompressor::new(update.data.get_stream_mut(), 4096);
+        ConfigSpecResponse {
+            last_updated: time,
+            spec_bytes: Some(zstd::stream::encode_all(raw, 1).unwrap()),
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn applies_remote_config_and_checks_the_next_heartbeat() {
+        let server = MockServer::start().await;
+        let blob = Blob::new("streamed");
+        blob.mount(&server, 1).await;
+        let store = store("grpc-delta-remote");
+        let context = || hydration(&store, &server);
+        apply_background(&store, &server, proto_update(1, vec![], false, &[], 0))
+            .await
+            .unwrap();
+        let base = stream_cursor(&store).unwrap();
+        let delta = proto_update(2, vec![("a", 11, blob.proto_config())], true, &[], 11);
+        let next = apply_frame(&store, base, frame(2, delta), context())
+            .await
+            .unwrap();
+        assert_eq!(next.lcut, 2);
+        assert_eq!(next.checksum, "snapshot-2");
+        assert_eq!(
+            config_default(&store.load_data(), "a"),
+            Some(json!({"marker": "streamed"}))
+        );
+
+        let heartbeat = |last_updated| ConfigSpecResponse {
+            last_updated,
+            spec: r#"{"has_updates":false}"#.into(),
+            ..Default::default()
+        };
+        let current = apply_frame(&store, next, heartbeat(2), context())
+            .await
+            .unwrap();
+        assert!(
+            apply_frame(&store, current.clone(), heartbeat(3), context())
+                .await
+                .is_err()
+        );
+        assert_eq!(stream_cursor(&store), Some(current));
+    }
+
+    #[tokio::test]
+    async fn rejects_a_changed_base_or_bad_checksum_without_replacing_the_snapshot() {
+        let server = MockServer::start().await;
+        let store = store("grpc-delta-base");
+        let original = json!({"marker": "original"});
+        let seed = proto_update(
+            1,
+            vec![("a", 11, inline_proto(original.clone()))],
+            false,
+            &[],
+            11,
+        );
+        apply_background(&store, &server, seed).await.unwrap();
+        let base = stream_cursor(&store).unwrap();
+        let mut stale = base.clone();
+        stale.checksum = "before-repair".into();
+        let delete = |sum| frame(2, proto_update(2, vec![], true, &["a"], sum));
+        assert!(
+            apply_frame(&store, stale, delete(0), hydration(&store, &server))
+                .await
+                .is_err()
+        );
+        assert!(matches!(
+            apply_frame(&store, base.clone(), delete(1), hydration(&store, &server)).await,
+            Err(StatsigErr::ChecksumFailure(_))
+        ));
+        assert_eq!(stream_cursor(&store), Some(base));
+        assert_eq!(config_default(&store.load_data(), "a"), Some(original));
+    }
+
+    #[tokio::test]
+    async fn does_not_return_a_cursor_superseded_by_a_specs_callback() {
+        let server = MockServer::start().await;
+        let store = Arc::new(store("grpc-delta-callback"));
+        store.set_values(json_update(full(1, json!({})))).unwrap();
+        let weak = Arc::downgrade(&store);
+        store
+            .event_emitter
+            .subscribe(SdkEvent::SPECS_UPDATED, move |event| {
+                if matches!(event, SdkEvent::SpecsUpdated { values, .. } if values.time == 2) {
+                    weak.upgrade()
+                        .unwrap()
+                        .set_values(json_update(full(3, json!({}))))
+                        .unwrap();
+                }
+            });
+
+        let base = stream_cursor(store.as_ref()).unwrap();
+        let config = inline_proto(json!({"marker": "second"}));
+        let delta = proto_update(2, vec![("a", 11, config)], true, &[], 11);
+        let result = apply_frame(
+            store.as_ref(),
+            base,
+            frame(2, delta),
+            hydration(&store, &server),
+        )
+        .await;
+        assert_eq!(store.get_current_specs_info().lcut, Some(3));
+        assert!(matches!(result, Err(StatsigErr::GrpcError(_))));
     }
 }

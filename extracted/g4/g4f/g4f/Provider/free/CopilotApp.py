@@ -8,6 +8,7 @@ from ..base_provider import AsyncGeneratorProvider, ProviderModelMixin
 from ...typing import AsyncResult, Messages
 from ..helper import format_prompt
 from ...providers.response import SourceLink, Sources
+from typing import Any, Optional
 
 
 class CopilotApp(AsyncGeneratorProvider, ProviderModelMixin):
@@ -30,12 +31,12 @@ class CopilotApp(AsyncGeneratorProvider, ProviderModelMixin):
     }
 
     @classmethod
-    async def get_quota(cls, **kwargs) -> int:
+    async def get_quota(cls, **kwargs: Any) -> dict[str, Any]:
         return {"live": cls.live}
 
     @classmethod
     async def create_async_generator(
-        cls, model: str, messages: Messages, proxy: str = None, **kwargs
+        cls, model: str, messages: Messages, proxy: Optional[str] = None, **kwargs: Any
     ) -> AsyncResult:
         prompt = format_prompt(messages)
 
@@ -106,7 +107,7 @@ class CopilotApp(AsyncGeneratorProvider, ProviderModelMixin):
                     }
                     await ws.send_json(send_payload)
 
-                    sources = {}
+                    sources: dict[str, Any] = {}
                     async for msg in ws:
                         if msg.type == aiohttp.WSMsgType.TEXT:
                             data = json.loads(msg.data)
@@ -116,12 +117,12 @@ class CopilotApp(AsyncGeneratorProvider, ProviderModelMixin):
                             elif event == "citation":
                                 sources[data.get("url")] = data
                                 yield SourceLink(
-                                    list(sources.keys()).index(data.get("url")),
+                                    str(list(sources.keys()).index(data.get("url"))),
                                     data.get("url"),
                                 )
                             elif event == "done":
                                 if sources:
-                                    yield Sources(sources.values())
+                                    yield Sources(list(sources.values()))
                                 cls.live += 1
                                 break
                         elif msg.type == aiohttp.WSMsgType.ERROR:

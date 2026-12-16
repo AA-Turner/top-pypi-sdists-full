@@ -13,7 +13,9 @@ from __future__ import annotations
 import os
 from typing import Any
 
-from .. import _http
+from cmpnd_ingest.endpoints import Endpoints
+
+from .. import _account, _http
 from . import credentials
 
 # The shared transport and its error, re-exported under the names the CLI has
@@ -25,7 +27,13 @@ CliError = _http.ApiError
 
 
 def resolve_endpoint(args: Any) -> str:
-    return getattr(args, "endpoint", None) or os.getenv("CMPND_ENDPOINT", "https://platform.cmpnd.ai")
+    """The platform's address: ``--endpoint``, else ``CMPND_ENDPOINT``, else the public platform."""
+    return resolve_endpoints(args).app
+
+
+def resolve_endpoints(args: Any) -> Endpoints:
+    """The platform ``--endpoint``, else ``CMPND_ENDPOINT``, else the default names."""
+    return _account.endpoints(getattr(args, "endpoint", None))
 
 
 def credential_override(args: Any) -> str | None:

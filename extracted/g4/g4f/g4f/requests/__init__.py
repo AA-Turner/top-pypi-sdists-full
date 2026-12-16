@@ -4,17 +4,17 @@ import asyncio
 import json
 from contextlib import asynccontextmanager
 from http.cookies import Morsel
-from typing import Iterator, AsyncIterator, Optional
+from typing import Any, AsyncIterator, Awaitable, Callable, Coroutine, Iterator, Optional
 from urllib.parse import urlparse
 
 try:
-    from curl_cffi.requests import Session, Response
-    from .curl_cffi import StreamResponse, StreamSession, FormData
+    from curl_cffi.requests import Session, Response as Response
+    from .curl_cffi import StreamResponse as StreamResponse, StreamSession as StreamSession, FormData as FormData
 
     has_curl_cffi = True
 except ImportError:
     from typing import Type as Response
-    from .aiohttp import StreamResponse, StreamSession, FormData
+    from .aiohttp import StreamResponse as StreamResponse, StreamSession as StreamSession, FormData as FormData  # type: ignore[assignment]  # backend fallback
 
     has_curl_cffi = False
 try:
@@ -38,7 +38,7 @@ except ImportError:
 
 from .cdp_browser import (
     CDPBrowser,
-    CDPTab,
+    CDPTab as CDPTab,
     CDPElement,
     CookieParam,
     _CdpShim as _cdp,
@@ -48,23 +48,23 @@ from .cdp_browser import (
 Browser = CDPBrowser
 
 from .. import debug
-from .raise_for_status import raise_for_status
+from .raise_for_status import raise_for_status as raise_for_status
 from ..errors import MissingRequirementsError
 from ..typing import Cookies
-from ..cookies import BrowserConfig, get_cookies_dir
-from .defaults import DEFAULT_HEADERS, WEBVIEW_HAEDERS
+from ..cookies import BrowserConfig as BrowserConfig, get_cookies_dir
+from .defaults import DEFAULT_HEADERS as DEFAULT_HEADERS, WEBVIEW_HAEDERS
 from .aiohttp import get_shared_connector, close_shared_connectors
 
 if not has_curl_cffi:
 
-    class Session:
-        def __init__(self, **kwargs):
+    class Session:  # type: ignore[no-redef]  # fallback when curl_cffi is missing
+        def __init__(self, **kwargs: Any) -> None:
             raise MissingRequirementsError(
                 'Install "curl_cffi" package | pip install -U curl_cffi'
             )
 
 
-async def get_args_from_webview(url: str) -> dict:
+async def get_args_from_webview(url: str) -> dict[str, Any]:
     if not has_webview:
         raise MissingRequirementsError('Install "webview" package')
     window = webview.create_window("", url, hidden=True)
@@ -82,14 +82,14 @@ async def get_args_from_webview(url: str) -> dict:
         "Accept-Language": window.evaluate_js("this.navigator.language"),
         "Referer": window.real_url,
     }
-    cookies = [list(*cookie.items()) for cookie in window.get_cookies()]
-    cookies = {name: cookie.value for name, cookie in cookies}
+    raw_cookies: list[Any] = [list(*cookie.items()) for cookie in window.get_cookies()]
+    cookies: dict[str, Any] = {name: cookie.value for name, cookie in raw_cookies}
     window.destroy()
     return {"headers": headers, "cookies": cookies}
 
 
 def get_cookie_params_from_dict(
-    cookies: Cookies, url: str = None, domain: str = None
+    cookies: Cookies, url: Optional[str] = None, domain: Optional[str] = None
 ) -> list[CookieParam]:
     return [
         CookieParam.from_json(
@@ -100,8 +100,8 @@ def get_cookie_params_from_dict(
 
 
 async def clear_cookies_for_url(
-    browser, url: str, ignore_cookies: list[str] = None
-):
+    browser: Any, url: str, ignore_cookies: Optional[list[str]] = None
+) -> None:
     host = urlparse(url).hostname
     if not host:
         raise ValueError(f"Bad url: {url}")
@@ -128,16 +128,16 @@ async def clear_cookies_for_url(
 
 async def get_args_from_nodriver(
     url: str,
-    proxy: str = None,
+    proxy: Optional[str] = None,
     timeout: int = 120,
-    wait_for: str = None,
-    callback: callable = None,
-    cookies: Cookies = None,
-    browser: Browser = None,
+    wait_for: Optional[str] = None,
+    callback: Optional[Callable[[Any], Awaitable[Any]]] = None,
+    cookies: Optional[Cookies] = None,
+    browser: Optional[Browser] = None,
     user_data_dir: str = "nodriver",
-    browser_args: list = None,
-    clear_cookies_except: list[str] = None,
-) -> dict:
+    browser_args: Optional[list[Any]] = None,
+    clear_cookies_except: Optional[list[str]] = None,
+) -> dict[str, Any]:
     if clear_cookies_except is None:
         clear_cookies_except = []
     if browser is None:
@@ -149,7 +149,7 @@ async def get_args_from_nodriver(
         )
     else:
 
-        async def stop_browser():
+        async def stop_browser() -> None:
             pass
     try:
         if clear_cookies_except:
@@ -198,11 +198,11 @@ async def get_args_from_nodriver(
 
 async def get_args_from_cdp(
     url: str,
-    proxy: str = None,
+    proxy: Optional[str] = None,
     timeout: int = 120,
     user_data_dir: str = "cdp",
     headless: Optional[bool] = None,
-) -> dict:
+) -> dict[str, Any]:
     """Use the lightweight CDP client to get auth cookies and user-agent."""
     if not has_cdp:
         raise MissingRequirementsError("Missing CDP requirements")
@@ -244,7 +244,7 @@ async def get_args_from_cdp(
         await session.close()
 
 
-def merge_cookies(cookies: Iterator[Morsel], response: Response) -> Cookies:
+def merge_cookies(cookies: Optional[Cookies], response: Any) -> Cookies:
     if cookies is None:
         cookies = {}
     if hasattr(response.cookies, "jar"):
@@ -259,12 +259,12 @@ def merge_cookies(cookies: Iterator[Morsel], response: Response) -> Cookies:
 
 # CDP browser pool — each CDPBrowser opens tabs on the shared Chrome process.
 # Multiple providers can open tabs in parallel without any lock.
-_shared_cdp_browsers: dict[str, tuple] = {}  # user_data_dir -> (CDPBrowser, refcount)
+_shared_cdp_browsers: dict[str, tuple[Any, ...]] = {}  # user_data_dir -> (CDPBrowser, refcount)
 _shared_cdp_lock = asyncio.Lock()
 
-def _make_cdp_on_stop(user_data_dir: str):
+def _make_cdp_on_stop(user_data_dir: str) -> Callable[[], Coroutine[Any, Any, None]]:
     """Create an on_stop callback that releases the shared CDP browser ref."""
-    async def on_stop():
+    async def on_stop() -> None:
         async with _shared_cdp_lock:
             if user_data_dir in _shared_cdp_browsers:
                 browser, refcount = _shared_cdp_browsers[user_data_dir]
@@ -277,16 +277,16 @@ def _make_cdp_on_stop(user_data_dir: str):
                     debug.log(f"CDP: Released browser ref (#{refcount} remaining for {user_data_dir})")
     return on_stop
 
-def set_browser_executable_path(browser_executable_path: str):
+def set_browser_executable_path(browser_executable_path: str) -> None:
     BrowserConfig.executable_path = browser_executable_path
 
 async def get_nodriver(
-    proxy: str = None,
-    user_data_dir="nodriver",
-    browser_executable_path: str = None,
-    browser_args: list = None,
-    **kwargs,
-) -> tuple:
+    proxy: Optional[str] = None,
+    user_data_dir: str = "nodriver",
+    browser_executable_path: Optional[str] = None,
+    browser_args: Optional[list[Any]] = None,
+    **kwargs: Any,
+) -> tuple[Any, ...]:
     """Return a CDPBrowser wrapper that emulates the nodriver Browser API.
 
     Multiple callers share the same CDPBrowser per user_data_dir, but each
@@ -306,6 +306,11 @@ async def get_nodriver(
     async with _shared_cdp_lock:
         if ud_key in _shared_cdp_browsers:
             browser, refcount = _shared_cdp_browsers[ud_key]
+            # A login asks for a visible window (headless=False): tabs opened
+            # from now on must not stay headless just because the shared
+            # wrapper was first created for a headless request.
+            if kwargs.get("headless") is False and browser.headless is not False:
+                browser.headless = False
             refcount += 1
             _shared_cdp_browsers[ud_key] = (browser, refcount)
             debug.log(f"CDP: Acquired shared browser (#{refcount} active for {ud_key})")
@@ -323,11 +328,11 @@ async def get_nodriver(
     debug.log(f"CDP: Started shared browser for {ud_key} (#1 active)")
 
     on_stop = _make_cdp_on_stop(ud_key)
-    BrowserConfig.stop_browser = on_stop
+    BrowserConfig.stop_browser = on_stop  # type: ignore[method-assign]  # per-browser cleanup hook
     return browser, on_stop
 
 @asynccontextmanager
-async def get_nodriver_session(**kwargs):
+async def get_nodriver_session(**kwargs: Any) -> AsyncIterator[Any]:
     browser, stop_browser = await get_nodriver(**kwargs)
     try:
         yield browser
@@ -336,7 +341,7 @@ async def get_nodriver_session(**kwargs):
 
 
 
-async def sse_stream(iter_lines: AsyncIterator[bytes]) -> AsyncIterator[dict]:
+async def sse_stream(iter_lines: Any) -> AsyncIterator[dict[str, Any]]:
     if hasattr(iter_lines, "content"):
         iter_lines = iter_lines.content
     elif hasattr(iter_lines, "iter_lines"):
@@ -351,10 +356,10 @@ async def sse_stream(iter_lines: AsyncIterator[bytes]) -> AsyncIterator[dict]:
             try:
                 yield json.loads(rest)
             except json.JSONDecodeError:
-                raise ValueError(f"Invalid JSON data: {rest}")
+                raise ValueError(f"Invalid JSON data: {rest!r}")
 
 
-async def iter_lines(iter_response: AsyncIterator[bytes], delimiter=None):
+async def iter_lines(iter_response: AsyncIterator[bytes], delimiter: Optional[bytes] = None) -> AsyncIterator[Any]:
     """
     iterate streaming content line by line, separated by ``\\n``.
 

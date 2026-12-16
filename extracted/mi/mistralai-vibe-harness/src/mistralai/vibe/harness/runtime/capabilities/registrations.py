@@ -52,6 +52,17 @@ class CapabilityRegistrationRegistry:
     def resolve(self, reference: CapabilityBindingReference) -> CapabilityRegistration | None:
         return self._registrations.get(reference.id)
 
+    def resolve_all(
+        self, references: Iterable[CapabilityBindingReference]
+    ) -> dict[str, CapabilityRegistration | None]:
+        """Resolve the routes of one materialization together, by binding id.
+
+        A host whose binding ids changed between builds overrides this to bind a saved id from
+        what the other saved ids claim; by default each reference resolves on its own.
+        """
+
+        return {reference.id: self.resolve(reference) for reference in references}
+
     def items(self) -> tuple[tuple[CapabilityBindingReference, CapabilityRegistration], ...]:
         return tuple(
             (registration.reference, registration) for registration in self._registrations.values()

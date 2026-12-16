@@ -4,6 +4,7 @@ import os
 import re
 from collections import OrderedDict
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 from typing import Any, cast
 from urllib.parse import unquote, urlparse
@@ -32,6 +33,7 @@ from lsprotocol.types import (
     Location,
     OptionalVersionedTextDocumentIdentifier,
     Position,
+    PrepareRenameDefaultBehavior,
     PrepareRenameParams,
     PrepareRenamePlaceholder,
     Range,
@@ -46,8 +48,52 @@ from lsprotocol.types import (
 )
 from pygls.lsp.server import LanguageServer
 
-from tensor_grep.cli import repo_map
+from tensor_grep.cli import lsp_rename_spans, repo_map
 from tensor_grep.cli.lsp_external_provider import ExternalLSPProviderManager, LSPTransportError
+from tensor_grep.cli.lsp_position_encoding import (
+    _LSP_EOL_RE as _LSP_EOL_RE,
+)
+from tensor_grep.cli.lsp_position_encoding import (
+    SUPPORTED_POSITION_ENCODINGS,
+    build_native_reference_locations,
+    document_symbols_from_external_payload,
+    location_key,
+    locations_from_external_payload,
+    make_confined_resource_loaders,
+    provider_position_encoding,
+    resolve_symbol_location_and_span,
+    translate_position,
+    translate_prepare_rename_result,
+    translate_workspace_edit,
+    workspace_symbols_from_external_payload,
+)
+from tensor_grep.cli.lsp_position_encoding import (
+    _codepoint_col_to_utf8 as _codepoint_col_to_utf8,
+)
+from tensor_grep.cli.lsp_position_encoding import (
+    _codepoint_col_to_utf16 as _codepoint_col_to_utf16,
+)
+from tensor_grep.cli.lsp_position_encoding import (
+    _utf8_col_to_codepoint as _utf8_col_to_codepoint,
+)
+from tensor_grep.cli.lsp_position_encoding import (
+    _utf16_col_to_codepoint as _utf16_col_to_codepoint,
+)
+from tensor_grep.cli.lsp_position_encoding import (
+    codepoint_to_col as _encoding_codepoint_to_col,
+)
+from tensor_grep.cli.lsp_position_encoding import (
+    col_to_codepoint as _encoding_col_to_codepoint,
+)
+from tensor_grep.cli.lsp_position_encoding import (
+    position_to_offset as _encoding_position_to_offset,
+)
+from tensor_grep.cli.lsp_position_encoding import (
+    split_lsp_lines as split_lsp_lines,
+)
+from tensor_grep.cli.lsp_provider_setup import canonical_language, supported_lsp_languages
+from tensor_grep.cli.lsp_rename_spans import ConfinedDocument, NativeRenamePlan
+from tensor_grep.cli.navigation.lsp_provider import _provider_language_for_path
 
 # audit I3: max entries per LRU cache dict.
 _DOCUMENTS_CACHE_MAX = 512
@@ -60,6 +106,8 @@ class TensorGrepLSPServer(LanguageServer):  # type: ignore
         # audit I3: use OrderedDict-backed LRU caches so that open documents and
         # repo maps cannot grow without bound.  Eviction is LRU (move_to_end on
         # access, popitem(last=False) when over limit).
+        self.open_documents: dict[str, str] = {}
+        self.document_languages: dict[str, str] = {}
         self.documents_cache: OrderedDict[str, str] = OrderedDict()
         self.repo_map_cache: OrderedDict[str, dict[str, Any]] = OrderedDict()
         self.provider_mode = "native"
@@ -94,7 +142,7 @@ def _uri_scheme(uri: str) -> str | None:
     return None
 
 
-def _uri_to_path(uri: str) -> Path:
+def _uri_to_path(uri: str, *, resolve: bool = True) -> Path:
     """Resolve a URI — or a bare local path handed in by an in-process caller — to a Path.
 
     Only URI-shaped strings (a ``scheme:`` token that is not a Windows drive prefix) are
@@ -125,8 +173,9 @@ def _uri_to_path(uri: str) -> Path:
         # file_uri: `assert True is False`).
         if os.name == "nt" and len(path) >= 3 and path[0] == "/" and path[2] == ":":
             path = path[1:]
-        return Path(path).resolve()
-    return Path(uri).expanduser().resolve()
+        return Path(path).resolve() if resolve else Path(path)
+    expanded = Path(uri).expanduser()
+    return expanded.resolve() if resolve else expanded
 
 
 def _path_to_uri(path: str | Path) -> str:
@@ -360,8 +409,12 @@ def _external_client_for_uri(
     *,
     deadline_monotonic: float | None = None,
 ) -> Any | None:
-    language = _infer_language(uri)
+    client_language_id = ls.document_languages.get(uri)
+    language = _infer_language(uri, client_language_id=client_language_id)
+    if language is None:
+        return None
     workspace_root = _resolve_repo_root(_uri_to_path(uri))
+    ensure_language_id = client_language_id or language
     try:
         client = ls.external_providers.get_client(language=language, workspace_root=workspace_root)
         deadline = (
@@ -373,7 +426,7 @@ def _external_client_for_uri(
             client,
             deadline,
             lambda: client.ensure_document(
-                uri=uri, text=_document_text(ls, uri), language_id=language
+                uri=uri, text=_document_text(ls, uri), language_id=ensure_language_id
             ),
         )
         return client
@@ -381,8 +434,49 @@ def _external_client_for_uri(
         return None
 
 
+def _canonical_document_uri_key(uri: str) -> str:
+    try:
+        raw_path = _uri_to_path(uri, resolve=False)
+        canonical = (
+            raw_path.parent.resolve() / raw_path.name if raw_path.name else raw_path.resolve()
+        )
+        return f"file:{os.path.normcase(os.path.normpath(str(canonical)))}"
+    except (OSError, ValueError):
+        return uri
+
+
+def _workspace_text_documents(ls: TensorGrepLSPServer) -> dict[str, Any]:
+    try:
+        workspace = ls.workspace
+    except RuntimeError:
+        return {}
+    text_docs = getattr(workspace, "text_documents", None)
+    return text_docs if isinstance(text_docs, dict) else {}
+
+
+def _live_open_document_text(ls: TensorGrepLSPServer, uri: str) -> str | None:
+    if uri in ls.open_documents:
+        return ls.open_documents[uri]
+    doc = _workspace_text_documents(ls).get(uri)
+    source = getattr(doc, "source", None) if doc is not None else None
+    return source if isinstance(source, str) else None
+
+
+def _merged_open_and_cached_buffers(ls: TensorGrepLSPServer) -> dict[str, str]:
+    merged = dict(ls.documents_cache)
+    for doc_uri, doc in _workspace_text_documents(ls).items():
+        source = getattr(doc, "source", None)
+        if isinstance(source, str):
+            merged[doc_uri] = source
+    merged.update(ls.open_documents)
+    return merged
+
+
 def _document_text(ls: TensorGrepLSPServer, uri: str) -> str:
-    # audit I3: promote to MRU on each access.
+    live = _live_open_document_text(ls, uri)
+    if live is not None:
+        return live
+    # audit I3: promote to MRU on each access for reloadable disk cache.
     cached = _lru_get(ls.documents_cache, uri)
     if cached is not None:
         return cast(str, cached)
@@ -394,83 +488,73 @@ def _document_text(ls: TensorGrepLSPServer, uri: str) -> str:
     return ""
 
 
-def _infer_language(uri: str) -> str:
-    normalized = uri.lower()
-    if normalized.endswith(".js") or normalized.endswith(".ts"):
-        return "javascript"
-    if normalized.endswith(".rs"):
-        return "rust"
-    return "python"
+_SUPPORTED_LSP_LANGUAGES = frozenset(supported_lsp_languages())
+_CLIENT_LANGUAGE_ALIASES = {
+    "typescriptreact": "typescript",
+    "javascriptreact": "javascript",
+}
 
 
-# audit B13: position encoding conversion helpers.
-def _utf16_col_to_codepoint(line_text: str, utf16_col: int) -> int:
-    """Convert a UTF-16 column offset to a Unicode codepoint (str index) offset.
-
-    The LSP specification §3.17 defaults to UTF-16 for ``character`` fields.
-    Python strings are codepoint-indexed, so when the client sends UTF-16
-    offsets we must convert before indexing into the line.
-    """
-    cp = 0
-    utf16_units = 0
-    for ch in line_text:
-        if utf16_units >= utf16_col:
-            break
-        ordinal = ord(ch)
-        utf16_units += 2 if ordinal > 0xFFFF else 1
-        cp += 1
-    return cp
+def _infer_language(uri: str, *, client_language_id: str | None = None) -> str | None:
+    try:
+        inferred = _provider_language_for_path(_uri_to_path(uri, resolve=False))
+    except (OSError, ValueError):
+        inferred = None
+    if inferred is not None:
+        return inferred
+    if client_language_id:
+        normalized = client_language_id.strip().lower()
+        mapped = _CLIENT_LANGUAGE_ALIASES.get(normalized) or canonical_language(normalized)
+        if mapped in _SUPPORTED_LSP_LANGUAGES:
+            return mapped
+    return None
 
 
-def _codepoint_col_to_utf16(line_text: str, cp_col: int) -> int:
-    """Convert a codepoint (str index) column offset to UTF-16 units."""
-    utf16_units = 0
-    for ch in line_text[:cp_col]:
-        ordinal = ord(ch)
-        utf16_units += 2 if ordinal > 0xFFFF else 1
-    return utf16_units
-
-
-def _utf8_col_to_codepoint(line_text: str, utf8_col: int) -> int:
-    """Convert a UTF-8 byte-offset column to a Unicode codepoint (str index) offset.
-
-    audit B13: a client that negotiates ``positionEncoding: "utf-8"`` sends
-    ``character`` as a count of UTF-8 code *units* (bytes) — a single codepoint
-    is 1-4 UTF-8 bytes, so (unlike UTF-32) a UTF-8 offset is NOT already a
-    codepoint index and needs the same kind of conversion as UTF-16.
-    """
-    cp = 0
-    utf8_units = 0
-    for ch in line_text:
-        if utf8_units >= utf8_col:
-            break
-        utf8_units += len(ch.encode("utf-8"))
-        cp += 1
-    return cp
-
-
-def _codepoint_col_to_utf8(line_text: str, cp_col: int) -> int:
-    """Convert a codepoint (str index) column offset to UTF-8 byte units."""
-    return len(line_text[:cp_col].encode("utf-8"))
-
-
+# audit B13: thin wrappers delegating position encoding conversions.
 def _to_cp_col(ls: TensorGrepLSPServer, line_text: str, col: int) -> int:
     """Convert *col* from the client's position encoding to a codepoint index."""
-    if ls._position_encoding == "utf-16":
-        return _utf16_col_to_codepoint(line_text, col)
-    if ls._position_encoding == "utf-8":
-        return _utf8_col_to_codepoint(line_text, col)
-    # "utf-32" — already a codepoint count; Python str indexing is correct as-is.
-    return col
+    return _encoding_col_to_codepoint(ls._position_encoding, line_text, col)
 
 
 def _from_cp_col(ls: TensorGrepLSPServer, line_text: str, cp_col: int) -> int:
     """Convert a codepoint column index to the client's position encoding."""
-    if ls._position_encoding == "utf-16":
-        return _codepoint_col_to_utf16(line_text, cp_col)
-    if ls._position_encoding == "utf-8":
-        return _codepoint_col_to_utf8(line_text, cp_col)
-    return cp_col
+    return _encoding_codepoint_to_col(ls._position_encoding, line_text, cp_col)
+
+
+def _word_cp_span_at_position(
+    text: str,
+    position: Position,
+    ls: TensorGrepLSPServer | None = None,
+) -> tuple[str, int, tuple[int, int]] | None:
+    # audit B13: convert incoming wire column to codepoint offset before indexing.
+    lines = split_lsp_lines(text)
+    if position.line < 0 or position.line >= len(lines):
+        return None
+    line = lines[position.line]
+    if not line:
+        return None
+    raw_col = int(position.character)
+    character = _to_cp_col(ls, line, raw_col) if ls is not None else raw_col
+    character = max(0, min(character, len(line)))
+    start, end = character, character
+
+    if start == len(line) and start > 0:
+        start -= 1
+        end = start + 1
+    elif start < len(line) and not (line[start].isalnum() or line[start] in "_$") and start > 0:
+        start -= 1
+        end = start + 1
+    elif end < len(line):
+        end += 1
+
+    if start < 0 or start >= len(line) or not (line[start].isalnum() or line[start] in "_$"):
+        return None
+    while start > 0 and (line[start - 1].isalnum() or line[start - 1] in "_$"):
+        start -= 1
+    while end < len(line) and (line[end].isalnum() or line[end] in "_$"):
+        end += 1
+    symbol = line[start:end]
+    return (symbol, position.line, (start, end)) if symbol else None
 
 
 def _word_range_at_position(
@@ -478,64 +562,21 @@ def _word_range_at_position(
     position: Position,
     ls: TensorGrepLSPServer | None = None,
 ) -> tuple[str, Range] | None:
-    # audit B13: convert the incoming column from the client's encoding to a
-    # codepoint index before indexing into the Python string.
-    lines = text.splitlines()
-    if position.line < 0 or position.line >= len(lines):
+    resolved = _word_cp_span_at_position(text, position, ls)
+    if resolved is None:
         return None
-    line = lines[position.line]
-    if not line:
-        return None
-    # Convert the wire column to a codepoint offset.
-    raw_col = int(position.character)
-    character = _to_cp_col(ls, line, raw_col) if ls is not None else raw_col
-    character = max(0, min(character, len(line)))
-    start = character
-    end = character
-
-    def _is_symbol_char(current: str) -> bool:
-        return current.isalnum() or current == "_"
-
-    if start == len(line) and start > 0:
-        start -= 1
-        end = start + 1
-    elif start < len(line) and not _is_symbol_char(line[start]) and start > 0:
-        start -= 1
-        end = start + 1
-    elif end < len(line):
-        end += 1
-
-    if start < 0 or start >= len(line) or not _is_symbol_char(line[start]):
-        return None
-
-    while start > 0 and _is_symbol_char(line[start - 1]):
-        start -= 1
-    while end < len(line) and _is_symbol_char(line[end]):
-        end += 1
-
-    symbol = line[start:end]
-    if not symbol:
-        return None
-    # audit B13: convert the codepoint columns back to the client encoding for
-    # the returned Range so that clients receive correct character offsets.
+    symbol, line_no, (start, end) = resolved
+    line = split_lsp_lines(text)[line_no]
+    # audit B13: convert codepoint columns back to the client encoding.
     wire_start = _from_cp_col(ls, line, start) if ls is not None else start
     wire_end = _from_cp_col(ls, line, end) if ls is not None else end
     return (
         symbol,
         Range(
-            start=Position(line=position.line, character=wire_start),
-            end=Position(line=position.line, character=wire_end),
+            start=Position(line=line_no, character=wire_start),
+            end=Position(line=line_no, character=wire_end),
         ),
     )
-
-
-def _symbol_and_range_for_position(
-    ls: TensorGrepLSPServer,
-    uri: str,
-    position: Position,
-) -> tuple[str, Range] | None:
-    # audit B13: pass ls so that position encoding is honoured.
-    return _word_range_at_position(_document_text(ls, uri), position, ls)
 
 
 def _kind_to_symbol_kind(kind: str) -> SymbolKind:
@@ -559,22 +600,26 @@ def _kind_to_symbol_kind(kind: str) -> SymbolKind:
     return SymbolKind.Object
 
 
-def _symbol_columns(line_text: str, symbol: str) -> list[tuple[int, int]]:
-    """Codepoint ``(start, end)`` of each whole-identifier occurrence of ``symbol`` in the line.
-
-    Uses the same identifier rule as ``_word_range_at_position`` (alnum or ``_``), so
-    ``create_invoice`` is not found inside ``create_invoice_total``.
-    """
-    found: list[tuple[int, int]] = []
-    at = line_text.find(symbol) if symbol else -1
-    while at != -1:
-        end = at + len(symbol)
-        before_ok = at == 0 or not (line_text[at - 1].isalnum() or line_text[at - 1] == "_")
-        after_ok = end == len(line_text) or not (line_text[end].isalnum() or line_text[end] == "_")
-        if before_ok and after_ok:
-            found.append((at, end))
-        at = line_text.find(symbol, at + 1)
-    return found
+def _line_rename_edits(
+    ls: TensorGrepLSPServer,
+    line_no: int,
+    line_text: str,
+    columns: list[tuple[int, int]],
+    new_name: str,
+    seen_ranges: set[tuple[int, int, int, int]],
+) -> list[TextEdit]:
+    edits: list[TextEdit] = []
+    for start_cp, end_cp in columns:
+        start_col = _from_cp_col(ls, line_text, start_cp)
+        end_col = _from_cp_col(ls, line_text, end_cp)
+        current_range = (line_no, start_col, line_no, end_col)
+        if current_range in seen_ranges:
+            continue
+        seen_ranges.add(current_range)
+        pos_start = Position(line=line_no, character=start_col)
+        pos_end = Position(line=line_no, character=end_col)
+        edits.append(TextEdit(range=Range(start=pos_start, end=pos_end), new_text=new_name))
+    return edits
 
 
 def _location_from_entry(entry: dict[str, Any]) -> Location:
@@ -591,24 +636,33 @@ def _location_from_entry(entry: dict[str, Any]) -> Location:
     )
 
 
-def _location_from_external_payload(entry: dict[str, Any]) -> Location | None:
-    try:
-        payload_range = dict(entry["range"])
-        payload_start = dict(payload_range["start"])
-        payload_end = dict(payload_range["end"])
-        return Location(
-            uri=str(entry["uri"]),
-            range=Range(
-                start=Position(
-                    line=int(payload_start["line"]), character=int(payload_start["character"])
-                ),
-                end=Position(
-                    line=int(payload_end["line"]), character=int(payload_end["character"])
-                ),
-            ),
-        )
-    except Exception:
-        return None
+def _external_confined_resource_loaders(
+    ls: TensorGrepLSPServer,
+    workspace_root: Path | None,
+    open_buffers: dict[str, ConfinedDocument] | None = None,
+) -> tuple[Callable[[str], str | None], Callable[[str], str]]:
+    return make_confined_resource_loaders(
+        direct_text=lambda u: (
+            live
+            if (live := _live_open_document_text(ls, u)) is not None
+            else ls.documents_cache.get(u)
+        ),
+        uri_to_path=partial(_uri_to_path, resolve=False),
+        workspace_root=workspace_root,
+        open_buffers=open_buffers,
+        merged_buffers=lambda: list(_merged_open_and_cached_buffers(ls).items()),
+        collect_buffers=lsp_rename_spans.collect_open_buffers,
+        within_root=_path_within_root,
+        read_confined=lsp_rename_spans.read_confined_document,
+    )
+
+
+def _external_document_text_loader(
+    ls: TensorGrepLSPServer,
+    workspace_root: Path | None,
+    open_buffers: dict[str, ConfinedDocument] | None = None,
+) -> Callable[[str], str | None]:
+    return _external_confined_resource_loaders(ls, workspace_root, open_buffers)[0]
 
 
 def _run_external_lsp_operation(
@@ -626,60 +680,43 @@ def _run_external_lsp_operation(
     )
 
 
-def _document_symbols_for_uri(ls: TensorGrepLSPServer, uri: str) -> list[DocumentSymbol]:
+def _document_symbols_for_uri(
+    ls: TensorGrepLSPServer, uri: str
+) -> list[DocumentSymbol | SymbolInformation]:
     if ls.provider_mode != "native":
         deadline_monotonic = repo_map._lsp_operation_deadline()
         client = _external_client_for_uri(ls, uri, deadline_monotonic=deadline_monotonic)
         if client is not None:
-            try:
-                external_result = _run_external_lsp_operation(
-                    client,
-                    lambda: client.request(
-                        "textDocument/documentSymbol", {"textDocument": {"uri": uri}}
-                    ),
-                    deadline_monotonic=deadline_monotonic,
-                )
-            except LSPTransportError:
-                external_result = None
-            if isinstance(external_result, list):
-                external_symbols: list[DocumentSymbol] = []
-                for current in external_result:
-                    if not isinstance(current, dict):
-                        continue
-                    if "selectionRange" not in current or "range" not in current:
-                        continue
-                    payload_range = dict(current["range"])
-                    payload_selection = dict(current["selectionRange"])
-                    external_symbols.append(
-                        DocumentSymbol(
-                            name=str(current.get("name", "")),
-                            kind=_kind_to_symbol_kind(str(current.get("kind", "symbol"))),
-                            range=Range(
-                                start=Position(
-                                    line=int(payload_range["start"]["line"]),
-                                    character=int(payload_range["start"]["character"]),
-                                ),
-                                end=Position(
-                                    line=int(payload_range["end"]["line"]),
-                                    character=int(payload_range["end"]["character"]),
-                                ),
-                            ),
-                            selection_range=Range(
-                                start=Position(
-                                    line=int(payload_selection["start"]["line"]),
-                                    character=int(payload_selection["start"]["character"]),
-                                ),
-                                end=Position(
-                                    line=int(payload_selection["end"]["line"]),
-                                    character=int(payload_selection["end"]["character"]),
-                                ),
-                            ),
-                            detail=str(current.get("detail", "")) or None,
-                            children=None,
-                        )
+            provider_enc = provider_position_encoding(client)
+            dst_encoding = ls._position_encoding
+            if provider_enc is None or dst_encoding not in SUPPORTED_POSITION_ENCODINGS:
+                if ls.provider_mode == "lsp":
+                    return []
+            else:
+                try:
+                    external_result = _run_external_lsp_operation(
+                        client,
+                        lambda: client.request(
+                            "textDocument/documentSymbol", {"textDocument": {"uri": uri}}
+                        ),
+                        deadline_monotonic=deadline_monotonic,
                     )
-                if external_symbols:
-                    return external_symbols
+                except LSPTransportError:
+                    external_result = None
+                else:
+                    load_text = _external_document_text_loader(ls, _resolve_workspace_root(ls, uri))
+                    external_symbols = document_symbols_from_external_payload(
+                        external_result,
+                        uri=uri,
+                        src_encoding=provider_enc,
+                        dst_encoding=dst_encoding,
+                        load_text=load_text,
+                    )
+                    if external_symbols is None:
+                        if ls.provider_mode == "lsp":
+                            return []
+                    elif external_symbols:
+                        return external_symbols
     path = _uri_to_path(uri)
     current_repo_map = _get_repo_map(ls, uri)
     symbols = [
@@ -688,7 +725,7 @@ def _document_symbols_for_uri(ls: TensorGrepLSPServer, uri: str) -> list[Documen
         if str(Path(str(current.get("file", ""))).resolve()) == str(path)
     ]
     symbols.sort(key=lambda item: (int(item.get("line", 0)), str(item.get("name", ""))))
-    native_symbols: list[DocumentSymbol] = []
+    native_symbols: list[DocumentSymbol | SymbolInformation] = []
     for current in symbols:
         location = _location_from_entry(current)
         native_symbols.append(
@@ -718,11 +755,15 @@ def _resolve_workspace_root(ls: TensorGrepLSPServer, path_hint: str | None) -> P
             return _resolve_repo_root(_uri_to_path(path_hint))
         except Exception:
             pass
-    if ls.documents_cache:
-        try:
-            return _resolve_repo_root(_uri_to_path(next(iter(ls.documents_cache))))
-        except Exception:
-            pass
+    for first_uri in (
+        next(iter(ls.open_documents), None),
+        next(iter(ls.documents_cache), None),
+    ):
+        if first_uri:
+            try:
+                return _resolve_repo_root(_uri_to_path(first_uri))
+            except Exception:
+                pass
     # audit B16: fall back to cwd so workspace/symbol works before any doc is open.
     try:
         return _resolve_repo_root(Path.cwd())
@@ -748,35 +789,35 @@ def _workspace_symbols(
                 ls, effective_hint, deadline_monotonic=deadline_monotonic
             )
             if client is not None:
-                try:
-                    result = _run_external_lsp_operation(
-                        client,
-                        lambda: client.request("workspace/symbol", {"query": query}),
-                        deadline_monotonic=deadline_monotonic,
-                    )
-                except LSPTransportError:
-                    result = None
-                if isinstance(result, list):
-                    external_symbols: list[SymbolInformation] = []
-                    for current in result:
-                        if not isinstance(current, dict):
-                            continue
-                        location_payload = current.get("location")
-                        if not isinstance(location_payload, dict):
-                            continue
-                        resolved = _location_from_external_payload(location_payload)
-                        if resolved is None:
-                            continue
-                        external_symbols.append(
-                            SymbolInformation(
-                                name=str(current.get("name", "")),
-                                kind=_kind_to_symbol_kind(str(current.get("kind", "symbol"))),
-                                location=resolved,
-                                container_name=str(current.get("containerName", "")) or None,
-                            )
+                provider_enc = provider_position_encoding(client)
+                dst_encoding = ls._position_encoding
+                if provider_enc is None or dst_encoding not in SUPPORTED_POSITION_ENCODINGS:
+                    if ls.provider_mode == "lsp":
+                        return []
+                else:
+                    try:
+                        result = _run_external_lsp_operation(
+                            client,
+                            lambda: client.request("workspace/symbol", {"query": query}),
+                            deadline_monotonic=deadline_monotonic,
                         )
-                    if external_symbols:
-                        return external_symbols
+                    except LSPTransportError:
+                        result = None
+                    else:
+                        load_text = _external_document_text_loader(
+                            ls, _resolve_workspace_root(ls, effective_hint)
+                        )
+                        external_symbols = workspace_symbols_from_external_payload(
+                            result,
+                            src_encoding=provider_enc,
+                            dst_encoding=dst_encoding,
+                            load_text=load_text,
+                        )
+                        if external_symbols is None:
+                            if ls.provider_mode == "lsp":
+                                return []
+                        elif external_symbols:
+                            return external_symbols
     repo_root = _resolve_workspace_root(ls, path_hint)
     if repo_root is None:
         return []
@@ -809,6 +850,67 @@ def _workspace_symbols(
     ]
 
 
+def _external_locations_for_position(
+    ls: TensorGrepLSPServer,
+    uri: str,
+    text: str,
+    position: Position,
+    method: str,
+    native_locations: list[Location],
+    *,
+    extra_params: dict[str, Any] | None = None,
+) -> list[Location]:
+    if ls.provider_mode == "native":
+        return native_locations
+    deadline_monotonic = repo_map._lsp_operation_deadline()
+    client = _external_client_for_uri(ls, uri, deadline_monotonic=deadline_monotonic)
+    if client is None:
+        return native_locations
+    provider_enc = provider_position_encoding(client)
+    dst_encoding = ls._position_encoding
+    outgoing_pos = (
+        translate_position(
+            text,
+            position.line,
+            position.character,
+            src_encoding=dst_encoding,
+            dst_encoding=provider_enc,
+        )
+        if provider_enc is not None
+        else None
+    )
+    if provider_enc is None or outgoing_pos is None:
+        return [] if ls.provider_mode == "lsp" else native_locations
+    params: dict[str, Any] = {
+        "textDocument": {"uri": uri},
+        "position": {"line": outgoing_pos[0], "character": outgoing_pos[1]},
+        **(extra_params or {}),
+    }
+    try:
+        result = _run_external_lsp_operation(
+            client,
+            lambda: client.request(method, params),
+            deadline_monotonic=deadline_monotonic,
+        )
+    except LSPTransportError:
+        return native_locations
+    load_text = _external_document_text_loader(ls, _resolve_workspace_root(ls, uri))
+    external_locations = locations_from_external_payload(
+        result,
+        src_encoding=provider_enc,
+        dst_encoding=dst_encoding,
+        load_text=load_text,
+    )
+    if external_locations is None:
+        return [] if ls.provider_mode == "lsp" else native_locations
+    if ls.provider_mode == "lsp":
+        return external_locations or native_locations
+    deduped = {
+        location_key(current): current for current in [*external_locations, *native_locations]
+    }
+    return list(deduped.values())
+
+
 def _definitions_for_position(
     ls: TensorGrepLSPServer, uri: str, position: Position
 ) -> list[Location]:
@@ -824,106 +926,112 @@ def _definitions_for_position(
             "definitions", []
         )
     ]
-    if ls.provider_mode == "native":
-        return native_locations
-    deadline_monotonic = repo_map._lsp_operation_deadline()
-    client = _external_client_for_uri(ls, uri, deadline_monotonic=deadline_monotonic)
-    if client is None:
-        return native_locations
+    return _external_locations_for_position(
+        ls, uri, text, position, "textDocument/definition", native_locations
+    )
+
+
+def _safe_document_text(ls: TensorGrepLSPServer, uri: str) -> str | None:
     try:
-        result = _run_external_lsp_operation(
-            client,
-            lambda: client.request(
-                "textDocument/definition",
-                {
-                    "textDocument": {"uri": uri},
-                    "position": {"line": position.line, "character": position.character},
-                },
-            ),
-            deadline_monotonic=deadline_monotonic,
-        )
-    except LSPTransportError:
-        return native_locations
-    external_locations: list[Location] = []
-    if isinstance(result, dict):
-        current = _location_from_external_payload(result)
-        if current is not None:
-            external_locations.append(current)
-    elif isinstance(result, list):
-        for current in result:
-            if isinstance(current, dict):
-                resolved_location = _location_from_external_payload(current)
-                if resolved_location is not None:
-                    external_locations.append(resolved_location)
-    if ls.provider_mode == "lsp":
-        return external_locations or native_locations
-    deduped: dict[tuple[str, int, int, int, int], Location] = {}
-    for current in [*external_locations, *native_locations]:
-        key = (
-            current.uri,
-            int(current.range.start.line),
-            int(current.range.start.character),
-            int(current.range.end.line),
-            int(current.range.end.character),
-        )
-        deduped[key] = current
-    return list(deduped.values())
+        return _document_text(ls, uri)
+    except (OSError, ValueError):
+        return None
+
+
+def _ast_spans_for_entry(
+    entry: dict[str, Any], _uri: str, text: str
+) -> tuple[dict[int, list[tuple[int, int]]], dict[int, list[tuple[int, int]]]] | None:
+    return lsp_rename_spans.extract_ast_identifier_spans_for_symbol(
+        text, str(entry.get("file", "")), str(entry.get("name", ""))
+    )
+
+
+def _definition_location_from_entry(ls: TensorGrepLSPServer, entry: dict[str, Any]) -> Location:
+    fallback = _location_from_entry(entry)
+    text = _safe_document_text(ls, fallback.uri)
+    return resolve_symbol_location_and_span(
+        entry,
+        fallback,
+        text=text,
+        encoding=ls._position_encoding,
+        is_definition=True,
+        ast_spans=None if text is None else _ast_spans_for_entry(entry, fallback.uri, text),
+    )[0]
 
 
 def _references_for_position(
-    ls: TensorGrepLSPServer, uri: str, position: Position
+    ls: TensorGrepLSPServer,
+    uri: str,
+    position: Position,
+    *,
+    include_declaration: bool = True,
 ) -> list[Location]:
-    resolved = _symbol_and_range_for_position(ls, uri, position)
+    text = _document_text(ls, uri)
+    resolved = _word_range_at_position(text, position, ls)
     if resolved is None:
         return []
     symbol, _ = resolved
-    native_locations = [
-        _location_from_entry(dict(current))
-        for current in repo_map.build_symbol_refs_from_map(_get_repo_map(ls, uri), symbol).get(
-            "references", []
-        )
-    ]
-    if ls.provider_mode == "native":
-        return native_locations
-    deadline_monotonic = repo_map._lsp_operation_deadline()
-    client = _external_client_for_uri(ls, uri, deadline_monotonic=deadline_monotonic)
-    if client is None:
-        return native_locations
+    current_repo_map = _get_repo_map(ls, uri)
+    native_locations = build_native_reference_locations(
+        [
+            dict(c)
+            for c in repo_map.build_symbol_defs_from_map(current_repo_map, symbol).get(
+                "definitions", []
+            )
+        ],
+        [
+            dict(c)
+            for c in repo_map.build_symbol_refs_from_map(current_repo_map, symbol).get(
+                "references", []
+            )
+        ],
+        fallback_for_entry=_location_from_entry,
+        text_for_uri=partial(_safe_document_text, ls),
+        encoding=ls._position_encoding,
+        include_declaration=include_declaration,
+        ast_spans_for_entry=_ast_spans_for_entry,
+    )
+    return _external_locations_for_position(
+        ls,
+        uri,
+        text,
+        position,
+        "textDocument/references",
+        native_locations,
+        extra_params={"context": {"includeDeclaration": include_declaration}},
+    )
+
+
+def _resolve_target_rename_snapshot(
+    ls: TensorGrepLSPServer, uri: str, position: Position
+) -> tuple[Path, dict[str, ConfinedDocument], ConfinedDocument, str, int, tuple[int, int]] | None:
     try:
-        result = _run_external_lsp_operation(
-            client,
-            lambda: client.request(
-                "textDocument/references",
-                {
-                    "textDocument": {"uri": uri},
-                    "position": {"line": position.line, "character": position.character},
-                    "context": {"includeDeclaration": True},
-                },
-            ),
-            deadline_monotonic=deadline_monotonic,
-        )
-    except LSPTransportError:
-        return native_locations
-    external_locations: list[Location] = []
-    if isinstance(result, list):
-        for current in result:
-            if isinstance(current, dict):
-                resolved_location = _location_from_external_payload(current)
-                if resolved_location is not None:
-                    external_locations.append(resolved_location)
-    if ls.provider_mode == "lsp":
-        return external_locations or native_locations
-    deduped: dict[tuple[str, int, int, int, int], Location] = {}
-    for current in [*external_locations, *native_locations]:
-        key = (
-            current.uri,
-            int(current.range.start.line),
-            int(current.range.start.character),
-            int(current.range.end.line),
-            int(current.range.end.character),
-        )
-        deduped[key] = current
-    return list(deduped.values())
+        target_path = _uri_to_path(uri, resolve=False)
+    except (OSError, ValueError):
+        return None
+    workspace_root = _resolve_repo_root(target_path)
+    to_path = partial(_uri_to_path, resolve=False)
+    _lru_get(ls.documents_cache, uri)
+    open_buffers = lsp_rename_spans.collect_open_buffers(
+        list(_merged_open_and_cached_buffers(ls).items()), to_path, workspace_root
+    )
+    target_probe = lsp_rename_spans.collect_open_buffers([(uri, "")], to_path, workspace_root)
+    target_key = next(iter(target_probe), None)
+    if target_key is None:
+        return None
+    if target_key in open_buffers:
+        target_doc = open_buffers[target_key]
+        _lru_get(ls.documents_cache, target_doc.uri)
+    elif (loaded := lsp_rename_spans.read_confined_document(target_path, workspace_root)) is None:
+        return None
+    else:
+        target_doc = loaded
+        open_buffers[lsp_rename_spans.doc_key(loaded.resolved_path)] = loaded
+    try:
+        resolved = _word_cp_span_at_position(target_doc.text, position, ls)
+    except UnicodeEncodeError:
+        return None
+    return None if resolved is None else (workspace_root, open_buffers, target_doc, *resolved)
 
 
 def _workspace_edit_for_symbol(
@@ -932,17 +1040,30 @@ def _workspace_edit_for_symbol(
     position: Position,
     new_name: str,
 ) -> WorkspaceEdit | None:
-    resolved = _symbol_and_range_for_position(ls, uri, position)
-    if resolved is None:
-        return None
-    symbol, _ = resolved
     # Audit MED (edit-outside-workspace): confine every rename edit — external provider OR
     # native — to the resolved workspace root, so a rename can never write to a file outside it.
-    workspace_root = _resolve_repo_root(_uri_to_path(uri))
+    snapshot = _resolve_target_rename_snapshot(ls, uri, position)
+    if snapshot is None:
+        return None
+    workspace_root = snapshot[0]
     if ls.provider_mode != "native":
         deadline_monotonic = repo_map._lsp_operation_deadline()
         client = _external_client_for_uri(ls, uri, deadline_monotonic=deadline_monotonic)
         if client is not None:
+            provider_enc = provider_position_encoding(client)
+            outgoing_pos = (
+                translate_position(
+                    snapshot[2].text,
+                    position.line,
+                    position.character,
+                    src_encoding=ls._position_encoding,
+                    dst_encoding=provider_enc,
+                )
+                if provider_enc is not None
+                else None
+            )
+            if provider_enc is None or outgoing_pos is None:
+                return None
             try:
                 result = _run_external_lsp_operation(
                     client,
@@ -950,10 +1071,7 @@ def _workspace_edit_for_symbol(
                         "textDocument/rename",
                         {
                             "textDocument": {"uri": uri},
-                            "position": {
-                                "line": position.line,
-                                "character": position.character,
-                            },
+                            "position": {"line": outgoing_pos[0], "character": outgoing_pos[1]},
                             "newName": new_name,
                         },
                     ),
@@ -968,65 +1086,62 @@ def _workspace_edit_for_symbol(
                 # OR any documentChanges member is opaque. The old `edit_uris and all(...)`
                 # guard collected nothing for file-ops and passed vacuously.
                 if not _workspace_edit_refused(result, workspace_root):
+                    load_text, load_kind = _external_confined_resource_loaders(
+                        ls, workspace_root, open_buffers=snapshot[1]
+                    )
+                    converted = translate_workspace_edit(
+                        result,
+                        src_encoding=provider_enc,
+                        dst_encoding=ls._position_encoding,
+                        load_text=load_text,
+                        uri_canonicalizer=_canonical_document_uri_key,
+                        resource_kind_loader=load_kind,
+                    )
+                    if converted is None:
+                        return None
                     try:
-                        return get_converter().structure(result, WorkspaceEdit)
+                        return get_converter().structure(converted, WorkspaceEdit)
                     except Exception:
                         pass
-    current_repo_map = _get_repo_map(ls, uri)
-    defs_payload = repo_map.build_symbol_defs_from_map(current_repo_map, symbol)
-    refs_payload = repo_map.build_symbol_refs_from_map(current_repo_map, symbol)
-    entries_by_file: dict[str, list[dict[str, Any]]] = {}
-    for current in [*defs_payload.get("definitions", []), *refs_payload.get("references", [])]:
-        entries_by_file.setdefault(str(current["file"]), []).append(dict(current))
+    resolved_plan = _resolve_native_rename_plan(
+        ls, uri, position, new_name=new_name, snapshot=snapshot
+    )
+    if resolved_plan is None:
+        return None
+    return _build_workspace_edit_from_plan(ls, resolved_plan[0], new_name)
 
+
+def _build_workspace_edit_from_plan(
+    ls: TensorGrepLSPServer,
+    rename_plan: lsp_rename_spans.NativeRenamePlan,
+    new_name: str,
+) -> WorkspaceEdit | None:
+    """Build WorkspaceEdit directly from single-open ConfinedDocument snapshots."""
     document_changes: list[TextDocumentEdit] = []
-    for current_file, entries in sorted(entries_by_file.items()):
-        if not _path_within_root(current_file, workspace_root):
-            continue  # never emit an edit for a file outside the workspace root
+    for current_key, spans_by_line in sorted(rename_plan.spans_by_file.items()):
+        doc = rename_plan.docs_by_resolved.get(current_key)
+        if doc is None:
+            return None
+        lines = split_lsp_lines(doc.text)
         edits: list[TextEdit] = []
         seen_ranges: set[tuple[int, int, int, int]] = set()
-        lines = _document_text(ls, _path_to_uri(current_file)).split("\n")
-        for entry in sorted(
-            entries, key=lambda item: (int(item.get("line", 0)), str(item.get("text", "")))
-        ):
-            # Edit ONLY the symbol's own columns. `_location_from_entry` is a NAVIGATION range
-            # (col 0..len(line.strip()), or a definition's whole body) and, used here with
-            # `new_text=new_name`, replaced the entire statement. All-or-nothing: an entry whose
-            # line does not contain the symbol would leave a half-renamed program, so refuse.
-            line_no = int(entry.get("line", 1)) - 1
-            columns = _symbol_columns(lines[line_no], symbol) if 0 <= line_no < len(lines) else []
-            if not columns:
+        for line_no, columns in sorted(spans_by_line.items()):
+            if not (0 <= line_no < len(lines)) or not columns:
                 return None
-            for start_cp, end_cp in columns:
-                current_range = (
-                    line_no,
-                    _from_cp_col(ls, lines[line_no], start_cp),
-                    line_no,
-                    _from_cp_col(ls, lines[line_no], end_cp),
-                )
-                if current_range in seen_ranges:
-                    continue
-                seen_ranges.add(current_range)
-                edits.append(
-                    TextEdit(
-                        range=Range(
-                            start=Position(line=current_range[0], character=current_range[1]),
-                            end=Position(line=current_range[2], character=current_range[3]),
-                        ),
-                        new_text=new_name,
-                    )
-                )
+            edits.extend(
+                _line_rename_edits(ls, line_no, lines[line_no], columns, new_name, seen_ranges)
+            )
+        edits.sort(key=lambda edit: (edit.range.start.line, edit.range.start.character))
         if edits:
             document_changes.append(
                 TextDocumentEdit(
                     text_document=OptionalVersionedTextDocumentIdentifier(
-                        uri=_path_to_uri(current_file),
+                        uri=doc.uri,
                         version=None,
                     ),
                     edits=edits,
                 )
             )
-
     if not document_changes:
         return None
     return WorkspaceEdit(document_changes=document_changes)
@@ -1035,34 +1150,44 @@ def _workspace_edit_for_symbol(
 @server.feature(TEXT_DOCUMENT_DID_OPEN)  # type: ignore
 def did_open(ls: TensorGrepLSPServer, params: DidOpenTextDocumentParams) -> None:
     """Document opened."""
-    # audit I3: use LRU-bounded cache.
+    uri = params.text_document.uri
+    ls.open_documents[uri] = params.text_document.text
+    language_id = getattr(params.text_document, "language_id", None)
+    if isinstance(language_id, str) and language_id.strip():
+        ls.document_languages[uri] = language_id.strip()
+    else:
+        ls.document_languages.pop(uri, None)
+    # audit I3: use LRU-bounded cache for reloadable lookups while keeping live open buffers.
     _lru_put(
         ls.documents_cache,
-        params.text_document.uri,
+        uri,
         params.text_document.text,
         _DOCUMENTS_CACHE_MAX,
     )
-    _invalidate_repo_map_cache(ls, params.text_document.uri)
+    _invalidate_repo_map_cache(ls, uri)
     if ls.provider_mode != "native":
-        _external_client_for_uri(ls, params.text_document.uri)
+        _external_client_for_uri(ls, uri)
 
 
 @server.feature(TEXT_DOCUMENT_DID_CLOSE)  # type: ignore
 def did_close(ls: TensorGrepLSPServer, params: DidCloseTextDocumentParams) -> None:
     """Document closed — evict from all caches (audit I3)."""
     uri = params.text_document.uri
+    ls.open_documents.pop(uri, None)
     ls.documents_cache.pop(uri, None)
+    client_language_id = ls.document_languages.pop(uri, None)
     # repo_map_cache is keyed by repo root, not URI, so we invalidate via the
     # normal helper which resolves the root from the URI.
     _invalidate_repo_map_cache(ls, uri)
     if ls.provider_mode != "native":
         client: Any = None
         try:
-            language = _infer_language(uri)
-            workspace_root = _resolve_repo_root(_uri_to_path(uri))
-            client = ls.external_providers.get_client(
-                language=language, workspace_root=workspace_root
-            )
+            language = _infer_language(uri, client_language_id=client_language_id)
+            if language is not None:
+                workspace_root = _resolve_repo_root(_uri_to_path(uri))
+                client = ls.external_providers.get_client(
+                    language=language, workspace_root=workspace_root
+                )
         except Exception:
             pass
         if client is not None:
@@ -1072,19 +1197,8 @@ def did_close(ls: TensorGrepLSPServer, params: DidCloseTextDocumentParams) -> No
                 pass
 
 
-_LSP_EOL_RE = re.compile(r"\r\n|\r|\n")
-
-
 def _position_to_offset(ls: TensorGrepLSPServer, text: str, position: Any) -> int:
-    starts = [0]
-    starts.extend(m.end() for m in _LSP_EOL_RE.finditer(text))
-    line = max(0, int(position.line))
-    if line >= len(starts):
-        return len(text)
-    end = starts[line + 1] if line + 1 < len(starts) else len(text)
-    body = text[starts[line] : end].rstrip("\r\n")
-    col = min(_to_cp_col(ls, body, max(0, int(position.character))), len(body))
-    return starts[line] + col
+    return _encoding_position_to_offset(ls._position_encoding, text, position)
 
 
 def _apply_content_changes(ls: TensorGrepLSPServer, text: str | None, changes: Any) -> str | None:
@@ -1109,15 +1223,16 @@ def did_change(ls: TensorGrepLSPServer, params: DidChangeTextDocumentParams) -> 
     """Document changed."""
     if params.content_changes:
         uri = params.text_document.uri
-        new_text = _apply_content_changes(
-            ls, _lru_get(ls.documents_cache, uri), params.content_changes
-        )
+        base_text = _live_open_document_text(ls, uri)
+        new_text = _apply_content_changes(ls, base_text, params.content_changes)
         if new_text is None:
             # A ranged edit with no base document: never cache the bare fragment.
             _invalidate_repo_map_cache(ls, uri)
             return
+        if uri in ls.open_documents or base_text is not None:
+            ls.open_documents[uri] = new_text
         # audit I3: use LRU-bounded cache.
-        _lru_put(ls.documents_cache, params.text_document.uri, new_text, _DOCUMENTS_CACHE_MAX)
+        _lru_put(ls.documents_cache, uri, new_text, _DOCUMENTS_CACHE_MAX)
         _invalidate_repo_map_cache(ls, params.text_document.uri)
         if ls.provider_mode != "native":
             client = _external_client_for_uri(ls, params.text_document.uri)
@@ -1152,20 +1267,131 @@ def definition(ls: TensorGrepLSPServer, params: DefinitionParams) -> list[Locati
 @server.feature(TEXT_DOCUMENT_REFERENCES)  # type: ignore
 def references(ls: TensorGrepLSPServer, params: ReferenceParams) -> list[Location]:
     """Return semantic references for the symbol under the cursor."""
-    return _references_for_position(ls, params.text_document.uri, params.position)
+    context = getattr(params, "context", None)
+    include_declaration = (
+        True if context is None else bool(getattr(context, "include_declaration", True))
+    )
+    return _references_for_position(
+        ls,
+        params.text_document.uri,
+        params.position,
+        include_declaration=include_declaration,
+    )
+
+
+def _resolve_native_rename_plan(
+    ls: TensorGrepLSPServer,
+    uri: str,
+    position: Position,
+    new_name: str | None = None,
+    snapshot: tuple[Any, ...] | None = None,
+) -> tuple[NativeRenamePlan, ConfinedDocument, str, int, tuple[int, int]] | None:
+    snap = snapshot or _resolve_target_rename_snapshot(ls, uri, position)
+    if snap is None:
+        return None
+    workspace_root, open_buffers, target_doc, symbol, req_line, req_span = snap
+    _invalidate_repo_map_cache(ls, uri)
+    current_repo_map = _get_repo_map(ls, uri)
+    lookup_symbols = [symbol]
+    if target_doc.resolved_path.suffix.lower() in {".php", ".phtml"}:
+        seen_syms = {symbol}
+        for current in current_repo_map.get("symbols", []):
+            sym_name = str(current.get("name", ""))
+            if sym_name and sym_name.lower() == symbol.lower() and sym_name not in seen_syms:
+                seen_syms.add(sym_name)
+                lookup_symbols.append(sym_name)
+    defs_payload = repo_map.build_symbol_defs_from_map(current_repo_map, symbol)
+    refs_payload = repo_map.build_symbol_refs_from_map(current_repo_map, symbol)
+    for alt in lookup_symbols[1:]:
+        defs_payload = lsp_rename_spans.merge_rename_payload(
+            defs_payload, repo_map.build_symbol_defs_from_map(current_repo_map, alt), "definitions"
+        )
+        refs_payload = lsp_rename_spans.merge_rename_payload(
+            refs_payload, repo_map.build_symbol_refs_from_map(current_repo_map, alt), "references"
+        )
+    rename_plan = lsp_rename_spans.build_native_rename_plan(
+        workspace_root=workspace_root,
+        current_repo_map=current_repo_map,
+        defs_payload=defs_payload,
+        refs_payload=refs_payload,
+        symbol=symbol,
+        open_buffers=open_buffers,
+        new_name=new_name,
+        request_doc_key=lsp_rename_spans.doc_key(target_doc.resolved_path),
+        request_line=req_line,
+        request_span=req_span,
+    )
+    return None if rename_plan is None else (rename_plan, target_doc, symbol, req_line, req_span)
 
 
 @server.feature(TEXT_DOCUMENT_PREPARE_RENAME)  # type: ignore
 def prepare_rename(
     ls: TensorGrepLSPServer,
     params: PrepareRenameParams,
-) -> PrepareRenamePlaceholder | None:
+) -> Range | PrepareRenamePlaceholder | PrepareRenameDefaultBehavior | None:
     """Return the renamable symbol range under the cursor."""
-    resolved = _symbol_and_range_for_position(ls, params.text_document.uri, params.position)
-    if resolved is None:
+    snapshot: (
+        tuple[Path, dict[str, ConfinedDocument], ConfinedDocument, str, int, tuple[int, int]] | None
+    ) = None
+    if ls.provider_mode != "native":
+        snapshot = _resolve_target_rename_snapshot(ls, params.text_document.uri, params.position)
+        if snapshot is None:
+            return None
+        deadline_monotonic = repo_map._lsp_operation_deadline()
+        client = _external_client_for_uri(
+            ls, params.text_document.uri, deadline_monotonic=deadline_monotonic
+        )
+        if client is not None:
+            provider_enc = provider_position_encoding(client)
+            outgoing_pos = (
+                translate_position(
+                    snapshot[2].text,
+                    params.position.line,
+                    params.position.character,
+                    src_encoding=ls._position_encoding,
+                    dst_encoding=provider_enc,
+                )
+                if provider_enc is not None
+                else None
+            )
+            if provider_enc is None or outgoing_pos is None:
+                return None
+            try:
+                result = _run_external_lsp_operation(
+                    client,
+                    lambda: client.request(
+                        "textDocument/prepareRename",
+                        {
+                            "textDocument": {"uri": params.text_document.uri},
+                            "position": {"line": outgoing_pos[0], "character": outgoing_pos[1]},
+                        },
+                    ),
+                    deadline_monotonic=deadline_monotonic,
+                )
+            except LSPTransportError:
+                return None
+            return translate_prepare_rename_result(
+                result,
+                snapshot[2].text,
+                src_encoding=provider_enc,
+                dst_encoding=ls._position_encoding,
+            )
+    resolved_plan = _resolve_native_rename_plan(
+        ls, params.text_document.uri, params.position, snapshot=snapshot
+    )
+    if resolved_plan is None:
         return None
-    symbol, current_range = resolved
-    return PrepareRenamePlaceholder(range=current_range, placeholder=symbol)
+    _plan, target_doc, symbol, req_line, (start_cp, end_cp) = resolved_plan
+    lines = split_lsp_lines(target_doc.text)
+    if not (0 <= req_line < len(lines)):
+        return None
+    return PrepareRenamePlaceholder(
+        range=Range(
+            start=Position(line=req_line, character=_from_cp_col(ls, lines[req_line], start_cp)),
+            end=Position(line=req_line, character=_from_cp_col(ls, lines[req_line], end_cp)),
+        ),
+        placeholder=symbol,
+    )
 
 
 @server.feature(TEXT_DOCUMENT_RENAME)  # type: ignore
@@ -1177,7 +1403,9 @@ def rename(ls: TensorGrepLSPServer, params: RenameParams) -> WorkspaceEdit | Non
 
 
 @server.feature(TEXT_DOCUMENT_DOCUMENT_SYMBOL)  # type: ignore
-def document_symbol(ls: TensorGrepLSPServer, params: DocumentSymbolParams) -> list[DocumentSymbol]:
+def document_symbol(
+    ls: TensorGrepLSPServer, params: DocumentSymbolParams
+) -> list[DocumentSymbol | SymbolInformation]:
     """Return document symbols for the current file."""
     return _document_symbols_for_uri(ls, params.text_document.uri)
 
@@ -1188,7 +1416,7 @@ def workspace_symbol(
 ) -> list[SymbolInformation]:
     """Return workspace symbols matching the query."""
     # audit B16: _workspace_symbols now resolves the root without open docs.
-    path_hint = next(iter(ls.documents_cache), None)
+    path_hint = next(iter(ls.open_documents), None) or next(iter(ls.documents_cache), None)
     return _workspace_symbols(ls, params.query, path_hint=path_hint)
 
 
@@ -1245,7 +1473,8 @@ def _negotiate_position_encoding(ls: TensorGrepLSPServer) -> None:
         # user INITIALIZE handler, so this is unreachable via the real
         # initialize dispatch. Guards a direct/out-of-band call.
         encoding = None
-    ls._position_encoding = encoding if encoding else "utf-16"
+    raw_value = getattr(encoding, "value", encoding)
+    ls._position_encoding = str(raw_value).strip().lower() if raw_value else "utf-16"
 
 
 def run_lsp() -> None:

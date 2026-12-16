@@ -1,18 +1,40 @@
+# Copyright (C) 2022 - 2026 Synopsys, Inc. and ANSYS, Inc. All rights reserved.
+# SPDX-License-Identifier: MIT
+#
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
 """SIWave DCIR simulation settings."""
 
 import ansys.api.edb.v1.si_wave_dcir_simulation_settings_pb2 as pb
 
 from ansys.edb.core.inner import messages
-from ansys.edb.core.session import SIWaveDCIRSimulationSettingsServiceStub, StubAccessor, StubType
+from ansys.edb.core.session import SIWaveDCIRSimulationSettingsServiceStub
+from ansys.edb.core.session import StubAccessor
+from ansys.edb.core.session import StubType
 from ansys.edb.core.simulation_setup.siwave_simulation_settings import SIWaveSimulationSettings
 
 
 class SIWaveDCIRSimulationSettings(SIWaveSimulationSettings):
     """Represents SIWave DCIR simulation settings."""
 
-    __stub: SIWaveDCIRSimulationSettingsServiceStub = StubAccessor(
-        StubType.siwave_dcir_sim_settings
-    )
+    __stub: SIWaveDCIRSimulationSettingsServiceStub = StubAccessor(StubType.siwave_dcir_sim_settings)
 
     @property
     def icepak_temp_file(self):
@@ -31,9 +53,7 @@ class SIWaveDCIRSimulationSettings(SIWaveSimulationSettings):
         """
         return {
             source: t_to_g
-            for (source, t_to_g) in self.__stub.GetSourceTermsToGround(
-                self.msg
-            ).source_terms_to_ground.items()
+            for (source, t_to_g) in self.__stub.GetSourceTermsToGround(self.msg).source_terms_to_ground.items()
         }
 
     @source_terms_to_ground.setter
@@ -52,9 +72,7 @@ class SIWaveDCIRSimulationSettings(SIWaveSimulationSettings):
 
     @export_dc_thermal_data.setter
     def export_dc_thermal_data(self, export_dc_thermal_data):
-        self.__stub.SetExportDCThermalData(
-            messages.bool_property_message(self, export_dc_thermal_data)
-        )
+        self.__stub.SetExportDCThermalData(messages.bool_property_message(self, export_dc_thermal_data))
 
     @property
     def import_thermal_data(self):
@@ -99,9 +117,7 @@ class SIWaveDCIRSimulationSettings(SIWaveSimulationSettings):
 
     @dc_report_config_file.setter
     def dc_report_config_file(self, dc_report_config_file):
-        self.__stub.SetDCReportConfigFile(
-            messages.string_property_message(self, dc_report_config_file)
-        )
+        self.__stub.SetDCReportConfigFile(messages.string_property_message(self, dc_report_config_file))
 
     @property
     def dc_report_show_active_devices(self):
@@ -110,9 +126,7 @@ class SIWaveDCIRSimulationSettings(SIWaveSimulationSettings):
 
     @dc_report_show_active_devices.setter
     def dc_report_show_active_devices(self, dc_report_show_active_devices):
-        self.__stub.SetDCReportShowActiveDevices(
-            messages.bool_property_message(self, dc_report_show_active_devices)
-        )
+        self.__stub.SetDCReportShowActiveDevices(messages.bool_property_message(self, dc_report_show_active_devices))
 
     @property
     def per_pin_use_pin_format(self):
@@ -121,9 +135,7 @@ class SIWaveDCIRSimulationSettings(SIWaveSimulationSettings):
 
     @per_pin_use_pin_format.setter
     def per_pin_use_pin_format(self, per_pin_use_pin_format):
-        self.__stub.SetPerPinUsePinFormat(
-            messages.bool_property_message(self, per_pin_use_pin_format)
-        )
+        self.__stub.SetPerPinUsePinFormat(messages.bool_property_message(self, per_pin_use_pin_format))
 
     @property
     def use_loop_res_for_per_pin(self):
@@ -132,6 +144,4 @@ class SIWaveDCIRSimulationSettings(SIWaveSimulationSettings):
 
     @use_loop_res_for_per_pin.setter
     def use_loop_res_for_per_pin(self, use_loop_res_for_per_pin):
-        self.__stub.SetUseLoopResForPerPin(
-            messages.bool_property_message(self, use_loop_res_for_per_pin)
-        )
+        self.__stub.SetUseLoopResForPerPin(messages.bool_property_message(self, use_loop_res_for_per_pin))

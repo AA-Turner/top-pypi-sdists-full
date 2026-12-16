@@ -1,18 +1,40 @@
+#[cfg(all(unix, target_pointer_width = "64"))]
+mod offset_boundary;
 mod split;
 
+use super::super::new_mmap_temp_file;
 use super::*;
 use crate::StatsigOptions;
 use crate::interned_values::interned_store::{
     mmap_v2_path_for_sdk_key,
     mmap_writer::{self, WriteFormats},
 };
-use crate::interned_values::mmap_data_v3::ArchivedMmapDataV3;
 use crate::interned_values::{InternedStore, MmapFormat, MmapSyncCursor, MmapWriteOutcome};
-use memmap2::Mmap;
 use rusty_fork::rusty_fork_test;
 use serde_json::json;
-use std::fs::File;
 use wiremock::{Mock, MockServer, ResponseTemplate, matchers::method};
+
+#[test]
+fn only_explicit_age_limits_consult_the_publication_time() {
+    let mut publication = MmapPublication {
+        project: MmapProjectId::for_sdk_key("age-test"),
+        published_at_ms: 1,
+        preserves_session_update_mode: true,
+        max_age: None,
+    };
+    let hour = Some(Duration::from_secs(3600));
+    assert!(!publication.expired(None));
+    assert!(publication.expired(hour));
+
+    // A clock correction can put a valid publication in the future.
+    publication.published_at_ms = u64::MAX;
+    assert!(!publication.expired(None));
+    assert!(publication.expired(hour));
+}
+
+fn read(key: &str) -> Result<Option<DirectMmapSnapshot>, StatsigErr> {
+    super::read(key, None, false)
+}
 
 fn complete_response() -> serde_json::Value {
     json!({
@@ -104,6 +126,14 @@ async fn conditional_writer_uses_the_committed_cursor_after_another_publisher_wr
     let plan = conditional_fetch(&key, Some(&url), WriteFormats::V3, Some(&newer_caller)).unwrap();
     assert_eq!(plan.cursor, Some(first.clone()));
     assert_eq!(plan.floor, 124);
+    let rerouted = conditional_fetch(
+        &key,
+        Some("https://alias.test"),
+        WriteFormats::V3,
+        Some(&first),
+    )
+    .unwrap();
+    assert!(rerouted.cursor.is_none());
 
     // An older manifest, a malformed record, or one copied from another publication
     // needs a full response. The selected archive still protects its generation.
@@ -178,8 +208,19 @@ async fn writer_repairs_unproven_session_modes_at_the_same_generation() {
     }
 }
 
-#[tokio::test]
-async fn v3_preserves_live_markers_on_hydrated_json_and_protobuf_configs() {
+// Isolate the seeded collision from other publishers that drain the process-wide interner.
+rusty_fork_test! {
+    #[test]
+    fn v3_republication_checks_verified_json_and_protobuf_values() {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(check_v3_republication());
+    }
+}
+
+async fn check_v3_republication() {
     use crate::interned_values::__tests__::remote_config::{
         lowercase_hex, remote_protobuf_config_response,
     };
@@ -215,6 +256,29 @@ async fn v3_preserves_live_markers_on_hydrated_json_and_protobuf_configs() {
                     "compression": "none"
                 }
             }});
+            // Only one of the two verified values is needed by the next snapshot.
+            let removed = br#"{"removed":true}"#;
+            let removed_sha = lowercase_hex(&Sha256::digest(removed));
+            let removed_path = format!("/v1/dynamic_config_value/{removed_sha}");
+            Mock::given(path(removed_path.as_str()))
+                .respond_with(
+                    ResponseTemplate::new(200).set_body_raw(removed.as_slice(), "application/json"),
+                )
+                .expect(1)
+                .mount(&server)
+                .await;
+            let mut first = wire.clone();
+            let mut config = wire["dynamic_configs"]["large_config"].clone();
+            config["defaultValue"]["value"] = json!(removed_path);
+            config["remoteConfigMetadata"]["sha256"] = json!(removed_sha);
+            config["remoteConfigMetadata"]["byteLength"] = json!(removed.len());
+            first["dynamic_configs"]["removed"] = config;
+            Mock::given(path("/v2/download_config_specs"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(first))
+                .up_to_n_times(1)
+                .mount(&server)
+                .await;
+            wire["dynamic_configs"]["shared"] = wire["dynamic_configs"]["large_config"].clone();
             ResponseTemplate::new(200).set_body_json(wire)
         };
         Mock::given(path("/v2/download_config_specs"))
@@ -224,7 +288,37 @@ async fn v3_preserves_live_markers_on_hydrated_json_and_protobuf_configs() {
         let key = format!("live-hydration-{}", uuid::Uuid::new_v4());
         let url = format!("{}/v2/download_config_specs", server.uri());
         write_for_test(&key, &url, WriteFormats::V3).await.unwrap();
+        // A different endpoint serving the same verified value needs no second blob GET.
+        let url = format!("{url}?route=backup");
+        write_for_test(&key, &url, WriteFormats::Dual)
+            .await
+            .unwrap();
         let manifest = mmap_manifest_path_for_sdk_key(&key);
+        let (_, proofs, _) = super::super::select_publication(
+            &manifest,
+            &mmap_v2_path_for_sdk_key(&key),
+            &key,
+            Some(MmapProjectId::for_sdk_key(&key)),
+            |_| Ok(()),
+        )
+        .unwrap();
+        let proofs = proofs.unwrap();
+        assert_eq!(proofs.values.len(), 1);
+        assert_eq!(proofs.values[0].sha256, sha);
+
+        let committed = std::fs::read(&manifest).unwrap();
+        let conflict = crate::interned_values::interned_store::intern_owned_returnable(
+            proofs.values[0].returnable_hash,
+            Default::default(),
+        );
+        let result = write_for_test(&key, &url, WriteFormats::Dual).await;
+        assert!(
+            matches!(result, Err(StatsigErr::SerializationError(ref msg)) if msg.contains("collision")),
+            "{result:?}"
+        );
+        assert_eq!(std::fs::read(&manifest).unwrap(), committed);
+        drop(conflict);
+
         let reference = read_manifest(&manifest).unwrap().unwrap().v3;
         assert!(reference.preserves_session_update_mode());
         let file = File::open(archive_path(&manifest, reference.metadata.alternate)).unwrap();
@@ -234,6 +328,7 @@ async fn v3_preserves_live_markers_on_hydrated_json_and_protobuf_configs() {
             archived.dynamic_config_session_mode_for_test("large_config"),
             Some("live")
         );
+        split::round_trip_remote(read(&key).unwrap().unwrap(), &sha);
         server.verify().await;
     }
 }
@@ -268,7 +363,7 @@ async fn publish_requires_a_complete_response_and_commits_v2_and_v3_together() {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        assert_eq!(file.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(file.metadata().unwrap().permissions().mode() & 0o777, 0o644);
     }
     assert!(manifest.get("prepared").is_none());
     let mmap = unsafe { Mmap::map(&file) }.unwrap();
@@ -294,16 +389,177 @@ async fn publish_requires_a_complete_response_and_commits_v2_and_v3_together() {
 
     seed["response_format"] = json!("v2");
     server.reset().await;
+    seed["time"] = json!(124);
     serve_json(&server, &seed).await;
     write_for_test(key, &url, WriteFormats::Dual).await.unwrap();
     #[cfg(any(unix, windows))]
     {
         assert!(read_manifest(&path).unwrap().unwrap().v3.metadata.alternate);
+        assert_eq!(read(key).unwrap().unwrap().specs.time, 124);
     }
     write_for_test(key, &url, WriteFormats::V2).await.unwrap();
     let replaced: serde_json::Value =
         serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     assert!(replaced.get("v2").is_some() && replaced.get("v3").is_none());
+}
+
+#[cfg(any(unix, windows))]
+#[tokio::test]
+async fn incompatible_evaluator_layout_or_hash_falls_back_without_pinning() {
+    let key = &format!("direct-v3-hash-{}", uuid::Uuid::new_v4());
+    let server = MockServer::start().await;
+    let url = server.uri();
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(complete_response()))
+        .mount(&server)
+        .await;
+    write_for_test(key, &url, WriteFormats::Dual).await.unwrap();
+    let path = mmap_manifest_path_for_sdk_key(key);
+    let committed = std::fs::read(&path).unwrap();
+    let mut manifest: serde_json::Value = serde_json::from_slice(&committed).unwrap();
+    let mut reference = read_manifest(&path).unwrap().unwrap();
+    let sdk_key_hash = reference.v3.metadata.sdk_key_hash;
+    let is_pinned = || {
+        MAPPINGS
+            .iter()
+            .filter_map(OnceLock::get)
+            .any(|p| p.key == sdk_key_hash)
+    };
+
+    assert!(
+        manifest["v3"]
+            .as_object_mut()
+            .unwrap()
+            .remove("session_update_modes_for")
+            .is_some()
+    );
+    std::fs::write(&path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+    assert!(super::read(key, None, true).unwrap().is_none());
+    assert!(!is_pinned());
+
+    let current = reference.v3.metadata.version;
+    assert_eq!(current, 7);
+    let valid_hash = reference.v3.metadata.hash_fingerprint.unwrap();
+    let mut wrong = valid_hash;
+    wrong[0] ^= 1;
+    for (layout, fingerprint) in [
+        (3, Some(valid_hash)),
+        (6, Some(valid_hash)),
+        (current, None),
+        (current, Some(wrong)),
+    ] {
+        reference.v3.metadata.version = layout;
+        reference.v3.metadata.hash_fingerprint = fingerprint;
+        reference.v3.metadata_sha256 =
+            metadata_hash(&reference.v3.metadata, reference.v2.as_ref()).unwrap();
+        manifest["v3"] = serde_json::to_value(&reference.v3).unwrap();
+        std::fs::write(&path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+        assert!(read_manifest(&path).unwrap().is_some());
+        assert!(read(key).unwrap().is_none());
+        assert!(!is_pinned());
+    }
+    std::fs::write(path, committed).unwrap();
+    assert_eq!(read(key).unwrap().unwrap().specs.time, 123);
+}
+
+#[cfg(any(unix, windows))]
+#[test]
+fn expired_staged_required_archive_preserves_all_mapping_slots() {
+    use super::super::stage_mmap_manifest;
+
+    let batch = MmapPreloadBatch::lock();
+    let specs = SpecsResponseFull {
+        has_updates: true,
+        time: 1,
+        ..Default::default()
+    };
+    let mut staged = Vec::new();
+    let mut files = Vec::new();
+    for _ in 0..2 {
+        let key = format!("staged-expiry-{}", uuid::Uuid::new_v4());
+        let path = mmap_manifest_path_for_sdk_key(&key);
+        let project = MmapProjectId::for_sdk_key(&key);
+        let archive = StagedArchive::new(&specs, &Default::default(), &key, None).unwrap();
+        stage_mmap_manifest(&path, None, project, Some(archive), None, None)
+            .unwrap()
+            .commit(&path)
+            .unwrap();
+        staged.push(
+            prepare(&key, false, Some(Duration::from_secs(3600)), 1, None)
+                .unwrap()
+                .unwrap(),
+        );
+        files.push(tempfile::TempPath::try_from_path(archive_path(&path, false)).unwrap());
+        files.push(tempfile::TempPath::try_from_path(path).unwrap());
+    }
+    // The later entry expires after staging, while the first can still be pinned.
+    staged[1].publication.published_at_ms = 0;
+    let slots_used = || MAPPINGS.iter().filter(|slot| slot.get().is_some()).count();
+    let before = slots_used();
+    assert!(
+        before + staged.len() <= MAPPINGS.len(),
+        "test needs two free slots"
+    );
+    let result = batch.materialize_required(staged);
+    assert_eq!(slots_used(), before);
+    assert!(result.is_err());
+}
+
+#[cfg(any(unix, windows))]
+#[tokio::test]
+async fn failed_materialization_allows_a_replacement_generation() {
+    let key = format!("direct-v3-replacement-{}", uuid::Uuid::new_v4());
+    let server = MockServer::start().await;
+    let url = server.uri();
+    let mut response = complete_response();
+    // A JSON number has an archived string representation. Invalid digits pass
+    // the structural checks and fail when the reader restores the SDK controls.
+    const NUMBER: &[u8] = b"1234567890123456789";
+    response["sdk_configs"] = json!({"number": 1234567890123456789_i64});
+    serve_json(&server, &response).await;
+    write_for_test(&key, &url, WriteFormats::V3).await.unwrap();
+    let path = mmap_manifest_path_for_sdk_key(&key);
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let mut reference = read_manifest(&path).unwrap().unwrap();
+    let meta = &mut reference.v3.metadata;
+    let file = archive_path(&path, meta.alternate);
+    let mut bytes = std::fs::read(&file).unwrap();
+    let offset = bytes
+        .windows(NUMBER.len())
+        .position(|n| n == NUMBER)
+        .unwrap();
+    bytes[offset] = b'x';
+    meta.sha256 = Sha256::digest(&bytes).into();
+    reference.v3.files[0].sha256 = meta.sha256;
+    reference.v3.metadata_sha256 = metadata_hash(meta, reference.v2.as_ref()).unwrap();
+    manifest["v3"] = serde_json::to_value(&reference.v3).unwrap();
+    std::fs::write(file, bytes).unwrap();
+    std::fs::write(&path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+    for _ in 0..2 {
+        assert!(matches!(read(&key), Err(StatsigErr::SerializationError(_))));
+    }
+
+    server.reset().await;
+    response["time"] = json!(124);
+    serve_json(&server, &response).await;
+    write_for_test(&key, &url, WriteFormats::V3).await.unwrap();
+    assert_eq!(read(&key).unwrap().unwrap().specs.time, 124);
+    let key_hash = MmapProjectId::for_sdk_key(&key).sdk_key_hash;
+    assert_eq!(
+        MAPPINGS
+            .iter()
+            .filter_map(OnceLock::get)
+            .filter(|p| p.key == key_hash)
+            .count(),
+        2
+    );
+
+    server.reset().await;
+    response["time"] = json!(125);
+    serve_json(&server, &response).await;
+    write_for_test(&key, &url, WriteFormats::V3).await.unwrap();
+    assert!(read(&key).unwrap().is_none());
 }
 
 rusty_fork_test! {
@@ -387,10 +643,8 @@ async fn v2_rename_failure_keeps_the_previous_v3_until_the_manifest_commits() {
     ));
     assert!(archive_path(&path, true).is_file());
     assert_eq!(std::fs::read(&path).unwrap(), committed);
-    let previous = read_manifest(&path).unwrap().unwrap().v3.metadata;
-    assert!(!previous.alternate);
-    let bytes = std::fs::read(archive_path(&path, previous.alternate)).unwrap();
-    assert_eq!(Sha256::digest(bytes)[..], previous.sha256);
+    let previous = read(key).unwrap().unwrap();
+    assert_eq!(previous.specs.time, 123);
 
     std::fs::remove_dir(v2).unwrap();
     write_for_test(key, &url, WriteFormats::Dual).await.unwrap();
@@ -729,7 +983,7 @@ async fn conditional_writers_cannot_replace_a_newer_committed_generation() {
         if missing_v2 {
             std::fs::remove_file(&v2).unwrap();
         } else {
-            let replacement = new_manifest_temp_file(&path).unwrap();
+            let replacement = new_mmap_temp_file(&path).unwrap();
             std::fs::copy(&v2, replacement.path()).unwrap();
             replacement.persist(&v2).unwrap();
         }
@@ -842,7 +1096,7 @@ async fn conditional_writers_cannot_replace_a_newer_committed_generation() {
         if version == 5 {
             // The writer checks the committed file length without reading its contents.
             // A sparse file exercises the narrow build's size limit without allocating 1 GiB.
-            let wide = new_manifest_temp_file(&path).unwrap();
+            let wide = new_mmap_temp_file(&path).unwrap();
             manifest.v3.metadata.len = (1 << 30) + 1;
             manifest.v3.files[0].len = manifest.v3.metadata.len;
             wide.as_file().set_len(manifest.v3.metadata.len).unwrap();

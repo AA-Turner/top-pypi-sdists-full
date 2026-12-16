@@ -98,7 +98,9 @@ def main(argv: list[str] | None = None) -> int:
         return explain_version_mismatch(*mismatch)
     from probe import __version__
     from probe.foundation.cli_shim import run_command
+    from probe.foundation.install_mark import install_mark
 
+    install_mark.start_refresher()  # this host's marks stay fresh while a long command runs (audit F12)
     return run_command(sys.argv[1:] if argv is None else list(argv), __version__)
 
 
@@ -111,6 +113,9 @@ def mcp_main() -> None:
         if module is None:
             raise
         raise SystemExit(explain_missing_extra("probe-research-mcp", "mcp", module)) from None
+    from probe.foundation.install_mark import install_mark
+
+    install_mark.start_refresher()  # a long-lived server from a CLI version folder (audit F12)
     server_main()
 
 

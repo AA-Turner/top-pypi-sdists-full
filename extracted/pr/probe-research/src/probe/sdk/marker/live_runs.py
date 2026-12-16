@@ -233,6 +233,8 @@ def prune(max_age_seconds: float = MAX_AGE_SECONDS) -> None:
     session that still lives (`_is_session_live`) keeps every file, whatever
     its age: a live session's `.state` is its switch, and its daemon stops
     60 s after the switch goes (Anthrogen 11-04: a 30-day-old session lost it).
+    A waiting list (`<sid>.waiting`) lives exactly as long as a run on it is
+    queued, whatever its age (`prune_waiting_runs`), its lock with it.
     """
     try:
         now = time.time()
@@ -256,6 +258,11 @@ def prune(max_age_seconds: float = MAX_AGE_SECONDS) -> None:
                 continue
         for entry in entries:
             try:
+                if entry.name.endswith(WAITING_SUFFIX):
+                    prune_waiting_runs(entry.name[: -len(WAITING_SUFFIX)])  # drops it once no run on it is queued
+                    continue
+                if entry.name.endswith(WAITING_SUFFIX + ".lock") and os.path.exists(entry.path[: -len(".lock")]):
+                    continue
                 suffix = next((s for s in KEPT_SUFFIXES if entry.name.endswith(s)), None)
                 if suffix is not None and entry.name[: -len(suffix)] in kept:
                     continue

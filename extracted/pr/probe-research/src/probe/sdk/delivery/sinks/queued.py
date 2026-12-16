@@ -1,5 +1,5 @@
 """QueuedSink: an async client's writes are queued in its journal for later delivery, and where
-the outbox journal is (the $TMPDIR fallback, the Kubernetes root-disk notice)."""
+the outbox journal is (the root this process picks, the $TMPDIR fallback, the warnings made from where it is)."""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ from ..journal.headroom import OutboxFull
 from ..journal.append import append_lock_timeout
 from ..journal.hung_mount import OutboxNotAnswering, WriteAbandoned, claim_write, run_bounded
 from ..journal.journal import Journal
-from ..notices import get_drop_cause
+from ..notices import DropCause, get_drop_cause
 from ..status_fields import StatusField
 from ..ops.classify import classify as _journal_classify
 from ..sender import CallWrites, SendPolicy, WriteOutcome, count_call_write, get_call_writes, warn_about_answer
@@ -34,54 +34,85 @@ from ...answer_records import to_answer
 
 #: Outbox directories this process has already warned about falling back from.
 _FALLBACK_WARNED: set[str] = set()
-_K8S_NOTICE_GIVEN = False
 
 
 def _usable_journal(directory: Path | None) -> Journal:
-    """The journal a `Client` should queue in: ``directory`` (default: the machine's
-    outbox) when it can take appends, else the ``$TMPDIR`` fallback with ONE warning that
-    it does not survive a pod or machine restart (plan 1.5). An unusable queue used to drop
-    every write, one warning each; an explicit unusable ``PROBE_OUTBOX_DIR`` falls back too."""
-    from ..journal.paths import fallback_dir, private_fallback_root
+    """The journal a `Client` should queue in: ``directory``, else the outbox root this process picks once from
+    where its Probe service is (`fix_outbox_root`, audit 12-13 D11/D12), when it can take appends; else the
+    private fallback with ONE warning made from where that is (D5). An unusable queue used to drop every write,
+    one warning each; an explicit unusable ``PROBE_OUTBOX_DIR`` falls back too."""
+    from ..journal.paths import fallback_dir
 
+    place = _pick_place() if directory is None else None
     primary = Journal(directory)
     try:
         # Only the default root is shared by every host on the home; an explicit folder is the caller's choice.
         reason = primary.usable(should_check_lock_reach=directory is None and not os.environ.get("PROBE_OUTBOX_DIR"))
     except Exception:  # noqa: BLE001 -- cannot tell: keep the configured queue
-        return primary
+        return _settle_place(primary, place)
     if reason is None:
-        if (
-            directory is None
-            and not os.environ.get("PROBE_OUTBOX_DIR")
-            and _under_private_fallback(primary.dir, private_fallback_root)
-        ):
-            # No home directory (`journal.default_root`): the default already IS the
-            # fallback, which must still be said once.
-            _warn_fallback(primary, "there is no home directory", primary)
-        elif directory is None:
-            # Only the DEFAULT outbox: an explicit `spool_dir` is the caller's choice (review
-            # of #2054).
-            _kubernetes_notice(primary)
-        return primary
+        from ....foundation.outbox_root import Placement
+
+        if place is not None and place.placement is Placement.NO_HOME:
+            _warn_fallback(primary, "there is no home directory", primary)  # the default IS the fallback
+        return _settle_place(primary, place)
     try:
         fallback = Journal(fallback_dir())
         # A primary refused only for its lock reach keeps working: a fallback shared the same way is no
         # better. A primary that cannot take appends at all takes any working fallback.
         is_reach_only = primary.usable() is None
         if fallback.dir == primary.dir or fallback.usable(should_check_lock_reach=is_reach_only) is not None:
-            return primary
+            return _settle_place(primary, place)
     except Exception:  # noqa: BLE001
         return primary
     _warn_fallback(primary, reason, fallback)
-    return fallback
+    return _settle_place(fallback, place)
 
 
-def _under_private_fallback(path: Path, private_fallback_root) -> bool:
+def _pick_place():
+    """This process's outbox place (`fix_outbox_root`), or None when it cannot be told (the journal's own
+    default then decides, as before)."""
+    from ....foundation.outbox_root import fix_outbox_root
+
     try:
-        return path.is_relative_to(private_fallback_root())
-    except Exception:  # noqa: BLE001
-        return False
+        return fix_outbox_root()
+    except Exception:  # noqa: BLE001 -- a hint for the warnings, never a failure
+        return None
+
+
+def _settle_place(journal: Journal, place) -> Journal:
+    """``journal``, this process's queue, noted for the machine's service when it is off the home (a temp dir only
+    this process may name: the service drains it once this process is gone) and holding the home's pause
+    (`_copy_home_pause`). Never raises."""
+    from ....foundation.outbox_root import get_home_outbox_root
+    from ....foundation.service_api.handoff import record_outbox_root
+
+    if place is not None:
+        try:
+            # The root its rank queue sits in, not the queue: a spent rank queue is pruned (F11), and the note of a
+            # gone folder is dropped while this process, noting once, may queue there again.
+            root = place.root if journal.outbox_root.parent == place.root else journal.outbox_root
+            if root != get_home_outbox_root():
+                record_outbox_root(root)
+        except Exception:  # noqa: BLE001 -- a note for the service, never a failed write
+            pass
+    return _copy_home_pause(journal, place)
+
+
+def _copy_home_pause(journal: Journal, place) -> Journal:
+    """A default queue off the home holds the home outbox's pause when it has none (T5 hand-off: one first made
+    after `probe outbox pause` has no marker; that pause always marks the home's). Never raises."""
+    from ....foundation.outbox_root import Placement, get_home_outbox_root
+
+    if place is None or place.placement is Placement.CONFIGURED:
+        return journal
+    try:
+        home = get_home_outbox_root()
+        if home is not None and journal.outbox_root != home:
+            journal.copy_pause_from(home / journal.dir.relative_to(journal.outbox_root), home)
+    except Exception:  # noqa: BLE001 -- a pause it cannot copy is the queue's own, as before
+        pass
+    return journal
 
 
 def _warn_fallback(primary: Journal, reason: str, fallback: Journal) -> None:
@@ -104,45 +135,23 @@ def _warn_fallback(primary: Journal, reason: str, fallback: Journal) -> None:
             small = f" It has only {free // (1024 * 1024)} MiB free, so writes may be dropped."
     except OSError:
         pass
-    _diagnostics.warn(
-        f"probe: {reason}: {where}. That directory does NOT survive a pod or machine "
-        f"restart: set PROBE_OUTBOX_DIR to a writable, persistent path.{small}"
-    )
+    _diagnostics.warn(f"probe: {reason}: {where}. {describe_queue_fate(fallback.dir)}{small}")
 
 
-def _kubernetes_notice(journal: Journal) -> None:
-    """Once per process, on Kubernetes with the default outbox: the queue sits on the
-    container's disk and the detached worker dies with the pod, so writes still queued when
-    the pod is deleted are lost (plan 1.5)."""
-    global _K8S_NOTICE_GIVEN
-    if (
-        _K8S_NOTICE_GIVEN
-        or not os.environ.get("KUBERNETES_SERVICE_HOST")
-        or os.environ.get("PROBE_OUTBOX_DIR")
-        or os.environ.get("PROBE_OUTBOX_WORKER")
-        or not _on_container_root_disk(journal.dir)
-    ):
-        return
-    _K8S_NOTICE_GIVEN = True
-    _diagnostics.warn(
-        f"probe: running on Kubernetes with the outbox on the container's disk "
-        f"({journal.dir}); writes still queued when the pod is deleted are lost. Set "
-        "PROBE_OUTBOX_DIR to a persistent ReadWriteOnce volume, not NFS/EFS/RWX, and "
-        "PROBE_FINISH_TIMEOUT_SEC=600 with terminationGracePeriodSeconds at least that long."
-    )
-
-
-def _on_container_root_disk(path: Path) -> bool:
-    """Whether ``path`` is on the same filesystem as ``/`` (the container's writable layer).
-    A HOME that is a mounted volume (JupyterHub's per-user PV) is another device and the
-    notice would be wrong there (review of #2054)."""
+def describe_queue_fate(folder: Path) -> str:
+    """What happens to writes still queued in ``folder``, from where it is (D5, audit F7): on a disk that goes
+    with this machine, a run's close sends them to Probe's storage (pod spill); elsewhere this machine's Probe
+    service sends them. Asks nothing of anyone."""
     try:
-        probe_path = path
-        while not probe_path.exists() and probe_path.parent != probe_path:
-            probe_path = probe_path.parent
-        return os.stat(probe_path).st_dev == os.stat("/").st_dev
-    except OSError:
-        return False
+        from ...run.launch import ephemeral
+
+        is_durable = ephemeral.describe(str(folder)).get("durable", True)
+    except Exception:  # noqa: BLE001 -- unknown disk: as a durable one
+        is_durable = True
+    if is_durable:
+        return "Probe's service on this machine sends them from there."
+    return ("That folder goes with this machine: at a run's close, what is still queued goes to Probe's storage "
+            "and the server delivers it.")
 
 
 #: An append that failed for want of space (plan 1.5): ENOSPC, and EDQUOT
@@ -326,8 +335,10 @@ class QueuedSink:
         report."""
         client = self._client
         client.dropped_writes += 1
+        cause = DropCause.OTHER
         with contextlib.suppress(Exception):
-            client._count_drop_cause(get_drop_cause(enqueue_error), run_ref, call)
+            cause = get_drop_cause(enqueue_error)
+            client._count_drop_cause(cause, run_ref, call)
         try:
             # Once per drop (review of #2014: each drop rewrote the producer file twice).
             # A busy append lock is not sent around (a holder may be publishing this run's
@@ -341,7 +352,7 @@ class QueuedSink:
             pass
         # One line per kind, then at most one per 5 min with the running count (plan
         # 1.7): a warning per drop was 44 lines for 50 drops.
-        client._note_drop(f"{what}: {_diagnostics.describe(enqueue_error)}")
+        client._note_drop(f"{what}: {_diagnostics.describe(enqueue_error)}", enqueue_error, cause)
         if isinstance(enqueue_error, OutboxNotAnswering):
             return  # the report's throttle stamp lives in that outbox: writing it would hang this caller (T2)
         # The warning reaches the operator's terminal and nothing else. This is DATA
@@ -429,7 +440,7 @@ class QueuedSink:
             except Exception:  # noqa: BLE001 -- the journal decides on its own below
                 return False
         try:
-            if journal.paused:
+            if journal.is_paused(should_follow=False):  # a `log()`: never waits on the network home
                 # `probe outbox pause` holds delivery: a send around the queue would not.
                 return False
         except Exception:  # noqa: BLE001 -- cannot tell: queue it
@@ -445,7 +456,7 @@ class QueuedSink:
             # Proving the run clear parses queued op files on first ask (this thread). A
             # deep queue means delivery is behind anyway: no direct send, no seconds-long
             # first scan (review of #2054).
-            status = Journal.read_status(journal.dir, include_receipts=False) or {}
+            status = Journal.read_status(journal.dir, include_receipts=False, should_follow_pause=False) or {}
             if int(status.get(StatusField.PENDING) or 0) > client.DIRECT_SEND_MAX_QUEUED:
                 return False
             with client._direct_lock:

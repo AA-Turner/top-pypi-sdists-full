@@ -57,6 +57,9 @@ ENTRY_HEADROOM_BYTES = 64 * 1024
 _MAX_PUBLISHED_ENTRY_BYTES = MAX_EVENT_PAYLOAD_BYTES - ENTRY_HEADROOM_BYTES
 _MAX_PUBLISHED_ENCRYPTED_ENTRY_BYTES = MAX_EVENT_PAYLOAD_BYTES * 3 // 4 - ENTRY_HEADROOM_BYTES
 _TOOL_RESULT_TOO_LARGE_CODE = "tool_result_too_large_for_history"
+# An app's tool call carries its result in this checkpoint entry's `details`, so the entry meets
+# the limit above as a tool result entry does.
+_APP_TOOL_CALL_CHECKPOINT_KIND = "app_tool_call"
 
 logger = get_logger(__name__)
 
@@ -902,7 +905,9 @@ class WorkflowSessionEventPublisher(SessionEventPublisher):
         A tool result whose projection is too large to publish is projected without its result
         while it runs, and as an error that gives its size once complete, so clients see the entry
         complete. The running model still got the result; a Session rebuilt from its history gets
-        the error.
+        the error. An app's tool call carries its result in the same way and follows the same
+        rule, so the call stays in the history: the events API refuses an entry over its limit,
+        and the Workflows SDK drops it with only a log line, which would lose the call itself.
         """
 
         if (
@@ -918,6 +923,9 @@ class WorkflowSessionEventPublisher(SessionEventPublisher):
                 if key not in _PRIVATE_ANNOTATION_KEYS
             }
             entry = entry.model_copy(update={"annotations": annotations})
+        app_call = _app_tool_call_entry(entry)
+        if app_call is not None:
+            return self._app_tool_call_within_the_entry_limit(app_call)
         projection = self.project_history_entry(entry)
         if projection is None or not isinstance(entry, harness_session.ToolResultHistoryEntry):
             return projection
@@ -972,6 +980,53 @@ class WorkflowSessionEventPublisher(SessionEventPublisher):
             # non-ASCII text, so that is what this measures.
             return len(json.dumps(state)), _MAX_PUBLISHED_ENCRYPTED_ENTRY_BYTES
         return len(_PAYLOAD_ADAPTER.dump_json(state)), _MAX_PUBLISHED_ENTRY_BYTES
+
+    def _app_tool_call_within_the_entry_limit(
+        self,
+        entry: harness_session_models.CheckpointHistoryEntry,
+    ) -> WorkflowTaskProjection | None:
+        """An app's tool call, without what makes it too large to publish.
+
+        The app that made the call already has the result, from the call's answer. The entry says
+        that the history does not keep it, as an error, so a reader of the Session's events sees
+        the call and knows the result is missing, instead of reading an empty content as one.
+        """
+
+        projection = self.project_history_entry(entry)
+        if projection is None:
+            return None
+        size, limit = self._published_state_bytes(projection.state)
+        if size <= limit:
+            return projection
+        logger.warning(
+            "App tool call too large for history, published without its result",
+            code=_TOOL_RESULT_TOO_LARGE_CODE,
+            session_id=self._session_id,
+            entry_id=entry.id,
+            publisher_type=self.publisher_type,
+            entry_bytes=size,
+            limit_bytes=limit,
+        )
+        details = entry.details if isinstance(entry.details, dict) else {}
+        # A rebuilt Session, and the host of the app that made the call, read this as its failure.
+        without_result = {
+            **details,
+            "content": [],
+            "structured_content": None,
+            "is_error": True,
+            "error_message": (
+                "This tool call ran, but its result was not kept in the Session history: the "
+                f"entry was {size} bytes, over the {limit} bytes one can hold (sizes before any "
+                "encryption). The app that made the call got the result in the call's answer."
+            ),
+        }
+        reduced = self.project_history_entry(entry.model_copy(update={"details": without_result}))
+        if reduced is None or self._published_state_bytes(reduced.state)[0] <= limit:
+            return reduced
+        # The arguments alone are over the limit, so the entry keeps the call's identity only.
+        return self.project_history_entry(
+            entry.model_copy(update={"details": {**without_result, "arguments": {}}})
+        )
 
     async def _publish_added_entry(self, entry: harness_session.HistoryEntry) -> None:
         projection = self._project_public_entry(entry, task_started=False)
@@ -1190,6 +1245,19 @@ class _WorkflowToolPartialResults(ActionResultPublisher):
 WorkflowSessionEventPublisher._publisher_types[WorkflowSessionEventPublisher.publisher_type] = (
     WorkflowSessionEventPublisher
 )
+
+
+def _app_tool_call_entry(
+    entry: harness_session.HistoryEntry,
+) -> harness_session_models.CheckpointHistoryEntry | None:
+    """`entry` when it records an app's tool call, which carries the call's result."""
+
+    if (
+        isinstance(entry, harness_session_models.CheckpointHistoryEntry)
+        and entry.checkpoint_kind == _APP_TOOL_CALL_CHECKPOINT_KIND
+    ):
+        return entry
+    return None
 
 
 def _is_empty_assistant_message(entry: harness_session.HistoryEntry) -> bool:

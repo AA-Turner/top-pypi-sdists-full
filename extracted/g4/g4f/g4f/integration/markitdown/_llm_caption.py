@@ -1,12 +1,13 @@
-from typing import BinaryIO, Union, Awaitable
+from typing import Any, BinaryIO, Optional, Union, Awaitable
 import base64
 import mimetypes
 import asyncio
+import inspect
 from markitdown._stream_info import StreamInfo
 
 
 def llm_caption(
-    file_stream: BinaryIO, stream_info: StreamInfo, *, client, model, prompt=None
+    file_stream: BinaryIO, stream_info: StreamInfo, *, client: Any, model: str, prompt: Optional[str] = None
 ) -> Union[None, str, Awaitable[str]]:
     if prompt is None or prompt.strip() == "":
         prompt = "Write a detailed caption for this image."
@@ -48,11 +49,12 @@ def llm_caption(
 
     # Call the OpenAI API
     response = client.chat.completions.create(model=model, messages=messages)
-    if asyncio.iscoroutine(response):
+    if inspect.iscoroutine(response):
 
-        async def read_content(response):
-            response = await response
-            return response.choices[0].message.content
+        async def read_content(pending: Any) -> str:
+            result = await pending
+            return str(result.choices[0].message.content)
 
         return read_content(response)
-    return response.choices[0].message.content
+    content = response.choices[0].message.content
+    return None if content is None else str(content)

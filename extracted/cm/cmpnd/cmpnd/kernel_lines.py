@@ -27,7 +27,7 @@ from typing import Any
 
 import httpx
 
-from cmpnd_ingest import process_local
+from cmpnd_ingest import caller_frame, process_local
 
 ROUTE = "/api/v1/kernel-lines"
 
@@ -236,7 +236,7 @@ def check_deprecated_line(response: httpx.Response) -> None:
         if line in _warned:
             return
         _warned.add(line)
-    warnings.warn(deprecation_message(fields), KernelLineDeprecatedWarning, stacklevel=2)
+    warnings.warn(deprecation_message(fields), KernelLineDeprecatedWarning, stacklevel=caller_frame.stacklevel())
 
 
 def event_hooks() -> dict[str, list[Callable[[httpx.Response], None]]]:

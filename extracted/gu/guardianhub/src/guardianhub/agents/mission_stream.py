@@ -158,13 +158,22 @@ def _settings_sutram_url() -> Optional[str]:
         return None
 
 
+def resolve_tenant(tenant_id: Optional[str]) -> Optional[str]:
+    """The mission's tenant (guardianhub.tenancy.current_tenant): the one given, else baggage, the Temporal header
+    or the namespace. None when nothing says: never a guess."""
+    from guardianhub.tenancy import current_tenant
+    return current_tenant(tenant_id)
+
+
 def _target(session_id: str, tenant_id: Optional[str], base_url: Optional[str]) -> Optional[tuple]:
     base = (base_url or _settings_sutram_url() or os.getenv("GH_ENDPOINTS__SUTRAM_SERVICE_URL") or "").rstrip("/")
-    if not (session_id and base):
+    tenant = resolve_tenant(tenant_id)
+    if not (session_id and base and tenant):
         return None
-    tenant = tenant_id or "testing3"
+    from guardianhub.agents.auth import caller_auth_headers   # who posts: the agent's key, else the platform key
     return (f"{base}/api/v1/mission/{session_id}/events",
-            {"Content-Type": "application/json", "X-Tenant-ID": tenant, "X-User-Email": MISSION_ACTOR})
+            {"Content-Type": "application/json", "X-Tenant-ID": tenant, "X-User-Email": MISSION_ACTOR,
+             **caller_auth_headers()})
 
 
 async def _http_post(url: str, headers: Dict[str, str], events: List[Dict[str, Any]]) -> None:

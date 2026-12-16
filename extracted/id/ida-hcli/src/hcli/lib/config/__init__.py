@@ -2,6 +2,7 @@ import json
 import os
 import stat
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, TypeVar
 
@@ -26,28 +27,37 @@ def _make_private(path: Path) -> None:
 
 
 class ConfigStore:
-    """Cross-platform configuration storage for hcli."""
+    """Cross-platform configuration storage for hcli.
 
-    def __init__(self):
-        self._config_dir = Path(user_config_dir("hcli", "hex-rays"))
+    The setters read config.json again before they write it, so a long-running hcli does not
+    write old values over the keys that another hcli process changed. If hcli cannot read
+    config.json at that time, the setters write the values that hcli loaded before.
+    """
+
+    def __init__(self, config_dir: Path | None = None):
+        self._config_dir = config_dir or Path(user_config_dir("hcli", "hex-rays"))
         self._config_file = self._config_dir / "config.json"
-        self._data: dict[str, Any] = {}
-        self._load_config()
+        self._data: dict[str, Any] = self._read_config() or {}
         self._migrate_config()
 
-    def _load_config(self) -> None:
-        """Load configuration from disk."""
-        if self._config_file.exists():
-            # fix a config that an older version wrote with umask-default permissions
-            _make_private(self._config_dir)
-            _make_private(self._config_file)
-            try:
-                with open(self._config_file, "r", encoding="utf-8") as f:
-                    self._data = json.load(f)
-            except (json.JSONDecodeError, OSError):
-                self._data = {}
-        else:
-            self._data = {}
+    def reload(self) -> None:
+        """Load configuration from disk again, unless config.json cannot be read."""
+        data = self._read_config()
+        if data is not None:
+            self._data = data
+
+    def _read_config(self) -> dict[str, Any] | None:
+        """Read config.json, or return None if it cannot be read."""
+        if not self._config_file.exists():
+            return {}
+        # fix a config that an older version wrote with umask-default permissions
+        _make_private(self._config_dir)
+        _make_private(self._config_file)
+        try:
+            with open(self._config_file, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except (json.JSONDecodeError, OSError):
+            return None
 
     def _save_config(self):
         """Save configuration to disk, readable only by the current user.
@@ -84,12 +94,23 @@ class ConfigStore:
             self._save_config()
 
     def _migrate_legacy_keys(self, namespace: str):
-        """Migrate unscoped config keys to namespaced auth keys."""
+        """Migrate unscoped config keys to namespaced auth keys, and delete retired keys."""
         for old_key, suffix in [("credentials", "credentials"), ("login.email", "login.email")]:
             new_key = f"{namespace}.{suffix}"
             if old_key in self._data and new_key not in self._data:
                 self._data[new_key] = self._data[old_key]
                 del self._data[old_key]
+
+        for retired_key in ("ida.instances", "ida.default"):
+            self._data.pop(retired_key, None)
+
+    def is_writable(self) -> bool:
+        """Whether a write can replace config.json, e.g. False on a read-only mount."""
+        target = self._config_file.resolve()
+        if target.exists() and not os.access(target, os.W_OK):
+            return False
+        directory = target.parent if target.parent.exists() else self._config_dir.parent
+        return os.access(directory, os.W_OK)
 
     def has(self, key: str) -> bool:
         """Check if key exists in configuration."""
@@ -101,19 +122,30 @@ class ConfigStore:
 
     def set_string(self, key: str, value: str = ""):
         """Set string value in configuration."""
+        self.reload()
         self._data[key] = value
         self._save_config()
 
     def remove_string(self, key: str):
         """Remove key from configuration."""
+        self.reload()
         if key in self._data:
             del self._data[key]
             self._save_config()
 
     def set_object(self, key: str, value: Any):
         """Set object value in configuration."""
+        self.reload()
         self._data[key] = value
         self._save_config()
+
+    def update_object(self, key: str, update: Callable[[Any], T]) -> T:
+        """Set an object value computed by `update` from the value that config.json holds now, and return it."""
+        self.reload()
+        value = update(self._data.get(key))
+        self._data[key] = value
+        self._save_config()
+        return value
 
     def get_object(self, key: str, default: T | None = None) -> T | None:
         """Get object value from configuration."""

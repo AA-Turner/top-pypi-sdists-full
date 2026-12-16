@@ -99,34 +99,53 @@ class MistakesLedger:
             "active": True
         }
 
-        entries = cls.list_mistakes(project_root=project_root, active_only=False)
+        import contextlib
 
-        # Deduplicate identical summary + file. Deliberately exact: the hybrid
-        # escalation policy counts the entries for one target, so collapsing
-        # "attempt 2"/"attempt 3" digits here would silently disarm force_ask.
-        # Loop counters are kept out of the summary in record_from_loop instead.
-        filtered = [
-            e for e in entries
-            if not (e.get("file") == entry["file"] and e.get("summary") == entry["summary"])
-        ]
-        filtered.append(entry)
-
-        # Cap to MAX_ENTRIES
-        if len(filtered) > cls.MAX_ENTRIES:
-            filtered = filtered[-cls.MAX_ENTRIES:]
-
-        tmp_path = f"{ledger_path}.tmp.{os.getpid()}"
+        lock_path = f"{ledger_path}.lock"
+        lock_fh = None
         try:
-            with open(tmp_path, "w", encoding="utf-8") as f:
-                for e in filtered:
-                    f.write(json.dumps(e, ensure_ascii=False) + "\n")
-            os.replace(tmp_path, ledger_path)
-        except Exception:
+            lock_fh = open(lock_path, "w", encoding="utf-8")
             try:
-                if os.path.exists(tmp_path):
-                    os.unlink(tmp_path)
-            except OSError:
+                import fcntl
+                fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
+            except Exception:
                 pass
+
+            entries = cls.list_mistakes(project_root=project_root, active_only=False)
+
+            # Deduplicate identical summary + file. Deliberately exact: the hybrid
+            # escalation policy counts the entries for one target, so collapsing
+            # "attempt 2"/"attempt 3" digits here would silently disarm force_ask.
+            # Loop counters are kept out of the summary in record_from_loop instead.
+            filtered = [
+                e for e in entries
+                if not (e.get("file") == entry["file"] and e.get("summary") == entry["summary"])
+            ]
+            filtered.append(entry)
+
+            # Cap to MAX_ENTRIES
+            if len(filtered) > cls.MAX_ENTRIES:
+                filtered = filtered[-cls.MAX_ENTRIES:]
+
+            tmp_path = f"{ledger_path}.tmp.{os.getpid()}"
+            try:
+                with open(tmp_path, "w", encoding="utf-8") as f:
+                    for e in filtered:
+                        f.write(json.dumps(e, ensure_ascii=False) + "\n")
+                os.replace(tmp_path, ledger_path)
+            except Exception:
+                with contextlib.suppress(OSError):
+                    if os.path.exists(tmp_path):
+                        os.unlink(tmp_path)
+        finally:
+            if lock_fh is not None:
+                try:
+                    import fcntl
+                    fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
+                except Exception:
+                    pass
+                with contextlib.suppress(OSError):
+                    lock_fh.close()
 
         # Broadcast to L3 Team Sync (scrubbed, non-blocking)
         try:
@@ -527,11 +546,71 @@ class MistakesLedger:
         return re.sub(r"\d+", "#", " ".join(str(summary or "").lower().split()))
 
     @classmethod
+    def _monorepo_subrepos(cls, project_root: Optional[str]) -> List[str]:
+        if not project_root or not os.path.isdir(project_root) or os.path.exists(os.path.join(project_root, ".git")):
+            return []
+        try:
+            children = []
+            for name in os.listdir(project_root):
+                cand = os.path.join(project_root, name)
+                if os.path.isdir(cand) and os.path.exists(os.path.join(cand, ".git")):
+                    children.append(name)
+            return children
+        except OSError:
+            return []
+
+    @classmethod
+    def _detect_active_subrepo(cls, project_root: str, subrepos: List[str], session_id: Optional[str]) -> Optional[str]:
+        if not subrepos or not session_id:
+            return None
+        try:
+            import glob
+            from tokensafe.paths import resolve_data_dir
+            data_dir = resolve_data_dir()
+            best_ts = -1.0
+            best_sub = None
+            real_root = os.path.realpath(project_root)
+            for pattern in ("active_conv_*.json", "active_prompt_*.json"):
+                for p in glob.glob(os.path.join(data_dir, pattern)):
+                    try:
+                        with open(p, "r", encoding="utf-8") as fh:
+                            d = json.load(fh)
+                        if str(d.get("conversation_id") or "") != str(session_id):
+                            continue
+                        ts = float(d.get("ts") or 0)
+                        if ts <= best_ts:
+                            continue
+                        cand_root = str(d.get("root") or "")
+                        if cand_root and os.path.realpath(cand_root) != real_root:
+                            rel = os.path.relpath(os.path.realpath(cand_root), real_root)
+                            top = rel.split(os.sep, 1)[0]
+                            if top in subrepos:
+                                best_ts, best_sub = ts, top
+                    except Exception:
+                        continue
+            return best_sub
+        except Exception:
+            return None
+
+    @staticmethod
+    def _belongs_to_other_subrepo(entry: Dict[str, Any], active_subrepo: str, subrepos: List[str]) -> bool:
+        hay = f"{entry.get('file') or ''} {entry.get('summary') or ''} {entry.get('details') or ''}".lower()
+        for sub in subrepos:
+            if sub == active_subrepo:
+                continue
+            s_low = sub.lower()
+            if f"/{s_low}/" in hay or f"{s_low}/" in hay or f"/{s_low}" in hay:
+                if f"/{active_subrepo.lower()}" not in hay and f"{active_subrepo.lower()}/" not in hay:
+                    return True
+        return False
+
+    @classmethod
     def get_guard_prompt(
         cls,
         project_root: Optional[str] = None,
         max_items: int = 3,
         include_team: bool = True,
+        session_id: Optional[str] = None,
     ) -> Optional[str]:
         """
         Generates a compact prompt guard from recent active local and team mistakes.
@@ -541,6 +620,8 @@ class MistakesLedger:
         cutoff = now - cls._guard_max_age_seconds() if cls._guard_max_age_seconds() > 0 else 0.0
         local_mistakes = cls.list_mistakes(project_root=project_root, active_only=True)
         team_mistakes = cls.get_team_mistakes(project_root=project_root) if include_team else []
+        subrepos = cls._monorepo_subrepos(project_root)
+        active_sub = cls._detect_active_subrepo(project_root, subrepos, session_id) if (project_root and subrepos) else None
 
         def _fresh(entry: Dict[str, Any]) -> bool:
             if not cutoff:
@@ -558,6 +639,8 @@ class MistakesLedger:
         for m in reversed([e for e in local_mistakes if _fresh(e)]):
             if len(lines) - 1 >= max_items:
                 break
+            if active_sub and cls._belongs_to_other_subrepo(m, active_sub, subrepos):
+                continue
             summary = one_line(m.get("summary"), cls.GUARD_LINE_CHARS)
             key = cls._guard_key(summary)
             if not summary or key in seen or summary.endswith(":"):

@@ -32,6 +32,8 @@ from typing import TYPE_CHECKING, Any
 
 import typing_extensions
 
+from cmpnd_ingest.endpoints import Endpoints
+
 from . import authored, field_types, helpers
 from ._runtime_tools import is_react_final_tool, is_runtime_tool
 
@@ -1522,7 +1524,7 @@ def generate_source_zip(
     metric: typing.Callable[..., Any] | None = None,
     *,
     api_key: str | None = None,
-    endpoint: str | None = None,
+    endpoint: str | Endpoints | None = None,
 ) -> bytes:
     """Build the bundle a deploy from Python uploads, checked as :func:`prepare_module` checks it."""
     return prepare_module(module, metric, api_key=api_key, endpoint=endpoint).bundle
@@ -1534,7 +1536,7 @@ def prepare_module(
     *,
     routes: list[dict[str, Any]] | None = None,
     api_key: str | None = None,
-    endpoint: str | None = None,
+    endpoint: str | Endpoints | None = None,
 ) -> authored.PreparedSource:
     """Write ``module``'s files as an authored bundle, and check it as ``cmpnd deploy <file>`` does.
 

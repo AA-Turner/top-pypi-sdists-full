@@ -86,9 +86,11 @@ header_pyi = """\
 typing_imports = """\
 from __future__ import annotations
 import builtins
+import os
 import typing
 from datetime import datetime, date
 from enum import IntEnum, IntFlag, auto
+from types import TracebackType
 from typing import (Any, overload, TypeAlias, Generic, TypeVar, Protocol, ClassVar, final,
     Union, Optional, List, Tuple, Callable, Iterator, Sequence
 )
@@ -96,7 +98,7 @@ try:
     from typing import ParamSpec
 except ImportError:
     from typing_extensions import ParamSpec
-from typing_extensions import Buffer
+from typing_extensions import Buffer, Self
 
 _TwoInts: TypeAlias = Tuple[int, int]
 _ThreeInts: TypeAlias = Tuple[int, int, int]
@@ -192,7 +194,7 @@ class PiWrapperGenerator(generators.WrapperGeneratorBase, FixWxPrefix):
             if parallelDir:
                 # Multiple etg scripts may be writing sections into the same
                 # .pyi file concurrently. Rather than race on that shared
-                # file, stash this script's section for build.py to merge in
+                # file, stash this script's section for build_wxpy.py to merge in
                 # (in the right order) once every script has finished.
                 outDir = os.path.join(parallelDir, 'pyi')
                 os.makedirs(outDir, exist_ok=True)
@@ -450,7 +452,7 @@ class PiWrapperGenerator(generators.WrapperGeneratorBase, FixWxPrefix):
             return
         name = globalVar.pyName or globalVar.name
         valTyp = 'Any'
-        if globalVar.type and isCharString(globalVar.type):
+        if globalVar.type and isCharString(globalVar.type) and not globalVar.encoding:
             valTyp = 'bytes'
         elif guessTypeInt(globalVar):
             valTyp = 'int'
@@ -550,7 +552,10 @@ class PiWrapperGenerator(generators.WrapperGeneratorBase, FixWxPrefix):
         itemIn = self.cleanType(seq['item'], is_input=True)
         methods = [
             'def __len__(self) -> int: ...',
+            '@overload',
             f'def __getitem__(self, index: int, /) -> {item}: ...',
+            '@overload',
+            f'def __getitem__(self, index: slice, /) -> list[{item}]: ...',
             f'def __contains__(self, obj: {itemIn}, /) -> bool: ...',
             # The array classes are iterated with __getitem__, but not all
             # type checkers understand that

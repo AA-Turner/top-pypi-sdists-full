@@ -3,7 +3,7 @@
 import os
 
 from cmdstanpy import _TMPDIR
-from cmdstanpy.cmdstan_args import CmdStanArgs, SamplerArgs
+from cmdstanpy.cmdstan_args import CmdStanArgs, PathfinderArgs, SamplerArgs
 from cmdstanpy.stanfit import RunSet
 from cmdstanpy.utils import EXTENSION
 
@@ -30,6 +30,7 @@ def test_check_repr() -> None:
     assert 'csv_file' in repr(runset)
     assert 'console_msgs' in repr(runset)
     assert 'diagnostics_file' not in repr(runset)
+    assert 'config_file' in repr(runset)
 
 
 def test_check_retcodes() -> None:
@@ -82,7 +83,7 @@ def test_get_err_msgs() -> None:
     assert 'Exception: variable does not exist' in errs
 
 
-def test_output_filenames() -> None:
+def test_output_filenames_one_proc_per_chain() -> None:
     exe = os.path.join(DATAFILES_PATH, 'bernoulli' + EXTENSION)
     jdata = os.path.join(DATAFILES_PATH, 'bernoulli.data.json')
     sampler_args = SamplerArgs()
@@ -94,10 +95,152 @@ def test_output_filenames() -> None:
         data=jdata,
         method_args=sampler_args,
     )
-    runset = RunSet(args=cmdstan_args, chains=4)
-    assert 'bernoulli-' in runset._csv_files[0]
-    assert '_1.csv' in runset._csv_files[0]
-    assert '_4.csv' in runset._csv_files[3]
+    runset = RunSet(args=cmdstan_args, chains=4, one_process_per_chain=True)
+
+    assert all("bernoulli-" in csv_file for csv_file in runset.csv_files)
+    assert all(
+        csv_file.endswith(f"_{id}.csv")
+        for id, csv_file in zip(chain_ids, runset.csv_files)
+    )
+    assert len(runset.stdout_files) == len(chain_ids)
+    assert all(
+        stdout_file.endswith(f"_stdout_{id}.txt")
+        for id, stdout_file in zip(chain_ids, runset.stdout_files)
+    )
+    assert len(runset.config_files) == len(chain_ids)
+    assert all(
+        config_file.endswith(f"_{id}_config.json")
+        for id, config_file in zip(chain_ids, runset.config_files)
+    )
+
+    cmdstan_args_other_files = CmdStanArgs(
+        model_name='bernoulli',
+        model_exe=exe,
+        chain_ids=chain_ids,
+        data=jdata,
+        method_args=sampler_args,
+        save_diagnostics=True,
+        save_profile=True,
+    )
+    runset_other_files = RunSet(
+        args=cmdstan_args_other_files, chains=4, one_process_per_chain=True
+    )
+    assert len(runset_other_files.diagnostic_files) == len(chain_ids)
+    assert all(
+        diag_file.endswith(f"_diagnostic_{id}.csv")
+        for id, diag_file in zip(chain_ids, runset_other_files.diagnostic_files)
+    )
+
+    assert len(runset_other_files.profile_files) == len(chain_ids)
+    assert all(
+        prof_file.endswith(f"_profile_{id}.csv")
+        for id, prof_file in zip(chain_ids, runset_other_files.profile_files)
+    )
+
+
+def test_output_filenames_threading() -> None:
+    exe = os.path.join(DATAFILES_PATH, 'bernoulli' + EXTENSION)
+    jdata = os.path.join(DATAFILES_PATH, 'bernoulli.data.json')
+    sampler_args = SamplerArgs()
+    chain_ids = [1, 2, 3, 4]
+    cmdstan_args = CmdStanArgs(
+        model_name='bernoulli',
+        model_exe=exe,
+        chain_ids=chain_ids,
+        data=jdata,
+        method_args=sampler_args,
+    )
+    runset = RunSet(args=cmdstan_args, chains=4, one_process_per_chain=False)
+
+    assert all("bernoulli-" in csv_file for csv_file in runset.csv_files)
+    assert all(
+        csv_file.endswith(f"_{id}.csv")
+        for id, csv_file in zip(chain_ids, runset.csv_files)
+    )
+    assert len(runset.stdout_files) == 1
+    assert runset.stdout_files[0].endswith("_stdout.txt")
+    # one config for the run, named for the first chain's output file
+    assert len(runset.config_files) == 1
+    assert runset.config_files[0] == runset.csv_files[0].replace(
+        ".csv", "_config.json"
+    )
+
+    # every output file is named explicitly, as a comma-separated list
+    cmd = runset.cmd(0)
+    assert f"file={','.join(runset.csv_files)}" in cmd
+
+    cmdstan_args_other_files = CmdStanArgs(
+        model_name='bernoulli',
+        model_exe=exe,
+        chain_ids=chain_ids,
+        data=jdata,
+        method_args=sampler_args,
+        save_diagnostics=True,
+        save_profile=True,
+    )
+    runset_other_files = RunSet(
+        args=cmdstan_args_other_files, chains=4, one_process_per_chain=False
+    )
+    assert len(runset_other_files.diagnostic_files) == len(chain_ids)
+    assert all(
+        diag_file.endswith(f"_diagnostic_{id}.csv")
+        for id, diag_file in zip(chain_ids, runset_other_files.diagnostic_files)
+    )
+
+    assert len(runset_other_files.profile_files) == 1
+    assert runset_other_files.profile_files[0].endswith("_profile.csv")
+
+
+def test_output_filenames_single_chain() -> None:
+    exe = os.path.join(DATAFILES_PATH, 'bernoulli' + EXTENSION)
+    jdata = os.path.join(DATAFILES_PATH, 'bernoulli.data.json')
+    sampler_args = SamplerArgs()
+    chain_ids = [1]
+    cmdstan_args = CmdStanArgs(
+        model_name='bernoulli',
+        model_exe=exe,
+        chain_ids=chain_ids,
+        data=jdata,
+        method_args=sampler_args,
+    )
+    runset = RunSet(args=cmdstan_args, chains=1, one_process_per_chain=False)
+    base_file = runset._base_outfile
+    assert len(runset.csv_files) == 1
+    assert len(runset.stdout_files) == 1
+    assert runset.csv_files[0].endswith(f"{base_file}.csv")
+    assert runset.stdout_files[0].endswith(f"{base_file}_stdout.txt")
+
+    runset = RunSet(args=cmdstan_args, chains=1, one_process_per_chain=True)
+    base_file = runset._base_outfile
+    assert runset.stdout_files[0].endswith(f"{base_file}_stdout.txt")
+    assert runset.config_files[0].endswith(f"{base_file}_config.json")
+
+    cmdstan_args_other_files = CmdStanArgs(
+        model_name='bernoulli',
+        model_exe=exe,
+        chain_ids=chain_ids,
+        data=jdata,
+        method_args=sampler_args,
+        save_diagnostics=True,
+        save_profile=True,
+    )
+    runset_other_files = RunSet(
+        args=cmdstan_args_other_files, chains=1, one_process_per_chain=False
+    )
+    assert len(runset_other_files.diagnostic_files) == 1
+    assert runset_other_files.diagnostic_files[0].endswith("_diagnostic.csv")
+
+    assert len(runset_other_files.profile_files) == 1
+    assert runset_other_files.profile_files[0].endswith("_profile.csv")
+
+    runset_other_files = RunSet(
+        args=cmdstan_args_other_files, chains=1, one_process_per_chain=True
+    )
+    assert len(runset_other_files.diagnostic_files) == 1
+    assert runset_other_files.diagnostic_files[0].endswith("_diagnostic.csv")
+
+    assert len(runset_other_files.profile_files) == 1
+    assert runset_other_files.profile_files[0].endswith("_profile.csv")
 
 
 def test_commands() -> None:
@@ -117,7 +260,7 @@ def test_commands() -> None:
     assert 'id=4' in runset.cmd(3)
 
 
-def test_save_latent_dynamics() -> None:
+def test_save_diagnostics() -> None:
     exe = os.path.join(DATAFILES_PATH, 'bernoulli' + EXTENSION)
     jdata = os.path.join(DATAFILES_PATH, 'bernoulli.data.json')
     sampler_args = SamplerArgs()
@@ -128,7 +271,7 @@ def test_save_latent_dynamics() -> None:
         chain_ids=chain_ids,
         data=jdata,
         method_args=sampler_args,
-        save_latent_dynamics=True,
+        save_diagnostics=True,
     )
     runset = RunSet(args=cmdstan_args, chains=4)
     assert _TMPDIR in runset.diagnostic_files[0]
@@ -139,7 +282,7 @@ def test_save_latent_dynamics() -> None:
         chain_ids=chain_ids,
         data=jdata,
         method_args=sampler_args,
-        save_latent_dynamics=True,
+        save_diagnostics=True,
         output_dir=os.path.abspath('.'),
     )
     runset = RunSet(args=cmdstan_args, chains=4)
@@ -163,3 +306,62 @@ def test_chain_ids() -> None:
     assert '_11.csv' in runset._csv_files[0]
     assert 'id=14' in runset.cmd(3)
     assert '_14.csv' in runset._csv_files[3]
+
+
+def test_metric_output_filename() -> None:
+    exe = os.path.join(DATAFILES_PATH, 'bernoulli' + EXTENSION)
+    jdata = os.path.join(DATAFILES_PATH, 'bernoulli.data.json')
+
+    # Single chain
+    sampler_args = SamplerArgs()
+    chain_ids = [1]
+    cmdstan_args = CmdStanArgs(
+        model_name='bernoulli',
+        model_exe=exe,
+        chain_ids=chain_ids,
+        data=jdata,
+        method_args=sampler_args,
+    )
+    runset = RunSet(args=cmdstan_args, chains=1)
+    base_file = runset._base_outfile
+    assert len(runset.metric_files) == 1
+    assert runset.metric_files[0].endswith(f"{base_file}_metric.json")
+
+    # Multi-chain
+    chain_ids = [1, 2]
+    cmdstan_args = CmdStanArgs(
+        model_name='bernoulli',
+        model_exe=exe,
+        chain_ids=chain_ids,
+        data=jdata,
+        method_args=sampler_args,
+    )
+    runset = RunSet(args=cmdstan_args, chains=2)
+    assert len(runset.metric_files) == 2
+    correct_output_files = [
+        f.endswith(f"{base_file}_{i}_metric.json")
+        for i, f in zip(chain_ids, runset.metric_files)
+    ]
+    assert all(correct_output_files)
+
+    # CmdStan names the metric after each chain's output file, so a
+    # single-process run uses the same names as one process per chain.
+    runset = RunSet(args=cmdstan_args, chains=2, one_process_per_chain=False)
+    assert len(runset.metric_files) == 2
+    assert all(
+        f.endswith(f"{base_file}_{i}_metric.json")
+        for i, f in zip(chain_ids, runset.metric_files)
+    )
+
+    # Non-sampler
+    pf_args = PathfinderArgs()
+    chain_ids = [1]
+    cmdstan_args = CmdStanArgs(
+        model_name='bernoulli',
+        model_exe=exe,
+        chain_ids=chain_ids,
+        data=jdata,
+        method_args=pf_args,
+    )
+    runset = RunSet(args=cmdstan_args, chains=1)
+    assert len(runset.metric_files) == 0

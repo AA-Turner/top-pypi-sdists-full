@@ -507,6 +507,9 @@ fn completion_hook_state(point: HookPoint) -> HarnessState {
     let completion_action_id = crate::core::action_id::completion("checkpoint-fixture-task", 2, 3);
     let action_id = hook_action_id(&completion_action_id, point);
     let hook_binding_ids = vec![format!("hook-{point:?}")];
+    let candidate = completion_candidate();
+    let context = crate::core::features::compaction::reply_context_usage(&state, &candidate)
+        .expect("the fixture context measures");
     let pending = match point {
         HookPoint::PreLlmCall => PendingLifecycleHook::PreLlmCall {
             action_id,
@@ -517,13 +520,15 @@ fn completion_hook_state(point: HookPoint) -> HarnessState {
             action_id,
             hook_binding_ids,
             completion_action_id,
-            candidate: completion_candidate(),
+            candidate: candidate.clone(),
+            context: context.clone(),
         },
         HookPoint::PostAgentTurn => PendingLifecycleHook::PostAgentTurn {
             action_id,
             hook_binding_ids,
             completion_action_id,
-            candidate: completion_candidate(),
+            candidate: candidate.clone(),
+            context: context.clone(),
         },
         point => panic!("unsupported completion-hook fixture point: {point:?}"),
     };

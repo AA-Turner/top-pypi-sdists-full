@@ -121,6 +121,7 @@ from .literals import (
     DatabaseConfigurationRollbackStatusType,
     DataDistributionTypeType,
     DataSourceNameType,
+    DcgmMetricLevelType,
     DeepHealthCheckTypeType,
     DetailedAlgorithmStatusType,
     DetailedModelPackageStatusType,
@@ -159,6 +160,7 @@ from .literals import (
     GlobalInferenceGatewayMemberStatusType,
     GlobalInferenceGatewayStatusType,
     HomeEfsFileSystemCreationType,
+    HostMetricLevelType,
     HubContentSortByType,
     HubContentStatusType,
     HubContentSupportStatusType,
@@ -258,6 +260,8 @@ from .literals import (
     MonitoringScheduleSortKeyType,
     MonitoringTypeType,
     MoveClusterNodesErrorCodeType,
+    NcclMetricLevelType,
+    NetworkMetricLevelType,
     NodeUnavailabilityTypeType,
     NotebookInstanceAcceleratorTypeType,
     NotebookInstanceLifecycleConfigSortKeyType,
@@ -914,6 +918,7 @@ __all__ = (
     "DatabaseConfigurationMetadataTypeDef",
     "DatasetDefinitionTypeDef",
     "DatasetSourceTypeDef",
+    "DcgmMetricsTypeDef",
     "DebugHookConfigOutputTypeDef",
     "DebugHookConfigTypeDef",
     "DebugHookConfigUnionTypeDef",
@@ -1212,6 +1217,7 @@ __all__ = (
     "DestinationTypeDef",
     "DetachClusterNodeVolumeRequestTypeDef",
     "DetachClusterNodeVolumeResponseTypeDef",
+    "DetailedObservabilityConfigTypeDef",
     "DeviceDeploymentSummaryTypeDef",
     "DeviceFleetSummaryTypeDef",
     "DeviceSelectionConfigOutputTypeDef",
@@ -1355,6 +1361,7 @@ __all__ = (
     "HiddenSageMakerImageOutputTypeDef",
     "HiddenSageMakerImageTypeDef",
     "HolidayConfigAttributesTypeDef",
+    "HostMetricsTypeDef",
     "HubAccessConfigTypeDef",
     "HubContentDependencyTypeDef",
     "HubContentInfoTypeDef",
@@ -1983,6 +1990,7 @@ __all__ = (
     "MoveClusterNodesRequestTypeDef",
     "MoveClusterNodesResponseTypeDef",
     "MultiModelConfigTypeDef",
+    "NcclMetricsTypeDef",
     "NeoVpcConfigOutputTypeDef",
     "NeoVpcConfigTypeDef",
     "NeoVpcConfigUnionTypeDef",
@@ -1990,6 +1998,7 @@ __all__ = (
     "NetworkConfigOutputTypeDef",
     "NetworkConfigTypeDef",
     "NetworkConfigUnionTypeDef",
+    "NetworkMetricsTypeDef",
     "NodeAdditionResultTypeDef",
     "NotebookInstanceLifecycleConfigSummaryTypeDef",
     "NotebookInstanceLifecycleHookTypeDef",
@@ -4135,6 +4144,10 @@ class RedshiftDatasetDefinitionTypeDef(TypedDict):
     OutputCompression: NotRequired[RedshiftResultCompressionTypeType]
 
 
+class DcgmMetricsTypeDef(TypedDict):
+    MetricLevel: DcgmMetricLevelType
+
+
 class DebugRuleConfigurationOutputTypeDef(TypedDict):
     RuleConfigurationName: str
     RuleEvaluatorImage: str
@@ -5243,6 +5256,18 @@ class DetachClusterNodeVolumeRequestTypeDef(TypedDict):
     ClusterArn: str
     NodeId: str
     VolumeId: str
+
+
+class HostMetricsTypeDef(TypedDict):
+    MetricLevel: HostMetricLevelType
+
+
+class NcclMetricsTypeDef(TypedDict):
+    MetricLevel: NcclMetricLevelType
+
+
+class NetworkMetricsTypeDef(TypedDict):
+    MetricLevel: NetworkMetricLevelType
 
 
 class DeviceDeploymentSummaryTypeDef(TypedDict):
@@ -11775,6 +11800,13 @@ class DesiredWeightAndCapacityTypeDef(TypedDict):
     ServerlessUpdateConfig: NotRequired[ProductionVariantServerlessUpdateConfigTypeDef]
 
 
+class DetailedObservabilityConfigTypeDef(TypedDict):
+    DcgmMetrics: NotRequired[DcgmMetricsTypeDef]
+    HostMetrics: NotRequired[HostMetricsTypeDef]
+    NcclMetrics: NotRequired[NcclMetricsTypeDef]
+    NetworkMetrics: NotRequired[NetworkMetricsTypeDef]
+
+
 class ListStageDevicesResponseTypeDef(TypedDict):
     DeviceDeploymentSummaries: list[DeviceDeploymentSummaryTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
@@ -16568,6 +16600,7 @@ class DescribeTrainingJobResponseTypeDef(TypedDict):
     MlflowDetails: MlflowDetailsTypeDef
     ProgressInfo: TrainingProgressInfoTypeDef
     OutputModelPackageArn: str
+    DetailedObservabilityConfig: DetailedObservabilityConfigTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
 
 
@@ -17673,6 +17706,7 @@ class CreateTrainingJobRequestTypeDef(TypedDict):
     ServerlessJobConfig: NotRequired[ServerlessJobConfigTypeDef]
     MlflowConfig: NotRequired[MlflowConfigTypeDef]
     ModelPackageConfig: NotRequired[ModelPackageConfigTypeDef]
+    DetailedObservabilityConfig: NotRequired[DetailedObservabilityConfigTypeDef]
 
 
 class HyperParameterTrainingJobDefinitionTypeDef(TypedDict):

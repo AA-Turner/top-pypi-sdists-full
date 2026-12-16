@@ -676,6 +676,20 @@ fn assign_links(items: &mut [TextItem], links: &[PdfLink]) {
     const MULTILINE_DROP_FACTOR: f32 = 1.8;
     for link in links {
         let r = &link.rect;
+        // Styled output renders an item's weight pieces, so each takes the link it sits in.
+        for piece in items.iter_mut().flat_map(|it| it.style_pieces.iter_mut()) {
+            let cx = piece.x + piece.width / 2.0;
+            let cy = piece.y + piece.height / 2.0;
+            if piece.link.is_none()
+                && cx >= r.left
+                && cx <= r.right
+                && cy >= r.top
+                && cy <= r.bottom
+                && (r.bottom - r.top) <= MULTILINE_DROP_FACTOR * piece.height
+            {
+                piece.link = Some(link.uri.clone());
+            }
+        }
         let covered: Vec<usize> = items
             .iter()
             .enumerate()
@@ -937,7 +951,16 @@ fn assign_text_decorations(items: &mut [TextItem], graphics: &[GraphicPrimitive]
     // 3. Materialize `style_pieces` for items with mixed per-word strike/underline
     for (idx, item) in items.iter_mut().enumerate() {
         let wf = &word_flags[idx];
-        if wf.is_empty() || !item.style_pieces.is_empty() {
+        if !item.style_pieces.is_empty() {
+            // Weight pieces: split each further where its words' decorations change.
+            let pieces = std::mem::take(&mut item.style_pieces);
+            for piece in pieces {
+                item.style_pieces
+                    .extend(decorate_weight_piece(piece, &item.words, wf, item));
+            }
+            continue;
+        }
+        if wf.is_empty() {
             continue;
         }
         let first = wf[0];
@@ -980,6 +1003,63 @@ fn assign_text_decorations(items: &mut [TextItem], graphics: &[GraphicPrimitive]
         item.underline = false;
         item.style_pieces = pieces;
     }
+}
+
+/// A weight piece with the strike / underline of the item's words inside it, split where they
+/// change. A piece whose words reach past its edges (a weight switch inside a word) takes its
+/// words' majority instead.
+fn decorate_weight_piece(
+    mut piece: TextItem,
+    words: &[WordBox],
+    flags: &[(bool, bool)],
+    item: &TextItem,
+) -> Vec<TextItem> {
+    let (x0, x1) = (piece.x, piece.x + piece.width);
+    let inside: Vec<(&WordBox, (bool, bool))> = words
+        .iter()
+        .zip(flags.iter().copied())
+        .filter(|(w, _)| (x0..=x1).contains(&(w.x + w.width * 0.5)))
+        .collect();
+    let Some(&(_, first)) = inside.first() else {
+        piece.strike = item.strike;
+        piece.underline = item.underline;
+        return vec![piece];
+    };
+    let whole = inside
+        .iter()
+        .all(|(w, _)| w.x >= x0 - 0.5 && w.x + w.width <= x1 + 0.5)
+        && inside
+            .iter()
+            .map(|(w, _)| w.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" ")
+            == piece.text;
+    if !whole || inside.iter().all(|&(_, f)| f == first) {
+        let n = inside.len();
+        piece.strike = inside.iter().filter(|(_, f)| f.0).count() * 2 > n;
+        piece.underline = inside.iter().filter(|(_, f)| f.1).count() * 2 > n;
+        return vec![piece];
+    }
+    let mut out: Vec<TextItem> = Vec::new();
+    for group in inside.chunk_by(|a, b| a.1 == b.1) {
+        let text = group
+            .iter()
+            .map(|(w, _)| w.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        let left = group.iter().map(|(w, _)| w.x).fold(f32::INFINITY, f32::min);
+        let right = group
+            .iter()
+            .map(|(w, _)| w.x + w.width)
+            .fold(f32::NEG_INFINITY, f32::max);
+        let mut sub = piece.clone();
+        sub.text = text;
+        sub.x = left;
+        sub.width = (right - left).max(0.0);
+        (sub.strike, sub.underline) = group[0].1;
+        out.push(sub);
+    }
+    out
 }
 
 /// Mark text items whose vertical *middle* band is crossed by a thin horizontal
@@ -2015,6 +2095,91 @@ fn tracking_line(
     out.1.extend((start..end).map(|k| (k, tracking)));
 }
 
+/// Word spaces PDFium never puts on the text page. Word exports often draw the space
+/// between a heading number and its title as its own text object (`(51-8.1)Tj 1.39 0 Td
+/// ( )Tj 0.16 0 Td (Savings...)Tj`). When the font's space glyph has no outline, that
+/// object's box has zero width and PDFium skips it, so the gap is left to PDFium's own
+/// space heuristic, which misses a word space set narrower than usual ("51-8.1Savings").
+/// The skipped object still marks the word break: this keeps the viewport origin of every
+/// top-level zero-width text object that draws at least one glyph, so the missing-space
+/// recovery can honour it. Objects that draw nothing (an empty `()Tj`, or a `BT`…`ET` that
+/// only sets a font, which many generators emit mid-word) are not word breaks, and neither
+/// is a space marked as standing for other text: InDesign draws one at each hyphenation
+/// point inside `/Span << /ActualText (\xAD) >>` ("com-parability"). Nor is a thin space
+/// (`/ActualText <feff2009>`), which PMC sets around operators ("n = 7,505", "< 0.001") where
+/// the text has none. Built only when the recovery first needs it, once per page for both
+/// extraction passes.
+struct DroppedSpaces {
+    /// (y, x, content-stream index) of each such object, sorted by y.
+    origins: Vec<(f32, f32, usize)>,
+    /// Content-stream index of every top-level text object, by `PageObject::id`.
+    order: std::collections::HashMap<usize, usize>,
+}
+
+/// Thin, hair, six-per-em and narrow no-break spaces: spacing inside a token, not a word
+/// break.
+fn is_thin_space(c: char) -> bool {
+    matches!(c, '\u{2006}' | '\u{2009}' | '\u{200A}' | '\u{202F}')
+}
+
+impl DroppedSpaces {
+    fn new(page: &Page, vp_xform: &pdfium::ViewportTransform) -> Self {
+        let mut origins = Vec::new();
+        let mut order = std::collections::HashMap::new();
+        for index in 0..page.object_count() {
+            let Some(object) = page.object(index) else {
+                continue;
+            };
+            if object.kind() != pdfium::PageObjectKind::Text {
+                continue;
+            }
+            order.insert(object.id(), index);
+            let Some(b) = object.bounds() else {
+                continue;
+            };
+            if (b.right - b.left).abs() < 0.01
+                && (b.top - b.bottom).abs() < 0.01
+                && object.glyph_codes().is_some_and(|c| !c.is_empty())
+                && object.actual_text().is_none_or(|t| {
+                    !t.is_empty() && t.chars().all(|c| c.is_whitespace() && !is_thin_space(c))
+                })
+            {
+                let (x, y) = vp_xform.transform_point(b.left, b.bottom);
+                origins.push((y, x, index));
+            }
+        }
+        origins.sort_by(|a, b| a.0.total_cmp(&b.0));
+        Self { origins, order }
+    }
+
+    /// Whether a skipped text object sits on `baseline` (within `y_tol`) with its origin
+    /// after `after` and no further than `before` along the line, and is drawn between the
+    /// objects of the two glyphs around the gap (`prev_object`, `next_object`). The content
+    /// order keeps a space object that belongs to other text (a cell's trailing space under a
+    /// right-aligned number, say) from splitting a word it happens to lie inside.
+    fn between(
+        &self,
+        baseline: f32,
+        y_tol: f32,
+        (after, before): (f32, f32),
+        (prev_object, next_object): (Option<usize>, Option<usize>),
+    ) -> bool {
+        let (Some(&prev), Some(&next)) = (
+            prev_object.and_then(|o| self.order.get(&o)),
+            next_object.and_then(|o| self.order.get(&o)),
+        ) else {
+            return false;
+        };
+        let start = self
+            .origins
+            .partition_point(|&(y, _, _)| y < baseline - y_tol);
+        self.origins[start..]
+            .iter()
+            .take_while(|&&(y, _, _)| y <= baseline + y_tol)
+            .any(|&(_, x, index)| x > after && x <= before && prev < index && index < next)
+    }
+}
+
 /// The same subsets' "ft" ligature reads as ">" ("Wirtscha>skriminalität"): a ligature-wide
 /// ">" with lowercase letters on both sides.
 fn misdecoded_ft_ligature(
@@ -2163,14 +2328,15 @@ fn extract_page_text_items(
         output_options,
         math_chars,
     );
-    let (items, cal, tight) = extract_page_text_items_pass(args, None)?;
+    let dropped_spaces = std::cell::OnceCell::new();
+    let (items, cal, tight) = extract_page_text_items_pass(args, &dropped_spaces, None)?;
     if !tight {
         return Ok(items);
     }
     // A font set tighter than its space metric is only known once the page has shown a few
     // of its spaces, so the words before that fused ("believeIamjust"); read the page once
     // more with the calibration known from the start.
-    let (items, _, _) = extract_page_text_items_pass(args, Some(cal))?;
+    let (items, _, _) = extract_page_text_items_pass(args, &dropped_spaces, Some(cal))?;
     Ok(items)
 }
 
@@ -2186,6 +2352,7 @@ fn extract_page_text_items_pass(
         &ExtractionOutputOptions,
         &std::collections::HashSet<i32>,
     ),
+    dropped_spaces: &std::cell::OnceCell<DroppedSpaces>,
     seed_cal: Option<SpaceCal>,
 ) -> Result<(Vec<TextItem>, SpaceCal, bool), LiteParseError> {
     let ExtractionOutputOptions {
@@ -2628,9 +2795,9 @@ fn extract_page_text_items_pass(
             // text it follows. A declared size change alone is no script: producers draw the same
             // visible text with different size / matrix pairs ("290-300." after a reference's
             // "Nat. Energy 2018, 3,"), and splitting those let projection misplace the piece.
-            let size_break = split_scripts
-                && seg.font_height.is_some_and(|sh| {
-                    let m = obj_meta.meta_for(&ch, cv.text_object());
+            let (size_break, weight_switch) = if split_scripts {
+                let m = obj_meta.meta_for(&ch, cv.text_object());
+                let size_break = seg.font_height.is_some_and(|sh| {
                     let fh = if m.font_size > 0.0 {
                         m.scale_y.map(|sy| m.font_size * sy)
                     } else {
@@ -2646,6 +2813,30 @@ fn extract_page_text_items_pass(
                             sh > 0.0 && fh > 0.0 && (fh < sh * 0.78 || sh < fh * 0.78)
                         })
                 });
+                // A switch between bold and regular type keeps the run whole, so every
+                // consumer sees the same item; styled output renders its pieces.
+                let (name, weight, flags) = seg.run_font();
+                let weight_switch = (name != m.font_name.as_deref()
+                    || weight != m.font_weight
+                    || flags != m.font_flags)
+                    && crate::projection::font_is_bold(name, weight, flags)
+                        != crate::projection::font_is_bold(
+                            m.font_name.as_deref(),
+                            m.font_weight,
+                            m.font_flags,
+                        );
+                (size_break, weight_switch.then_some(m))
+            } else {
+                (false, None)
+            };
+            seg.pending_weight_run = weight_switch.map(|m| WeightRun {
+                start: 0,
+                left: vp_loose.left,
+                prev_right: 0.0,
+                font_name: m.font_name.clone(),
+                font_weight: m.font_weight,
+                font_flags: m.font_flags,
+            });
             if !y_overlap || line_changed || gap >= MAX_INLINE_GAP || dot_leader_break || size_break
             {
                 // A break for the size step alone into smaller type: the run keeps its host's band.
@@ -2774,7 +2965,30 @@ fn extract_page_text_items_pass(
                         .map(|cal| cal.max(0.12 * em_vp))
                         .unwrap_or(0.35 * em_vp)
                 };
-                if both_alnum && thresh > 0.0 && loose_gap > thresh {
+                // A space the PDF draws as its own zero-width object (see `DroppedSpaces`):
+                // the glyph after it starts past the previous glyph, so the word break is real
+                // even when the gap is narrower than the threshold above.
+                let next_object = cv.text_object().map(|o| o as usize);
+                let drawn_space = || {
+                    loose_gap > 0.0
+                        // a space object lies between two different text objects; checked
+                        // first so a gap inside one object never builds the page scan
+                        && seg.last_char_object.is_some_and(|o| Some(o) != next_object)
+                        && next_object.is_some()
+                        && seg.rotation_deg.abs() < 1.0
+                        && !seg.dir_is_rtl(c)
+                        && baseline.is_some_and(|b| {
+                            dropped_spaces
+                                .get_or_init(|| DroppedSpaces::new(page, &vp_xform))
+                                .between(
+                                    b,
+                                    0.2 * em_vp,
+                                    (seg.last_char_loose_left, vp_loose.left.min(vp_strict.left)),
+                                    (seg.last_char_object, next_object),
+                                )
+                        })
+                };
+                if (both_alnum && thresh > 0.0 && loose_gap > thresh) || drawn_space() {
                     seg.text.push(' ');
                     seg.break_word();
                 }
@@ -4642,6 +4856,8 @@ struct SegmentBuilder {
     // that matches the segment's writing direction.
     last_char_left: f32,
     last_char_loose_left: f32,
+    // Text object that drew the last char (`PageObject::id`); `None` for a generated one.
+    last_char_object: Option<usize>,
     // Writing direction of the segment, latched from its first strong-direction
     // character. Stays `None` through leading neutrals (digits, punctuation) so
     // a segment opening with "(" still picks up RTL from the Hebrew/Arabic
@@ -4707,6 +4923,21 @@ struct SegmentBuilder {
     // The last run that took a host band: (top, bottom, right edge), so a later small-type
     // segment continuing it ("LC" "50" ... "(mg/L)", other cells drawn in between) takes it too.
     last_script: Option<(f32, f32, f32)>,
+    // Runs after a switch between bold and regular type (the first run is the segment's own
+    // font), and the run the next pushed char opens. `flush` turns them into `style_pieces`.
+    weight_runs: Vec<WeightRun>,
+    pending_weight_run: Option<WeightRun>,
+}
+
+/// A run of one weight inside a segment: its byte start in `text`, its frame-space left edge, the
+/// right edge of the run before it, and its font.
+struct WeightRun {
+    start: usize,
+    left: f32,
+    prev_right: f32,
+    font_name: Option<String>,
+    font_weight: Option<i32>,
+    font_flags: Option<i32>,
 }
 
 impl SegmentBuilder {
@@ -4721,6 +4952,7 @@ impl SegmentBuilder {
             last_char_loose_right: f32::MIN,
             last_char_left: f32::MAX,
             last_char_loose_left: f32::MAX,
+            last_char_object: None,
             dir_rtl: None,
             last_char_bottom: f32::MIN,
             last_char_baseline: None,
@@ -4762,7 +4994,66 @@ impl SegmentBuilder {
             rtl_spans: Vec::new(),
             host_band: None,
             last_script: None,
+            weight_runs: Vec::new(),
+            pending_weight_run: None,
         }
+    }
+
+    /// The font of the run the segment is currently in.
+    fn run_font(&self) -> (Option<&str>, Option<i32>, Option<i32>) {
+        match self.weight_runs.last() {
+            Some(r) => (r.font_name.as_deref(), r.font_weight, r.font_flags),
+            None => (self.font_name.as_deref(), self.font_weight, self.font_flags),
+        }
+    }
+
+    /// Split the item into `style_pieces` at its weight runs. Upright left-to-right runs only:
+    /// the pieces are placed by x.
+    fn weight_pieces(&self, item: &TextItem) -> Vec<TextItem> {
+        if self.weight_runs.is_empty()
+            || self.frame != RunFrame::Viewport
+            || self.dir_rtl == Some(true)
+            || !self.rtl_spans.is_empty()
+        {
+            return Vec::new();
+        }
+        let first = WeightRun {
+            start: 0,
+            left: self.vp_left,
+            prev_right: 0.0,
+            font_name: self.font_name.clone(),
+            font_weight: self.font_weight,
+            font_flags: self.font_flags,
+        };
+        let runs: Vec<&WeightRun> = std::iter::once(&first).chain(&self.weight_runs).collect();
+        let mut pieces = Vec::with_capacity(runs.len());
+        for (i, run) in runs.iter().enumerate() {
+            let end = runs.get(i + 1).map_or(self.text.len(), |r| r.start);
+            let Some(text) = self.text.get(run.start..end).map(str::trim) else {
+                return Vec::new();
+            };
+            if text.is_empty() {
+                continue;
+            }
+            let right = runs.get(i + 1).map_or(self.vp_right, |r| r.prev_right);
+            let mut piece = item.clone();
+            piece.text = text.to_string();
+            piece.x = run.left;
+            piece.width = (right - run.left).max(0.0);
+            piece.font_name = run.font_name.clone();
+            piece.font_weight = run.font_weight;
+            piece.font_flags = run.font_flags;
+            piece.words = Vec::new();
+            piece.char_codes = Vec::new();
+            pieces.push(piece);
+        }
+        let bold = |p: &TextItem| {
+            crate::projection::font_is_bold(p.font_name.as_deref(), p.font_weight, p.font_flags)
+        };
+        if pieces.len() < 2 || pieces.iter().all(|p| bold(p) == bold(&pieces[0])) {
+            return Vec::new();
+        }
+        pieces
     }
 
     /// Extend the currently-open word with a character's loose box, opening a
@@ -4931,6 +5222,7 @@ impl SegmentBuilder {
         self.last_char_loose_right = vp_loose.right;
         self.last_char_left = vp_strict.left;
         self.last_char_loose_left = vp_loose.left;
+        self.last_char_object = cv.text_object().map(|o| o as usize);
         self.last_char_bottom = vp_strict.bottom;
         self.last_char_baseline = baseline;
         self.last_char_loose_height = (vp_loose.bottom - vp_loose.top).abs();
@@ -5048,6 +5340,11 @@ impl SegmentBuilder {
             self.char_count += 1;
             return;
         }
+        if let Some(mut run) = self.pending_weight_run.take() {
+            run.start = self.text.len();
+            run.prev_right = self.last_char_loose_right;
+            self.weight_runs.push(run);
+        }
         self.text.push(c);
         if crate::bidi::is_rtl_char(c) {
             self.rtl_spans
@@ -5082,6 +5379,7 @@ impl SegmentBuilder {
             self.last_char_loose_right = vp_loose.right;
             self.last_char_left = vp_strict.left;
             self.last_char_loose_left = vp_loose.left;
+            self.last_char_object = cv.text_object().map(|o| o as usize);
             self.last_char_bottom = vp_strict.bottom;
             self.last_char_baseline = baseline;
             self.last_char_loose_height = (vp_loose.bottom - vp_loose.top).abs();
@@ -5314,7 +5612,7 @@ impl SegmentBuilder {
                 }
             }
 
-            items.push(TextItem {
+            let mut item = TextItem {
                 text: trimmed.to_string(),
                 x: bbox.left,
                 y: bbox.top,
@@ -5358,7 +5656,9 @@ impl SegmentBuilder {
                 script_geom,
                 math: false,
                 words: std::mem::take(&mut self.words),
-            });
+            };
+            item.style_pieces = self.weight_pieces(&item);
+            items.push(item);
         }
 
         let mut reversed_items = std::mem::take(&mut self.reversed_items);

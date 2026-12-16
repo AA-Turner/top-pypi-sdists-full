@@ -45,9 +45,9 @@ def test_a_lineage_id_with_a_space_or_a_quote_cannot_break_out_of_the_line():
         assert odd in tokenize(hint["command"])
 
 
-def test_a_person_review_needs_an_instruction_and_a_checklist_step_a_note():
+def test_a_review_step_and_a_checklist_step_each_need_a_note():
     found = {hint["id"]: hint for hint in hints_for([step("review_people", manual=True), step("concepts", manual=True)], next_stage=None)}
-    assert set(found["stories.next.review-step"]["needs"]) == {"--note", "--on-instruction-of", "--quote"}
+    assert set(found["stories.next.review-step"]["needs"]) == {"--note"}
     assert set(found["stories.next.checklist-step"]["needs"]) == {"--note"} and "--step concepts" in found["stories.next.checklist-step"]["command"]
 
 
@@ -64,7 +64,7 @@ def test_the_board_stage_after_the_current_one_is_a_set_stage_hint_and_the_last_
 def test_a_story_write_answers_with_the_same_hints():
     facts = hint_facts("story-1", CURRENT, [step("draft")], next_stage=None)
     found = select(Facts("stories save-revision", result={"nextSteps": {"stage": "reporting", "next": {"key": "draft"}, "skipped": [], **facts}}))
-    assert [hint["id"] for hint in found] == ["stories.preview.after-save", "stories.next.draft"] and "suggest" not in facts
+    assert [hint["id"] for hint in found] == ["stories.preview.after-save", "stories.preview.link.after-save", "stories.next.draft"] and "suggest" not in facts
 
 
 def test_step_templates_print_grammar_commands():

@@ -31,6 +31,10 @@ NETWORK_FSTYPES = frozenset({
     "fuse.sshfs", "fuse.s3fs", "fuse.gcsfuse", "fuse.juicefs", "fuse.rclone", "fuse.mountpoint-s3",  # FUSE remotes
 })
 
+#: A VM's share of its own host's folders: network storage to the kernel, but usually one machine's durable home,
+#: so the outbox stays there (`get_multi_host_fstype`), as its locks count as reaching (DESIGN.md).
+VM_SHARE_FSTYPES = frozenset({"virtiofs", "9p"})
+
 #: Shared filesystems whose locks stop at this host whatever the mount options say: the server or FUSE daemon
 #: implements no locking, so the kernel grants every lock locally.
 _HOST_LOCAL_LOCK_FSTYPES = frozenset({
@@ -174,6 +178,13 @@ def get_network_fstype(path: str | Path) -> str | None:
     except Exception:  # noqa: BLE001 -- a hint, never a failure
         return None
     return fstype if fstype in NETWORK_FSTYPES else None
+
+
+def get_multi_host_fstype(path: str | Path) -> str | None:
+    """`get_network_fstype`, but None for a VM's share of its own host's folders (`VM_SHARE_FSTYPES`): the type
+    of storage other machines may mount too, where the outbox does not stay (audit 12-13 D11)."""
+    fstype = get_network_fstype(path)
+    return None if fstype in VM_SHARE_FSTYPES else fstype
 
 
 def are_locks_host_local(path: str | Path, kind: LockKind = LockKind.FLOCK) -> bool:

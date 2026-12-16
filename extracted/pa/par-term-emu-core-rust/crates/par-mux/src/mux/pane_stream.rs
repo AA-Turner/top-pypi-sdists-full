@@ -99,7 +99,7 @@ impl StreamReader {
                         return Err(io::Error::new(
                             io::ErrorKind::InvalidData,
                             "daemon line exceeded the stream budget",
-                        ))
+                        ));
                     }
                     Err(err) if is_poll_wake(&err) => continue,
                     Err(err) => return Err(err),
@@ -211,6 +211,12 @@ pub fn open(
     target: &str,
     control: bool,
 ) -> io::Result<(StreamReader, Option<StreamWriter>)> {
+    // PM-001: the wire is line-based; an unvalidated target with a newline
+    // pasted a second command line onto the daemon connection and the
+    // daemon executed it. The shared grammar refuses it before the
+    // connect, so a bad target contributes no bytes to any socket.
+    let wire = crate::mux::ipc::wire_target(target)
+        .map_err(|message| io::Error::new(io::ErrorKind::InvalidInput, message))?;
     let stream = connect_local_stream(socket)?;
     let mut writer = stream.try_clone()?;
     let verb = if control {
@@ -218,7 +224,7 @@ pub fn open(
     } else {
         "observe-pane"
     };
-    writeln!(writer, "{verb} -t {target}")?;
+    writeln!(writer, "{verb} -t {wire}")?;
     writer.flush()?;
     let reader = StreamReader {
         reader: BufReader::new(stream),
@@ -287,6 +293,9 @@ pub struct StreamOptions {
     pub size: Option<(u16, u16)>,
     /// Write no seed: stdout carries only the output that follows.
     pub no_seed: bool,
+    /// Bound the wait for the seed reply (PM-007); the client's normal
+    /// reply budget applies when `None`. Test seam.
+    pub seed_timeout: Option<Duration>,
 }
 
 /// Refuse a `--size` the daemon's `refresh-client -C` would refuse, so the
@@ -320,6 +329,12 @@ enum Wake {
 /// it; returning drops the connection, which withdraws a controller's
 /// size contribution daemon-side.
 pub fn run(socket: &Path, target: &str, options: &StreamOptions) -> i32 {
+    // Refuse a bad target before the connect with a message naming it —
+    // the open() error path would otherwise read as "no daemon" (PM-001).
+    if let Err(message) = crate::mux::ipc::wire_target(target) {
+        eprintln!("par-mux: {message}");
+        return 1;
+    }
     let (mut reader, mut writer) = match open(socket, target, options.control) {
         Ok(opened) => opened,
         Err(err) => {
@@ -350,8 +365,27 @@ pub fn run(socket: &Path, target: &str, options: &StreamOptions) -> i32 {
     loop {
         let received = if draining {
             wake.recv_timeout(DRAIN_TIMEOUT).map_err(|_| ())
-        } else {
+        } else if seeded {
             wake.recv().map_err(|_| ())
+        } else {
+            // PM-007: a daemon that accepts but never sends the seed reply
+            // must not park the observe/control client forever — the
+            // prelude shares the client's 10s reply budget (exit 2).
+            let budget = options
+                .seed_timeout
+                .unwrap_or(crate::mux::client::REPLY_TIMEOUT);
+            match wake.recv_timeout(budget) {
+                Ok(wake) => Ok(wake),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    eprintln!(
+                        "par-mux: no stream reply from {} within {:?}",
+                        socket.display(),
+                        budget
+                    );
+                    return 2;
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Err(()),
+            }
         };
         let event = match received {
             Ok(Wake::Event(Ok(Some(event)))) => event,
@@ -545,6 +579,74 @@ mod tests {
         assert_eq!(check_size((1000, 500)), Ok((1000, 500)));
         assert!(check_size((1001, 500)).unwrap_err().contains("1000x500"));
         assert!(check_size((80, 501)).is_err());
+    }
+
+    /// PM-001: a target with a control byte is refused by the shared wire
+    /// grammar before any socket work; the injection line from round 2's
+    /// control -t finding contributes no bytes to any connection.
+    #[test]
+    fn a_target_with_a_control_byte_is_refused_before_connecting() {
+        let injection = "%0\nnew-session -d -s INJ2";
+        // The shared grammar refuses it.
+        assert!(crate::mux::ipc::wire_target(injection).is_err());
+        // open() surfaces it as InvalidInput even though the socket path is
+        // nonexistent — proof the refusal happens before the connect (a
+        // connect failure on a missing socket would be NotFound).
+        let err = match open(Path::new("/nonexistent/pm001.sock"), injection, true) {
+            Err(err) => err,
+            Ok(_) => panic!("injected target not refused"),
+        };
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+        assert!(err.to_string().contains("invalid pane target"));
+        // run() refuses it with exit 1 without touching any socket.
+        assert_eq!(
+            run(
+                Path::new("/nonexistent/pm001.sock"),
+                injection,
+                &StreamOptions::default()
+            ),
+            1
+        );
+        // The empty target refuses the same way.
+        let err = match open(Path::new("/nonexistent/pm001.sock"), "", false) {
+            Err(err) => err,
+            Ok(_) => panic!("empty target not refused"),
+        };
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+    }
+
+    /// PM-007: a daemon that accepts the connection but never sends the
+    /// seed reply must not park the observe/control client forever — the
+    /// prelude shares the client's reply budget and exits 2.
+    #[test]
+    fn a_daemon_that_never_seeds_does_not_park_observe_forever() {
+        #[cfg(unix)]
+        use interprocess::local_socket::traits::Listener as _;
+        let base = tempfile::tempdir().unwrap();
+        let path = base.path().join("silent.sock");
+        let listener = crate::mux::bind_local_listener(&path).unwrap();
+        let held = std::thread::spawn(move || {
+            let _conn = listener.accept().unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(2500));
+        });
+        let started = std::time::Instant::now();
+        let code = run(
+            &path,
+            "%0",
+            &StreamOptions {
+                control: false,
+                size: None,
+                no_seed: false,
+                seed_timeout: Some(std::time::Duration::from_millis(400)),
+            },
+        );
+        assert_eq!(code, 2);
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(2),
+            "the seed wait outlived its budget ({:?})",
+            started.elapsed()
+        );
+        held.join().unwrap();
     }
 
     fn feed(decoder: &mut StreamDecoder, lines: &[&str]) -> Vec<StreamEvent> {

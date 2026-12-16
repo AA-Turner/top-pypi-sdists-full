@@ -32,7 +32,7 @@ use crate::config::{OutputFormat, load_config};
 use crate::discover::{discover_for_listing, rebase};
 use crate::engine::find_unused;
 use crate::external::{interpreter_environment, path_environment};
-use crate::models::Finding;
+use crate::models::{Finding, Level, Rule};
 use crate::modules::resolve;
 use crate::timings::Timings;
 
@@ -47,14 +47,15 @@ static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 
 /// An extremely fast Python dead code finder, written in Rust.
 ///
-/// Exits with a non-zero status if anything is found.
+/// Exits with status 1 when findings are reported as errors. Warnings do not affect the exit status.
 #[derive(Parser)]
 #[command(name = "unref", version, about)]
 struct Cli {
     /// Files and directories to check. Defaults to the root of the project.
     paths: Vec<PathBuf>,
 
-    /// Configuration file. Defaults to the closest pyproject.toml, from the current directory up.
+    /// Configuration file. Searches from the current directory up for the closest pyproject.toml
+    /// with a [tool.unref] table, falling back to the closest pyproject.toml.
     #[arg(long)]
     config: Option<PathBuf>,
 
@@ -232,27 +233,39 @@ fn main() -> ExitCode {
         options.show_transitive,
     );
     let mut stdout = std::io::BufWriter::new(std::io::stdout().lock());
+    let mut failed = false;
+    let mut missing = Vec::new();
     for finding in &findings {
-        if finding.transitive && !show_transitive {
+        let level = options.level(finding.code);
+        if level == Level::Ignore || (finding.transitive && !show_transitive) {
             continue;
         }
+        // The packages that are not found are one warning, after the findings.
+        if finding.code == Rule::ImportNotFound && level == Level::Warn {
+            missing.push(finding.name.as_str());
+            continue;
+        }
+        failed |= level == Level::Error;
         let line = match output_format {
-            OutputFormat::Concise => finding.to_string(),
-            OutputFormat::Github => github(finding),
+            OutputFormat::Concise => concise(finding, level),
+            OutputFormat::Github => github(finding, level),
         };
         if writeln!(stdout, "{line}").is_err() {
             break;
         }
     }
     let _ = stdout.flush();
+    if !missing.is_empty() {
+        missing.sort_unstable();
+        warn_missing(&missing);
+    }
     timings.print();
 
-    // A transitive finding is reached from another unused definition, so there are findings exactly
-    // when some are printed.
-    if findings.is_empty() || cli.exit_zero {
-        ExitCode::SUCCESS
-    } else {
+    // The command fails for the findings that are printed as errors.
+    if failed && !cli.exit_zero {
         ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
     }
 }
 
@@ -296,6 +309,16 @@ fn parse_jobs(value: &str) -> Result<NonZeroUsize, String> {
 fn fail(message: &str) -> ExitCode {
     eprintln!("Error: {message}");
     ExitCode::from(2)
+}
+
+/// Warn of the packages that base classes are imported from and that are not found.
+#[expect(clippy::print_stderr, reason = "the warning is for the user")]
+fn warn_missing(packages: &[&str]) {
+    eprintln!(
+        "Warning: The following packages were not found in the Python environment: {}. Classes that \
+         inherit from them may get wrong results.",
+        packages.join(", ")
+    );
 }
 
 /// Find the environment that the project runs in, in the order that ty looks for it: the active
@@ -352,14 +375,35 @@ fn own_environment() -> Option<PathBuf> {
     Some(resolve(&interpreter_environment(&executable)))
 }
 
+/// Format a finding as one line, `path:line:column: code 'name'`, with `warning:` before the code of a
+/// finding that is a warning.
+fn concise(finding: &Finding, level: Level) -> String {
+    let line = finding.to_string();
+    if level != Level::Warn {
+        return line;
+    }
+    let place = format!(
+        "{}:{}:{}: ",
+        finding.path.display(),
+        finding.line,
+        finding.column
+    );
+    format!("{place}warning: {}", &line[place.len()..])
+}
+
 /// Format a finding as a GitHub Actions workflow command, which shows it as an annotation, laid out as
 /// ruff's `github` output format lays out its diagnostics. A finding has no end, so the command has no
 /// `endLine` and `endColumn`.
-fn github(finding: &Finding) -> String {
+fn github(finding: &Finding, level: Level) -> String {
+    let command = if level == Level::Warn {
+        "warning"
+    } else {
+        "error"
+    };
     let title = escape_property(&format!("unref ({})", finding.code));
     let file = escape_property(&finding.path.display().to_string());
     format!(
-        "::error title={title},file={file},line={},col={}::{}",
+        "::{command} title={title},file={file},line={},col={}::{}",
         finding.line,
         finding.column,
         escape_data(&finding.to_string())

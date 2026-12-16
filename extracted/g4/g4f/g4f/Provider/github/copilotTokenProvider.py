@@ -24,11 +24,11 @@ class CopilotTokenProvider:
     # Copilot token endpoint
     COPILOT_TOKEN_URL = "https://api.github.com/copilot_internal/v2/token"
 
-    def __init__(self, github_client: GithubOAuth2Client = None):
+    def __init__(self, github_client: Optional[GithubOAuth2Client] = None) -> None:
         self.github_client = github_client or GithubOAuth2Client()
         self.shared_manager = SharedTokenManager.getInstance()
         self._copilot_token = None
-        self._copilot_token_expires_at = 0
+        self._copilot_token_expires_at: float = 0
 
     async def get_copilot_token(self) -> Optional[str]:
         """

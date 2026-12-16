@@ -26,7 +26,7 @@ pub struct SecondaryExposure {
 }
 
 impl GCIRHashable for SecondaryExposure {
-    fn create_hash(&self, name: &InternedString) -> u64 {
+    fn create_hash(&self, name: &InternedString, _: bool) -> u64 {
         hashing::hash_u64_slice(&[name.hash, self.gate_value.hash, self.rule_id.hash])
     }
 }
@@ -135,7 +135,18 @@ pub struct GateEvaluation {
 }
 
 impl GCIRHashable for GateEvaluation {
-    fn create_hash(&self, name: &InternedString) -> u64 {
+    fn create_hash(&self, name: &InternedString, omit_gate_versions: bool) -> u64 {
+        if omit_gate_versions {
+            return hashing::hash_u64_slice(&[
+                name.hash,
+                self.base.name.hash,
+                self.value as u64,
+                self.base.rule_id.hash,
+                hash_secondary_exposures(&self.base.secondary_exposures),
+                self.id_type.is_some() as u64,
+                self.id_type.as_ref().map_or(0, |id| id.hash),
+            ]);
+        }
         let version_hashes = optional_version_hash_values(&self.base.version);
         let hash_array = [
             name.hash,
@@ -164,7 +175,7 @@ pub struct DynamicConfigEvaluation {
 }
 
 impl GCIRHashable for DynamicConfigEvaluation {
-    fn create_hash(&self, name: &InternedString) -> u64 {
+    fn create_hash(&self, name: &InternedString, _: bool) -> u64 {
         let version_hashes = optional_version_hash_values(&self.base.version);
         let hash_array = [
             name.hash,
@@ -209,7 +220,7 @@ pub struct ExperimentEvaluation {
 }
 
 impl GCIRHashable for ExperimentEvaluation {
-    fn create_hash(&self, name: &InternedString) -> u64 {
+    fn create_hash(&self, name: &InternedString, _: bool) -> u64 {
         let version_hashes = optional_version_hash_values(&self.base.version);
         let hash_array = [
             name.hash,
@@ -237,10 +248,10 @@ pub enum AnyConfigEvaluation {
 }
 
 impl GCIRHashable for AnyConfigEvaluation {
-    fn create_hash(&self, name: &InternedString) -> u64 {
+    fn create_hash(&self, name: &InternedString, _: bool) -> u64 {
         match self {
-            AnyConfigEvaluation::DynamicConfig(eval) => eval.create_hash(name),
-            AnyConfigEvaluation::Experiment(eval) => eval.create_hash(name),
+            AnyConfigEvaluation::DynamicConfig(eval) => eval.create_hash(name, false),
+            AnyConfigEvaluation::Experiment(eval) => eval.create_hash(name, false),
         }
     }
 }
@@ -290,7 +301,7 @@ pub struct SharedControlLayerExposure {
 }
 
 impl GCIRHashable for LayerEvaluation {
-    fn create_hash(&self, name: &InternedString) -> u64 {
+    fn create_hash(&self, name: &InternedString, _: bool) -> u64 {
         let version_hashes = optional_version_hash_values(&self.base.version);
         let mut hash_array = hashing::U64HashBuilder::new();
         hash_array.push(name.hash);
@@ -322,7 +333,7 @@ impl GCIRHashable for LayerEvaluation {
 fn hash_secondary_exposures(exposures: &Vec<SecondaryExposure>) -> u64 {
     let mut secondary_exposure_hashes = hashing::U64HashBuilder::with_capacity(exposures.len());
     for exposure in exposures {
-        secondary_exposure_hashes.push(exposure.create_hash(&exposure.gate));
+        secondary_exposure_hashes.push(exposure.create_hash(&exposure.gate, false));
     }
     secondary_exposure_hashes.finish()
 }

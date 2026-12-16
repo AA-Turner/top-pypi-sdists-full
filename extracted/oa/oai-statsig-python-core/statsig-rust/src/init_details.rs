@@ -8,6 +8,15 @@ pub struct FailureDetails {
     pub error: Option<StatsigErr>,
 }
 
+impl FailureDetails {
+    pub(crate) fn initialization_error(reason: &str) -> Self {
+        Self {
+            reason: reason.to_owned(),
+            error: Some(StatsigErr::InitializationError(reason.to_owned())),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct InitializeDetails {
     pub duration_ms: u64,

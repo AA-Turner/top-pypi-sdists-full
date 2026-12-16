@@ -174,6 +174,9 @@ class Event(StrEnum):
     SETTINGS_REMOTE_APPLIED = "settings.remote_applied"
     #: A TRAINING process's delivery counts (plan 1.12), every 15 min and at each run's close:
     #: deltas, counts only (never a key, body, name or path), so we see loss before a customer does.
+    #: `queue_folder_remade_by_kind`: queue folders this process made again after a write found one
+    #: deleted, by kind (`root`, `rank`, `credential`, `env_named`, `fallback`); only rebuilds this
+    #: process saw: one whose folder another process made again first counts nothing.
     DELIVERY_SUMMARY = "sdk.delivery.summary"
     #: An automatic report (`probe.core.report`) the API refused with every credential here: such a
     #: machine's one way to reach us. Posted to #eng-alerts by PostHog. Slugs only.
@@ -304,6 +307,11 @@ class Event(StrEnum):
     #: with Probe?", T11-full P2) is `not_now` with `targets` 0. Sent by `status --gpus-choice`,
     #: which the agent runs once they answer.
     AGENT_INSTALL_GPUS_CHOICE = "agent_install.gpus_choice"
+    #: gpus.md's job queue question ("Also give your agents a job queue on <cluster>?" or, adopting,
+    #: "Add Probe to your SkyPilot server on <cluster>?", IQ E7), answered: `choice` (yes|not_now)
+    #: and `targets` (how many clusters the question offered a queue on, when the page passes
+    #: `--queue-targets`). Sent by `status --queue-choice`, which the agent runs once they answer.
+    AGENT_INSTALL_QUEUE_CHOICE = "agent_install.queue_choice"
     #: The install's feedback note went to the Probe team (`probe feedback install --directed`,
     #: install-audit C6): `length` (characters) and `sent`. Never the text.
     AGENT_INSTALL_FEEDBACK_SENT = "agent_install.feedback_sent"

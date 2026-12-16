@@ -1,46 +1,26 @@
 use ahash::RandomState;
-use std::{
-    hash::{BuildHasher, Hash, Hasher},
-    mem::size_of_val,
-    slice,
-};
+pub use fixed::hash_one;
+
+mod fixed;
 
 lazy_static::lazy_static! {
+    /// Upstream builder for callers that need a RandomState. Its output can
+    /// change with the dependency version. Use [hash_one] for persisted keys.
     pub static ref HASHER: RandomState = RandomState::with_seeds(420, 42, 24, 4);
 }
 
 const INLINE_U64_HASH_CAPACITY: usize = 16;
 
-/// Uses the ahash crate: https://crates.io/crates/ahash
-/// - Faster than djb2.
-/// - Randomized between each run of an application.
-/// - Non-cryptographic.
-/// - One way hash.
-///
-/// **Profiled**
-///
-/// djb2  time: 4.1869 ns
-///
-/// ahash time: 1.5757 ns
-///
+/// Hashes the string including Rust's string terminator.
 #[must_use]
+#[inline]
 pub fn ahash_str(input: &str) -> u64 {
-    HASHER.hash_one(input)
+    hash_one(input)
 }
 
-pub fn hash_one<T: Hash>(x: T) -> u64 {
-    HASHER.hash_one(x)
-}
-
+#[inline]
 pub fn hash_u64_slice(values: &[u64]) -> u64 {
-    let mut hasher = HASHER.build_hasher();
-    hasher.write_usize(values.len());
-
-    // Match `Hash for [u64]`: one native-endian contiguous byte write after the
-    // length prefix. `u64` has no padding, and the byte slice is read-only.
-    let bytes = unsafe { slice::from_raw_parts(values.as_ptr().cast::<u8>(), size_of_val(values)) };
-    hasher.write(bytes);
-    hasher.finish()
+    hash_one(values)
 }
 
 pub fn hash_unordered(mut values: Vec<u64>) -> u64 {
@@ -109,18 +89,42 @@ impl U64HashBuilder {
 mod tests {
     use super::*;
 
+    // Freeze the old writer's output for every block boundary, including
+    // overlapping tails, tagged evaluator keys and the final native u64 slice.
+    #[cfg(target_endian = "little")]
     #[test]
-    fn hash_u64_slice_matches_vec_hash() {
-        let cases = [
-            vec![],
-            vec![1],
-            vec![1, 2, 3],
-            (0_u64..20).collect::<Vec<_>>(),
-        ];
-
-        for values in cases {
-            assert_eq!(hash_u64_slice(&values), hash_one(values));
+    fn matches_ahash_0_8_12() {
+        let text = "statsig-exact-case-target-v1/0123456789".repeat(4);
+        let mut hashes = vec![hash_one((1_u8, 2_u16, -3_i32, 4_u64, -5_i128))];
+        for end in 0..=text.len() {
+            let key = &text[..end];
+            hashes.extend([
+                hash_one(key.as_bytes()),
+                ahash_str(key),
+                hash_one(("statsig-exact-case-target-v1", key.as_bytes())),
+            ]);
         }
+        let expected = if cfg!(all(
+            any(target_arch = "x86", target_arch = "x86_64"),
+            target_feature = "aes",
+            not(miri)
+        )) {
+            if cfg!(target_feature = "ssse3") {
+                0x00b6_23e3_7bb9_6caa
+            } else {
+                0x0ea6_703f_5719_d407
+            }
+        } else if cfg!(any(
+            target_arch = "x86_64",
+            target_arch = "aarch64",
+            target_arch = "mips64",
+            target_arch = "powerpc64"
+        )) {
+            0xca60_1aba_53bf_e709
+        } else {
+            0xfb8e_bbed_2fc0_7c3b
+        };
+        assert_eq!(hash_u64_slice(&hashes), expected);
     }
 
     #[test]

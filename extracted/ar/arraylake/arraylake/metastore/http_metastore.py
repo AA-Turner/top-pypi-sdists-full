@@ -617,20 +617,20 @@ class HttpMetastore(ArraylakeHttpClient, Metastore):
         *,
         bucket_id: str,
         subprefix: str,
-        public: bool,
+        visibility: RepoVisibility,
     ) -> VirtualChunkAccessPolicyResponse:
         """Set an explicit virtual chunk access policy on this org (idempotent).
 
         Args:
             bucket_id: Bucket ID for this VCAP.
             subprefix: Subprefix within the bucket for this VCAP.
-            public: Whether this VCAP allows public access.
+            visibility: Who may read virtual chunks through this VCAP.
         """
-        payload: dict[str, str | bool] = {
+        payload = {
             "use_case": "explicit",
             "bucket_id": bucket_id,
             "subprefix": subprefix,
-            "public": public,
+            "visibility": visibility.value,
         }
         response = await self._request(
             "PUT",
@@ -655,20 +655,20 @@ class HttpMetastore(ArraylakeHttpClient, Metastore):
         *,
         bucket_id: str,
         subprefix: str,
-        public: bool,
+        visibility: RepoVisibility,
     ) -> None:
         """Delete an explicit virtual chunk access policy from this org (idempotent).
 
         Args:
             bucket_id: Bucket ID of the VCAP to delete.
             subprefix: Subprefix of the VCAP to delete.
-            public: Whether this VCAP allows public access.
+            visibility: Visibility level of the VCAP to delete.
         """
-        payload: dict[str, str | bool] = {
+        payload = {
             "use_case": "explicit",
             "bucket_id": bucket_id,
             "subprefix": subprefix,
-            "public": public,
+            "visibility": visibility.value,
         }
         response = await self._request(
             "DELETE",

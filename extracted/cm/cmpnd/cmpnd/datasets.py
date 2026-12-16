@@ -106,7 +106,7 @@ def _fetch_dataset(
     config = configuration.require_config()
 
     # Build URL with version parameter if specified
-    url = f"{config.endpoint}/api/v1/datasets/load/{name}"
+    url = config.endpoints.url("GET", f"/api/v1/datasets/load/{name}")
     params = {}
     if version is not None:
         params["version"] = str(version)

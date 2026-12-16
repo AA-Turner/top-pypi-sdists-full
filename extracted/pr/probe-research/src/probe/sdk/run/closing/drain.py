@@ -78,6 +78,8 @@ _SPENT_LIMIT_DIRECT_CLOSE_SECONDS = 0.15
 
 #: Each run read after a waited close and during its store wait (bounded; never past a limit the caller set).
 _ROW_READ_SECONDS = 10.0
+#: Between run reads while a close kept unsent (it may already be in Probe) is looked for on the run.
+_LANDED_POLL_SECONDS = 1.0
 
 #: Longest single wait for the drain lock before looking again at what of this
 #: run is still queued: the lock's holder (the detached worker, mid-pass) may be
@@ -285,13 +287,12 @@ class CloseDrainMixin:
         # skips its draining beat too. Not a SIGTERM's: its wait ends at the drain deadline, and the close's reserve
         # past it is kept for that direct close (plan D9).
         from ..launch import preempt
-        from .stored import STALL_SECONDS
 
         queue_only = preempt.ending() is None and wait_limit is not None and wait_limit <= time.monotonic()
         lost_with = self._get_lost_with_machine() if wait else None
         # Plan D1 = A: with no limit of the caller's, the store wait also ends once nothing is stored for 2 min. D28's
         # cap below is not the caller's: on a throwaway disk both apply.
-        stall_seconds = STALL_SECONDS if wait_limit is None else None
+        stall_seconds = _stored.STALL_SECONDS if wait_limit is None else None
         if wait_limit is None and lost_with is not None:
             wait_limit = time.monotonic() + THROWAWAY_WAIT_SECONDS  # D28: the queue dies with this machine
         if not verdict_sent and not (left or queued.failed or queued.set_aside):
@@ -360,12 +361,10 @@ class CloseDrainMixin:
     def _queue_close(self, status, summary, accounting, left: int, *, deferred: bool, should_beat: bool = True):
         """The close, queued behind the run's writes (FIFO). Returns a report only when the
         outbox could not take it. ``should_beat=False``: no draining beat after it (a spent limit's sliver)."""
-        from ..launch import daemon_channel
-
         if not getattr(self, "_sends_terminal_status", True) and not self._leased():
             self._closed_status = status  # a rank of a shared run: rank 0 and the launcher close it
             return None
-        daemon_channel.run_ended(self.id, status)
+        _daemon_channel.run_ended(self.id, status)
         report = self._queue_terminal_op(
             status, summary, left, _now(), None, accounting=accounting, deferred=deferred, should_beat=should_beat
         )
@@ -418,13 +417,16 @@ class CloseDrainMixin:
         from ..launch import preempt
 
         self.stop_heartbeat()  # R6: the beat ends with the wait
+        landed_row = self._read_landed_unsent_close(result, wait_limit) if result.outcome == WaitOutcome.UNSENT else None
+        if landed_row is not None:
+            result.outcome = WaitOutcome.DELIVERED
         if result.is_delivered:
             self._release_run_lock()
             if should_warn and not verdict_sent and warn_by is not None:
                 self._warn_if_capture_incomplete(by=warn_by)
             self._warn_unrecoverable(accounting, recorded=True)
             row = self._check_stored_data(
-                self._read_row_after_delivery(wait_limit=wait_limit),
+                landed_row if landed_row is not None else self._read_row_after_delivery(wait_limit=wait_limit),
                 wait_limit=wait_limit, stall_seconds=stall_seconds,
             )
             return row if isinstance(row, dict) else self._make_unread_row()
@@ -456,13 +458,54 @@ class CloseDrainMixin:
             if getattr(self, "_left_without_token", None):  # nothing here sends them (`record_left_without_token`)
                 return {"finish_queued": True, "delivered": result.delivered, "remaining": result.pending}
             _diagnostics.warn(
-                f"probe: run {self.id}: stopped waiting with {result.pending} write(s) still queued; "
+                f"probe: run {self.id}: stopped waiting with {result.pending} write(s) still queued in "
+                f"{self._client.journal.outbox_root}; "
                 "the background worker keeps sending them, then the run closes; where no Probe service runs, "
                 "`probe outbox drain` sends them. See `probe outbox status`.",
                 stacklevel=5,
             )
             return {"finish_queued": True, "delivered": result.delivered, "remaining": result.pending}
         raise DeliveryIncomplete(result)
+
+    def _read_landed_unsent_close(self, result, wait_limit: float | None) -> dict | None:
+        """The run's row when the one write kept unsent (`WaitOutcome.UNSENT`) is this close and the run shows it landed: its
+        sync send got no clear answer, and a server that keeps no key could take a second send twice, so it was kept,
+        not resent. The run, read until it shows this exact close (`_is_close_on_row`) or the caller's limit (else
+        `STALL_SECONDS`; Ctrl-C stops looking), says so; a close that landed leaves failed/ as a landed write does
+        (`awaited.settle_made_create`). A letter of another attempt is never this close. None when not shown."""
+        import json
+
+        from .terminal import _is_unsent_letter_at
+
+        if (result.failed, result.unsent, result.pending, result.held, result.set_aside) != (1, 1, 0, 0, 0):
+            return None
+        terminal = self._latest_terminal_patch()
+        if terminal is None or terminal[0] != "failed" or not _is_unsent_letter_at(terminal[1]):
+            return None
+        try:
+            letter = json.loads(terminal[1].read_text())
+            body = dict(letter["body"])
+        except (OSError, ValueError, KeyError, TypeError):
+            return None  # retried or swept meanwhile, or no close to look for
+        if self.write_epoch is not None and body.get("write_epoch") not in (None, self.write_epoch):
+            return None  # an older attempt's close: the write the waiter counted is another
+        stop = time.monotonic() + _stored.STALL_SECONDS if wait_limit is None else wait_limit
+        try:
+            while True:
+                row = self._read_fresh_row(wait_limit=stop)
+                if isinstance(row, dict) and _is_close_on_row(row, body):
+                    break
+                left = stop - time.monotonic()
+                if not (row is None or isinstance(row, dict)) or left <= 0:
+                    return None  # the run is gone, or no time left to look again
+                time.sleep(min(_LANDED_POLL_SECONDS, left))  # the last look comes at the limit, not a poll before it
+        except KeyboardInterrupt:
+            return None  # the person stopped waiting: said as kept unsent, as with no time left
+        try:
+            self._client.journal.discard_failed_counts(str(letter.get("op_id")), should_set_aside_waiters=False)
+        except OSError:
+            pass  # the run says it landed; a letter left behind only waits for a person
+        return row
 
     def _check_stored_data(
         self, row: Any, *, wait_limit: float | None = None, stall_seconds: float | None = None,
@@ -472,9 +515,7 @@ class CloseDrainMixin:
         caller's limit, or D28's cap); ``stall_seconds``, given only when the caller set no limit, ends it
         once nothing is stored, or no read answers, for that long (plan D1 = A). A server or team without
         the ingest queue serves no `ingest`: the row as is. None when no read answered (the caller decides)."""
-        from .stored import wait_for_stored_data
-
-        stored = wait_for_stored_data(
+        stored = _stored.wait_for_stored_data(
             lambda: self._fetch_row_unless_gone(wait_limit=wait_limit), row,
             run_ref=self.id, write_epoch=self.write_epoch, deadline=wait_limit, stall_seconds=stall_seconds,
         )
@@ -484,10 +525,8 @@ class CloseDrainMixin:
         """The run's row once its close is delivered; a `RunGone` when the server said the run is gone
         (the store wait says so); None (read again by the store wait) when the read failed and the server is known
         to have the ingest queue, else this handle's row unread (`_make_unread_row`)."""
-        from .stored import RunGone
-
         fresh = self._read_fresh_row(wait_limit=wait_limit)
-        if isinstance(fresh, (dict, RunGone)) or is_async_ack_declared(self._client):
+        if isinstance(fresh, (dict, _stored.RunGone)) or is_async_ack_declared(self._client):
             return fresh
         return self._make_unread_row()
 
@@ -514,11 +553,9 @@ class CloseDrainMixin:
     def _read_fresh_row(self, *, wait_limit: float | None = None) -> Any:
         """The run as the server has it now, None when the read failed (asked again later), or the `RunGone` its
         answer was: the store wait then says the run is gone, never that the server keeps its data."""
-        from .stored import RunGone
-
         try:
             return self._fetch_row_unless_gone(wait_limit=wait_limit)
-        except RunGone as gone:
+        except _stored.RunGone as gone:
             return gone
 
     def _fetch_row_unless_gone(self, *, wait_limit: float | None = None) -> dict | None:
@@ -526,7 +563,6 @@ class CloseDrainMixin:
         found: the store wait then ends instead of asking forever. Under the caller's ``wait_limit``
         the read gets only what is left of it (no read at all once it is spent: None)."""
         from ...delivery.transport.deadlines import fresh_deadline_scope
-        from .stored import RunGone, is_run_gone
 
         now = time.monotonic()
         read_by = now + _ROW_READ_SECONDS if wait_limit is None else min(now + _ROW_READ_SECONDS, wait_limit)
@@ -536,9 +572,9 @@ class CloseDrainMixin:
             with fresh_deadline_scope(read_by):
                 row = self._client.get_run(self.id)
         except Exception as exc:  # noqa: BLE001 -- a failed read says nothing, unless it is final
-            if is_run_gone(exc):
+            if _stored.is_run_gone(exc):
                 self._is_run_gone = True  # the store wait said so: no second word (`_make_unread_row`)
-                raise RunGone(str(exc)) from exc
+                raise _stored.RunGone(str(exc)) from exc
             return None
         if isinstance(row, dict):
             self._data = row
@@ -592,4 +628,35 @@ class CloseDrainMixin:
         return any(op.get("run_ref") == self.id for _, op in rows)
 from probe.sdk.run.metrics.values import _now  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.ingest_queue import is_async_ack_declared  # noqa: E402 -- pieces need each other; the front door loads this one first
+import probe.sdk.run.closing.stored as _stored  # noqa: E402 -- loaded before a close: a frozen home holds an import (S6)
+import probe.sdk.run.launch.daemon_channel as _daemon_channel  # noqa: E402 -- loaded before a close: a frozen home holds an import (S6b)
 from probe.sdk.run.summary import _with_finish_accounting  # noqa: E402 -- pieces need each other; the front door loads this one first
+
+
+def _is_close_on_row(row: dict, body: dict) -> bool:
+    """Whether the run ``row`` shows the close ``body`` landed: its verdict (kept as ``closing_status`` until the
+    run's data is stored), its attempt, and every headline number it carried. Another writer's close with the same
+    verdict carries none of this close's numbers, and a verdict the run had before ends at another time, so a lost
+    close is never taken for landed by either. A run still keeping its close for its data may show no end yet."""
+    if (row.get("closing_status") or row.get("status")) != body.get("status"):
+        return False
+    ended = [row[key] for key in ("ended_at", "pending_ended_at") if row.get(key)]
+    if body.get("ended_at") and ended and not any(_is_same_instant(end, body["ended_at"]) for end in ended):
+        return False
+    if body.get("write_epoch") is not None and row.get("write_epoch") not in (None, body["write_epoch"]):
+        return False
+    sent = body.get("summary_metrics") or body.get("summary") or {}
+    kept = row.get("summary_metrics") or row.get("summary") or {}
+    return isinstance(sent, dict) and isinstance(kept, dict) and all(kept.get(key) == value for key, value in sent.items())
+
+
+def _is_same_instant(left: Any, right: Any) -> bool:
+    """Whether two ISO-8601 times name one instant (the server may write ``Z`` or another offset)."""
+    from datetime import datetime
+
+    try:
+        return datetime.fromisoformat(str(left).replace("Z", "+00:00")) == datetime.fromisoformat(
+            str(right).replace("Z", "+00:00")
+        )
+    except ValueError:
+        return False

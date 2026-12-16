@@ -36,6 +36,8 @@ def user_feedback(
     categories: Optional[Sequence[str]] = None,
     user_id: Optional[str] = None,
     agent_version: Optional[str] = None,
+    agent_version_alias: Optional[str] = None,
+    user_role: Optional[str] = None,
 ) -> Trace:
     """One rating as its own one-span trace.
 
@@ -63,6 +65,8 @@ def user_feedback(
         source_agent_id=source_agent_id,
         user_id=user_id,
         agent_version=agent_version,
+        agent_version_alias=agent_version_alias,
+        user_role=user_role,
     )
     if label is not None and label not in c.FEEDBACK_LABELS:
         raise TraceOutputError(f"label must be one of {', '.join(c.FEEDBACK_LABELS)} or None")

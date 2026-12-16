@@ -55,18 +55,16 @@ _PROGRAM_ID = re.compile(r"p_[0-9A-Za-z]{12}")
 _F = typing.TypeVar("_F", bound=typing.Callable[..., Any])
 
 
-# Deprecated program id input: the program name form of each one, for its refusal.
+# The call that names a program, which a refused ``program_id=`` shows.
 PROGRAM_NAME_FORM = "cmpnd.Program(PROGRAM_NAME, module=..., lm=...)"
 
 
-# Deprecated program id input: the refusal for every Python one of them, which goes when they are stripped out.
 def refuses_deprecated_program_id(source: str, replacement: str) -> typing.Callable[[_F], _F]:
-    """Refuse the deprecated ``program_id=`` keyword of the decorated function.
+    """Refuse the ``program_id=`` keyword of the decorated function.
 
-    The function no longer declares the keyword, so ``help()`` and ``inspect.signature``
-    do not show it. A caller that still passes it gets a ``TypeError`` that names
-    ``source`` and its ``replacement``, where Python would only say the keyword is
-    unexpected.
+    The function passes its extra keywords to ``configuration.Config``, which has a
+    ``program_id`` field for a worker to set. A caller that passes the keyword gets a
+    ``TypeError`` that names ``source`` and its ``replacement``.
     """
 
     def decorate(function: _F) -> _F:

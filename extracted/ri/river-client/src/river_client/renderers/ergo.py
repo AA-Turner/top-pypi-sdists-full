@@ -412,7 +412,7 @@ def parse_ergo_content_blocks(
 ) -> tuple[list[ContentPart], list[ToolCall | UnparsedToolCall]] | None:
     """Split Ergo output into reasoning, visible text, and tool-call blocks.
 
-    Matches ``rust/river-serve/python/src/ergo.rs``:
+    Matches River's server-side Ergo parser:
     - When ``thinking=True``, parsing starts inside the reasoning block
       opened by the generation prompt (``\\nAssistant<ctrl0><ctrl1>``).
     - ``<ctrl2>`` closes reasoning; ``<ctrl1>`` opens reasoning.

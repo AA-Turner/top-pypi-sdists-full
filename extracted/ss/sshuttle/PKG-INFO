@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: sshuttle
-Version: 2.0.0
+Version: 2.1.0
 Summary: Transparent proxy server that works as a poor man's VPN. Forwards over ssh. Doesn't require admin. Works with Linux and MacOS. Supports DNS tunneling.
 Author-email: Brian May <brian@linuxpenguins.xyz>
 License: LGPL-2.1
@@ -15,6 +15,7 @@ Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Topic :: System :: Networking
 Requires-Python: <4.0,>=3.10
+Requires-Dist: pydivert; sys_platform == 'win32'
 Description-Content-Type: text/x-rst
 
 sshuttle: where transparent proxy meets VPN meets ssh
@@ -23,7 +24,7 @@ sshuttle: where transparent proxy meets VPN meets ssh
 As far as I know, sshuttle is the only program that solves the following
 common case:
 
-- Your client machine (or router) is Linux, FreeBSD, MacOS or Windows.
+- Your client machine (or router) is Linux, FreeBSD, MacOS, or `Windows <https://sshuttle.readthedocs.io/en/stable/windows.html>`_ (experimental).
 
 - You have access to a remote network via ssh.
 

@@ -77,11 +77,11 @@ def test_the_vendored_fixture_reads_every_case_as_written() -> None:
     assert doc["profile"] == "atlas_calendar"
     cases = doc["cases"]
     # Counted, so a fixture that stops loading (or loses cases) fails here rather than passing on nothing.
-    assert len(cases) == 191  # serial 149
-    assert sum(c["valid"] for c in cases) == 95 and sum(not c["valid"] for c in cases) == 96
+    assert len(cases) == 221  # serial 165
+    assert sum(c["valid"] for c in cases) == 125 and sum(not c["valid"] for c in cases) == 96
     # Serial 109: an era's year_base is 0 or 1, so a whole number like 5 is refused.
     assert any(c["name"] == "refuse-year-base-five" and not c["valid"] for c in cases)
-    assert sum(len(c.get("steps", [])) for c in cases) == 402
+    assert sum(len(c.get("steps", [])) for c in cases) == 464
     assert len(next(c for c in cases if c["name"] == "v2-except-chain-gregorian")["steps"]) == 29
     failed = []
     replayed = 0
@@ -108,7 +108,7 @@ def test_the_vendored_fixture_reads_every_case_as_written() -> None:
                 failed.append(f"{c['name']} step {s['step']}: {words!r} {got} for {s['words']!r} {s['breakdown']}")
             replayed += 1
     assert failed == []
-    assert replayed == 402
+    assert replayed == 464
 
 
 def test_the_reader_returns_the_value_itself_unknown_keys_kept() -> None:
@@ -1096,6 +1096,9 @@ def test_a_leap_rule_with_an_offset_near_the_safe_line_counts_each_year_exactly(
                 )
                 if year_start_step(cfg, y) != start:
                     wrong.append(f"every {n} except {except_} offset {offset} year {y}")
+                # year_length is the path through the one-year leap check; year_start_step counts without it.
+                if year_length(cfg, y) != (2 if leap(y) else 1):
+                    wrong.append(f"length: every {n} except {except_} offset {offset} year {y}")
     assert wrong == []
     cfg = {
         "version": 2,

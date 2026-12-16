@@ -15,6 +15,7 @@ import re
 import json
 from pydantic import BaseModel, ConfigDict, Field, StrictStr
 from typing import Any, ClassVar, Dict, List, Optional
+from connector_sdk_types.generated.models.itsm_user_identifier import ITSMUserIdentifier
 from typing import Optional, Set
 from typing_extensions import Self
 
@@ -40,7 +41,11 @@ class CreatedTicket(BaseModel):
         description="The ticket's status after creation, if the ticketing system reports it.",
         json_schema_extra={"x-semantic": "ticket-status-id"},
     )
-    __properties: ClassVar[List[str]] = ["id", "display_key", "url", "status_id"]
+    assignee: Optional[ITSMUserIdentifier] = Field(
+        default=None,
+        description="Who the connector assigned, one of `assignees`. Absent when the ticket is unassigned.",
+    )
+    __properties: ClassVar[List[str]] = ["id", "display_key", "url", "status_id", "assignee"]
     model_config = ConfigDict(
         populate_by_name=True, validate_assignment=True, protected_namespaces=()
     )
@@ -70,6 +75,8 @@ class CreatedTicket(BaseModel):
         """
         excluded_fields: Set[str] = set([])
         _dict = self.model_dump(by_alias=True, exclude=excluded_fields, exclude_none=True)
+        if self.assignee:
+            _dict["assignee"] = self.assignee.to_dict()
         return _dict
 
     @classmethod
@@ -85,6 +92,9 @@ class CreatedTicket(BaseModel):
                 "display_key": obj.get("display_key"),
                 "url": obj.get("url"),
                 "status_id": obj.get("status_id"),
+                "assignee": ITSMUserIdentifier.from_dict(obj["assignee"])
+                if obj.get("assignee") is not None
+                else None,
             }
         )
         return _obj

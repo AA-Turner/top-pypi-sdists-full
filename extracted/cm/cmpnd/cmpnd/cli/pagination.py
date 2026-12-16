@@ -11,6 +11,10 @@ flags unify without touching any server.
 ``--page`` / ``--per-page`` stay as deprecated aliases (they warn, then still
 work) on the page-number endpoints that used to expose them, so existing
 scripts keep running while users migrate.
+
+A trace list and the optimization run list page by cursor instead
+(:func:`add_cursor_args`): ``--cursor`` takes the ``next_cursor`` of the page
+before, and ``--offset`` and ``--page`` are its deprecated spellings.
 """
 
 from __future__ import annotations
@@ -45,6 +49,67 @@ def add_args(p: ArgumentParser, *, with_page_aliases: bool, default_limit: int) 
             replacement="--offset",
             help="deprecated; use --offset",
         )
+
+
+def add_cursor_args(p: ArgumentParser, *, with_page_aliases: bool, default_limit: int) -> None:
+    """Add ``--limit`` and ``--cursor`` to a cursor list's parser, with ``--offset``
+    (and ``--page``/``--per-page`` when ``with_page_aliases`` is set) as deprecated
+    spellings that warn and still read their page."""
+    p.add_argument("--limit", type=int, default=default_limit, help="Max rows, newest first (default %(default)s)")
+    p.add_argument(
+        "--cursor",
+        metavar="CURSOR",
+        help="The next_cursor of the page before: read the page after it",
+    )
+    p.add_argument(
+        "--offset",
+        type=int,
+        default=0,
+        action=deprecation.DeprecatedFlag,
+        replacement="--cursor",
+        help="deprecated; use --cursor",
+    )
+    if with_page_aliases:
+        p.add_argument(
+            "--per-page",
+            dest="per_page",
+            type=int,
+            default=None,
+            action=deprecation.DeprecatedFlag,
+            replacement="--limit",
+            help="deprecated; use --limit",
+        )
+        p.add_argument(
+            "--page",
+            dest="page",
+            type=int,
+            default=None,
+            action=deprecation.DeprecatedFlag,
+            replacement="--cursor",
+            help="deprecated; use --cursor",
+        )
+
+
+def cursor_wire(args: Any, *, size_field: str = "page_size", as_str: bool = False) -> dict[str, Any]:
+    """The page a cursor list asks for: its size under ``size_field``
+    (``page_size`` for trace search, ``per_page`` for optimization search and
+    the deployments list), and the ``cursor`` that continues after the page
+    before.
+
+    A deprecated ``--offset`` or ``--page`` reads its page by number, as
+    :func:`wire` maps it, and a ``--cursor`` beside one is refused. With
+    ``as_str`` every value is a string, for GET query params.
+    """
+    cursor = getattr(args, "cursor", None)
+    by_number = bool(getattr(args, "offset", 0)) or getattr(args, "page", None) is not None
+    if cursor and by_number:
+        raise api_client.CliError("--cursor continues after the page before: drop --offset and --page")
+    if by_number:
+        return wire(args, size_field, as_str=as_str)
+    size = getattr(args, "per_page", None) or args.limit
+    if size <= 0:
+        raise api_client.CliError("--limit must be positive")
+    return {size_field: str(size) if as_str else size, **({"cursor": cursor} if cursor else {})}
 
 
 def wire(args: Any, style: str, *, as_str: bool = False) -> dict[str, Any]:

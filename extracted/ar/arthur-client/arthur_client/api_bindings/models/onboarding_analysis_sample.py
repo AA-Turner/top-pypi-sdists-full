@@ -20,7 +20,7 @@ from typing_extensions import Self
 
 class OnboardingAnalysisSample(str, Enum):
     """
-    How the analysis draws its sample from the traces it read.
+    The job spec's `sample` value. Kept for compatibility: the analysis no longer draws a sample, so nothing reads it.
     """
 
     """

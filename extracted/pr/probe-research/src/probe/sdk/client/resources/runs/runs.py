@@ -55,6 +55,7 @@ from probe.sdk.delivery.ops.awaited import skip_held_slug_checks_in
 from probe.sdk.client.resources.runs.home import (
     ProjectFromEnv,
     explain_missing_home,
+    HomeWaitsForFiler,
     find_missing_home,
     mark_home_source,
     print_notice,
@@ -246,11 +247,11 @@ class RunsMixin:
 
         Every run has a home, found by slug or id, never by name. A new ``project`` slug
         creates the project (kind ``general``); an ``experiment`` is created only with
-        ``question=``. ``project=probe.FROM_ENV`` opens it in ``PROBE_PROJECT``, else this
-        session's project (``probe session home``), else ``probe project use``
-        (``home.py``), waiting for this session's daemon to pick one when none is set. With
-        nothing named it asks the person at a terminal, or raises ``ProjectRequired`` with the
-        line to add before any request. ``intent`` is free
+        ``question=``. With no ``project`` (or ``project=probe.FROM_ENV``) it opens in
+        ``PROBE_PROJECT``, else this session's project (``probe session home``), else
+        ``probe project use`` (``home.py``); with none set, in a chat the Probe daemon (or an inline
+        agent) files, it opens at once and waits in the outbox for the chat's project; else it asks
+        the person at a terminal, or raises ``ProjectRequired`` with the fix before any request. ``intent`` is free
         text saying what the run is meant to show; it rides in the run's
         ``metadata.intent`` (the run schema has no field for it), and the daemon
         files and describes the run by it.
@@ -390,15 +391,15 @@ class RunsMixin:
     ) -> Run:
         """Open a run inside an experiment or straight under a project. Resolution,
         ``question=``, ``on_conflict`` and ``snapshot``: DESIGN.md."""
-        # project=FROM_ENV: PROBE_PROJECT, this session's project, `probe project use` (home.py).
-        home = resolve_run_home(project, experiment, self.settings)
+        # No project named (or FROM_ENV): PROBE_PROJECT, this session's project, `probe project use` (home.py).
+        home = resolve_run_home(project, experiment, self.settings, question=question)
         project, experiment = home.project, home.experiment
         _check_run_arguments(on_conflict, experiment, question, project or home.is_from_env, experiment_name)
         if home.source is None:
-            # Still none: the person's pick (asked), under FROM_ENV the daemon's (waited for), or
+            # Still none: the person's pick (asked), the daemon's (waited for), or
             # ProjectRequired. Waiting on them is not waiting on the server: init's budget stands still.
             with pause_patience():
-                home = find_missing_home(self, home=home)
+                home = find_missing_home(self, home=home, is_hand_off=bool(run_kw.get("awaiting_attach")))
             project, experiment = home.project, home.experiment
         if not experiment:
             # Before a new project is created for it: a project-direct run joins no group.
@@ -662,7 +663,7 @@ def _check_run_arguments(
     experiment_name: str | None,
 ) -> None:
     """Refuse argument combinations ``run()`` cannot honour, before any request. ``project``
-    is truthy when one is named or ``FROM_ENV`` will supply it."""
+    is truthy when one is named or the defaults will supply it (no project named, D1)."""
     if not isinstance(on_conflict, Rewind) and on_conflict not in (
         "auto",
         "error",
@@ -690,8 +691,8 @@ def _check_run_arguments(
         )
     if question is not None and not project:
         raise errors.BadArgument(
-            argument="question", message="creating an experiment needs a project. Pass project=\"<slug>\" (a new slug "
-            "creates the project), or project=probe.FROM_ENV."
+            argument="question", message="creating an experiment needs a project. Set PROBE_PROJECT, or pass "
+            "project=\"<slug>\" (a new slug creates the project)."
         )
     if question is not None and not question.strip():
         # `question=args.question or ""` lands here; an empty string once committed a
@@ -759,13 +760,15 @@ def open_past_held_home(client: Any, open_live: Callable[[], Any], open_deferred
     token = _can_defer_held_home.set(True)
     try:
         return open_live()
-    except HeldHomeWaits as held:
+    except (HeldHomeWaits, HomeWaitsForFiler) as held:
         if not is_deferrable(held, client):
             raise
         try:
             with without_patience():
                 return open_deferred(str(held))
-        except errors.ValidationError:
+        except errors.ValidationError as why:
+            if isinstance(held, HomeWaitsForFiler):  # no project and no way to wait for one: the fix, as before B4
+                raise errors.ProjectRequired(f"{held.refusal} (This run cannot wait for it: {why}.)") from None
             raise held from None  # an `on_conflict`, a hand-off or a keyword a queued create cannot carry
     finally:
         _can_defer_held_home.reset(token)

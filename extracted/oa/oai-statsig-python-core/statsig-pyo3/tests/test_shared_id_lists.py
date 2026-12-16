@@ -28,7 +28,6 @@ class SDKWorkers:
         log_path,
         *,
         count=8,
-        enabled=True,
         disk_access=True,
         enable_id_list_elias_fano=None,
         lazy_load_id_lists=None,
@@ -41,7 +40,6 @@ class SDKWorkers:
             "id_lists_url": server.url("/v1/get_id_lists"),
             "log_event_url": server.url("/v1/log_event"),
             "shared_id_lists_dir": str(shared_dir) if shared_dir is not None else None,
-            "enable_id_lists": enabled,
             "enable_id_list_elias_fano": enable_id_list_elias_fano,
             "lazy_load_id_lists": lazy_load_id_lists,
             "disable_disk_access": not disk_access,
@@ -250,8 +248,8 @@ def test_eight_workers_share_initial_base_and_refresh_independently(
         assert len(file_requests(server)) == downloads_before_removal
 
 
-@pytest.mark.parametrize("mode", ["unset", "unavailable", "disabled", "disk_disabled"])
-def test_private_default_disabled_and_unavailable_directory(tmp_path, mode):
+@pytest.mark.parametrize("mode", ["unset", "unavailable", "disk_disabled"])
+def test_private_default_and_unavailable_directory(tmp_path, mode):
     directory = None if mode == "unset" else tmp_path / "shared"
     if mode == "unavailable":
         directory.write_text("a file cannot be a shared directory")
@@ -259,18 +257,13 @@ def test_private_default_disabled_and_unavailable_directory(tmp_path, mode):
         server,
         directory,
         tmp_path / "workers.log",
-        enabled=mode != "disabled",
         disk_access=mode != "disk_disabled",
     ) as workers:
-        wait_for_membership(workers, {"alice": mode != "disabled", "bob": False})
+        wait_for_membership(workers, {"alice": True, "bob": False})
         requests = file_requests(server)
-        if mode == "disabled":
-            assert not requests
+        assert len({request["worker"] for request in requests}) == 8
+        if mode == "disk_disabled":
             assert not directory.exists()
-        else:
-            assert len({request["worker"] for request in requests}) == 8
-            if mode == "disk_disabled":
-                assert not directory.exists()
 
 
 def test_truncated_base_is_downloaded_again_and_repaired(tmp_path):
@@ -299,7 +292,6 @@ def eager_sdk(
         StatsigOptions(
             specs_url=server.url("/v2/download_config_specs"),
             id_lists_url=server.url("/v1/get_id_lists"),
-            enable_id_lists=True,
             shared_id_lists_dir=str(directory) if directory is not None else None,
             experimental_flags={"partial_id_list_refresh"} if partial_refresh else None,
             id_lists_sync_interval_ms=sync_interval_ms,

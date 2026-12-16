@@ -86,11 +86,13 @@ from .checkpoint import (
     reduce_file,
     reduce_spilled,
 )
-from .config import _integer
+from .config import _budget_state, _integer
 from .engine import (
     CompletedGroup,
     _engine,
     _PrioritySlots,
+    _recovery_barrier_seconds,
+    _state_uses_per_row_budget,
     group_from_state,
     group_state,
     spill_directory,
@@ -105,9 +107,11 @@ from .trajectory import (
     _Spilled,
     encode_state,
     extend_unloaded,
+    read_unloaded,
     recover_routing_from_load,
     replace_unloaded,
     take_unloaded,
+    unload,
     unloaded,
 )
 
@@ -151,13 +155,16 @@ _GAUGES = (
 class WorkerInfo:
     """Which rollout worker an engine factory builds for.
 
-    ``index`` counts from zero; ``count`` is the number of workers. A factory
-    called with ``worker=None`` describes the engine in the trainer's process
-    and must not start environments or other work.
+    ``index`` counts from zero; ``count`` is the number of workers. An optional
+    ``worker_id`` identifies a specific worker instance when supplied by a
+    pluggable rollout engine. A factory called with ``worker=None`` describes
+    the engine in the trainer's process and must not start environments or
+    other work.
     """
 
     index: int
     count: int
+    worker_id: str | None = None
 
 
 class _ModelSampler:
@@ -397,6 +404,9 @@ class _Frames(asyncio.BufferedProtocol):
     def close(self):
         self.transport.close()
 
+    def abort(self):
+        self.transport.abort()
+
 
 class _StreamFrames:
     """Frames over a ``StreamReader`` and ``StreamWriter`` pair."""
@@ -404,6 +414,13 @@ class _StreamFrames:
     def __init__(self, reader, writer):
         self.reader, self.writer = reader, writer
         self.write, self.drain, self.close = writer.write, writer.drain, writer.close
+
+    def abort(self):
+        transport = getattr(self.writer, "transport", None)
+        if transport is not None:
+            transport.abort()
+        else:
+            self.writer.close()
 
     async def frame(self):
         try:
@@ -473,6 +490,13 @@ class _Channel:
 
     def close(self):
         self.io.close()
+
+    def abort(self):
+        abort = getattr(self.io, "abort", None)
+        if abort is not None:
+            abort()
+        else:
+            self.io.close()
 
 
 async def _pipe_channel(connection):
@@ -547,6 +571,11 @@ def _record(group):
                 "recoverable": True,
                 "env_state": encode_state(member.recovery_state),
                 "cause": member.cause,
+                **(
+                    {"budget": _budget_state(member.budget)}
+                    if member.budget is not None and member.save_budget
+                    else {}
+                ),
             }
             for member in group.members
         ],
@@ -611,25 +640,53 @@ class _DeltaCapture:
     replaces the list; a replaced list is sent whole.
     """
 
-    def __init__(self):
-        self.sent, self.pending = {}, {}
+    def __init__(self, *, loader_delta: bool = False):
+        self.loader_delta = loader_delta
+        self.sent, self.pending, self._added = {}, {}, {}
+
+    def begin(self):
+        """Start a snapshot capture; baselines arriving before ``commit`` survive it."""
+        self.pending, self._added = {}, {}
 
     def __call__(self, traj):
-        if unloaded(traj) is not None:
-            # Restored and untouched: the trainer holds it as it is.
-            self.pending[traj.id] = self.sent.get(traj.id, _UNLOADED)
+        loader = unloaded(traj)
+        if loader is not None:
+            sent = self.sent.get(traj.id)
+            self.pending[traj.id] = (_UNLOADED, loader)
             fields = {
                 k: v
                 # A copy first: a load on another thread may add keys.
                 for k, v in dict(vars(traj)).items()
                 if k not in ("_spans", "messages")
             }
-            return {**copy.deepcopy(fields), _DELTA: None}
+            if (
+                isinstance(sent, tuple)
+                and len(sent) == 2
+                and sent[0] is _UNLOADED
+                and sent[1] is loader
+            ):
+                # Restored untouched or already mirrored with this loader:
+                # the trainer holds its records as they are.
+                return {**copy.deepcopy(fields), _DELTA: None}
+            if self.loader_delta:
+                # Unloaded locally (e.g. by spill()) before the trainer mirrored
+                # this loader: send the loader references along with the fields.
+                return {**copy.deepcopy(fields), _DELTA: loader}
+            # Older coordinator without loader_delta capability: read spans and
+            # messages from the loader (leaving traj unloaded here) and send a
+            # standard 4-tuple full replacement.
+            spans, messages = read_unloaded(loader)
+            return {
+                **copy.deepcopy(fields),
+                _DELTA: (None, spans, None, messages),
+            }
         spans, messages = traj._spans, traj.messages
         sent = self.sent.get(traj.id)
-        if sent is _UNLOADED:
-            # Restored unloaded: what the trainer holds is what was loaded.
-            sent = _LOADED.get(traj)
+        if isinstance(sent, tuple) and len(sent) == 2 and sent[0] is _UNLOADED:
+            # Restored (or previously mirrored) unloaded: only use the loaded
+            # baseline if this trajectory loaded from that same loader.
+            loaded = _LOADED.get(traj)
+            sent = loaded if loaded is not None and loaded[4] is sent[1] else None
         span_start = message_start = None
         if sent is not None and sent[0] is spans and len(spans) >= sent[1]:
             span_start = sent[1]
@@ -657,19 +714,24 @@ class _DeltaCapture:
         }
 
     def commit(self):
-        self.sent, self.pending = self.pending, {}
+        self.sent = {**self._added, **self.pending}
+        self.pending, self._added = {}, {}
 
     def baseline(self, traj):
         """The trainer already holds this trajectory as it is now."""
-        if unloaded(traj) is not None:
-            self.sent[traj.id] = _UNLOADED
-            return
-        self.sent[traj.id] = (
-            traj._spans,
-            len(traj._spans),
-            traj.messages,
-            len(traj.messages),
+        loader = unloaded(traj)
+        entry = (
+            (_UNLOADED, loader)
+            if loader is not None
+            else (
+                traj._spans,
+                len(traj._spans),
+                traj.messages,
+                len(traj.messages),
+            )
         )
+        self.sent[traj.id] = entry
+        self._added[traj.id] = entry
 
 
 class _ForwardingImageStore(ImageStore):
@@ -724,10 +786,18 @@ class _WorkerServer:
         # The run/restore message that started each group, by group id.
         self.placements = {}
         self.slots_pending = False
-        self.capture = _DeltaCapture()
+        self.capture = _DeltaCapture(
+            loader_delta=bool(start.get("settings", {}).get("loader_delta", False))
+        )
         # Writes span arrays to disk as they arrive, when the trainer spills.
         self.arrivals = None
         self.scratch = self.spilling = None
+        self.stop_reason: str | None = None
+        self._handle_task: asyncio.Task | None = None
+        self._snapshot_tasks: set[asyncio.Task] = set()
+        self._snapshot_lock = asyncio.Lock()
+        self._state_changed = asyncio.Event()
+        self._reported_per_row_budget = False
 
     def write_unwritten(self):
         """Write what the trainer is about to be sent and has no reference
@@ -787,6 +857,10 @@ class _WorkerServer:
         }
 
     def deliver(self, item):
+        if self.stop_reason is not None:
+            # Worker is already shutting down: suppress teardown cancellations
+            # and late deliveries so they never surface as rollout errors.
+            return
         if isinstance(item, BaseException):
             self.send("error", _portable(item))
             return
@@ -809,7 +883,55 @@ class _WorkerServer:
             self.arrivals.close_key(item.id)
         self.next_delivery += 1
         self.deliveries[self.next_delivery] = item
+        if self.engine._uses_per_row_budget and not self._reported_per_row_budget:
+            self._reported_per_row_budget = True
+            self.send("per_row_budget")
         self.send("group", self.next_delivery, item, self.metrics())
+        self._state_changed.set()
+
+    # -- subclass extension hooks -------------------------------------------
+
+    async def _setup_arrivals(self, engine, arrivals_cfg) -> bool:
+        """Bind storage v8 arrivals from ``start['settings']['arrivals']``."""
+        await self._write_arrivals(engine, **arrivals_cfg)
+        return True
+
+    def _ready_info(self, *, shared_arrivals: bool) -> dict:
+        """Metadata sent in the ``ready`` handshake once the engine is running."""
+        return {
+            "protocol": _PROTOCOL,
+            "river_client": _client_version(),
+            "host": socket.gethostname(),
+            "pid": os.getpid(),
+            "worker_id": self.start.get("worker_id"),
+            "shared_arrivals": shared_arrivals,
+            "per_row_budget": self.engine._uses_per_row_budget,
+        }
+
+    def _extra_tasks(self, handle_task: asyncio.Task) -> list[asyncio.Task]:
+        """Optional background tasks run alongside ``handle()``."""
+        return []
+
+    def _handle_custom(self, kind: str, message: tuple) -> bool:
+        """Handle a subclass-specific frame; return True if consumed."""
+        return False
+
+    def _is_expected_cancel(self) -> bool:
+        """Whether ``handle_task`` cancellation was requested by this server."""
+        return self.stop_reason == "error"
+
+    def _teardown_deadline(self) -> float | None:
+        """Optional monotonic deadline bounding teardown (None = unbounded)."""
+        return None
+
+    def _on_before_teardown(self) -> None:
+        """Called before ``engine.__aexit__`` begins."""
+
+    async def _on_after_teardown(self, *, timed_out: bool) -> None:
+        """Called after ``engine.__aexit__`` completes (or times out), before channel close."""
+
+    def _close_channel_on_exit(self) -> None:
+        self.channel.close()
 
     def slots_changed(self):
         if not self.slots_pending:
@@ -826,13 +948,18 @@ class _WorkerServer:
     async def serve(self):
         start = self.start
         sampler = engine = None
+        shared_arrivals = False
         try:
             sampler = start["sampler"]()
             engine = _engine(
                 start["factory"](
                     sampler,
                     *start["args"],
-                    worker=WorkerInfo(start["index"], start["count"]),
+                    worker=WorkerInfo(
+                        start["index"],
+                        start["count"],
+                        worker_id=start.get("worker_id"),
+                    ),
                 )
             )
             settings = start["settings"]
@@ -848,41 +975,153 @@ class _WorkerServer:
             engine.policy_step_offset = settings["policy_step_offset"]
             self.sampler, self.engine = sampler, engine
             if settings.get("arrivals") is not None:
-                await self._write_arrivals(engine, **settings["arrivals"])
+                shared_arrivals = await self._setup_arrivals(
+                    engine, settings["arrivals"]
+                )
             self._forward_images(sampler)
             await engine.__aenter__()
         except Exception as error:
+            self.stop_reason = "fatal"
             self.send("fatal", _portable(error))
-            await self.channel.drain()
+            try:
+                await self.channel.drain()
+            except (ConnectionError, OSError):
+                pass
             self._close_client(sampler)
             return
+        timed_out = False
         try:
             engine._slots = _ReportingSlots(
                 engine.schedule.concurrency, self.slots_changed
             )
             engine._completed = _Forward(self.deliver)
-            self.send(
-                "ready",
-                {
-                    "protocol": _PROTOCOL,
-                    "river_client": _client_version(),
-                    "host": socket.gethostname(),
-                    "pid": os.getpid(),
-                },
-            )
-            progress = asyncio.create_task(self.report_progress())
+            self.send("ready", self._ready_info(shared_arrivals=shared_arrivals))
+            handle_task = asyncio.create_task(self.handle())
+            self._handle_task = handle_task
+            aux = [
+                asyncio.create_task(self.report_progress()),
+                *self._extra_tasks(handle_task),
+            ]
             try:
-                await self.handle()
+                await handle_task
+            except asyncio.CancelledError:
+                if not self._is_expected_cancel():
+                    raise
             finally:
-                progress.cancel()
-                await asyncio.gather(progress, return_exceptions=True)
+                close_deadline = self._teardown_deadline()
+                for task in aux:
+                    task.cancel()
+                pending_snapshots = list(self._snapshot_tasks)
+                for task in pending_snapshots:
+                    task.cancel()
+                pending = [*aux, *pending_snapshots]
+                if pending:
+                    if close_deadline is None:
+                        await asyncio.gather(*pending, return_exceptions=True)
+                    else:
+                        remaining = max(0.0, close_deadline - time.monotonic())
+                        try:
+                            await asyncio.wait_for(
+                                asyncio.gather(*pending, return_exceptions=True),
+                                timeout=remaining,
+                            )
+                        except TimeoutError:
+                            timed_out = True
+                self._snapshot_tasks.clear()
+                self._handle_task = None
         finally:
+            close_deadline = self._teardown_deadline()
+            self._on_before_teardown()
             try:
-                await engine.__aexit__(None, None, None)
+                if close_deadline is None:
+                    await engine.__aexit__(None, None, None)
+                else:
+                    remaining = max(0.0, close_deadline - time.monotonic())
+                    try:
+                        await asyncio.wait_for(
+                            engine.__aexit__(None, None, None),
+                            timeout=remaining,
+                        )
+                    except TimeoutError:
+                        timed_out = True
+                        LOG.error(
+                            "rollout worker %s teardown exceeded deadline; "
+                            "aborting stuck environment cleanup",
+                            self.stop_reason or "unexpected",
+                        )
             finally:
                 self._close_client(sampler)
-                self.channel.close()
-                await self.close_spill()
+                await self._on_after_teardown(timed_out=timed_out)
+                self._close_channel_on_exit()
+                try:
+                    if close_deadline is None:
+                        await self.close_spill()
+                    else:
+                        remaining = max(0.0, close_deadline - time.monotonic())
+                        if remaining > 0:
+                            await asyncio.wait_for(
+                                self.close_spill(), timeout=remaining
+                            )
+                        else:
+                            timed_out = True
+                except TimeoutError:
+                    timed_out = True
+
+    async def _run_snapshot(self, epoch, directory):
+        """Capture and send a worker snapshot off the channel reader loop."""
+        engine = self.engine
+        try:
+            async with self._snapshot_lock:
+                # Capture placements synchronously before engine.state_dict()
+                # snapshots list(engine._groups.values()) and yields to
+                # Env.snapshot(), so concurrent acknowledge + resubmission can
+                # never stamp an earlier rollout stage with a newer placement.
+                placements_at_start = {
+                    group_id: self.placements.get(group_id)
+                    for group_id in engine._groups
+                }
+                self.write_unwritten()
+                self.capture.begin()
+                capture = trajectory_capture.set(self.capture)
+                spill = trajectory_spill.set(None)
+                try:
+                    state = await engine.state_dict()
+                finally:
+                    trajectory_spill.reset(spill)
+                    trajectory_capture.reset(capture)
+                self.capture.commit()
+                state["placements"] = {
+                    group["id"]: placements_at_start.get(group["id"])
+                    for group in state["groups"]
+                }
+                # Separate channel I/O from Env.snapshot() I/O so OSError /
+                # ConnectionError inside Env.snapshot() surfaces cleanly rather
+                # than dropping the reply and hanging coordinator checkpointing.
+                try:
+                    self.send("snapshot", epoch, state)
+                    await self.channel.drain()
+                except (ConnectionError, OSError):
+                    return
+                if directory is not None:
+                    try:
+                        self.spill(directory)
+                    except Exception:  # noqa: BLE001 - arrays stay in memory
+                        LOG.warning(
+                            "rollout worker could not move span arrays to disk",
+                            exc_info=True,
+                        )
+        except asyncio.CancelledError:
+            return
+        except Exception as error:
+            LOG.exception("rollout worker snapshot failed")
+            self.stop_reason = "error"
+            try:
+                self.send("snapshot_error", epoch, _portable(error))
+                await self.channel.drain()
+            except (ConnectionError, OSError):
+                pass
+            if self._handle_task is not None and not self._handle_task.done():
+                self._handle_task.cancel()
 
     async def _write_arrivals(self, engine, *, root):
         """Write spans, their arrays and messages as they arrive, into a
@@ -930,12 +1169,18 @@ class _WorkerServer:
             except Exception:
                 LOG.exception("progress_details failed; reporting without it")
                 details = None
-            self.send(
-                "progress",
-                {**self.metrics(), **({} if details is None else {"details": details})},
-                self.channel.received,
-            )
-            await self.channel.drain()
+            try:
+                self.send(
+                    "progress",
+                    {
+                        **self.metrics(),
+                        **({} if details is None else {"details": details}),
+                    },
+                    self.channel.received,
+                )
+                await self.channel.drain()
+            except (ConnectionError, OSError):
+                return
 
     async def handle(self):
         engine = self.engine
@@ -943,6 +1188,8 @@ class _WorkerServer:
             try:
                 message = await self.channel.receive()
             except (ConnectionError, OSError):
+                if self.stop_reason is None:
+                    self.stop_reason = "disconnected"
                 return
             kind = message[0]
             if kind == "run":
@@ -984,42 +1231,41 @@ class _WorkerServer:
                 result = self.deliveries.pop(message[1], None)
                 if result is not None and any(r is result for r in engine._outbox):
                     engine.accept(result)
+                self._state_changed.set()
             elif kind == "acknowledge":
                 if message[1] in engine._groups:
                     engine.acknowledge(message[1])
                     self.placements.pop(message[1], None)
+                self._state_changed.set()
             elif kind == "ack":
                 self.channel.acknowledged(message[1])
             elif kind == "snapshot":
                 _, epoch, directory = message
-                self.write_unwritten()
-                capture = trajectory_capture.set(self.capture)
-                spill = trajectory_spill.set(None)
-                try:
-                    state = await engine.state_dict()
-                finally:
-                    trajectory_spill.reset(spill)
-                    trajectory_capture.reset(capture)
-                self.capture.commit()
-                state["placements"] = {
-                    group_id: self.placements.get(group_id)
-                    for group_id in engine._groups
-                }
-                # Sent first: the reply carries the arrays, or with arrivals
-                # on references to them.
-                self.send("snapshot", epoch, state)
-                if directory is not None:
-                    self.spill(directory)
+                # Capture off the reader loop so slow Env.snapshot() calls
+                # never block channel frames or shutdown messages.
+                snap_task = asyncio.create_task(self._run_snapshot(epoch, directory))
+                self._snapshot_tasks.add(snap_task)
+                snap_task.add_done_callback(self._snapshot_tasks.discard)
             elif kind == "stop":
+                self.stop_reason = "stop"
                 return
-            await self.channel.drain()
+            else:
+                self._handle_custom(kind, message)
+            try:
+                await self.channel.drain()
+            except (ConnectionError, OSError):
+                if self.stop_reason is None:
+                    self.stop_reason = "disconnected"
+                return
 
 
-async def _serve(channel):
+async def _serve(channel, *, server_cls=_WorkerServer, **server_kwargs):
     kind, start = await channel.receive()
     if kind != "start":
         raise RuntimeError(f"rollout worker expected start, got {kind!r}")
-    await _WorkerServer(channel, start).serve()
+    server = server_cls(channel, start, **server_kwargs)
+    await server.serve()
+    return server.stop_reason
 
 
 def _worker_main(connection):
@@ -1063,6 +1309,10 @@ class _Worker:
     # (RolloutEngine.progress_details).
     details: object = None
     restarts: int = 0
+    worker_id: str | None = None
+    draining: bool = False
+    fenced: bool = False
+    shared_arrivals: bool = False
 
     def send(self, *message):
         self.channel.send(*message)
@@ -1093,12 +1343,22 @@ class ProcessRolloutEngine(_GroupRunnerEngine):
         max_worker_restarts=3,
         restart_window=1800.0,
     ):
-        from river_client.client import Model
-
         _integer(workers, "workers", 2)
         _integer(max_worker_restarts, "max_worker_restarts", 0)
         if not math.isfinite(restart_window) or restart_window <= 0:
             raise ValueError("restart_window must be finite and positive")
+        self._init_common(factory, model=model, args=args, sampler=sampler)
+        self.max_worker_restarts, self.restart_window = (
+            max_worker_restarts,
+            restart_window,
+        )
+        self._workers = [_Worker(index, 0, 0) for index in range(workers)]
+        self._divide_limits()
+
+    def _init_common(self, factory, *, model, args, sampler):
+        """Initialize shared coordinator state (reusable by engine subclasses)."""
+        from river_client.client import Model
+
         args = tuple(args)
         if sampler is None:
             if not isinstance(model, Model):
@@ -1117,12 +1377,6 @@ class ProcessRolloutEngine(_GroupRunnerEngine):
         prototype = _engine(factory(model, *args, worker=None))
         super().__init__(prototype, model)
         self._factory, self._args, self._sampler = factory, args, sampler
-        self.max_worker_restarts, self.restart_window = (
-            max_worker_restarts,
-            restart_window,
-        )
-        self._workers = [_Worker(index, 0, 0) for index in range(workers)]
-        self._divide_limits()
         # Delivered results awaiting acceptance: (worker, generation, delivery).
         self._deliveries = {}
         self._mirrors: dict[str, Trajectory] = {}
@@ -1139,10 +1393,84 @@ class ProcessRolloutEngine(_GroupRunnerEngine):
         self._retired_activities = {}
         # Where workers write span arrays as they arrive; see _bind_arrivals.
         self._arrival_target = None
+        self._seen_per_row_budget = prototype._uses_per_row_budget
+        # Monotonic deadline holding back all dispatches when resuming a
+        # checkpoint that carried an active recovery barrier.
+        self._recovery_barrier_until = 0.0
+        self._recovery_barrier_task: asyncio.Task | None = None
+        self._clean_shutdown_complete = False
+
+    # -- subclass extension hooks -------------------------------------------
+
+    def _iter_workers(self):
+        return self._workers
+
+    def _worker_by_index(self, index):
+        if 0 <= index < len(self._workers):
+            return self._workers[index]
+        return None
+
+    def _total_sample_request_limit(self):
+        return self.schedule.sample_request_limit
+
+    @property
+    def _uses_per_row_budget(self) -> bool:
+        return self._seen_per_row_budget or self._prototype._uses_per_row_budget
+
+    def _own_recovery_barrier_seconds(self) -> float:
+        """Default recovery barrier written into checkpoints by this engine (0 for local)."""
+        return 0.0
+
+    def _on_load_state_dict(self, state) -> None:
+        """Hook called by ``load_state_dict`` before dispatching restored groups."""
+
+    def _handle_custom(self, worker, kind: str, message: tuple) -> None:
+        """Hook for subclass-specific worker frames."""
+
+    @property
+    def needs_checkpoint_before_dispatch(self) -> bool:
+        """True when ``AsyncTrainer`` must commit a checkpoint before releasing dispatch."""
+        return False
+
+    def on_checkpoint_committed(self) -> None:
+        """Called by ``AsyncTrainer`` after committing a pre-dispatch checkpoint."""
+
+    @property
+    def require_durable_initial_checkpoint(self) -> bool:
+        """True when ``AsyncTrainer`` must wait for the step-0 checkpoint before admitting work."""
+        return False
+
+    def _ensure_recovery_barrier_task(self):
+        if self._recovery_barrier_task is None or self._recovery_barrier_task.done():
+            self._recovery_barrier_task = asyncio.create_task(
+                self._run_recovery_barrier()
+            )
+
+    async def _run_recovery_barrier(self):
+        while True:
+            remaining = self._recovery_barrier_until - time.monotonic()
+            if remaining <= 0:
+                break
+            LOG.info(
+                "holding rollout admissions for %.2fs until recovery barrier expires",
+                remaining,
+            )
+            closed = getattr(self, "_closed", None)
+            if closed is not None:
+                try:
+                    await asyncio.wait_for(closed.wait(), timeout=remaining)
+                    return
+                except TimeoutError:
+                    pass
+            else:
+                await asyncio.sleep(remaining)
+        if self._closing or self._failure is not None:
+            return
+        self._dispatch()
 
     @property
     def workers(self):
-        return len(self._workers)
+        return len(self._iter_workers())
 
     def _bind_arrivals(self, target):
         """Have workers write span arrays to disk as they arrive.
@@ -1193,6 +1521,10 @@ class ProcessRolloutEngine(_GroupRunnerEngine):
             await asyncio.gather(*(self._spawn(w) for w in self._workers))
             if self._failure is not None:
                 raise self._failure
+            if time.monotonic() < self._recovery_barrier_until:
+                self._ensure_recovery_barrier_task()
+            elif self._heap:
+                self._dispatch()
         except BaseException:
             await self.__aexit__(None, None, None)
             raise
@@ -1201,6 +1533,11 @@ class ProcessRolloutEngine(_GroupRunnerEngine):
     async def __aexit__(self, exc_type, exc, tb):
         self._closing = True
         self._closed.set()
+        if self._recovery_barrier_task is not None:
+            self._recovery_barrier_task.cancel()
+            await asyncio.gather(self._recovery_barrier_task, return_exceptions=True)
+            self._recovery_barrier_task = None
+        self._recovery_barrier_until = 0.0
         # A restart in progress finishes starting its process, so the stop
         # below reaches it too.
         await asyncio.gather(*self._respawns, return_exceptions=True)
@@ -1210,6 +1547,7 @@ class ProcessRolloutEngine(_GroupRunnerEngine):
         await asyncio.gather(*(self._stop(w) for w in self._workers))
         self._dispatcher = None
         self._groups.clear()
+        self._outbox.clear()
         self._mirrors.clear()
         self._ownership.clear()
 
@@ -1238,6 +1576,7 @@ class ProcessRolloutEngine(_GroupRunnerEngine):
                 "step": self._step[0] if self._step else None,
                 "policy_step_offset": self.policy_step_offset,
                 "progress_seconds": _PROGRESS_SECONDS,
+                "loader_delta": True,
             },
         }
         target = self._arrival_target
@@ -1251,6 +1590,7 @@ class ProcessRolloutEngine(_GroupRunnerEngine):
         worker.handle, worker.channel = handle, channel
         worker.alive, worker.seq, worker.reported_seq = True, 0, 0
         worker.reported_free, worker.inflight = worker.capacity, {}
+        worker.shared_arrivals = target is not None
         worker.metrics = {}
         worker.details = None
         worker.ready.clear()
@@ -1306,7 +1646,22 @@ class ProcessRolloutEngine(_GroupRunnerEngine):
                     )
                 )
                 return
+            if "shared_arrivals" in info:
+                worker.shared_arrivals = (
+                    bool(info["shared_arrivals"]) and self._arrival_target is not None
+                )
+                if (
+                    worker.shared_arrivals
+                    and self._arrival_target is not None
+                    and worker.channel is not None
+                    and worker.channel.adopter is None
+                ):
+                    worker.channel.bind(self._arrival_target.files)
+            if info.get("per_row_budget"):
+                self._seen_per_row_budget = True
             worker.ready.set()
+        elif kind == "draining":
+            worker.draining = True
         elif kind == "slots":
             _, seq, free = message
             worker.reported_seq, worker.reported_free = seq, free
@@ -1328,12 +1683,23 @@ class ProcessRolloutEngine(_GroupRunnerEngine):
             future = worker.snapshots.pop(message[1], None)
             if future is not None and not future.done():
                 future.set_result(None)
+        elif kind == "snapshot_error":
+            _, epoch, error = message
+            future = worker.snapshots.pop(epoch, None)
+            if future is not None and not future.done():
+                future.set_exception(error)
+            else:
+                self._completed.put_nowait(error)
         elif kind == "error":
             self._completed.put_nowait(message[1])
         elif kind == "fatal":
             self._fail(message[1])
         elif kind == "image":
             self._store_image(message[1])
+        elif kind == "per_row_budget":
+            self._seen_per_row_budget = True
+        else:
+            self._handle_custom(worker, kind, message)
 
     def _store_image(self, data):
         """Keep a worker-uploaded image where checkpoints read image bytes."""
@@ -1373,6 +1739,9 @@ class ProcessRolloutEngine(_GroupRunnerEngine):
             retired["seconds"] += entry["seconds"]
         worker.metrics = {}
         worker.details = None
+        self._deliveries = {
+            k: v for k, v in self._deliveries.items() if v[0] != worker.index
+        }
         if self._closing or self._failure is not None:
             return
         exitcode = worker.handle.exitcode if worker.handle else None
@@ -1466,10 +1835,14 @@ class ProcessRolloutEngine(_GroupRunnerEngine):
     # -- scheduling ---------------------------------------------------------
 
     def _place(self, group):
+        if time.monotonic() < self._recovery_barrier_until:
+            if self._dispatcher is not None:
+                self._ensure_recovery_barrier_task()
+            return False
         need = group.unfinished()
         best = None
-        for worker in self._workers:
-            if not (worker.alive and worker.ready.is_set()):
+        for worker in self._iter_workers():
+            if not (worker.alive and worker.ready.is_set() and not worker.draining):
                 continue
             free = worker.free()
             if free >= min(need, worker.capacity) and (
@@ -1495,8 +1868,8 @@ class ProcessRolloutEngine(_GroupRunnerEngine):
             )
         else:
             saved = group.saved
-            if self._arrival_target is None:
-                # A worker without a checkpoint directory can't read
+            if not best.shared_arrivals:
+                # A worker without a shared checkpoint directory can't read
                 # references: it gets copies holding their content.
                 saved = {
                     **saved,
@@ -1516,7 +1889,7 @@ class ProcessRolloutEngine(_GroupRunnerEngine):
         if step is None or policy == self._step:
             return
         self._step = policy
-        for worker in self._workers:
+        for worker in self._iter_workers():
             if worker.alive:
                 worker.send("policy", *policy)
 
@@ -1564,6 +1937,8 @@ class ProcessRolloutEngine(_GroupRunnerEngine):
         return mirror
 
     def _deliver(self, worker, delivery, result):
+        if worker.fenced or not worker.alive:
+            return
         group = self._groups.get(result.id)
         if group is None or group.runner != worker.index:
             return
@@ -1590,15 +1965,17 @@ class ProcessRolloutEngine(_GroupRunnerEngine):
                 self._stale.add(group.runner)
         info = self._deliveries.pop(id(result), None)
         if info is not None:
-            worker = self._workers[info[0]]
-            if worker.alive and worker.generation == info[1]:
+            worker = self._worker_by_index(info[0])
+            if worker is not None and worker.alive and worker.generation == info[1]:
                 worker.send("accept", info[2])
 
     def _released(self, group):
         for traj_id in self._ownership.pop(group.id, ()):
             self._mirrors.pop(traj_id, None)
-        if group.runner is not None and self._workers[group.runner].alive:
-            self._workers[group.runner].send("acknowledge", group.id)
+        if group.runner is not None:
+            worker = self._worker_by_index(group.runner)
+            if worker is not None and worker.alive:
+                worker.send("acknowledge", group.id)
 
     def _owned(self, group_id):
         """IDs of the trajectories mirrored for a group, released with it."""
@@ -1606,6 +1983,8 @@ class ProcessRolloutEngine(_GroupRunnerEngine):
 
     def _incorporate(self, worker, state):
         """Apply a worker's snapshot to the mirrors and its groups' records."""
+        if _state_uses_per_row_budget(state):
+            self._seen_per_row_budget = True
         self.length_history.update(state["length_history"])
         for saved in state["groups"]:
             group = self._groups.get(saved["id"])
@@ -1660,6 +2039,19 @@ class ProcessRolloutEngine(_GroupRunnerEngine):
                 raise RuntimeError("rollout worker extended an unknown trajectory")
             if not mirror.done:
                 mirror.__dict__.update(delta)
+            return mirror
+        if not isinstance(parts, tuple):
+            # Unloaded trajectory sent with its loader (e.g. unloaded by the
+            # worker's spill() before the trainer mirrored this state): keep it
+            # as references without reading its records into memory.
+            if mirror is not None and mirror.done:
+                return mirror
+            if mirror is None:
+                mirror = object.__new__(Trajectory)
+                unload(mirror, parts, delta)
+                self._mirrors[delta["id"]] = mirror
+            else:
+                unload(mirror, parts, delta)
             return mirror
         span_start, spans, message_start, messages = parts
         if mirror is not None and not mirror.done and unloaded(mirror) is not None:
@@ -1739,7 +2131,9 @@ class ProcessRolloutEngine(_GroupRunnerEngine):
         # trainer's run directory; one on another host would use its own disk.
         self._stale.clear()
         self._tracking = True
-        await asyncio.gather(*(self._snapshot(w, _directory()) for w in self._workers))
+        await asyncio.gather(
+            *(self._snapshot(w, _directory()) for w in self._iter_workers())
+        )
         self._prepared = True
 
     async def state_dict(self):
@@ -1755,9 +2149,12 @@ class ProcessRolloutEngine(_GroupRunnerEngine):
                 release_messages(messages)
         if self._prepared:
             stale, self._stale = self._stale, set()
-            await asyncio.gather(
-                *(self._snapshot(self._workers[i], _directory()) for i in stale)
-            )
+            targets = [
+                worker
+                for i in stale
+                if (worker := self._worker_by_index(i)) is not None
+            ]
+            await asyncio.gather(*(self._snapshot(w, _directory()) for w in targets))
         else:
             await self.prepare_state()
         self._prepared = self._tracking = False
@@ -1778,18 +2175,37 @@ class ProcessRolloutEngine(_GroupRunnerEngine):
         owned = set().union(*(self._owned(g) for g in self._groups))
         self._mirrors = {i: m for i, m in self._mirrors.items() if i in owned}
         self._ownership = {g: self._ownership[g] for g in self._groups}
-        return {
-            "version": 1,
+        saved_groups = [
+            _saved(record, capture)
+            for record in sorted(records.values(), key=lambda r: r["admission_order"])
+        ]
+        has_row_budget = self._uses_per_row_budget or any(
+            "budget" in member for group in saved_groups for member in group["members"]
+        )
+        remaining_barrier = max(0.0, self._recovery_barrier_until - time.monotonic())
+        own_barrier = self._own_recovery_barrier_seconds()
+        has_own_barrier = own_barrier > 0
+        barrier_seconds = max(own_barrier, remaining_barrier)
+        version = (
+            2 if (has_row_budget or has_own_barrier or remaining_barrier > 0) else 1
+        )
+        state = {
+            "version": version,
             "counter": self._counter,
             "length_history": self.length_history.copy(),
-            "groups": [
-                _saved(record, capture)
-                for record in sorted(
-                    records.values(), key=lambda r: r["admission_order"]
-                )
-            ],
+            "groups": saved_groups,
             "outbox": [group_state(g, capture) for g in self._outbox],
         }
+        if has_row_budget:
+            state["per_row_budget"] = True
+        if has_own_barrier or remaining_barrier > 0:
+            state["recovery_barrier_seconds"] = barrier_seconds
+            state["clean_shutdown"] = (
+                bool(self._clean_shutdown_complete) and remaining_barrier <= 0
+                if has_own_barrier
+                else False
+            )
+        return state
 
     def _fresh_record(self, group):
         from .engine import _group_seed
@@ -1833,13 +2249,25 @@ class ProcessRolloutEngine(_GroupRunnerEngine):
         whichever worker has room.
         """
         trajectories = {} if trajectories is None else trajectories
-        if state["version"] != 1 or self._groups:
+        if state["version"] not in (1, 2) or self._groups:
             raise ValueError(
                 "restore requires a fresh engine and supported state version"
             )
+        if _state_uses_per_row_budget(state):
+            self._seen_per_row_budget = True
+        barrier_seconds = _recovery_barrier_seconds(state)
+        if barrier_seconds > 0:
+            wait_seconds = max(self._own_recovery_barrier_seconds(), barrier_seconds)
+            self._recovery_barrier_until = max(
+                self._recovery_barrier_until,
+                time.monotonic() + wait_seconds,
+            )
+            if self._dispatcher is not None:
+                self._ensure_recovery_barrier_task()
+        self._on_load_state_dict(state)
         self._counter = state["counter"]
         self.length_history = dict(state["length_history"])
-        for worker in self._workers:
+        for worker in self._iter_workers():
             if worker.alive:
                 worker.send("history", dict(self.length_history))
         for saved in state.get("outbox", []):
@@ -1884,18 +2312,19 @@ class ProcessRolloutEngine(_GroupRunnerEngine):
 
     def sampling_metrics(self):
         """Sampling counters summed over the workers."""
+        workers = self._iter_workers()
         totals = dict(self._retired_sampling)
         for key in _GAUGES:
             totals[key] = 0
-        for worker in self._workers:
+        for worker in workers:
             sampling = worker.metrics.get("sampling", {})
             for key in (*_CUMULATIVE, *_GAUGES):
                 totals[key] += sampling.get(key, 0)
         schedule = self.schedule
         totals.update(
             {
-                "max_sample_requests": schedule.sample_request_limit,
-                "max_rpc_workers": schedule.max_rpc_workers * len(self._workers),
+                "max_sample_requests": self._total_sample_request_limit(),
+                "max_rpc_workers": schedule.max_rpc_workers * len(workers),
                 "max_batch": schedule.max_batch,
                 "max_batch_bytes": schedule.max_batch_bytes,
                 "elapsed_seconds": time.monotonic() - self._started_at
@@ -1936,12 +2365,13 @@ class ProcessRolloutEngine(_GroupRunnerEngine):
         """What each live worker's engine added to its last progress report
         (RolloutEngine.progress_details), in worker order; None for a worker
         that has not reported or adds nothing."""
-        return [worker.details for worker in self._workers]
+        return [worker.details for worker in self._iter_workers()]
 
     def progress(self):
         """Rollout and environment activity summed over the workers."""
+        workers = self._iter_workers()
         environment = copy.deepcopy(self._retired_activities)
-        for worker in self._workers:
+        for worker in workers:
             for name, entry in worker.metrics.get("environment", {}).items():
                 total = environment.setdefault(
                     name, {"calls": 0, "active": 0, "seconds": 0.0}
@@ -1960,6 +2390,6 @@ class ProcessRolloutEngine(_GroupRunnerEngine):
                     "groups": float(worker.metrics.get("groups", 0)),
                     "restarts": float(worker.restarts),
                 }
-                for worker in self._workers
+                for worker in workers
             },
         }

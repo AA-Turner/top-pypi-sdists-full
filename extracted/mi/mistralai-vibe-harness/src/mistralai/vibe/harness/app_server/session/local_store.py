@@ -1121,6 +1121,47 @@ def saved_by_newer_build(session_id: str) -> SessionControlPlaneError:
     )
 
 
+# A read of the catalog entry alone keeps the newest history entry and nothing older.
+_ONE_ENTRY_RESIDENT = 1
+
+
+def load_saved_session(
+    journal_path: Path, session_id: str, *, resident_history_bytes: int | None = None
+) -> Session | None:
+    """The catalog entry of the read model saved beside ``journal_path``.
+
+    A read model larger than ``resident_history_bytes`` is read without holding its history:
+    only the newest history entry is parsed, and each older one is decoded once and dropped, so
+    a read model with an entry that cannot be read is refused as ``load_snapshot`` refuses it.
+    A smaller one, or any with no budget (``None``), is read whole, as ``load_snapshot`` reads
+    it: the scan that saves the memory costs more than the whole read of a record that small.
+    The scan maps the file, so a record truncated in place while it runs kills the process
+    that reads it (a ``SIGBUS``); the Session's writers replace the file and never truncate it.
+
+    ``None`` when none is saved, or it is another Session's. On Windows, which refuses to replace
+    a file a read maps, the whole file is read as before: no file is mapped, and the window
+    in which a save can be refused is the read itself, as it was before this read existed.
+    Blocking: call it from a worker thread.
+    """
+    path = _snapshot_path(journal_path)
+    if (
+        resident_history_bytes is None
+        or sys.platform == "win32"
+        or not _larger_than(path, resident_history_bytes)
+    ):
+        snapshot = _load_snapshot(path, session_id)
+    else:
+        snapshot, _cold = _load_resident(path, session_id, _ONE_ENTRY_RESIDENT, check_cold=True)
+    return snapshot.state.session if snapshot is not None else None
+
+
+def _larger_than(path: Path, size: int) -> bool:
+    try:
+        return path.stat().st_size > size
+    except OSError:
+        return False  # the whole read reports a missing or unreadable file
+
+
 def load_snapshot(journal_path: Path, session_id: str) -> LocalSessionSnapshot | None:
     """Read the read model saved beside ``journal_path``, without taking its lock.
 
@@ -1140,12 +1181,14 @@ async def load_saved_resident_snapshot(
 
 
 def _load_resident(
-    path: Path, session_id: str, resident_history_bytes: int | None
+    path: Path, session_id: str, resident_history_bytes: int | None, *, check_cold: bool = False
 ) -> tuple[LocalSessionSnapshot | None, ColdHistory | None]:
     if resident_history_bytes is None or not path.exists():
         return _load_snapshot(path, session_id), None
     try:
-        loaded = load_resident_snapshot(LocalSessionSnapshot, path, resident_history_bytes)
+        loaded = load_resident_snapshot(
+            LocalSessionSnapshot, path, resident_history_bytes, check_cold=check_cold
+        )
     except (OSError, ValueError) as error:
         raise SessionControlPlaneError(
             SESSION_UNREADABLE, f"The saved local Session {session_id!r} cannot be read"
@@ -1183,6 +1226,7 @@ __all__ = [
     "SavedEventsEnd",
     "load_fresh_summary",
     "load_saved_resident_snapshot",
+    "load_saved_session",
     "load_saved_snapshot",
     "load_snapshot",
     "refuse_saved_by_newer_build",

@@ -28,6 +28,7 @@ from .literals import (
     DeliveredChangeRequestStateType,
     DeliveryReasonType,
     DeliveryStatusType,
+    DomainVerificationMethodType,
     EnforcementModeType,
     ExceptionStatusType,
     ExploitabilityVerdictType,
@@ -58,6 +59,30 @@ from .literals import (
     PackageActionType,
     PatchCreationPolicyType,
     PatchFormatType,
+    PentestAuthenticationProviderTypeType,
+    PentestCleanUpStrategyType,
+    PentestCodeRemediationJobStatusType,
+    PentestCodeRemediationStrategyType,
+    PentestCodeRemediationTaskStatusType,
+    PentestConfidenceLevelType,
+    PentestContextTypeType,
+    PentestErrorCodeType,
+    PentestFindingStatusType,
+    PentestFindingValidationStatusType,
+    PentestJobStatusType,
+    PentestJobTypeType,
+    PentestNetworkTrafficRuleEffectType,
+    PentestRepositoryAccessTypeType,
+    PentestRiskLevelType,
+    PentestRiskTypeType,
+    PentestSkillTypeType,
+    PentestStepNameType,
+    PentestStepStatusType,
+    PentestTaskExecutionStatusType,
+    PentestThreatActorType,
+    PentestThreatModelingStrategyType,
+    PentestThreatSeverityType,
+    PentestThreatStatusType,
     PolicyEnforcementModeType,
     ScanFailureStageType,
     ScanOriginType,
@@ -71,7 +96,9 @@ from .literals import (
     SignalStrengthType,
     SignalTargetValueType,
     SignalType,
+    StrideCategoryType,
     SupplyChainPolicyTypeType,
+    TargetDomainStatusType,
     ValidationConfidenceTierType,
     ValidationProofResultChangeType,
     ValidationTerminalStatusType,
@@ -91,6 +118,22 @@ __all__ = (
     "AssociateCollectorOutputTypeDef",
     "AssociatedCollectorTypeDef",
     "AssociatedEnvironmentTypeDef",
+    "BatchDeletePentestsInputTypeDef",
+    "BatchDeletePentestsOutputTypeDef",
+    "BatchGetPentestFindingsInputTypeDef",
+    "BatchGetPentestFindingsOutputTypeDef",
+    "BatchGetPentestJobTasksInputTypeDef",
+    "BatchGetPentestJobTasksOutputTypeDef",
+    "BatchGetPentestJobsInputTypeDef",
+    "BatchGetPentestJobsOutputTypeDef",
+    "BatchGetPentestThreatModelRunsInputTypeDef",
+    "BatchGetPentestThreatModelRunsOutputTypeDef",
+    "BatchGetPentestThreatsInputTypeDef",
+    "BatchGetPentestThreatsOutputTypeDef",
+    "BatchGetPentestsInputTypeDef",
+    "BatchGetPentestsOutputTypeDef",
+    "BatchGetTargetDomainsInputTypeDef",
+    "BatchGetTargetDomainsOutputTypeDef",
     "CodeConfigurationDetailsTypeDef",
     "CodeScanDataTypeDef",
     "CodeScanSummaryTypeDef",
@@ -114,16 +157,23 @@ __all__ = (
     "CreateIntegrationOutputTypeDef",
     "CreatePackageDecisionRequestTypeDef",
     "CreatePackageDecisionResponseTypeDef",
+    "CreatePentestInputTypeDef",
+    "CreatePentestOutputTypeDef",
     "CreateSupplyChainPolicyExceptionRequestTypeDef",
     "CreateSupplyChainPolicyExceptionResponseTypeDef",
     "CreateSupplyChainPolicyRequestTypeDef",
     "CreateSupplyChainPolicyResponseTypeDef",
+    "CreateTargetDomainInputTypeDef",
+    "CreateTargetDomainOutputTypeDef",
     "DecisionEvidenceTypeDef",
     "DeleteCollectorInputTypeDef",
     "DeleteEnvironmentInputTypeDef",
     "DeleteIntegrationInputTypeDef",
+    "DeletePentestFailureTypeDef",
     "DeleteSupplyChainPolicyExceptionRequestTypeDef",
     "DeleteSupplyChainPolicyRequestTypeDef",
+    "DeleteTargetDomainInputTypeDef",
+    "DeleteTargetDomainOutputTypeDef",
     "DeliveredChangeRequestTypeDef",
     "DenyWhenOutputTypeDef",
     "DenyWhenTypeDef",
@@ -227,6 +277,33 @@ __all__ = (
     "ListPackageDecisionsRequestPaginateTypeDef",
     "ListPackageDecisionsRequestTypeDef",
     "ListPackageDecisionsResponseTypeDef",
+    "ListPentestActorMessagesInputPaginateTypeDef",
+    "ListPentestActorMessagesInputTypeDef",
+    "ListPentestActorMessagesOutputTypeDef",
+    "ListPentestDiscoveredEndpointsInputPaginateTypeDef",
+    "ListPentestDiscoveredEndpointsInputTypeDef",
+    "ListPentestDiscoveredEndpointsOutputTypeDef",
+    "ListPentestFindingsInputPaginateTypeDef",
+    "ListPentestFindingsInputTypeDef",
+    "ListPentestFindingsOutputTypeDef",
+    "ListPentestIntegratedResourcesInputPaginateTypeDef",
+    "ListPentestIntegratedResourcesInputTypeDef",
+    "ListPentestIntegratedResourcesOutputTypeDef",
+    "ListPentestJobTasksInputPaginateTypeDef",
+    "ListPentestJobTasksInputTypeDef",
+    "ListPentestJobTasksOutputTypeDef",
+    "ListPentestJobsInputPaginateTypeDef",
+    "ListPentestJobsInputTypeDef",
+    "ListPentestJobsOutputTypeDef",
+    "ListPentestThreatModelRunsInputPaginateTypeDef",
+    "ListPentestThreatModelRunsInputTypeDef",
+    "ListPentestThreatModelRunsOutputTypeDef",
+    "ListPentestThreatsInputPaginateTypeDef",
+    "ListPentestThreatsInputTypeDef",
+    "ListPentestThreatsOutputTypeDef",
+    "ListPentestsInputPaginateTypeDef",
+    "ListPentestsInputTypeDef",
+    "ListPentestsOutputTypeDef",
     "ListSupplyChainPoliciesRequestPaginateTypeDef",
     "ListSupplyChainPoliciesRequestTypeDef",
     "ListSupplyChainPoliciesResponseTypeDef",
@@ -235,6 +312,9 @@ __all__ = (
     "ListSupplyChainPolicyExceptionsResponseTypeDef",
     "ListTagsForResourceInputTypeDef",
     "ListTagsForResourceOutputTypeDef",
+    "ListTargetDomainsInputPaginateTypeDef",
+    "ListTargetDomainsInputTypeDef",
+    "ListTargetDomainsOutputTypeDef",
     "ManagedPolicySummaryTypeDef",
     "MandatoryBaselineEvidenceTypeDef",
     "PackageDecisionSummaryTypeDef",
@@ -242,6 +322,73 @@ __all__ = (
     "PaginatorConfigTypeDef",
     "PatchBodyTypeDef",
     "PatchDeliveryTypeDef",
+    "PentestActorMessageTypeDef",
+    "PentestActorOutputTypeDef",
+    "PentestActorTypeDef",
+    "PentestAssetsOutputTypeDef",
+    "PentestAssetsTypeDef",
+    "PentestAssetsUnionTypeDef",
+    "PentestAuthenticationTypeDef",
+    "PentestAwsResourcesOutputTypeDef",
+    "PentestAwsResourcesTypeDef",
+    "PentestAwsResourcesUnionTypeDef",
+    "PentestCaCertificateSourceTypeDef",
+    "PentestCategoryTypeDef",
+    "PentestClientCertificateOutputTypeDef",
+    "PentestClientCertificateTypeDef",
+    "PentestCloudWatchLogTypeDef",
+    "PentestCodeRemediationTaskDetailsTypeDef",
+    "PentestCodeRemediationTaskTypeDef",
+    "PentestConfigurationDetailsTypeDef",
+    "PentestConfigurationInputTypeDef",
+    "PentestCustomHeaderTypeDef",
+    "PentestDiscoveredEndpointTypeDef",
+    "PentestDocumentInfoTypeDef",
+    "PentestEndpointTypeDef",
+    "PentestErrorInformationTypeDef",
+    "PentestExecutionContextTypeDef",
+    "PentestFindingSummaryTypeDef",
+    "PentestFindingTypeDef",
+    "PentestGitHubRepositoryMetadataTypeDef",
+    "PentestGitHubRepositoryResourceTypeDef",
+    "PentestGitHubResourceCapabilitiesTypeDef",
+    "PentestGitLabRepositoryMetadataTypeDef",
+    "PentestGitLabRepositoryResourceTypeDef",
+    "PentestGitLabResourceCapabilitiesTypeDef",
+    "PentestIntegratedRepositoryTypeDef",
+    "PentestIntegratedResourceInputItemTypeDef",
+    "PentestIntegratedResourceMetadataTypeDef",
+    "PentestIntegratedResourceSummaryTypeDef",
+    "PentestIntegratedResourceTypeDef",
+    "PentestJobSummaryTypeDef",
+    "PentestJobTypeDef",
+    "PentestLogLocationTypeDef",
+    "PentestNetworkTrafficConfigOutputTypeDef",
+    "PentestNetworkTrafficConfigTypeDef",
+    "PentestNetworkTrafficConfigUnionTypeDef",
+    "PentestNetworkTrafficRuleTypeDef",
+    "PentestProviderResourceCapabilitiesTypeDef",
+    "PentestSourceCodeRepositoryTypeDef",
+    "PentestStepTypeDef",
+    "PentestSummaryTypeDef",
+    "PentestTaskSummaryTypeDef",
+    "PentestTaskTypeDef",
+    "PentestThreatAnchorShapeTypeDef",
+    "PentestThreatEvidenceShapeTypeDef",
+    "PentestThreatModelRunSummaryTypeDef",
+    "PentestThreatModelRunTypeDef",
+    "PentestThreatSummaryTypeDef",
+    "PentestThreatTypeDef",
+    "PentestTrustedCaCertificateTypeDef",
+    "PentestTypeDef",
+    "PentestVerificationScriptEnvVarTypeDef",
+    "PentestVerificationScriptTypeDef",
+    "PentestVpcConfigOutputTypeDef",
+    "PentestVpcConfigTypeDef",
+    "PentestVpcConfigUnionTypeDef",
+    "PentestVpcOutputTypeDef",
+    "PentestVpcTypeDef",
+    "PentestVpcUnionTypeDef",
     "PerFindingResultTypeDef",
     "PolicyExceptionEvidenceTypeDef",
     "PolicyExceptionSummaryTypeDef",
@@ -274,6 +421,13 @@ __all__ = (
     "SignalTargetValueDimensionTypeDef",
     "StartIntegrationAuthorizationInputTypeDef",
     "StartIntegrationAuthorizationOutputTypeDef",
+    "StartPentestCodeRemediationInputTypeDef",
+    "StartPentestJobInputTypeDef",
+    "StartPentestJobOutputTypeDef",
+    "StartPentestThreatModelRunInputTypeDef",
+    "StartPentestThreatModelRunOutputTypeDef",
+    "StopPentestJobInputTypeDef",
+    "StopPentestThreatModelRunInputTypeDef",
     "SupplyChainPolicyExceptionOutputTypeDef",
     "SupplyChainPolicyExceptionTypeDef",
     "SupplyChainPolicyExceptionUnionTypeDef",
@@ -281,6 +435,11 @@ __all__ = (
     "SupplyChainPolicyTypeDef",
     "SupplyChainPolicyUnionTypeDef",
     "TagResourceInputTypeDef",
+    "TargetDomainDnsVerificationTypeDef",
+    "TargetDomainHttpVerificationTypeDef",
+    "TargetDomainSummaryTypeDef",
+    "TargetDomainTypeDef",
+    "TargetDomainVerificationDetailsTypeDef",
     "TimestampTypeDef",
     "UntagResourceInputTypeDef",
     "UpdateCodeConfigurationTypeDef",
@@ -291,12 +450,18 @@ __all__ = (
     "UpdateEnvironmentOutputTypeDef",
     "UpdateIntegrationInputTypeDef",
     "UpdateIntegrationOutputTypeDef",
+    "UpdatePentestFindingInputTypeDef",
+    "UpdatePentestInputTypeDef",
+    "UpdatePentestIntegratedResourcesInputTypeDef",
+    "UpdatePentestOutputTypeDef",
     "UpdateProviderConfigurationTypeDef",
     "UpdateS3ConfigurationTypeDef",
     "UpdateSupplyChainPolicyExceptionRequestTypeDef",
     "UpdateSupplyChainPolicyExceptionResponseTypeDef",
     "UpdateSupplyChainPolicyRequestTypeDef",
     "UpdateSupplyChainPolicyResponseTypeDef",
+    "UpdateTargetDomainInputTypeDef",
+    "UpdateTargetDomainOutputTypeDef",
     "ValidationEvidenceBodyTypeDef",
     "ValidationExecutedProofTypeDef",
     "ValidationExploitArtifactTypeDef",
@@ -307,6 +472,8 @@ __all__ = (
     "ValidationProofSettingTypeDef",
     "ValidationSourceAnalysisTypeDef",
     "ValidationSourceReferenceTypeDef",
+    "VerifyTargetDomainInputTypeDef",
+    "VerifyTargetDomainOutputTypeDef",
     "WaiterConfigTypeDef",
 )
 
@@ -344,6 +511,50 @@ class AssociatedEnvironmentTypeDef(TypedDict):
     name: str
     status: Literal["ACTIVE"]
     createdAt: datetime
+
+
+class BatchDeletePentestsInputTypeDef(TypedDict):
+    pentestIds: Sequence[str]
+    environmentId: str
+
+
+class DeletePentestFailureTypeDef(TypedDict):
+    pentestId: NotRequired[str]
+    reason: NotRequired[str]
+
+
+class BatchGetPentestFindingsInputTypeDef(TypedDict):
+    environmentId: str
+    findingIds: Sequence[str]
+
+
+class BatchGetPentestJobTasksInputTypeDef(TypedDict):
+    environmentId: str
+    taskIds: Sequence[str]
+
+
+class BatchGetPentestJobsInputTypeDef(TypedDict):
+    pentestJobIds: Sequence[str]
+    environmentId: str
+
+
+class BatchGetPentestThreatModelRunsInputTypeDef(TypedDict):
+    pentestThreatModelRunIds: Sequence[str]
+    environmentId: str
+
+
+class BatchGetPentestThreatsInputTypeDef(TypedDict):
+    threatIds: Sequence[str]
+    environmentId: str
+
+
+class BatchGetPentestsInputTypeDef(TypedDict):
+    pentestIds: Sequence[str]
+    environmentId: str
+
+
+class BatchGetTargetDomainsInputTypeDef(TypedDict):
+    targetDomainIds: Sequence[str]
 
 
 class CodeScanSummaryTypeDef(TypedDict):
@@ -410,6 +621,17 @@ class CreatePackageDecisionRequestTypeDef(TypedDict):
     clientToken: NotRequired[str]
 
 
+class PentestCloudWatchLogTypeDef(TypedDict):
+    logGroup: NotRequired[str]
+    logStream: NotRequired[str]
+
+
+class CreateTargetDomainInputTypeDef(TypedDict):
+    targetDomainName: str
+    verificationMethod: DomainVerificationMethodType
+    tags: NotRequired[Mapping[str, str]]
+
+
 class MandatoryBaselineEvidenceTypeDef(TypedDict):
     baselineArn: str
     vulnerabilityIds: NotRequired[list[str]]
@@ -451,6 +673,10 @@ DeleteSupplyChainPolicyRequestTypeDef = TypedDict(
         "id": str,
     },
 )
+
+
+class DeleteTargetDomainInputTypeDef(TypedDict):
+    targetDomainId: str
 
 
 class DeliveredChangeRequestTypeDef(TypedDict):
@@ -794,6 +1020,165 @@ class PackageDecisionSummaryTypeDef(TypedDict):
     reason: DecisionReasonType
 
 
+class ListPentestActorMessagesInputTypeDef(TypedDict):
+    environmentId: str
+    pentestId: str
+    actorIdentifier: str
+    maxResults: NotRequired[int]
+    nextToken: NotRequired[str]
+
+
+class PentestActorMessageTypeDef(TypedDict):
+    sender: NotRequired[str]
+    subject: NotRequired[str]
+    body: NotRequired[str]
+    receivedAt: NotRequired[datetime]
+
+
+class ListPentestDiscoveredEndpointsInputTypeDef(TypedDict):
+    pentestJobId: str
+    environmentId: str
+    maxResults: NotRequired[int]
+    prefix: NotRequired[str]
+    nextToken: NotRequired[str]
+
+
+class PentestDiscoveredEndpointTypeDef(TypedDict):
+    uri: str
+    pentestJobId: str
+    taskId: str
+    environmentId: str
+    evidence: NotRequired[str]
+    operation: NotRequired[str]
+    description: NotRequired[str]
+
+
+class ListPentestFindingsInputTypeDef(TypedDict):
+    environmentId: str
+    maxResults: NotRequired[int]
+    pentestJobId: NotRequired[str]
+    nextToken: NotRequired[str]
+    riskLevel: NotRequired[PentestRiskLevelType]
+    status: NotRequired[PentestFindingStatusType]
+    confidence: NotRequired[PentestConfidenceLevelType]
+    name: NotRequired[str]
+    riskType: NotRequired[str]
+
+
+class PentestFindingSummaryTypeDef(TypedDict):
+    findingId: str
+    environmentId: str
+    pentestId: NotRequired[str]
+    pentestJobId: NotRequired[str]
+    name: NotRequired[str]
+    status: NotRequired[PentestFindingStatusType]
+    riskType: NotRequired[str]
+    riskLevel: NotRequired[PentestRiskLevelType]
+    confidence: NotRequired[PentestConfidenceLevelType]
+    createdAt: NotRequired[datetime]
+    updatedAt: NotRequired[datetime]
+    validationStatus: NotRequired[PentestFindingValidationStatusType]
+
+
+class ListPentestIntegratedResourcesInputTypeDef(TypedDict):
+    environmentId: str
+    integrationId: NotRequired[str]
+    resourceType: NotRequired[Literal["CODE_REPOSITORY"]]
+    nextToken: NotRequired[str]
+    maxResults: NotRequired[int]
+
+
+class ListPentestJobTasksInputTypeDef(TypedDict):
+    environmentId: str
+    pentestJobId: str
+    maxResults: NotRequired[int]
+    stepName: NotRequired[PentestStepNameType]
+    categoryName: NotRequired[str]
+    nextToken: NotRequired[str]
+
+
+class PentestTaskSummaryTypeDef(TypedDict):
+    taskId: str
+    pentestId: NotRequired[str]
+    pentestJobId: NotRequired[str]
+    environmentId: NotRequired[str]
+    title: NotRequired[str]
+    riskType: NotRequired[PentestRiskTypeType]
+    executionStatus: NotRequired[PentestTaskExecutionStatusType]
+    createdAt: NotRequired[datetime]
+    updatedAt: NotRequired[datetime]
+    taskHours: NotRequired[float]
+
+
+class ListPentestJobsInputTypeDef(TypedDict):
+    pentestId: str
+    environmentId: str
+    maxResults: NotRequired[int]
+    nextToken: NotRequired[str]
+    jobType: NotRequired[PentestJobTypeType]
+
+
+class PentestJobSummaryTypeDef(TypedDict):
+    pentestJobId: str
+    pentestId: str
+    title: NotRequired[str]
+    status: NotRequired[PentestJobStatusType]
+    createdAt: NotRequired[datetime]
+    updatedAt: NotRequired[datetime]
+    jobType: NotRequired[PentestJobTypeType]
+
+
+class ListPentestThreatModelRunsInputTypeDef(TypedDict):
+    pentestId: str
+    environmentId: str
+    maxResults: NotRequired[int]
+    nextToken: NotRequired[str]
+
+
+class PentestThreatModelRunSummaryTypeDef(TypedDict):
+    pentestThreatModelRunId: str
+    pentestId: str
+    environmentId: NotRequired[str]
+    title: NotRequired[str]
+    status: NotRequired[PentestJobStatusType]
+    createdAt: NotRequired[datetime]
+    updatedAt: NotRequired[datetime]
+
+
+class ListPentestThreatsInputTypeDef(TypedDict):
+    pentestThreatModelRunId: str
+    environmentId: str
+    nextToken: NotRequired[str]
+    maxResults: NotRequired[int]
+
+
+class PentestThreatSummaryTypeDef(TypedDict):
+    threatId: NotRequired[str]
+    pentestThreatModelRunId: NotRequired[str]
+    title: NotRequired[str]
+    statement: NotRequired[str]
+    severity: NotRequired[PentestThreatSeverityType]
+    status: NotRequired[PentestThreatStatusType]
+    stride: NotRequired[list[StrideCategoryType]]
+    createdBy: NotRequired[PentestThreatActorType]
+    createdAt: NotRequired[datetime]
+    updatedAt: NotRequired[datetime]
+
+
+class ListPentestsInputTypeDef(TypedDict):
+    environmentId: str
+    maxResults: NotRequired[int]
+    nextToken: NotRequired[str]
+
+
+class PentestSummaryTypeDef(TypedDict):
+    pentestId: str
+    environmentId: str
+    title: str
+    createdAt: NotRequired[datetime]
+    updatedAt: NotRequired[datetime]
+
+
 class ListSupplyChainPoliciesRequestTypeDef(TypedDict):
     policyType: NotRequired[SupplyChainPolicyTypeType]
     maxResults: NotRequired[int]
@@ -825,6 +1210,17 @@ class ListTagsForResourceInputTypeDef(TypedDict):
     resourceArn: str
 
 
+class ListTargetDomainsInputTypeDef(TypedDict):
+    nextToken: NotRequired[str]
+    maxResults: NotRequired[int]
+
+
+class TargetDomainSummaryTypeDef(TypedDict):
+    targetDomainId: str
+    domainName: str
+    verificationStatus: NotRequired[TargetDomainStatusType]
+
+
 ManagedPolicySummaryTypeDef = TypedDict(
     "ManagedPolicySummaryTypeDef",
     {
@@ -835,6 +1231,170 @@ ManagedPolicySummaryTypeDef = TypedDict(
         "name": str,
     },
 )
+
+
+class PentestAuthenticationTypeDef(TypedDict):
+    providerType: NotRequired[PentestAuthenticationProviderTypeType]
+    value: NotRequired[str]
+
+
+class PentestClientCertificateOutputTypeDef(TypedDict):
+    name: str
+    secretArn: str
+    origins: list[str]
+
+
+class PentestDocumentInfoTypeDef(TypedDict):
+    s3Location: NotRequired[str]
+
+
+class PentestEndpointTypeDef(TypedDict):
+    uri: NotRequired[str]
+
+
+class PentestIntegratedRepositoryTypeDef(TypedDict):
+    integrationId: str
+    providerResourceId: str
+    branch: NotRequired[str]
+
+
+class PentestSourceCodeRepositoryTypeDef(TypedDict):
+    s3Location: NotRequired[str]
+
+
+class PentestClientCertificateTypeDef(TypedDict):
+    name: str
+    secretArn: str
+    origins: Sequence[str]
+
+
+class PentestVpcOutputTypeDef(TypedDict):
+    vpcArn: str
+    securityGroupArns: list[str]
+    subnetArns: list[str]
+
+
+class PentestCaCertificateSourceTypeDef(TypedDict):
+    inlinePem: NotRequired[str]
+    s3Location: NotRequired[str]
+
+
+class PentestCategoryTypeDef(TypedDict):
+    name: NotRequired[str]
+    isPrimary: NotRequired[bool]
+
+
+class PentestCodeRemediationTaskDetailsTypeDef(TypedDict):
+    repoName: NotRequired[str]
+    codeDiffLink: NotRequired[str]
+    pullRequestLink: NotRequired[str]
+    status: NotRequired[PentestCodeRemediationJobStatusType]
+    statusCode: NotRequired[str]
+    statusReason: NotRequired[str]
+
+
+class PentestCustomHeaderTypeDef(TypedDict):
+    name: NotRequired[str]
+    value: NotRequired[str]
+
+
+class PentestErrorInformationTypeDef(TypedDict):
+    code: NotRequired[PentestErrorCodeType]
+    message: NotRequired[str]
+
+
+class PentestExecutionContextTypeDef(TypedDict):
+    contextType: NotRequired[PentestContextTypeType]
+    context: NotRequired[str]
+    timestamp: NotRequired[datetime]
+
+
+class PentestGitHubRepositoryMetadataTypeDef(TypedDict):
+    name: str
+    providerResourceId: str
+    owner: str
+    reference: NotRequired[str]
+    instanceUrl: NotRequired[str]
+    accessType: NotRequired[PentestRepositoryAccessTypeType]
+
+
+class PentestGitHubRepositoryResourceTypeDef(TypedDict):
+    name: str
+    owner: str
+    providerResourceId: NotRequired[str]
+
+
+class PentestGitHubResourceCapabilitiesTypeDef(TypedDict):
+    remediateCode: NotRequired[bool]
+
+
+class PentestGitLabRepositoryMetadataTypeDef(TypedDict):
+    name: str
+    providerResourceId: str
+    namespace: str
+    reference: NotRequired[str]
+    instanceUrl: NotRequired[str]
+    accessType: NotRequired[PentestRepositoryAccessTypeType]
+
+
+class PentestGitLabRepositoryResourceTypeDef(TypedDict):
+    name: str
+    namespace: str
+    providerResourceId: NotRequired[str]
+
+
+class PentestGitLabResourceCapabilitiesTypeDef(TypedDict):
+    remediateCode: NotRequired[bool]
+
+
+class PentestStepTypeDef(TypedDict):
+    name: NotRequired[PentestStepNameType]
+    status: NotRequired[PentestStepStatusType]
+    createdAt: NotRequired[datetime]
+    updatedAt: NotRequired[datetime]
+
+
+class PentestVpcConfigOutputTypeDef(TypedDict):
+    vpcArn: NotRequired[str]
+    securityGroupArns: NotRequired[list[str]]
+    subnetArns: NotRequired[list[str]]
+
+
+class PentestNetworkTrafficRuleTypeDef(TypedDict):
+    effect: NotRequired[PentestNetworkTrafficRuleEffectType]
+    pattern: NotRequired[str]
+    networkTrafficRuleType: NotRequired[Literal["URL"]]
+
+
+PentestThreatAnchorShapeTypeDef = TypedDict(
+    "PentestThreatAnchorShapeTypeDef",
+    {
+        "kind": NotRequired[str],
+        "id": NotRequired[str],
+    },
+)
+
+
+class PentestThreatEvidenceShapeTypeDef(TypedDict):
+    packageId: NotRequired[str]
+    path: NotRequired[str]
+
+
+class PentestVerificationScriptEnvVarTypeDef(TypedDict):
+    name: NotRequired[str]
+    value: NotRequired[str]
+
+
+class PentestVpcConfigTypeDef(TypedDict):
+    vpcArn: NotRequired[str]
+    securityGroupArns: NotRequired[Sequence[str]]
+    subnetArns: NotRequired[Sequence[str]]
+
+
+class PentestVpcTypeDef(TypedDict):
+    vpcArn: str
+    securityGroupArns: Sequence[str]
+    subnetArns: Sequence[str]
 
 
 class ReasoningStepTypeDef(TypedDict):
@@ -944,9 +1504,48 @@ class StartIntegrationAuthorizationInputTypeDef(TypedDict):
     name: NotRequired[str]
 
 
+class StartPentestCodeRemediationInputTypeDef(TypedDict):
+    environmentId: str
+    pentestJobId: str
+    findingIds: Sequence[str]
+
+
+class StartPentestJobInputTypeDef(TypedDict):
+    environmentId: str
+    pentestId: str
+    jobType: NotRequired[PentestJobTypeType]
+    selectedFindingIds: NotRequired[Sequence[str]]
+
+
+class StartPentestThreatModelRunInputTypeDef(TypedDict):
+    environmentId: str
+    pentestId: str
+
+
+class StopPentestJobInputTypeDef(TypedDict):
+    environmentId: str
+    pentestJobId: str
+
+
+class StopPentestThreatModelRunInputTypeDef(TypedDict):
+    environmentId: str
+    pentestThreatModelRunId: str
+
+
 class TagResourceInputTypeDef(TypedDict):
     resourceArn: str
     tags: Mapping[str, str]
+
+
+class TargetDomainDnsVerificationTypeDef(TypedDict):
+    token: NotRequired[str]
+    dnsRecordName: NotRequired[str]
+    dnsRecordType: NotRequired[Literal["TXT"]]
+
+
+class TargetDomainHttpVerificationTypeDef(TypedDict):
+    token: NotRequired[str]
+    routePath: NotRequired[str]
 
 
 class UntagResourceInputTypeDef(TypedDict):
@@ -954,9 +1553,28 @@ class UntagResourceInputTypeDef(TypedDict):
     tagKeys: Sequence[str]
 
 
+class UpdatePentestFindingInputTypeDef(TypedDict):
+    findingId: str
+    environmentId: str
+    riskLevel: NotRequired[PentestRiskLevelType]
+    status: NotRequired[PentestFindingStatusType]
+    customerNote: NotRequired[str]
+    name: NotRequired[str]
+    description: NotRequired[str]
+    riskType: NotRequired[str]
+    riskScore: NotRequired[str]
+    attackScript: NotRequired[str]
+    reasoning: NotRequired[str]
+
+
 class UpdateS3ConfigurationTypeDef(TypedDict):
     roleArn: str
     externalId: NotRequired[str]
+
+
+class UpdateTargetDomainInputTypeDef(TypedDict):
+    targetDomainId: str
+    verificationMethod: DomainVerificationMethodType
 
 
 class ValidationProofOutputTypeDef(TypedDict):
@@ -989,6 +1607,10 @@ class ValidationSourceReferenceTypeDef(TypedDict):
     endLine: NotRequired[int]
 
 
+class VerifyTargetDomainInputTypeDef(TypedDict):
+    targetDomainId: str
+
+
 class AssociateCollectorOutputTypeDef(TypedDict):
     environmentId: str
     environmentArn: str
@@ -1013,6 +1635,7 @@ CreateCollectorOutputTypeDef = TypedDict(
         "type": Literal["AWS_COLLECTOR"],
         "status": CollectorStatusType,
         "createdAt": datetime,
+        "tags": dict[str, str],
         "ResponseMetadata": ResponseMetadataTypeDef,
     },
 )
@@ -1023,6 +1646,7 @@ class CreateEnvironmentOutputTypeDef(TypedDict):
     environmentArn: str
     status: Literal["ACTIVE"]
     createdAt: datetime
+    tags: dict[str, str]
     ResponseMetadata: ResponseMetadataTypeDef
 
 
@@ -1045,6 +1669,11 @@ class CreatePackageDecisionResponseTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 
+class DeleteTargetDomainOutputTypeDef(TypedDict):
+    targetDomainId: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
 class EmptyResponseMetadataTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
@@ -1060,6 +1689,7 @@ GetCollectorOutputTypeDef = TypedDict(
         "kubernetesClusterRoleArn": str,
         "createdAt": datetime,
         "updatedAt": datetime,
+        "tags": dict[str, str],
         "ResponseMetadata": ResponseMetadataTypeDef,
     },
 )
@@ -1125,6 +1755,28 @@ class StartIntegrationAuthorizationOutputTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 
+class StartPentestJobOutputTypeDef(TypedDict):
+    title: str
+    status: PentestJobStatusType
+    createdAt: datetime
+    updatedAt: datetime
+    pentestId: str
+    pentestJobId: str
+    environmentId: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class StartPentestThreatModelRunOutputTypeDef(TypedDict):
+    pentestThreatModelRunId: str
+    pentestId: str
+    environmentId: str
+    title: str
+    status: PentestJobStatusType
+    createdAt: datetime
+    updatedAt: datetime
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
 UpdateCollectorOutputTypeDef = TypedDict(
     "UpdateCollectorOutputTypeDef",
     {
@@ -1139,6 +1791,17 @@ UpdateCollectorOutputTypeDef = TypedDict(
         "ResponseMetadata": ResponseMetadataTypeDef,
     },
 )
+
+
+class VerifyTargetDomainOutputTypeDef(TypedDict):
+    targetDomainId: str
+    domainName: str
+    createdAt: datetime
+    updatedAt: datetime
+    verifiedAt: datetime
+    status: TargetDomainStatusType
+    verificationStatusReason: str
+    ResponseMetadata: ResponseMetadataTypeDef
 
 
 class ListAssociatedEnvironmentsOutputTypeDef(TypedDict):
@@ -1197,6 +1860,7 @@ CreateCollectorInputTypeDef = TypedDict(
         "type": NotRequired[Literal["AWS_COLLECTOR"]],
         "kubernetesClusterRole": NotRequired[KubernetesClusterRoleConfigurationTypeDef],
         "clientToken": NotRequired[str],
+        "tags": NotRequired[Mapping[str, str]],
     },
 )
 KubernetesClusterRoleUpdateTypeDef = TypedDict(
@@ -1206,6 +1870,11 @@ KubernetesClusterRoleUpdateTypeDef = TypedDict(
         "remove": NotRequired[Mapping[str, Any]],
     },
 )
+
+
+class PentestLogLocationTypeDef(TypedDict):
+    logType: NotRequired[Literal["CLOUDWATCH"]]
+    cloudWatchLog: NotRequired[PentestCloudWatchLogTypeDef]
 
 
 class DecisionEvidenceTypeDef(TypedDict):
@@ -1337,7 +2006,7 @@ class GetCodeScanInputWaitTypeDef(TypedDict):
 
 
 class GitHubConfigurationTypeDef(TypedDict):
-    authorization: GitHubAuthorizationConfigurationTypeDef
+    authorization: NotRequired[GitHubAuthorizationConfigurationTypeDef]
     organizationName: NotRequired[str]
 
 
@@ -1392,12 +2061,80 @@ class ListIntegrationsInputPaginateTypeDef(TypedDict):
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 
+class ListPentestActorMessagesInputPaginateTypeDef(TypedDict):
+    environmentId: str
+    pentestId: str
+    actorIdentifier: str
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
+class ListPentestDiscoveredEndpointsInputPaginateTypeDef(TypedDict):
+    pentestJobId: str
+    environmentId: str
+    prefix: NotRequired[str]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
+class ListPentestFindingsInputPaginateTypeDef(TypedDict):
+    environmentId: str
+    pentestJobId: NotRequired[str]
+    riskLevel: NotRequired[PentestRiskLevelType]
+    status: NotRequired[PentestFindingStatusType]
+    confidence: NotRequired[PentestConfidenceLevelType]
+    name: NotRequired[str]
+    riskType: NotRequired[str]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
+class ListPentestIntegratedResourcesInputPaginateTypeDef(TypedDict):
+    environmentId: str
+    integrationId: NotRequired[str]
+    resourceType: NotRequired[Literal["CODE_REPOSITORY"]]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
+class ListPentestJobTasksInputPaginateTypeDef(TypedDict):
+    environmentId: str
+    pentestJobId: str
+    stepName: NotRequired[PentestStepNameType]
+    categoryName: NotRequired[str]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
+class ListPentestJobsInputPaginateTypeDef(TypedDict):
+    pentestId: str
+    environmentId: str
+    jobType: NotRequired[PentestJobTypeType]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
+class ListPentestThreatModelRunsInputPaginateTypeDef(TypedDict):
+    pentestId: str
+    environmentId: str
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
+class ListPentestThreatsInputPaginateTypeDef(TypedDict):
+    pentestThreatModelRunId: str
+    environmentId: str
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
+class ListPentestsInputPaginateTypeDef(TypedDict):
+    environmentId: str
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
 class ListSupplyChainPoliciesRequestPaginateTypeDef(TypedDict):
     policyType: NotRequired[SupplyChainPolicyTypeType]
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 
 class ListSupplyChainPolicyExceptionsRequestPaginateTypeDef(TypedDict):
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+
+class ListTargetDomainsInputPaginateTypeDef(TypedDict):
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
 
 
@@ -1429,10 +2166,175 @@ class ListPackageDecisionsResponseTypeDef(TypedDict):
     nextToken: NotRequired[str]
 
 
+class ListPentestActorMessagesOutputTypeDef(TypedDict):
+    messages: list[PentestActorMessageTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    nextToken: NotRequired[str]
+
+
+class ListPentestDiscoveredEndpointsOutputTypeDef(TypedDict):
+    discoveredEndpoints: list[PentestDiscoveredEndpointTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    nextToken: NotRequired[str]
+
+
+class ListPentestFindingsOutputTypeDef(TypedDict):
+    findingsSummaries: list[PentestFindingSummaryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    nextToken: NotRequired[str]
+
+
+class ListPentestJobTasksOutputTypeDef(TypedDict):
+    taskSummaries: list[PentestTaskSummaryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    nextToken: NotRequired[str]
+
+
+class ListPentestJobsOutputTypeDef(TypedDict):
+    pentestJobSummaries: list[PentestJobSummaryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    nextToken: NotRequired[str]
+
+
+class ListPentestThreatModelRunsOutputTypeDef(TypedDict):
+    pentestThreatModelRunSummaries: list[PentestThreatModelRunSummaryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    nextToken: NotRequired[str]
+
+
+class ListPentestThreatsOutputTypeDef(TypedDict):
+    threats: list[PentestThreatSummaryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    nextToken: NotRequired[str]
+
+
+class ListPentestsOutputTypeDef(TypedDict):
+    pentestSummaries: list[PentestSummaryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    nextToken: NotRequired[str]
+
+
 class ListSupplyChainPolicyExceptionsResponseTypeDef(TypedDict):
     exceptions: list[PolicyExceptionSummaryTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
     nextToken: NotRequired[str]
+
+
+class ListTargetDomainsOutputTypeDef(TypedDict):
+    targetDomainSummaries: list[TargetDomainSummaryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    nextToken: NotRequired[str]
+
+
+class PentestActorOutputTypeDef(TypedDict):
+    identifier: NotRequired[str]
+    uris: NotRequired[list[str]]
+    authentication: NotRequired[PentestAuthenticationTypeDef]
+    description: NotRequired[str]
+    enableEmailMfa: NotRequired[bool]
+    mfaForwardingAddress: NotRequired[str]
+
+
+class PentestActorTypeDef(TypedDict):
+    identifier: NotRequired[str]
+    uris: NotRequired[Sequence[str]]
+    authentication: NotRequired[PentestAuthenticationTypeDef]
+    description: NotRequired[str]
+    enableEmailMfa: NotRequired[bool]
+    mfaForwardingAddress: NotRequired[str]
+
+
+class PentestAwsResourcesOutputTypeDef(TypedDict):
+    vpcs: NotRequired[list[PentestVpcOutputTypeDef]]
+    logGroups: NotRequired[list[str]]
+    s3Buckets: NotRequired[list[str]]
+    secretArns: NotRequired[list[str]]
+    lambdaFunctionArns: NotRequired[list[str]]
+    iamRoles: NotRequired[list[str]]
+
+
+class PentestTrustedCaCertificateTypeDef(TypedDict):
+    source: PentestCaCertificateSourceTypeDef
+
+
+class PentestCodeRemediationTaskTypeDef(TypedDict):
+    status: PentestCodeRemediationTaskStatusType
+    statusReason: NotRequired[str]
+    taskDetails: NotRequired[list[PentestCodeRemediationTaskDetailsTypeDef]]
+
+
+class PentestThreatModelRunTypeDef(TypedDict):
+    pentestThreatModelRunId: NotRequired[str]
+    pentestId: NotRequired[str]
+    environmentId: NotRequired[str]
+    title: NotRequired[str]
+    status: NotRequired[PentestJobStatusType]
+    createdAt: NotRequired[datetime]
+    updatedAt: NotRequired[datetime]
+    executionStartTime: NotRequired[datetime]
+    executionEndTime: NotRequired[datetime]
+    sourceCode: NotRequired[list[PentestSourceCodeRepositoryTypeDef]]
+    integratedRepositories: NotRequired[list[PentestIntegratedRepositoryTypeDef]]
+    documents: NotRequired[list[PentestDocumentInfoTypeDef]]
+    errorInformation: NotRequired[PentestErrorInformationTypeDef]
+    systemOverview: NotRequired[str]
+
+
+class PentestIntegratedResourceMetadataTypeDef(TypedDict):
+    githubRepository: NotRequired[PentestGitHubRepositoryMetadataTypeDef]
+    gitlabRepository: NotRequired[PentestGitLabRepositoryMetadataTypeDef]
+
+
+class PentestIntegratedResourceTypeDef(TypedDict):
+    githubRepository: NotRequired[PentestGitHubRepositoryResourceTypeDef]
+    gitlabRepository: NotRequired[PentestGitLabRepositoryResourceTypeDef]
+
+
+class PentestProviderResourceCapabilitiesTypeDef(TypedDict):
+    github: NotRequired[PentestGitHubResourceCapabilitiesTypeDef]
+    gitlab: NotRequired[PentestGitLabResourceCapabilitiesTypeDef]
+
+
+class PentestNetworkTrafficConfigOutputTypeDef(TypedDict):
+    rules: NotRequired[list[PentestNetworkTrafficRuleTypeDef]]
+    customHeaders: NotRequired[list[PentestCustomHeaderTypeDef]]
+
+
+class PentestNetworkTrafficConfigTypeDef(TypedDict):
+    rules: NotRequired[Sequence[PentestNetworkTrafficRuleTypeDef]]
+    customHeaders: NotRequired[Sequence[PentestCustomHeaderTypeDef]]
+
+
+class PentestThreatTypeDef(TypedDict):
+    threatId: NotRequired[str]
+    pentestThreatModelRunId: NotRequired[str]
+    title: NotRequired[str]
+    statement: NotRequired[str]
+    severity: NotRequired[PentestThreatSeverityType]
+    status: NotRequired[PentestThreatStatusType]
+    threatSource: NotRequired[str]
+    prerequisites: NotRequired[str]
+    threatAction: NotRequired[str]
+    threatImpact: NotRequired[str]
+    impactedAssets: NotRequired[list[str]]
+    anchor: NotRequired[PentestThreatAnchorShapeTypeDef]
+    evidence: NotRequired[list[PentestThreatEvidenceShapeTypeDef]]
+    stride: NotRequired[list[StrideCategoryType]]
+    recommendation: NotRequired[str]
+    createdBy: NotRequired[PentestThreatActorType]
+    createdAt: NotRequired[datetime]
+    updatedAt: NotRequired[datetime]
+
+
+class PentestVerificationScriptTypeDef(TypedDict):
+    scriptType: NotRequired[str]
+    scriptUrl: NotRequired[str]
+    instructions: NotRequired[str]
+    envVars: NotRequired[list[PentestVerificationScriptEnvVarTypeDef]]
+
+
+PentestVpcConfigUnionTypeDef = Union[PentestVpcConfigTypeDef, PentestVpcConfigOutputTypeDef]
+PentestVpcUnionTypeDef = Union[PentestVpcTypeDef, PentestVpcOutputTypeDef]
 
 
 class PerFindingResultTypeDef(TypedDict):
@@ -1466,6 +2368,12 @@ class SignalPreconditionsTypeDef(TypedDict):
     configurationNeeded: NotRequired[SignalPreconditionTypeDef]
     accessLevel: NotRequired[SignalAccessPreconditionTypeDef]
     userInteractionRequired: NotRequired[SignalPreconditionTypeDef]
+
+
+class TargetDomainVerificationDetailsTypeDef(TypedDict):
+    method: NotRequired[DomainVerificationMethodType]
+    dnsTxt: NotRequired[TargetDomainDnsVerificationTypeDef]
+    httpRoute: NotRequired[TargetDomainHttpVerificationTypeDef]
 
 
 class UpdateProviderConfigurationTypeDef(TypedDict):
@@ -1545,6 +2453,22 @@ class UpdateCollectorInputTypeDef(TypedDict):
     collectorId: str
     name: NotRequired[str]
     kubernetesClusterRole: NotRequired[KubernetesClusterRoleUpdateTypeDef]
+
+
+class PentestTaskTypeDef(TypedDict):
+    taskId: str
+    categories: NotRequired[list[PentestCategoryTypeDef]]
+    environmentId: NotRequired[str]
+    pentestId: NotRequired[str]
+    pentestJobId: NotRequired[str]
+    title: NotRequired[str]
+    description: NotRequired[str]
+    riskType: NotRequired[PentestRiskTypeType]
+    createdAt: NotRequired[datetime]
+    updatedAt: NotRequired[datetime]
+    executionStatus: NotRequired[PentestTaskExecutionStatusType]
+    logsLocation: NotRequired[PentestLogLocationTypeDef]
+    taskHours: NotRequired[float]
 
 
 class ListDecisionEvidenceResponseTypeDef(TypedDict):
@@ -1654,6 +2578,129 @@ SupplyChainPolicyExceptionUnionTypeDef = Union[
 ]
 
 
+class PentestConfigurationDetailsTypeDef(TypedDict):
+    awsResources: NotRequired[PentestAwsResourcesOutputTypeDef]
+    targetDomainIds: NotRequired[list[str]]
+    updatedAt: NotRequired[datetime]
+
+
+class PentestAssetsOutputTypeDef(TypedDict):
+    endpoints: NotRequired[list[PentestEndpointTypeDef]]
+    actors: NotRequired[list[PentestActorOutputTypeDef]]
+    documents: NotRequired[list[PentestDocumentInfoTypeDef]]
+    sourceCode: NotRequired[list[PentestSourceCodeRepositoryTypeDef]]
+    integratedRepositories: NotRequired[list[PentestIntegratedRepositoryTypeDef]]
+    trustedCaCertificates: NotRequired[list[PentestTrustedCaCertificateTypeDef]]
+    clientCertificates: NotRequired[list[PentestClientCertificateOutputTypeDef]]
+
+
+class PentestAssetsTypeDef(TypedDict):
+    endpoints: NotRequired[Sequence[PentestEndpointTypeDef]]
+    actors: NotRequired[Sequence[PentestActorTypeDef]]
+    documents: NotRequired[Sequence[PentestDocumentInfoTypeDef]]
+    sourceCode: NotRequired[Sequence[PentestSourceCodeRepositoryTypeDef]]
+    integratedRepositories: NotRequired[Sequence[PentestIntegratedRepositoryTypeDef]]
+    trustedCaCertificates: NotRequired[Sequence[PentestTrustedCaCertificateTypeDef]]
+    clientCertificates: NotRequired[Sequence[PentestClientCertificateTypeDef]]
+
+
+class BatchGetPentestThreatModelRunsOutputTypeDef(TypedDict):
+    pentestThreatModelRuns: list[PentestThreatModelRunTypeDef]
+    notFound: list[str]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class PentestIntegratedResourceInputItemTypeDef(TypedDict):
+    resource: PentestIntegratedResourceTypeDef
+    capabilities: NotRequired[PentestProviderResourceCapabilitiesTypeDef]
+
+
+class PentestIntegratedResourceSummaryTypeDef(TypedDict):
+    integrationId: str
+    resource: PentestIntegratedResourceMetadataTypeDef
+    capabilities: NotRequired[PentestProviderResourceCapabilitiesTypeDef]
+
+
+class PentestJobTypeDef(TypedDict):
+    endpoints: NotRequired[list[PentestEndpointTypeDef]]
+    actors: NotRequired[list[PentestActorOutputTypeDef]]
+    documents: NotRequired[list[PentestDocumentInfoTypeDef]]
+    sourceCode: NotRequired[list[PentestSourceCodeRepositoryTypeDef]]
+    executionContext: NotRequired[list[PentestExecutionContextTypeDef]]
+    trustedCaCertificates: NotRequired[list[PentestTrustedCaCertificateTypeDef]]
+    clientCertificates: NotRequired[list[PentestClientCertificateOutputTypeDef]]
+    steps: NotRequired[list[PentestStepTypeDef]]
+    pentestJobId: NotRequired[str]
+    pentestId: NotRequired[str]
+    status: NotRequired[PentestJobStatusType]
+    createdAt: NotRequired[datetime]
+    updatedAt: NotRequired[datetime]
+    title: NotRequired[str]
+    excludeRiskTypes: NotRequired[list[PentestRiskTypeType]]
+    serviceRole: NotRequired[str]
+    logConfig: NotRequired[PentestCloudWatchLogTypeDef]
+    vpcConfig: NotRequired[PentestVpcConfigOutputTypeDef]
+    networkTrafficConfig: NotRequired[PentestNetworkTrafficConfigOutputTypeDef]
+    overview: NotRequired[str]
+    errorInformation: NotRequired[PentestErrorInformationTypeDef]
+    integratedRepositories: NotRequired[list[PentestIntegratedRepositoryTypeDef]]
+    codeRemediationStrategy: NotRequired[PentestCodeRemediationStrategyType]
+    cleanUpStrategy: NotRequired[PentestCleanUpStrategyType]
+    maxTaskHours: NotRequired[float]
+    disableManagedSkills: NotRequired[list[PentestSkillTypeType]]
+    jobType: NotRequired[PentestJobTypeType]
+    selectedFindingIds: NotRequired[list[str]]
+    pentestThreatModelRunId: NotRequired[str]
+
+
+PentestNetworkTrafficConfigUnionTypeDef = Union[
+    PentestNetworkTrafficConfigTypeDef, PentestNetworkTrafficConfigOutputTypeDef
+]
+
+
+class BatchGetPentestThreatsOutputTypeDef(TypedDict):
+    threats: list[PentestThreatTypeDef]
+    notFound: list[str]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class PentestFindingTypeDef(TypedDict):
+    environmentId: str
+    findingId: str
+    pentestId: NotRequired[str]
+    pentestJobId: NotRequired[str]
+    taskId: NotRequired[str]
+    name: NotRequired[str]
+    description: NotRequired[str]
+    status: NotRequired[PentestFindingStatusType]
+    riskType: NotRequired[str]
+    riskLevel: NotRequired[PentestRiskLevelType]
+    riskScore: NotRequired[str]
+    reasoning: NotRequired[str]
+    confidence: NotRequired[PentestConfidenceLevelType]
+    attackScript: NotRequired[str]
+    codeRemediationTask: NotRequired[PentestCodeRemediationTaskTypeDef]
+    lastUpdatedBy: NotRequired[str]
+    createdAt: NotRequired[datetime]
+    updatedAt: NotRequired[datetime]
+    remediationCode: NotRequired[str]
+    customerNote: NotRequired[str]
+    verificationScript: NotRequired[PentestVerificationScriptTypeDef]
+    validationStatus: NotRequired[PentestFindingValidationStatusType]
+    alignmentRationale: NotRequired[str]
+    originalFindingId: NotRequired[str]
+    revalidationJobIds: NotRequired[list[str]]
+
+
+class PentestAwsResourcesTypeDef(TypedDict):
+    vpcs: NotRequired[Sequence[PentestVpcUnionTypeDef]]
+    logGroups: NotRequired[Sequence[str]]
+    s3Buckets: NotRequired[Sequence[str]]
+    secretArns: NotRequired[Sequence[str]]
+    lambdaFunctionArns: NotRequired[Sequence[str]]
+    iamRoles: NotRequired[Sequence[str]]
+
+
 class ListSupplyChainPoliciesResponseTypeDef(TypedDict):
     policies: list[PolicyListEntryTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
@@ -1710,6 +2757,38 @@ class PrevalidationSignalTypeDef(TypedDict):
     exploitability: NotRequired[SignalExploitabilityTypeDef]
 
 
+class CreateTargetDomainOutputTypeDef(TypedDict):
+    targetDomainId: str
+    domainName: str
+    verificationStatus: TargetDomainStatusType
+    verificationStatusReason: str
+    verificationDetails: TargetDomainVerificationDetailsTypeDef
+    createdAt: datetime
+    verifiedAt: datetime
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class TargetDomainTypeDef(TypedDict):
+    targetDomainId: str
+    domainName: str
+    createdAt: NotRequired[datetime]
+    verifiedAt: NotRequired[datetime]
+    verificationStatus: NotRequired[TargetDomainStatusType]
+    verificationStatusReason: NotRequired[str]
+    verificationDetails: NotRequired[TargetDomainVerificationDetailsTypeDef]
+
+
+class UpdateTargetDomainOutputTypeDef(TypedDict):
+    targetDomainId: str
+    domainName: str
+    verificationStatus: TargetDomainStatusType
+    verificationStatusReason: str
+    verificationDetails: TargetDomainVerificationDetailsTypeDef
+    createdAt: datetime
+    verifiedAt: datetime
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
 class UpdateIntegrationInputTypeDef(TypedDict):
     integrationId: str
     providerConfiguration: UpdateProviderConfigurationTypeDef
@@ -1731,6 +2810,12 @@ class DenyWhenTypeDef(TypedDict):
     allOf: Sequence[ConditionTypeDef]
 
 
+class BatchGetPentestJobTasksOutputTypeDef(TypedDict):
+    tasks: list[PentestTaskTypeDef]
+    notFound: list[str]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
 PatchBodyTypeDef = TypedDict(
     "PatchBodyTypeDef",
     {
@@ -1745,10 +2830,6 @@ PatchBodyTypeDef = TypedDict(
 EnvironmentConfigurationUnionTypeDef = Union[
     EnvironmentConfigurationTypeDef, EnvironmentConfigurationOutputTypeDef
 ]
-
-
-class EnvironmentConfigurationDetailsTypeDef(TypedDict):
-    codeConfiguration: NotRequired[CodeConfigurationDetailsTypeDef]
 
 
 class CreateIntegrationInputTypeDef(TypedDict):
@@ -1774,6 +2855,92 @@ UpdateSupplyChainPolicyExceptionRequestTypeDef = TypedDict(
 )
 
 
+class EnvironmentConfigurationDetailsTypeDef(TypedDict):
+    codeConfiguration: NotRequired[CodeConfigurationDetailsTypeDef]
+    pentestConfiguration: NotRequired[PentestConfigurationDetailsTypeDef]
+
+
+class CreatePentestOutputTypeDef(TypedDict):
+    pentestId: str
+    title: str
+    createdAt: datetime
+    updatedAt: datetime
+    assets: PentestAssetsOutputTypeDef
+    excludeRiskTypes: list[PentestRiskTypeType]
+    logConfig: PentestCloudWatchLogTypeDef
+    serviceRole: str
+    environmentId: str
+    cleanUpStrategy: PentestCleanUpStrategyType
+    maxTaskHours: float
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class PentestTypeDef(TypedDict):
+    pentestId: str
+    title: str
+    assets: PentestAssetsOutputTypeDef
+    environmentId: str
+    createdAt: NotRequired[datetime]
+    updatedAt: NotRequired[datetime]
+    excludeRiskTypes: NotRequired[list[PentestRiskTypeType]]
+    serviceRole: NotRequired[str]
+    logConfig: NotRequired[PentestCloudWatchLogTypeDef]
+    vpcConfig: NotRequired[PentestVpcConfigOutputTypeDef]
+    networkTrafficConfig: NotRequired[PentestNetworkTrafficConfigOutputTypeDef]
+    codeRemediationStrategy: NotRequired[PentestCodeRemediationStrategyType]
+    threatModelingStrategy: NotRequired[PentestThreatModelingStrategyType]
+    cleanUpStrategy: NotRequired[PentestCleanUpStrategyType]
+    disableManagedSkills: NotRequired[list[PentestSkillTypeType]]
+    maxTaskHours: NotRequired[float]
+
+
+class UpdatePentestOutputTypeDef(TypedDict):
+    pentestId: str
+    title: str
+    createdAt: datetime
+    updatedAt: datetime
+    assets: PentestAssetsOutputTypeDef
+    excludeRiskTypes: list[PentestRiskTypeType]
+    logConfig: PentestCloudWatchLogTypeDef
+    environmentId: str
+    serviceRole: str
+    cleanUpStrategy: PentestCleanUpStrategyType
+    maxTaskHours: float
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+PentestAssetsUnionTypeDef = Union[PentestAssetsTypeDef, PentestAssetsOutputTypeDef]
+
+
+class UpdatePentestIntegratedResourcesInputTypeDef(TypedDict):
+    environmentId: str
+    integrationId: str
+    items: Sequence[PentestIntegratedResourceInputItemTypeDef]
+
+
+class ListPentestIntegratedResourcesOutputTypeDef(TypedDict):
+    integratedResourceSummaries: list[PentestIntegratedResourceSummaryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    nextToken: NotRequired[str]
+
+
+class BatchGetPentestJobsOutputTypeDef(TypedDict):
+    pentestJobs: list[PentestJobTypeDef]
+    notFound: list[str]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class BatchGetPentestFindingsOutputTypeDef(TypedDict):
+    findings: list[PentestFindingTypeDef]
+    notFound: list[str]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+PentestAwsResourcesUnionTypeDef = Union[
+    PentestAwsResourcesTypeDef, PentestAwsResourcesOutputTypeDef
+]
+
+
 class ListIntegrationsOutputTypeDef(TypedDict):
     items: list[IntegrationSummaryTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
@@ -1783,6 +2950,12 @@ class ListIntegrationsOutputTypeDef(TypedDict):
 class PrevalidationSignalsBodyTypeDef(TypedDict):
     producedBy: NotRequired[str]
     signals: NotRequired[list[PrevalidationSignalTypeDef]]
+
+
+class BatchGetTargetDomainsOutputTypeDef(TypedDict):
+    targetDomains: list[TargetDomainTypeDef]
+    notFound: list[str]
+    ResponseMetadata: ResponseMetadataTypeDef
 
 
 class ValidationEvidenceBodyTypeDef(TypedDict):
@@ -1828,6 +3001,7 @@ class GetEnvironmentOutputTypeDef(TypedDict):
     createdAt: datetime
     updatedAt: datetime
     configuration: EnvironmentConfigurationDetailsTypeDef
+    tags: dict[str, str]
     ResponseMetadata: ResponseMetadataTypeDef
 
 
@@ -1841,6 +3015,56 @@ class UpdateEnvironmentOutputTypeDef(TypedDict):
     createdAt: datetime
     configuration: EnvironmentConfigurationDetailsTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
+
+
+class BatchDeletePentestsOutputTypeDef(TypedDict):
+    deleted: list[PentestTypeDef]
+    failed: list[DeletePentestFailureTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class BatchGetPentestsOutputTypeDef(TypedDict):
+    pentests: list[PentestTypeDef]
+    notFound: list[str]
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class CreatePentestInputTypeDef(TypedDict):
+    title: str
+    environmentId: str
+    assets: NotRequired[PentestAssetsUnionTypeDef]
+    excludeRiskTypes: NotRequired[Sequence[PentestRiskTypeType]]
+    serviceRole: NotRequired[str]
+    logConfig: NotRequired[PentestCloudWatchLogTypeDef]
+    networkTrafficConfig: NotRequired[PentestNetworkTrafficConfigUnionTypeDef]
+    codeRemediationStrategy: NotRequired[PentestCodeRemediationStrategyType]
+    threatModelingStrategy: NotRequired[PentestThreatModelingStrategyType]
+    cleanUpStrategy: NotRequired[PentestCleanUpStrategyType]
+    disableManagedSkills: NotRequired[Sequence[PentestSkillTypeType]]
+    vpcConfig: NotRequired[PentestVpcConfigUnionTypeDef]
+    maxTaskHours: NotRequired[float]
+
+
+class UpdatePentestInputTypeDef(TypedDict):
+    pentestId: str
+    environmentId: str
+    title: NotRequired[str]
+    assets: NotRequired[PentestAssetsUnionTypeDef]
+    excludeRiskTypes: NotRequired[Sequence[PentestRiskTypeType]]
+    serviceRole: NotRequired[str]
+    logConfig: NotRequired[PentestCloudWatchLogTypeDef]
+    networkTrafficConfig: NotRequired[PentestNetworkTrafficConfigUnionTypeDef]
+    codeRemediationStrategy: NotRequired[PentestCodeRemediationStrategyType]
+    threatModelingStrategy: NotRequired[PentestThreatModelingStrategyType]
+    cleanUpStrategy: NotRequired[PentestCleanUpStrategyType]
+    disableManagedSkills: NotRequired[Sequence[PentestSkillTypeType]]
+    vpcConfig: NotRequired[PentestVpcConfigUnionTypeDef]
+    maxTaskHours: NotRequired[float]
+
+
+class PentestConfigurationInputTypeDef(TypedDict):
+    awsResources: NotRequired[PentestAwsResourcesUnionTypeDef]
+    targetDomainIds: NotRequired[Sequence[str]]
 
 
 class IssueArtifactBodyTypeDef(TypedDict):
@@ -1865,10 +3089,12 @@ class SupplyChainPolicyTypeDef(TypedDict):
 
 class CreateEnvironmentConfigurationTypeDef(TypedDict):
     codeConfiguration: NotRequired[CreateCodeConfigurationTypeDef]
+    pentestConfiguration: NotRequired[PentestConfigurationInputTypeDef]
 
 
 class UpdateEnvironmentConfigurationTypeDef(TypedDict):
     codeConfiguration: NotRequired[UpdateCodeConfigurationTypeDef]
+    pentestConfiguration: NotRequired[PentestConfigurationInputTypeDef]
 
 
 class GetCodeIssueArtifactOutputTypeDef(TypedDict):
@@ -1933,6 +3159,7 @@ SupplyChainPolicyUnionTypeDef = Union[SupplyChainPolicyTypeDef, SupplyChainPolic
 class CreateEnvironmentInputTypeDef(TypedDict):
     name: str
     configuration: NotRequired[CreateEnvironmentConfigurationTypeDef]
+    tags: NotRequired[Mapping[str, str]]
 
 
 class UpdateEnvironmentInputTypeDef(TypedDict):

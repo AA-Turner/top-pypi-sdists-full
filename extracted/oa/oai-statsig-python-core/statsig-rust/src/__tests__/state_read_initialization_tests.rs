@@ -2,6 +2,8 @@ use crate::id_lists_adapter::{IdListsAdapter, IdListsUpdateListener};
 use crate::{SpecsAdapter, SpecsUpdateListener};
 use crate::{Statsig, StatsigErr, StatsigOptions, StatsigRuntime};
 use async_trait::async_trait;
+#[cfg(not(feature = "custom_network_provider"))]
+use rusty_fork::rusty_fork_test;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -67,7 +69,6 @@ fn recovery_options(server: &MockServer, directory: Option<&tempfile::TempDir>) 
         specs_url: Some(format!("{}/v2/download_config_specs", server.uri())),
         id_lists_url: Some(format!("{}/manifest", server.uri())),
         shared_id_lists_dir: directory.map(|dir| dir.path().to_str().unwrap().to_owned()),
-        enable_id_lists: Some(true),
         disable_all_logging: Some(true),
         disable_country_lookup: Some(true),
         ..Default::default()
@@ -153,7 +154,6 @@ async fn explicit_initialization_deadline_is_shared_across_sequential_adapters()
         Some(Arc::new(StatsigOptions {
             specs_adapter: Some(Arc::new(DelayedSpecs)),
             id_lists_adapter: Some(lists.clone()),
-            enable_id_lists: Some(true),
             init_timeout_ms: Some(3000),
             disable_all_logging: Some(true),
             disable_country_lookup: Some(true),
@@ -233,6 +233,22 @@ async fn cold_lists_recover_after_a_startup_throttle() {
 }
 
 #[cfg(not(feature = "custom_network_provider"))]
+fn remote_specs(time: u64) -> (String, serde_json::Value) {
+    let sha = "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"; // {}
+    let blob = format!("/v1/dynamic_config_value/{sha}");
+    let body = serde_json::json!({
+        "has_updates": true, "time": time, "response_format": "dcs-v2", "checksum": "next",
+        "feature_gates": {}, "layer_configs": {}, "experiment_to_layer": {}, "condition_map": {},
+        "dynamic_configs": {"remote": {
+            "type": "dynamic_config", "entity": "dynamic_config", "salt": "remote",
+            "enabled": true, "idType": "userID", "defaultValue": blob, "rules": [],
+            "remoteConfigMetadata": {"sha256": sha, "byteLength": 2, "contentType": "application/json", "compression": "none"}
+        }}
+    });
+    (blob, body)
+}
+
+#[cfg(not(feature = "custom_network_provider"))]
 #[tokio::test]
 async fn specs_and_values_recover_with_independent_attempt_budgets() {
     use crate::specs_adapter::{SpecsSyncTrigger, StatsigHttpSpecsAdapter};
@@ -240,12 +256,7 @@ async fn specs_and_values_recover_with_independent_attempt_budgets() {
 
     let server = MockServer::start().await;
     let specs = "/v2/download_config_specs";
-    let sha = "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"; // {}
-    let blob = format!("/v1/dynamic_config_value/{sha}");
-    let body = serde_json::json!({"has_updates":true,"time":1,"dynamic_configs":{"remote":{
-        "defaultValue":blob, "rules":[],
-        "remoteConfigMetadata":{"sha256":sha,"byteLength":2,"contentType":"application/json","compression":"none"}
-    }}});
+    let (blob, body) = remote_specs(1);
     for (route, throttles) in [(specs, 1), (blob.as_str(), 2)] {
         Mock::given(path(route))
             .respond_with(ResponseTemplate::new(429).insert_header("Retry-After-Ms", "250"))
@@ -289,4 +300,80 @@ async fn specs_and_values_recover_with_independent_attempt_budgets() {
     let requests = server.received_requests().await.unwrap();
     assert_eq!(requests.len(), 5);
     assert_eq!(requests[0].url, requests[1].url);
+}
+
+#[cfg(not(feature = "custom_network_provider"))]
+rusty_fork_test! {
+    #[test]
+    fn preloaded_workers_retain_startup_failures() {
+        let dir = tempfile::tempdir().unwrap();
+        // Isolate process-wide preload settings before starting the runtime.
+        unsafe {
+            std::env::set_var("TMPDIR", dir.path());
+            std::env::set_var("STATSIG_ENABLE_MMAP_SPECS", "1");
+            std::env::set_var("STATSIG_ENABLE_MMAP_V3_WRITE", "1");
+            std::env::set_var("STATSIG_DISABLE_MMAP_V2_WRITE", "1");
+            std::env::set_var("STATSIG_ENABLE_PARTIAL_BLOB_PUBLICATION", "true");
+        }
+        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap()
+            .block_on(check_preloaded_startup_failures());
+    }
+}
+
+#[cfg(not(feature = "custom_network_provider"))]
+async fn check_preloaded_startup_failures() {
+    use crate::{MmapSpecs, SpecsSource, interned_values::InternedStore};
+    use futures::FutureExt;
+
+    async fn assert_failure(worker: Statsig, reason: &str, ready: bool, source: SpecsSource) {
+        let error = worker.initialize().await.unwrap_err();
+        let details = worker.get_initialize_details();
+        assert!(!details.init_success);
+        assert_eq!(details.is_config_spec_ready, ready);
+        assert_eq!(worker.is_config_spec_ready(), ready);
+        assert_eq!(details.source, source);
+        assert_eq!(details.is_id_list_ready, Some(true));
+        let failure = details.failure_details.unwrap();
+        assert_eq!(failure.reason, reason);
+        assert_eq!(failure.error.unwrap().to_string(), error.to_string());
+        worker.shutdown().await.unwrap();
+    }
+
+    const KEY: &str = "secret-startup-failures";
+    let server = MockServer::start().await;
+    mock_healthy_reads(&server).await;
+    let options = Arc::new(recovery_options(&server, None).suppress_diagnostic_output(true));
+    InternedStore::fetch_and_write_mmap_with_specs_url(KEY, options.specs_url.as_deref().unwrap())
+        .await
+        .unwrap();
+    MmapSpecs::preload_keys(&[KEY], &[]).unwrap();
+
+    let worker = Statsig::new(KEY, Some(options.clone()));
+    // Simulate a failed scheduler without shutting down the test runtime.
+    worker
+        .background_tasks
+        .get_or_init(|| async { false }.boxed().shared());
+    assert_failure(
+        worker,
+        "Failed to start background sync",
+        true,
+        SpecsSource::Bootstrap,
+    )
+    .await;
+
+    let worker = Statsig::new(KEY, Some(options));
+    let (_, specs) = remote_specs(worker.specs_snapshot().time + 1);
+    // The server has no blob for the newly introduced config.
+    Mock::given(path("/v2/download_config_specs"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(specs))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    assert_failure(
+        worker,
+        "No complete config specs after initial refresh",
+        false,
+        SpecsSource::Network,
+    )
+    .await;
 }

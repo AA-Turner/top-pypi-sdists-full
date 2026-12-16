@@ -61,7 +61,7 @@ from shipmill.claims import (
     delete_lapsed,
     others,
     read_claims,
-    release_each,
+    release_held,
     renew_each,
 )
 from shipmill.claude_auth import FIX as AUTH_FIX
@@ -110,6 +110,7 @@ from shipmill.github_budget import SHIMS as BUDGET_SHIMS
 from shipmill.github_budget import Bucket
 from shipmill.gitrepo import Git
 from shipmill.hooks import HookTest
+from shipmill.host_pause import CAUSES as HOST_CAUSES
 from shipmill.host_pause import (
     HostHeld,
     HostPause,
@@ -130,7 +131,7 @@ from shipmill.host_pause import (
 )
 from shipmill.land_window import LandWindow
 from shipmill.launchd import EVERY_MAX, EVERY_MIN, SANDBOX_FLAG
-from shipmill.model import ItemRef, Labels
+from shipmill.model import LOGIN, ItemRef, Labels
 from shipmill.permission_notice import Seams, SweptPermissions, sweep_permissions
 from shipmill.plugin import (
     CLI_RECORD,
@@ -183,7 +184,6 @@ from shipmill.walk import (
     LISTED,
     LISTED_TIERS,
     LISTING_ROOM,
-    LOGIN,
     NEXT,
     NOT_TAKEN,
     QUESTIONS,
@@ -527,7 +527,8 @@ def gate_holder(session: str) -> Holder:
 
 class ClaimsOnce:
     """A tick's claims (spec 102): GitHub's claim refs made at their first use, and the claims
-    read at most once, by the walk, which the launch's writes start from (S-102-3). A factory
+    read at most once, by an ended session's release or else the walk, which the launch's writes
+    start from (S-102-3). A factory
     that gives None says the repo has no writer of claims (D-54: no App and no host identity),
     so the tick reads and writes none, as before spec 102"""
 
@@ -559,6 +560,15 @@ class ClaimsOnce:
         if self._reads is None:
             self._reads = read_claims(self.hub())
         return self._reads
+
+    def release(self, holder: Holder, now: dt.datetime) -> None:
+        """S-102-9, S-157-2: release every live claim of holder, from the claims as this tick
+        reads them once, so the walk after it reads them as they stand, each released one at its
+        new tip; a move another writer beat drops the reads, and the walk reads them again"""
+        if not self.ready():
+            return
+        done = release_held(self.hub(), self.reads(), holder, now)
+        self._reads = None if done.beaten else list(done.reads)
 
     def read(self) -> list[ClaimRead] | None:
         """The claims as this tick already read them, None when nothing read them: S-102-18's
@@ -1925,7 +1935,7 @@ def host_login(workspace: Path, run: Runner = run_command) -> str:
         login = run(["gh", "api", "user", "-q", ".login"], workspace).strip()
     except FileNotFoundError:
         raise ReleaseError("gh is not on PATH; the gate reads your login with it", GH_MISSING_FIX) from None
-    if not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})", login):
+    if LOGIN.fullmatch(login) is None or login.endswith("[bot]"):
         raise ReleaseError(f"gh api user -q .login printed {login[:100]!r}, not a GitHub login")
     return login
 
@@ -2909,6 +2919,41 @@ def checked_live(
     return LiveChecked(tuple(kept), held, tuple(ended), tuple(runs))
 
 
+# the ends whose pause_step pauses the host, the bucket's github_limit among them (spec 095, #2493):
+# the tick that records one releases its claims only once that pause lets a tick read GitHub
+HOST_ENDS = frozenset({*HOST_CAUSES, End.NETWORK})
+
+
+def pauses_host(dead: Dead | None, live: LiveNoted) -> bool:
+    """S-157-1: whether an end this tick records pauses the host in pause_step, the newest
+    launch's or a live launch's (S-116-13), so its release waits for the first tick that pause
+    lets read GitHub"""
+    if dead is not None and dead.end in HOST_ENDS:
+        return True
+    return live.host is not None or any(p.cause is Preflight.NETWORK for p in live.ended)
+
+
+def released_last(
+    claims: ClaimsOnce | None,
+    last: Launch | None,
+    record: Path,
+    timing: journal.PhaseClock,
+    now: dt.datetime,
+    dry_run: bool,
+) -> Launch | None:
+    """S-102-9, S-157-1, S-157-2: the tick that records the gate's last session's end releases
+    every live claim of its holder, timed in the claims phase, and records the launch with no
+    claims, so it releases them once; a dry run, a repo with no writer of claims, and a launch
+    whose claims were released release none. The launch as it stands after"""
+    if claims is None or last is None or last.claims is None or dry_run or not claims.ready():
+        return last
+    with timing.timed("claims"):
+        claims.release(last.claims.holder, now)
+    last = replace(last, claims=None)
+    save_launch(record, last)
+    return last
+
+
 def own_end(session: str, end: End, of: str) -> End | None:
     """end for session's hands alone: every other hand stays as it is (Handed.ending)"""
     return end if of == session else None
@@ -2919,7 +2964,8 @@ def ended_live(
 ) -> None:
     """S-116-4: each live launch whose process is gone has its end recorded on its own hands in
     handed.json, as a walk records one (spec 089: a limit, auth, github_limit, or disk hand drops,
-    an error one is held for its backoff), and its claims released (spec 102)"""
+    an error one is held for its backoff), and its claims released (spec 102): every live claim
+    of its holder, from the tick's one read of the claims (S-157-2)"""
     if not checked.ended:
         return
     handed = Handed.load(state / HANDED)
@@ -2931,8 +2977,8 @@ def ended_live(
     if handed != Handed.load(state / HANDED):
         handed.save(state / HANDED)
     for launch, _ in checked.ended:
-        if claims is not None and launch.claims is not None and claims.ready():
-            release_each(claims.hub(), launch.claims.numbers, launch.claims.holder, now)
+        if claims is not None and launch.claims is not None:
+            claims.release(launch.claims.holder, now)
 
 
 # what a headless session's log shows, as SESSION_DEAD names it (spec 089, spec 095)
@@ -4908,7 +4954,7 @@ def pr_gate_verdicts(
     ran = merge_gate.run_gate if run is None else run
 
     def verdicts(numbers: Sequence[int], checkout: Path, bot: str | None) -> Verdicts:
-        cmd = merge_gate.gates_command(numbers, repo, checkout, bot)
+        cmd = merge_gate.gates_command(numbers, repo, checkout, bot, cache=False)  # S-158-8
         try:
             proc = ran(cmd, env() or os.environ)
         except OSError as exc:
@@ -8069,6 +8115,12 @@ def decided(
     headless = agents.mode is Mode.HEADLESS
     if isinstance(token, ApiKey) and not headless:  # S-100-8: the refreshed config turned interactive
         return replace(headless_only(token), detached=detached, dead=dead), None, waiting
+    # spec 102: the gate's last session no longer runs, so this tick, which records its end,
+    # releases its claims first (S-102-9), before the credential's pause decides it (S-157-1); a
+    # dry run releases none, and its walk reads them as the gate's own, never as another holder's
+    own = () if last is None or last.claims is None else (last.claims.holder,)
+    if not pauses_host(dead, noted_by_live):
+        last = released_last(hub, last, record, timing, now, dry_run)
     # spec 089: a limit or auth end pauses its credential, and a paused credential starts nothing,
     # in either mode, before the App's check or any state read: it counts no attempt; spec 095: a
     # github_limit or disk end pauses the host, and a paused host starts nothing, as above
@@ -8145,15 +8197,8 @@ def decided(
         if not dry_run and proposing.ran != proposing.last:
             proposing.ran.save(state / PROPOSED)
 
-    # spec 102: the gate's last session no longer runs, so this tick, which records its end,
-    # releases its claims first (S-102-9); a dry run releases none, and its walk reads them as
-    # the gate's own, never as another holder's
-    own = () if last is None or last.claims is None else (last.claims.holder,)
-    if hub is not None and last is not None and last.claims is not None and not dry_run and hub.ready():
-        with timing.timed("claims"):
-            release_each(hub.hub(), last.claims.numbers, last.claims.holder, now)
-        last = replace(last, claims=None)
-        save_launch(record, last)
+    # an end that paused the host above releases its claims on the first tick the pause lets this far
+    last = released_last(hub, last, record, timing, now, dry_run)
     # spec 116: the room max_sessions leaves beside the live sessions, and their work, taken
     cap = sessions_cap(agents)
     alive = Live() if running_now is None else running_now.live()

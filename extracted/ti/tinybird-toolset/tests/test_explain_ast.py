@@ -35,6 +35,13 @@ class TestExplainAST(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Syntax error'):
             chquery.explain_ast("")
 
+    def test_deeply_nested_literal_is_rejected(self):
+        """A literal nested beyond max_parser_depth fails cleanly instead of overflowing the stack"""
+        sql = "SELECT " + "[" * 100000 + "1" + "]" * 100000
+        for fn in (chquery.explain_ast, chquery.get_left_table):
+            with self.assertRaisesRegex(ValueError, 'Maximum parse depth'):
+                fn(sql)
+
 
 if __name__ == '__main__':
     unittest.main()

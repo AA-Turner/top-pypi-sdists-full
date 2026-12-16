@@ -57,6 +57,12 @@ pub struct PluginManifest {
     /// One line on what the plugin does, shown in the install preview.
     #[serde(default)]
     pub description: String,
+    /// Environment variable NAMES the plugin's hooks request from the
+    /// daemon's own environment — names only, never values. The trust
+    /// preview shows the request; a name the daemon was not started with
+    /// stays absent (IMP-001).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub env: Vec<String>,
     /// The hooks: which events run which commands.
     #[serde(rename = "hook")]
     pub hooks: Vec<Hook>,
@@ -121,6 +127,24 @@ pub fn parse_manifest(text: &str) -> Result<PluginManifest, String> {
     }
     if manifest.hooks.is_empty() {
         return Err("a plugin declares at least one [[hook]]".to_string());
+    }
+    if manifest.env.len() > 32 {
+        return Err("a plugin requests at most 32 environment names".to_string());
+    }
+    for name in &manifest.env {
+        let valid = name
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+            && name
+                .chars()
+                .skip(1)
+                .all(|c| c.is_ascii_alphanumeric() || c == '_');
+        if !valid {
+            return Err(format!(
+                "plugin env requests the invalid variable name {name:?} (want [A-Za-z_][A-Za-z0-9_]*)"
+            ));
+        }
     }
     for hook in &manifest.hooks {
         if !HOOK_EVENTS.contains(&hook.event.as_str()) {
@@ -278,7 +302,13 @@ impl PluginEngine {
                 return false;
             }
             let mut command = hook_command(&hook.command);
-            apply_hook_env(&mut command, std::env::vars_os(), &hook.event, line);
+            apply_hook_env(
+                &mut command,
+                std::env::vars_os(),
+                &hook.event,
+                line,
+                &plugin.manifest.env,
+            );
             command
                 .stdin(std::process::Stdio::null())
                 .stdout(std::process::Stdio::null())
@@ -332,28 +362,55 @@ impl PluginEngine {
     }
 }
 
-/// A hook's environment: the daemon's own minus every name a pane's child
-/// is stripped of (`par_term_emu_core::pty_session::dropped_by_name`: the
-/// agent-session identity and token variables, the multiplexer variables,
-/// every `PAR_MUX_*` including the control sockets), then the two event
-/// variables. A plugin is third-party code, so it never inherits the launching
-/// agent's session identity or messaging token, and it cannot drive the
-/// daemon's panes. The event variables are set last: they are `PAR_MUX_*`
-/// names the strip would otherwise remove.
+/// A hook's environment: an allow-list of the daemon's own environment
+/// (IMP-001: a deny-list cannot keep up with credential names — a plugin
+/// is third-party code whose preview shows commands, not variables), plus
+/// every name the manifest explicitly requests (the request rode the
+/// trust preview), plus the two event variables. A requested name the
+/// daemon was not started with stays absent.
 fn apply_hook_env(
     command: &mut std::process::Command,
     parent_env: impl Iterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
     event: &str,
     line: &str,
+    requested: &[String],
 ) {
-    for (name, _) in parent_env {
-        if par_term_emu_core::pty_session::dropped_by_name(&name.to_string_lossy()) {
-            command.env_remove(&name);
+    command.env_clear();
+    for (name, value) in parent_env {
+        let name = name.to_string_lossy();
+        if hook_env_allowed(&name) || requested.iter().any(|want| want == &name) {
+            command.env(name.into_owned(), value);
         }
     }
     command
         .env("PAR_MUX_EVENT", event)
         .env("PAR_MUX_EVENT_LINE", line);
+}
+
+/// The allow-list behind [`apply_hook_env`]: the names a shell and its
+/// toolchain need, plus every `LC_*` locale spelling. Everything else —
+/// tokens, service URLs, agent and ssh sockets — stays out.
+fn hook_env_allowed(name: &str) -> bool {
+    #[cfg(unix)]
+    const SHELL_ENV: &[&str] = &[
+        "PATH", "HOME", "USER", "LOGNAME", "SHELL", "TERM", "TMPDIR", "LANG",
+    ];
+    #[cfg(windows)]
+    const SHELL_ENV: &[&str] = &[
+        "PATH",
+        "HOME",
+        "USER",
+        "USERPROFILE",
+        "HOMEPATH",
+        "ComSpec",
+        "SystemRoot",
+        "TEMP",
+        "TMP",
+        "PATHEXT",
+        "APPDATA",
+        "LOCALAPPDATA",
+    ];
+    name.starts_with("LC_") || SHELL_ENV.contains(&name)
 }
 
 /// The shell a hook command line runs through: POSIX sh, the daemon's
@@ -509,20 +566,86 @@ pub fn read_installations(plugins_dir: &Path) -> Result<Vec<InstallationRecord>,
     serde_json::from_str(&text).map_err(|err| format!("{}: {err}", path.display()))
 }
 
-/// Write `installed.json` (the installer owns every write).
+/// Write `installed.json` (the installer owns every write). The state
+/// tree's owner-only posture (PM-028): directories 0700 whatever the
+/// umask, the record file 0600 — it carries hook commands and trust pins.
 pub fn write_installations(
     plugins_dir: &Path,
     records: &[InstallationRecord],
 ) -> Result<(), String> {
-    std::fs::create_dir_all(plugins_dir)
+    crate::mux::persist::create_private_dir_all(plugins_dir)
         .map_err(|err| format!("{}: {err}", plugins_dir.display()))?;
     let path = plugins_dir.join("installed.json");
     let mut temp = path.clone().into_os_string();
     temp.push(format!(".tmp-{}", std::process::id()));
     let temp = PathBuf::from(temp);
     let body = serde_json::to_string_pretty(records).expect("installation records serialize");
-    std::fs::write(&temp, body).map_err(|err| format!("{}: {err}", temp.display()))?;
+    {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .mode(0o600)
+                .open(&temp)
+        }
+        #[cfg(not(unix))]
+        {
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .open(&temp)
+        }
+    }
+    .and_then(|mut file| std::io::Write::write_all(&mut file, body.as_bytes()))
+    .map_err(|err| format!("{}: {err}", temp.display()))?;
     std::fs::rename(&temp, &path).map_err(|err| format!("{}: {err}", path.display()))
+}
+
+/// Copy a plugin source tree into the state tree with the owner-only
+/// posture (PM-028): directories 0700 whatever the umask, files 0600 —
+/// a plain `fs::copy` preserves the source's mode instead.
+pub fn copy_tree_private(from: &Path, to: &Path) -> Result<(), String> {
+    crate::mux::persist::create_private_dir_all(to)
+        .map_err(|err| format!("{}: {err}", to.display()))?;
+    for entry in std::fs::read_dir(from)
+        .map_err(|err| format!("{}: {err}", from.display()))?
+        .flatten()
+    {
+        let target = to.join(entry.file_name());
+        if entry.path().is_dir() {
+            copy_tree_private(&entry.path(), &target)?;
+        } else {
+            let body = std::fs::read(entry.path())
+                .map_err(|err| format!("{}: {err}", entry.path().display()))?;
+            {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::OpenOptionsExt;
+                    std::fs::OpenOptions::new()
+                        .write(true)
+                        .create(true)
+                        .truncate(true)
+                        .mode(0o600)
+                        .open(&target)
+                }
+                #[cfg(not(unix))]
+                {
+                    std::fs::OpenOptions::new()
+                        .write(true)
+                        .create(true)
+                        .truncate(true)
+                        .open(&target)
+                }
+            }
+            .and_then(|mut file| std::io::Write::write_all(&mut file, &body))
+            .map_err(|err| format!("{}: {err}", target.display()))?;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -570,31 +693,35 @@ mod tests {
         }
     }
 
-    /// A hook never inherits what a pane's child is stripped of: the agent
-    /// session identity and messaging token, the multiplexer variables, and
-    /// every `PAR_MUX_*` (control sockets included). The two event variables
-    /// still arrive, and unrelated variables pass through (PM-024).
+    /// IMP-001: a hook's environment is an ALLOW-LIST of the daemon's
+    /// launch environment — the shell toolchain names survive, every
+    /// credential-shaped name (the repro's token variables, service URLs,
+    /// agent and ssh sockets) and every multiplexer name is absent. The
+    /// two event variables always arrive; a manifest `env` request passes
+    /// the named variable's value and leaves an unset name absent.
     #[test]
-    fn a_hook_env_drops_what_panes_drop_and_keeps_the_event_vars() {
-        let dropped = [
-            "CLAUDECODE",
+    fn a_hook_env_is_the_allow_list_plus_requested_names() {
+        let hostile = [
+            "GH_TOKEN",
+            "GITHUB_TOKEN",
+            "ARTIFACTS_DB_URL",
+            "SSH_AUTH_SOCK",
             "CLAUDE_CODE_SESSION_ID",
-            "CLAUDE_CODE_CHILD_SESSION",
-            "CLAUDE_CODE_MESSAGING_TOKEN",
-            "OMPCODE",
-            "CODEX_THREAD_ID",
-            "TMUX",
-            "TMUX_PANE",
-            "STY",
-            "WINDOW",
+            "CLAUDECODE",
             "PAR_MUX_SOCKET",
             "PAR_MUX_CONTROL_SOCKET",
-            "PAR_MUX_PANE_ID",
+            "RTDB_TOKEN",
         ];
-        let parent = dropped
+        let parent = hostile
             .iter()
             .map(|name| (*name, "secret"))
-            .chain([("PATH", "/usr/bin"), ("HOME", "/home/u")])
+            .chain([
+                ("PATH", "/usr/bin"),
+                ("HOME", "/home/u"),
+                ("TERM", "xterm-256color"),
+                ("LC_ALL", "en_US.UTF-8"),
+                ("MY_TOOL_TOKEN", "requested-value"),
+            ])
             .map(|(name, value)| {
                 (
                     std::ffi::OsString::from(name),
@@ -608,6 +735,7 @@ mod tests {
             parent,
             "sessions-changed",
             "%sessions-changed",
+            &["MY_TOOL_TOKEN".to_string()],
         );
 
         let envs: std::collections::HashMap<_, _> = command
@@ -619,11 +747,22 @@ mod tests {
                 )
             })
             .collect();
-        for name in dropped {
+        for name in hostile {
+            assert!(
+                !envs.contains_key(name),
+                "{name} must not reach the hook env"
+            );
+        }
+        for (name, want) in [
+            ("PATH", "/usr/bin"),
+            ("HOME", "/home/u"),
+            ("TERM", "xterm-256color"),
+            ("LC_ALL", "en_US.UTF-8"),
+        ] {
             assert_eq!(
-                envs.get(name),
-                Some(&None),
-                "{name} must be removed from the hook env"
+                envs.get(name).and_then(Option::as_deref),
+                Some(want),
+                "{name} must survive the allow-list"
             );
         }
         assert_eq!(envs["PAR_MUX_EVENT"].as_deref(), Some("sessions-changed"));
@@ -631,10 +770,32 @@ mod tests {
             envs["PAR_MUX_EVENT_LINE"].as_deref(),
             Some("%sessions-changed")
         );
-        assert!(
-            !envs.contains_key("PATH") && !envs.contains_key("HOME"),
-            "unrelated variables are inherited untouched, not overridden"
-        );
+        // The manifest's explicit request rides through with its value.
+        assert_eq!(envs["MY_TOOL_TOKEN"].as_deref(), Some("requested-value"));
+    }
+
+    /// A manifest `env` request is names-only and shape-checked; the trust
+    /// preview is where the user reads it.
+    #[test]
+    fn manifest_env_requests_are_names_only_and_shape_checked() {
+        let manifest = parse_manifest(
+            "name = \"p\"\nversion = \"1\"\nenv = [\"MY_TOOL_TOKEN\", \"CI\"]\n[[hook]]\nevent = \"notification\"\ncommand = \"true\"\n",
+        )
+        .expect("valid request");
+        assert_eq!(manifest.env, ["MY_TOOL_TOKEN", "CI"]);
+        for bad in ["BAD-NAME", "1STARTS", "a=b", "", "SP AC E"] {
+            assert!(
+                parse_manifest(&format!(
+                    "name = \"p\"\nversion = \"1\"\nenv = [{bad:?}]\n[[hook]]\nevent = \"notification\"\ncommand = \"true\"\n"
+                ))
+                .is_err(),
+                "{bad:?} must be refused"
+            );
+        }
+        assert!(parse_manifest(
+            "name = \"p\"\nversion = \"1\"\nenv = [\"A\", \"B\", \"C\", \"D\", \"E\", \"F\", \"G\", \"H\", \"I\", \"J\", \"K\", \"L\", \"M\", \"N\", \"O\", \"P\", \"Q\", \"R\", \"S\", \"T\", \"U\", \"V\", \"W\", \"X\", \"Y\", \"Z\", \"AA\", \"BB\", \"CC\", \"DD\", \"EE\", \"FF\", \"GG\"]\n[[hook]]\nevent = \"notification\"\ncommand = \"true\"\n"
+        )
+        .is_err(), "33 names must exceed the cap");
     }
 
     #[test]
@@ -790,5 +951,67 @@ mod tests {
             None
         );
         assert_eq!(PluginEngine::load(dir.path()).plugins().len(), 1);
+    }
+
+    /// PM-028: the installer's writes carry the state tree's owner-only
+    /// posture whatever the umask — directories 0700, `installed.json`
+    /// 0600.
+    #[cfg(unix)]
+    #[test]
+    fn installer_writes_are_owner_only_whatever_the_umask() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        // The plugin dir does not exist yet; the umask would otherwise
+        // decide the modes.
+        // SAFETY: umask(2) with a valid mask; the old mask is restored.
+        let old = unsafe { libc::umask(0o022) };
+        let result = write_installations(&dir.path().join("par-mux/plugins"), &[]);
+        // SAFETY: restores the saved mask.
+        unsafe { libc::umask(old) };
+        result.unwrap();
+        let plugins = dir.path().join("par-mux/plugins");
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&dir.path().join("par-mux")), 0o700, "state root");
+        assert_eq!(mode(&plugins), 0o700, "plugins dir");
+        assert_eq!(mode(&plugins.join("installed.json")), 0o600, "record");
+    }
+
+    /// PM-028: a copied plugin tree lands owner-only whatever the umask —
+    /// `fs::copy` preserved the source's modes instead.
+    #[cfg(unix)]
+    #[test]
+    fn a_copied_plugin_tree_is_owner_only_whatever_the_umask() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = tempfile::tempdir().unwrap();
+        let source = base.path().join("source");
+        let nested = source.join("sub");
+        std::fs::create_dir_all(&nested).unwrap();
+        std::fs::write(source.join("top.txt"), b"top").unwrap();
+        std::fs::write(nested.join("deep.txt"), b"deep").unwrap();
+        // Generous source modes: the copy must NOT inherit them.
+        std::fs::set_permissions(
+            source.join("top.txt"),
+            std::fs::Permissions::from_mode(0o644),
+        )
+        .unwrap();
+        // SAFETY: umask(2) with a valid mask; the old mask is restored.
+        let old = unsafe { libc::umask(0o000) };
+        let result = copy_tree_private(&source, &base.path().join("target"));
+        // SAFETY: restores the saved mask.
+        unsafe { libc::umask(old) };
+        result.unwrap();
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&base.path().join("target")), 0o700, "target root");
+        assert_eq!(mode(&base.path().join("target/sub")), 0o700, "nested dir");
+        assert_eq!(
+            mode(&base.path().join("target/top.txt")),
+            0o600,
+            "copied file"
+        );
+        assert_eq!(
+            mode(&base.path().join("target/sub/deep.txt")),
+            0o600,
+            "nested file"
+        );
     }
 }

@@ -11,9 +11,10 @@ this module, so the native Windows tests of the helper also cover what the drive
 """
 
 import contextlib
+import os
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING
 
 from .shell import windows_process_tree_kill_args
@@ -26,6 +27,20 @@ HAS_WINDOWS_JOBS = sys.platform == "win32"
 
 TREE_KILL_TIMEOUT_SECONDS = 5
 """How long a stop waits for `taskkill`, so that a stop never hangs on it."""
+
+PROCESS_SERVER_PARENT_ENV = "MISTRALAI_SANDBOX_PROCESS_SERVER_PARENT"
+"""The ID of the process that a process server started on Windows is a child of.
+
+A stop of a command terminates its job, which holds every process that the command starts. A
+process server is the Session's, not the command's: the host names a process outside the job,
+its own, so that the server and the Session's background processes outlive the command.
+"""
+
+
+def windows_command_env(env: Mapping[str, str] | None) -> dict[str, str]:
+    """Return `env`, else this process's environment, for a command that this process starts
+    on Windows: with this process as the parent of a process server that the command starts."""
+    return {**(os.environ if env is None else env), PROCESS_SERVER_PARENT_ENV: str(os.getpid())}
 
 
 def windows_creation_flags() -> int:

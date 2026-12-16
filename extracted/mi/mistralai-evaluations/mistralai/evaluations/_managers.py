@@ -24,6 +24,7 @@ from mistralai.evaluations._code_context import CodeContext, GitCapture, capture
 from mistralai.evaluations._datasets import ResolvedDataset, add_dataset_records, resolve_dataset
 from mistralai.evaluations._endpoints import _ObservabilityEndpoints
 from mistralai.evaluations._run_info import build_run_info
+from mistralai.evaluations._run_url import build_run_url, build_run_url_from_refs
 from mistralai.evaluations._upload import (
     _MAX_RATIONALE_LENGTH,
     DEFAULT_UPLOAD_BATCH_SIZE,
@@ -91,6 +92,7 @@ from mistralai.evaluations.execution import (
     raise_if_every_generation_failed_auth,
     refresh_run_statistics,
     resolve_run_metadata,
+    retry_records_in_place,
 )
 from mistralai.evaluations.goal import GoalSpec
 from mistralai.evaluations.models import (
@@ -650,7 +652,8 @@ class _EvaluationBeta:
         _check_min_coverage_persisted(request, response)
         return response
 
-    async def get_run(self, run_id: str) -> EvaluationRunResponse:
+    async def get_run(self, run_id: str) -> EvaluationRunWithRefsResponse:
+        """Read a run, with its evaluation, project and ``run_url`` (its AI Studio page)."""
         return await self._endpoints.get_run(run_id)
 
     async def recompute_run_statistics(self, run_id: str) -> None:
@@ -1100,32 +1103,20 @@ class _EvaluationManager:
         organization_id: str | None = None,
         workspace_id: str | None = None,
     ) -> str | None:
-        console_base = self._api.console_base_url
-        if console_base is None or project_slug is None:
-            return None
-        url = f"{console_base}/observability/projects/{project_slug}/evaluations/{evaluation_slug}/runs/{run_id}"
-        # The console's shareContext gate requires BOTH ids (else it redirects home),
-        # so only append it when both are known. Compact, camelCase JSON matches the
-        # console's own JSON.stringify encoding.
-        if organization_id and workspace_id:
-            share_context = json.dumps(
-                {"organizationId": organization_id, "workspaceId": workspace_id},
-                separators=(",", ":"),
-            )
-            url += "?shareContext=" + urllib.parse.quote(share_context, safe="")
-        return url
+        # Released Harbor and Workflows plugins call this private builder: keep its signature until they read
+        # ``run_url`` off the run responses instead.
+        return build_run_url(
+            self._api.console_base_url,
+            project_slug,
+            evaluation_slug,
+            run_id,
+            organization_id=organization_id,
+            workspace_id=workspace_id,
+        )
 
     def _build_run_url_from_refs(self, run: EvaluationRunWithRefsResponse) -> str | None:
         """The console URL of a run found by its ID alone (``rescore()``): the search gives its slugs."""
-        if run.project is None or run.evaluation is None:
-            return None
-        return self._build_run_url(
-            run.project.slug,
-            run.evaluation.slug,
-            run.id,
-            organization_id=run.organization_id,
-            workspace_id=run.workspace_id,
-        )
+        return build_run_url_from_refs(self._api.console_base_url, run)
 
     def _build_optimization_url(
         self,
@@ -1365,9 +1356,10 @@ class _EvaluationManager:
         """The indices in ``run`` of the records to retry, and the backend ID of each (none for a local run)."""
         if run.run_id is None:
             return run._failed_record_indices(), []
-        if run._redaction is not None:
-            # Records that differ only by fields kept local look the same to the backend: this run
-            # knows the ID it gave each record, so it selects them itself.
+        if run._redaction is not None or len(run._record_ids) == len(run.output_records):
+            # The backend matches records by input, so it cannot tell apart records with the same input
+            # (or differing only by fields kept local) and could pair a failed one with a healthy twin,
+            # whose generations the retry would keep. This run knows the ID it gave each record.
             indices = run._failed_record_indices()
             return indices, [run._record_ids[index] for index in indices]
         selections = await self._select_retryable_records(run.run_id, run.dataset)
@@ -1385,6 +1377,9 @@ class _EvaluationManager:
         on_record: OnRecordComplete | None = None,
     ) -> int:
         """Run the failed records of a just-finished ``run`` once more, and put their results in ``run``.
+
+        A record keeps its successful generations: a generation whose task failed runs again, and one where
+        only a score failed is scored again. A record missing generations runs again whole.
 
         A saved run is patched like ``retry_failed_records()`` does, with the records the backend selects;
         a local run retries the records ``run.failed_record_count`` counts. Returns how many were retried.
@@ -1405,7 +1400,15 @@ class _EvaluationManager:
             dataset=[run.dataset[index] for index in indices],
             output_records=[
                 EvaluationRunRecord(
-                    input_record=run.dataset[index], dataset_record_id=run.output_records[index].dataset_record_id
+                    input_record=run.dataset[index],
+                    dataset_record_id=run.output_records[index].dataset_record_id,
+                    # Copies: a rescore leaves the generations of ``run`` as they were until the retry is done.
+                    generations=[
+                        generation.model_copy(
+                            update={"scores": dict(generation.scores), "statistics": dict(generation.statistics)}
+                        )
+                        for generation in run.output_records[index].generations
+                    ],
                 )
                 for index in indices
             ],
@@ -1435,7 +1438,7 @@ class _EvaluationManager:
                 await report_record(indices[retry_index], record)
 
         await _execute_then_flush(
-            execute_evaluation_in_place(
+            retry_records_in_place(
                 retry_run,
                 on_record_complete=_then(uploader.callback() if uploader is not None else None, on_retried_record),
                 max_concurrency=max_concurrency,

@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 import uuid
 import json
-from typing import AsyncIterator
+from typing import Any, Optional, AsyncIterator
 
 from ...typing import AsyncResult, Messages, Cookies
 from ...requests import StreamSession, raise_for_status, sse_stream
@@ -107,11 +107,11 @@ class Perplexity(AsyncGeneratorProvider, ProviderModelMixin):
         cls,
         model: str,
         messages: Messages,
-        cookies: Cookies = None,
-        proxy: str = None,
-        conversation: JsonConversation = None,
-        prompt: str = None,
-        **kwargs,
+        cookies: Optional[Cookies] = None,
+        proxy: Optional[str] = None,
+        conversation: Optional[JsonConversation] = None,
+        prompt: Optional[str] = None,
+        **kwargs: Any,
     ) -> AsyncResult:
         """
         Create async generator for Perplexity requests with HAR file support.
@@ -161,11 +161,12 @@ class Perplexity(AsyncGeneratorProvider, ProviderModelMixin):
         # Extract query from messages
         for message in reversed(messages):
             if message["role"] == "user":
-                prompt = message["content"]
-                if isinstance(prompt, list):
+                content: Any = message["content"]
+                prompt = content
+                if isinstance(content, list):
                     prompt = (
-                        "\n".join([item.get("text", "") for item in prompt])
-                        if prompt
+                        "\n".join([item.get("text", "") for item in content])
+                        if content
                         else ""
                     )
                 break
@@ -194,7 +195,7 @@ class Perplexity(AsyncGeneratorProvider, ProviderModelMixin):
             yield ProviderInfo(**cls.get_dict(), model=model)
 
             if model in cls.model_aliases:
-                model = cls.model_aliases[model]
+                model = cls.get_model(model)
 
             # Build request data (same as original Perplexity)
             # Check if this is a followup request (has session tokens)

@@ -403,6 +403,25 @@ fn session_report_with_resume(pane: &str, session_path: &str, seq: u64) -> Strin
     )
 }
 
+/// PM-039: a UTF-8 BOM before the frame still answers in JSON — verbatim,
+/// the frame classified as the control error
+/// 'unknown command: \u{feff}{...}' and the report was lost.
+#[test]
+fn a_bom_prefixed_hook_frame_still_answers_in_json() {
+    let mut stage = stage("hooks-bom");
+    let report = format!("\u{feff}{}", report(&stage.pane, "working", 900));
+    let reply = hook_round_trip(&stage.path, &report);
+    assert!(reply.contains(r#""result":"ok""#), "accepted: {reply}");
+    assert!(
+        !reply.contains("unknown command"),
+        "the BOM must not reach control classification: {reply}"
+    );
+    stage.control.line_until(
+        |line| line.starts_with("%agent-state-changed"),
+        "the roster broadcast proves the report landed",
+    );
+}
+
 #[test]
 fn a_blocked_reason_rides_the_roster_line_and_leaves_with_the_state() {
     let mut stage = stage("reason");
@@ -1372,4 +1391,51 @@ fn restart_relaunch_writes_the_default_daemon_log_with_hook_debug_lines() {
         "the hook report debug line reaches {}: {log}",
         log_path.display()
     );
+}
+
+/// PM-042: idle connections to a killed pane's endpoint are closed by the
+/// daemon — they used to pin their serving thread and descriptors until
+/// the client closed, and a report on one still processed against the
+/// dead pane.
+#[test]
+fn killing_a_pane_closes_its_endpoint_connections() {
+    use std::io::Read as _;
+    let mut stage = stage_with("endpoint-kill", &["--pane-endpoints"]);
+    let pane = stage.pane.clone();
+    let endpoint = pane_endpoint_of(&mut stage, &pane);
+
+    // Ten idle connections: connected, nothing sent.
+    let mut conns = Vec::new();
+    for _ in 0..10 {
+        let conn =
+            std::os::unix::net::UnixStream::connect(&endpoint).expect("the endpoint accepts");
+        conns.push(conn);
+    }
+
+    // The pane (and with it the endpoint) goes away.
+    stage.control.command(&format!("kill-pane -t {pane}"));
+
+    // Every connection sees EOF inside the wake cadence (2 s) plus slack;
+    // before the fix they stayed open indefinitely.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let mut open = 0;
+        for conn in conns.iter_mut() {
+            conn.set_nonblocking(true).expect("nonblocking");
+            let mut byte = [0u8; 1];
+            if matches!(conn.read(&mut byte), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock)
+            {
+                open += 1;
+            }
+        }
+        if open == 0 {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "{open} of {} connections stayed open after the pane died",
+            conns.len()
+        );
+        std::thread::sleep(Duration::from_millis(200));
+    }
 }

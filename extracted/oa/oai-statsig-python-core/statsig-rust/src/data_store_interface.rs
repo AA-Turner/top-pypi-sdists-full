@@ -86,13 +86,27 @@ impl DataStoreCacheKeys {
     }
 }
 
+// Only the SDK can call the fallible role check implemented by language bindings.
+#[cfg(feature = "ffi-support")]
+#[doc(hidden)]
+pub struct RoleCheck(pub(crate) ());
+
 #[async_trait]
 pub trait DataStoreTrait: Send + Sync {
-    /// Whether this instance only reads cached specs. Read-only stores still
-    /// initialize and serve bootstrap/polling reads, but the SDK skips preparing
-    /// and writing cache snapshots. Keep this capability stable during an update.
+    /// Return `true` if this instance only reads cached config specs.
+    /// The SDK skips preparing and writing specs for readers. ID-list writes
+    /// are unaffected.
+    ///
+    /// With a preloaded snapshot, the worker checks this before
+    /// [`Self::initialize`]. A reader must stay read-only while the SDK runs.
     fn is_read_only(&self) -> bool {
         false
+    }
+
+    #[cfg(feature = "ffi-support")]
+    #[doc(hidden)]
+    fn try_is_read_only(&self, _: RoleCheck) -> Option<bool> {
+        Some(self.is_read_only())
     }
 
     /// Publish one config-spec snapshot successfully per SDK instance, retrying

@@ -153,6 +153,21 @@ pub(crate) fn raw_gate_to_py_parts(py: Python, raw: &FeatureGateRaw) -> FeatureG
     )
 }
 
+/// Convert the complete result and its source in a single evaluation. Do not
+/// construct rule IDs, id types, timing metadata or templates for a silent read.
+pub(crate) fn dynamic_value_and_reason(
+    py: Python,
+    raw: &DynamicConfigRaw,
+) -> PyResult<(Py<PyDict>, Py<PyString>)> {
+    let value = raw
+        .value
+        .map(|v| convert_dynamic_returnable(py, v, &MutableJsonAllocator))
+        .transpose()?
+        .flatten()
+        .unwrap_or_else(|| PyDict::new(py).unbind());
+    Ok((value, py_intern_reason(py, &raw.details.reason).unbind()))
+}
+
 pub(crate) fn raw_dynamic_config_to_py_dict(
     py: Python,
     raw: &DynamicConfigRaw,
@@ -456,7 +471,7 @@ fn py_intern_id_type<'py>(py: Python<'py>, value: Option<&str>) -> Option<Bound<
     })
 }
 
-fn py_intern_reason<'py>(py: Python<'py>, value: &str) -> Bound<'py, PyString> {
+pub(crate) fn py_intern_reason<'py>(py: Python<'py>, value: &str) -> Bound<'py, PyString> {
     match value {
         "Network:Recognized" => pyo3::intern!(py, "Network:Recognized").clone(),
         "Network:Unrecognized" => pyo3::intern!(py, "Network:Unrecognized").clone(),

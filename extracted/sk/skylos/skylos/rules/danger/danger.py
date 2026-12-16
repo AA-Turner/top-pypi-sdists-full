@@ -432,13 +432,7 @@ _SSRF_TOKENS = (
 )
 _PATH_TOKENS = (
     "open(",
-    "os.open",
-    "os.unlink",
-    "os.remove",
-    "os.mkdir",
-    "os.rmdir",
-    "os.makedirs",
-    "shutil.",
+    "shutil",
     "path(",
     "pathlib",
     "read_text",
@@ -453,7 +447,9 @@ _PATH_TOKENS = (
     "unpack_archive",
     "tarfile",
     "zipfile",
+    ".save(",
 )
+_OS_MODULE = re.compile(r"\bos\b")
 _XSS_TOKENS = (
     "markup",
     "mark_safe",
@@ -682,6 +678,16 @@ def scan_trojan_source_text(src: str, file_path: Path, findings: list[dict]) -> 
             break
 
 
+def _scan_llm_consumption_of_services(
+    tree, file_path, findings, project_root, source
+) -> None:
+    """Runaway cost is a risk of what is deployed, and tests are not."""
+    found: list[dict] = []
+    scan_llm_consumption(tree, file_path, found)
+    if found and not is_python_test_file(file_path, project_root, source):
+        findings.extend(found)
+
+
 def scan_file_with_tree(
     tree, file_path, findings, *, source: str | None = None, project_root=None
 ):
@@ -758,7 +764,7 @@ def scan_file_with_tree(
         scan_mcp(tree, file_path, findings)
         scan_webhook(tree, file_path, findings)
         scan_agent_tool_privilege(tree, file_path, findings)
-        scan_llm_consumption(tree, file_path, findings)
+        _scan_llm_consumption_of_services(tree, file_path, findings, project_root, source)
         scan_llm(tree, file_path, findings)
         scan_ml_model_load(tree, file_path, findings, project_root=project_root)
         scan_python_input_gaps(tree, file_path, findings)
@@ -776,7 +782,7 @@ def scan_file_with_tree(
         scan_sql_raw(tree, file_path, findings, project_root=project_root)
     if _has_any(source_lower, _SSRF_TOKENS):
         scan_ssrf(tree, file_path, findings, project_root=project_root)
-    if _has_any(source_lower, _PATH_TOKENS):
+    if _has_any(source_lower, _PATH_TOKENS) or _OS_MODULE.search(source):
         scan_path(tree, file_path, findings, project_root=project_root)
     if _has_any(source_lower, _XSS_TOKENS):
         scan_xss(tree, file_path, findings, project_root=project_root)
@@ -803,7 +809,7 @@ def scan_file_with_tree(
     if _has_any(source_lower, _LLM_TOKENS) or _has_any(
         source_lower, _AGENT_TOOL_TOKENS
     ):
-        scan_llm_consumption(tree, file_path, findings)
+        _scan_llm_consumption_of_services(tree, file_path, findings, project_root, source)
     if _has_any(source_lower, _LLM_TOKENS):
         scan_llm(tree, file_path, findings)
     if _has_any(source_lower, _ML_MODEL_LOAD_TOKENS):

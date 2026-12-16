@@ -7,14 +7,12 @@ import json
 import re
 from inspect import signature, Parameter, iscoroutinefunction
 import threading
-from typing import Optional, _GenericAlias, AsyncIterator
+import typing
+from typing import Any, AsyncIterator, Callable, Iterator, Optional, Union, cast
 from pathlib import Path
 from aiohttp import ClientSession
 
-try:
-    from types import NoneType
-except ImportError:
-    NoneType = type(None)
+NoneType = type(None)
 
 from ..typing import AsyncResult, Messages
 from .types import BaseProvider
@@ -105,12 +103,12 @@ PARAMETER_EXAMPLES = {
 }
 
 
-async def wait_for(response: AsyncIterator, timeout: int = None) -> AsyncIterator:
+async def wait_for(response: AsyncIterator[Any], timeout: Optional[int] = None) -> AsyncIterator[Any]:
     try:
         if timeout is not None:
             while True:
                 try:
-                    async def wait_for_next():
+                    async def wait_for_next() -> Any:
                         try:
                             return await response.__anext__()
                         except TimeoutError as e:
@@ -136,66 +134,68 @@ async def wait_for(response: AsyncIterator, timeout: int = None) -> AsyncIterato
                 pass
 
 
-def get_async_provider_method(provider: type) -> Optional[callable]:
+def get_async_provider_method(provider: Any) -> Callable[..., AsyncIterator[Any]]:
     if hasattr(provider, "create_async_generator"):
-        return provider.create_async_generator
+        method: Callable[..., AsyncIterator[Any]] = provider.create_async_generator
+        return method
     if hasattr(provider, "create_async"):
 
-        async def wrapper(*args, **kwargs):
+        async def wrap_async(*args: Any, **kwargs: Any) -> AsyncIterator[Any]:
             yield await provider.create_async(*args, **kwargs)
 
-        return wrapper
+        return wrap_async
     if hasattr(provider, "create_completion"):
 
-        async def wrapper(*args, **kwargs):
+        async def wrap_sync(*args: Any, **kwargs: Any) -> AsyncIterator[Any]:
             for chunk in provider.create_completion(*args, **kwargs):
                 yield chunk
 
-        return wrapper
+        return wrap_sync
     raise NotImplementedError(f"{provider.__name__} does not implement an async method")
 
 
-def get_provider_method(provider: type) -> Optional[callable]:
+def get_provider_method(provider: Any) -> Callable[..., Iterator[Any]]:
     if hasattr(provider, "create_completion"):
-        return provider.create_completion
+        method: Callable[..., Iterator[Any]] = provider.create_completion
+        return method
     if hasattr(provider, "create_async_generator"):
 
-        def wrapper(*args, **kwargs):
+        def wrap_generator(*args: Any, **kwargs: Any) -> Iterator[Any]:
             return to_sync_generator(
                 provider.create_async_generator(*args, **kwargs),
                 stream=provider.supports_stream,
             )
 
-        return wrapper
+        return wrap_generator
     if hasattr(provider, "create_async"):
 
-        def wrapper(*args, **kwargs):
+        def wrap_async(*args: Any, **kwargs: Any) -> Iterator[Any]:
             yield run_async(provider.create_async(*args, **kwargs))
 
-        return wrapper
+        return wrap_async
     raise NotImplementedError(f"{provider.__name__} does not implement a create method")
 
 
 class AbstractProvider(BaseProvider):
     @classmethod
-    def get_parameters(cls, as_json: bool = False) -> dict[str, Parameter]:
-        params = {
+    def get_parameters(cls, *, as_json: bool = False) -> dict[str, Any]:
+        params: dict[str, Any] = {
             name: parameter
             for name, parameter in signature(
                 cls.create_async_generator
                 if issubclass(cls, AsyncGeneratorProvider)
                 else cls.create_async
                 if issubclass(cls, AsyncProvider)
-                else cls.create_completion
+                else getattr(cls, "create_completion")
             ).parameters.items()
             if name in SAFE_PARAMETERS and (name != "stream" or cls.supports_stream)
         }
         if as_json:
 
-            def get_type_as_var(annotation: type, key: str, default):
+            def get_type_as_var(annotation: Any, key: str, default: Any = None) -> Any:
                 if key in PARAMETER_EXAMPLES:
                     if key == "messages" and not cls.supports_system_message:
-                        return [PARAMETER_EXAMPLES[key][-1]]
+                        return [cast(list[Any], PARAMETER_EXAMPLES[key])[-1]]
                     return PARAMETER_EXAMPLES[key]
                 if isinstance(annotation, type):
                     if issubclass(annotation, int):
@@ -218,9 +218,9 @@ class AbstractProvider(BaseProvider):
                     return None
                 elif annotation == "str" or annotation == "list[str]":
                     return default
-                elif isinstance(annotation, _GenericAlias):
-                    if annotation.__origin__ is Optional:
-                        return get_type_as_var(annotation.__args__[0])
+                elif isinstance(annotation, getattr(typing, "_GenericAlias")):
+                    if annotation.__origin__ is Union:
+                        return get_type_as_var(annotation.__args__[0], key, default)
                 else:
                     return str(annotation)
 
@@ -234,7 +234,7 @@ class AbstractProvider(BaseProvider):
                     if isinstance(param, Parameter)
                     else param
                 )
-                for name, param in {
+                for name, param in cast(dict[str, Any], {
                     **BASIC_PARAMETERS,
                     **params,
                     **{
@@ -242,7 +242,7 @@ class AbstractProvider(BaseProvider):
                         "model": getattr(cls, "default_model", ""),
                         "stream": cls.supports_stream,
                     },
-                }.items()
+                }).items()
             }
         return params
 
@@ -258,7 +258,7 @@ class AbstractProvider(BaseProvider):
             str: A string listing the supported parameters.
         """
 
-        def get_type_name(annotation: type) -> str:
+        def get_type_name(annotation: type[Any]) -> str:
             return (
                 getattr(annotation, "__name__", str(annotation))
                 if annotation is not Parameter.empty
@@ -292,7 +292,7 @@ class AsyncProvider(AbstractProvider):
 
     @staticmethod
     @abstractmethod
-    async def create_async(model: str, messages: Messages, **kwargs) -> str:
+    async def create_async(model: str, messages: Messages, **kwargs: Any) -> str:
         """
         Abstract method for creating asynchronous results.
 
@@ -317,13 +317,13 @@ class AsyncGeneratorProvider(AbstractProvider):
 
     supports_stream = True
     use_stream_timeout = True
-    quota_url = None
-    health_url = None
+    quota_url: Optional[str] = None
+    health_url: Optional[str] = None
     quota_lock = threading.Lock()
-    default_reasoning_effort = "none"
+    default_reasoning_effort: Union[str, bool, None] = "none"
 
     @classmethod
-    async def get_quota(cls, api_key: Optional[str] = None, **kwargs) -> dict:
+    async def get_quota(cls, *, api_key: Optional[str] = None, **kwargs: Any) -> dict[str, Any]:
         """Get the quota information for the API key."""
         if not api_key and cls.needs_auth:
             raise MissingAuthError("API key is required.")
@@ -334,13 +334,14 @@ class AsyncGeneratorProvider(AbstractProvider):
         async with ClientSession() as session:
             async with session.get(cls.quota_url, headers={"Authorization": f"Bearer {api_key}"} if api_key else None) as response:
                 await raise_for_status(response)
-                return await response.json()
+                quota: dict[str, Any] = await response.json()
+                return quota
 
     @classmethod
-    async def probe_health(cls, url: str, api_key: Optional[str] = None) -> dict:
+    async def probe_health(cls, url: str, api_key: Optional[str] = None) -> dict[str, Any]:
         """GET a single health URL and report the outcome without raising."""
         if cls.quota_url:
-            return {"url": cls.quota_url, "status": 0, "ok": True, "quota": await cls.get_quota(api_key)}
+            return {"url": cls.quota_url, "status": 0, "ok": True, "quota": await cls.get_quota(api_key=api_key)}
         try:
             async with ClientSession() as session:
                 async with session.get(url, headers={"Authorization": f"Bearer {api_key}"} if api_key else None) as response:
@@ -362,7 +363,7 @@ class AsyncGeneratorProvider(AbstractProvider):
             return {"url": url, "status": 0, "ok": False, "quota": None, "error": str(e)}
 
     @classmethod
-    async def get_health(cls, api_key: Optional[str] = None, **kwargs) -> dict:
+    async def get_health(cls, *, api_key: Optional[str] = None, **kwargs: Any) -> dict[str, Any]:
         """Check provider availability.
 
         Only ever issues a GET against ``health_url`` (falling back to
@@ -379,10 +380,10 @@ class AsyncGeneratorProvider(AbstractProvider):
             raise MissingAuthError("API key is required.")
         return await cls.probe_health(url, api_key)
 
-    @staticmethod
+    @classmethod
     @abstractmethod
-    async def create_async_generator(
-        model: str, messages: Messages, **kwargs
+    def create_async_generator(
+        cls, model: str, messages: Messages, **kwargs: Any
     ) -> AsyncResult:
         """
         Abstract method for creating an asynchronous generator.
@@ -402,30 +403,30 @@ class AsyncGeneratorProvider(AbstractProvider):
 
 
 class ProviderModelMixin:
-    default_model: str = None
+    default_model: Optional[str] = None
     models: list[str] = []
-    model_aliases: Optional[dict[str, str]] = None
-    models_count: dict = {}
-    image_models: list = []
-    vision_models: list = []
-    video_models: list = []
-    audio_models: dict = {}
-    last_model: str = None
+    model_aliases: Optional[dict[str, Union[str, list[str]]]] = None
+    models_count: dict[str, Any] = {}
+    image_models: list[Any] = []
+    vision_models: list[Any] = []
+    video_models: list[Any] = []
+    audio_models: dict[str, Any] = {}
+    last_model: Optional[str] = None
     models_loaded: bool = False
-    models_tags: dict[str, list[str]] = None
+    models_tags: Optional[dict[str, list[str]]] = None
 
     @classmethod
-    def get_models(cls, api_key: str = None, **kwargs) -> list[str]:
+    def get_models(cls, *, api_key: Optional[str] = None, **kwargs: Any) -> list[str]:
         if not cls.models and cls.default_model is not None:
             cls.models = [cls.default_model]
         if not cls.models_loaded and hasattr(cls, "get_cache_file"):
-            if cls.get_cache_file().exists():
-                cls.live += 1
+            if getattr(cls, "get_cache_file")().exists():
+                setattr(cls, "live", getattr(cls, "live", 0) + 1)
         cls.models_loaded = True
         return cls.models
 
     @classmethod
-    def get_model(cls, model: str, **kwargs) -> str:
+    def get_model(cls, model: str, **kwargs: Any) -> str:
         if (not model or model == "auto") and cls.default_model is not None:
             return cls.default_model
         if cls.model_aliases is not None and model in cls.model_aliases:
@@ -454,10 +455,10 @@ MODEL_CAPABILITY_TAGS = ("image", "vision", "audio", "video")
 
 
 def get_model_tags(
-    provider,
+    provider: Any,
     model_id: str,
-    model: str | dict | None = None,
-    extra_tags: list[str] = None,
+    model: str | dict[str, Any] | None = None,
+    extra_tags: Optional[list[str]] = None,
 ) -> list[str]:
     """
     Return the capability tags for a model in a provider's model list.
@@ -468,7 +469,7 @@ def get_model_tags(
     """
     tags: list[str] = []
 
-    def add(tag):
+    def add(tag: Any) -> None:
         if tag and tag not in tags:
             tags.append(tag)
 
@@ -500,7 +501,9 @@ def get_model_tags(
 
 class RaiseErrorMixin:
     @staticmethod
-    def raise_error(data: dict, status: int = None):
+    def raise_error(data: dict[str, Any], status: Optional[int] = None, headers: Any = None) -> None:
+        """Raise the error in an API error body. *headers* (the response's)
+        supply Retry-After, stored on the error as ``retry_after``."""
         message = None
         if "error_message" in data:
             message = data["error_message"]
@@ -525,17 +528,23 @@ class RaiseErrorMixin:
             else:
                 message = str(data["error"])
         if message is not None:
-            if status is not None:
-                if status == 401:
-                    raise MissingAuthError(f"Error {status}: {message}")
-                elif status == 402:
-                    raise PaymentRequiredError(f"Error {status}: {message}")
-                elif status == 400:
-                    raise BadRequestError(f"Error {status}: {message}")
-                elif status == 429:
-                    raise RateLimitError(f"Error {status}: {message}")
-                raise ResponseError(f"Error {status}: {message}")
-            raise ResponseError(f"Error: {message}")
+            if status is None:
+                raise ResponseError(f"Error: {message}")
+            error: Exception
+            if status == 401:
+                error = MissingAuthError(f"Error {status}: {message}")
+            elif status == 402:
+                error = PaymentRequiredError(f"Error {status}: {message}")
+            elif status == 400:
+                error = BadRequestError(f"Error {status}: {message}")
+            elif status == 429:
+                error = RateLimitError(f"Error {status}: {message}", status_code=status)
+            else:
+                error = ResponseError(f"Error {status}: {message}")
+            from .retry_after import parse_retry_after
+            setattr(error, "retry_after", parse_retry_after(headers))
+            setattr(error, "status_code", status)
+            raise error
 
 
 class AuthFileMixin:
@@ -553,7 +562,7 @@ class AuthFileMixin:
         return Path(get_cookies_dir()) / f"auth_{safe_name}.json"
 
     @classmethod
-    def delete_cache_file(cls):
+    def delete_cache_file(cls) -> None:
         cache_file = cls.get_cache_file()
         if cache_file.exists():
             try:
@@ -564,13 +573,21 @@ class AuthFileMixin:
 
 class AsyncAuthedProvider(AsyncGeneratorProvider, AuthFileMixin):
     @classmethod
-    async def on_auth_async(cls, **kwargs) -> AuthResult:
+    async def on_auth_async(cls, **kwargs: Any) -> AsyncIterator[Any]:
+        """Log in; yields progress and finally an AuthResult."""
         if "api_key" not in kwargs:
             raise MissingAuthError(f"API key is required for {cls.__name__}")
-        return AuthResult()
+        yield AuthResult()
 
     @classmethod
-    def reset_auth(cls):
+    def create_authed(
+        cls, model: str, messages: Messages, auth_result: AuthResult, **kwargs: Any
+    ) -> AsyncResult:
+        """Generate a response with a valid *auth_result* (async generator)."""
+        raise NotImplementedError(f"{cls.__name__} does not implement create_authed")
+
+    @classmethod
+    def reset_auth(cls) -> None:
         """
         Invalidate cached authentication after an auth failure.
 
@@ -583,18 +600,18 @@ class AsyncAuthedProvider(AsyncGeneratorProvider, AuthFileMixin):
         cls.delete_cache_file()
 
     @classmethod
-    def write_cache_file(cls, cache_file: Path, auth_result: AuthResult = None):
+    def write_cache_file(cls, cache_file: Path, auth_result: Optional[AuthResult] = None) -> None:
         if auth_result is not None:
             cache_file.parent.mkdir(parents=True, exist_ok=True)
             try:
 
-                def toJSON(obj):
+                def toJSON(obj: Any) -> Any:
                     if hasattr(obj, "get_dict"):
                         return obj.get_dict()
                     return str(obj)
 
-                with cache_file.open("w") as cache_file:
-                    json.dump(auth_result, cache_file, default=toJSON)
+                with cache_file.open("w") as file:
+                    json.dump(auth_result, file, default=toJSON)
             except TypeError as e:
                 raise RuntimeError(
                     f"Failed to save: {auth_result.get_dict()}\n{type(e).__name__}: {e}"
@@ -620,10 +637,10 @@ class AsyncAuthedProvider(AsyncGeneratorProvider, AuthFileMixin):
 
     @classmethod
     async def create_async_generator(
-        cls, model: str, messages: Messages, **kwargs
+        cls, model: str, messages: Messages, **kwargs: Any
     ) -> AsyncResult:
-        auth_result: AuthResult = None
-        cache_file = cls.get_cache_file()
+        auth_result: Optional[AuthResult] = None
+        cache_file: Optional[Path] = cls.get_cache_file()
         try:
             auth_result = cls.get_auth_result()
             response = to_async_iterator(
@@ -663,6 +680,8 @@ class AsyncAuthedProvider(AsyncGeneratorProvider, AuthFileMixin):
                     auth_result = chunk
                 else:
                     yield chunk
+            if auth_result is None:
+                raise MissingAuthError(f"{cls.__name__}: login returned no credentials")
             response = to_async_iterator(
                 cls.create_authed(model, messages, **kwargs, auth_result=auth_result)
             )

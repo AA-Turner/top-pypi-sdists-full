@@ -21,7 +21,7 @@ from shipmill.app_gh import ADVISORY, bare_mention
 from shipmill.decide import Level
 from shipmill.errors import ReleaseError
 from shipmill.label_registry import DECIDED, NEEDS_DECISION
-from shipmill.model import Kind
+from shipmill.model import LOGIN, ItemRef, Kind
 from shipmill.operations import Code, Done, Next, Refusal, Written, collect
 from shipmill.pr_plan import _gate as _pr_gate
 from shipmill.state import triage
@@ -38,7 +38,6 @@ PLAN_CLOSING = "@{login} Reply `apply` to build it, or reply with your own."
 PROPOSAL_START = "Proposed verdict:"
 LIMIT = 65_536  # GitHub's longest comment body (S-050-5)
 MARKER_LINE = re.compile(r"\s*<!--\s*shipmill[:-].*-->\s*")  # any shipmill marker line (S-150-11)
-LOGIN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}")
 GOAL = re.compile(r"G-[1-9]\d*")
 
 
@@ -98,6 +97,11 @@ class Row:
 
 class Hub(Protocol):
     """What the operations read and write, each through `shipmill gh`'s path"""
+
+    @property
+    def repo(self) -> str:
+        """The item's repo, owner/name, that the operations name in `Done.touched`"""
+        ...
 
     def facts(self, number: int) -> Facts: ...
 
@@ -452,19 +456,23 @@ def ask(
     extra: tuple[tuple[str, object], ...] = (("label_added", not request.dry_run), ("head", head))
     if request.dry_run:
         say(body)
-        return Done(None, True, False, (body,), (("label_added", False), ("head", head)))
+        return Done(None, True, False, (body,), (("label_added", False), ("head", head)), touched=())
     if request.new is not None:
         url = hub.create_issue(request.new.strip(), body, (NEEDS_DECISION, *request.labels))
-        say(url)
-        return Done(url, False, False, extra=extra)
+        say(url)  # a new issue: no reader can hold a row of it yet, so it touches no row
+        return Done(url, False, False, extra=extra, touched=())
     assert facts is not None
     url = hub.comment(facts.number, facts.kind is Kind.PULL, body)
     try:
         hub.add_label(facts.number, facts.kind is Kind.PULL, NEEDS_DECISION)
     except ReleaseError as exc:
-        raise Written(f"{what}: the question posted at {url}, and adding {NEEDS_DECISION} failed: {exc}", url) from None
+        raise Written(
+            f"{what}: the question posted at {url}, and adding {NEEDS_DECISION} failed: {exc}",
+            url,
+            touched=(ItemRef(hub.repo, facts.number),),
+        ) from None
     say(url)
-    return Done(url, False, False, extra=extra)
+    return Done(url, False, False, extra=extra, touched=(ItemRef(hub.repo, facts.number),))
 
 
 # -- decision decide -------------------------------------------------------------------------
@@ -580,14 +588,24 @@ def decide(
     stamp = until.strftime("%Y-%m-%dT%H:%M:%SZ")
     if request.dry_run:
         say(body)
-        return Done(None, True, False, (body,), (("label_added", False), ("until", stamp), ("head", head)))
+        return Done(None, True, False, (body,), (("label_added", False), ("until", stamp), ("head", head)), touched=())
     url = hub.comment(facts.number, facts.kind is Kind.PULL, body)
     try:
         hub.add_label(facts.number, facts.kind is Kind.PULL, DECIDED)
     except ReleaseError as exc:
-        raise Written(f"{what}: the decided comment posted at {url}, and adding {DECIDED} failed: {exc}", url) from None
+        raise Written(
+            f"{what}: the decided comment posted at {url}, and adding {DECIDED} failed: {exc}",
+            url,
+            touched=(ItemRef(hub.repo, facts.number),),
+        ) from None
     say(url)
-    return Done(url, False, False, extra=(("label_added", True), ("until", stamp), ("head", head)))
+    return Done(
+        url,
+        False,
+        False,
+        extra=(("label_added", True), ("until", stamp), ("head", head)),
+        touched=(ItemRef(hub.repo, facts.number),),
+    )
 
 
 # -- triage verdict --------------------------------------------------------------------------
@@ -708,14 +726,18 @@ def verdict(request: VerdictRequest, hub: Hub, say: Callable[[str], None]) -> Do
     files = list(request.files)
     if request.dry_run:
         say(body)
-        return Done(None, True, False, (body,), (("label_added", False), ("files", files)))
+        return Done(None, True, False, (body,), (("label_added", False), ("files", files)), touched=())
     url = hub.comment(facts.number, facts.kind is Kind.PULL, body)
     if plan:
         try:
             hub.add_label(facts.number, facts.kind is Kind.PULL, NEEDS_DECISION)
         except ReleaseError as exc:
             raise Written(
-                f"{what}: the proposed plan posted at {url}, and adding {NEEDS_DECISION} failed: {exc}", url
+                f"{what}: the proposed plan posted at {url}, and adding {NEEDS_DECISION} failed: {exc}",
+                url,
+                touched=(ItemRef(hub.repo, facts.number),),
             ) from None
     say(url)
-    return Done(url, False, False, extra=(("label_added", plan), ("files", files)))
+    return Done(
+        url, False, False, extra=(("label_added", plan), ("files", files)), touched=(ItemRef(hub.repo, facts.number),)
+    )

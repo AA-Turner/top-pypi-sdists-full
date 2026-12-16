@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: semhash
-Version: 0.6.0
+Version: 0.6.1
 Summary: Fast Multimodal Semantic Deduplication & Filtering
 Author-email: Thomas van Dongen <thomasvdongen@proton.me>, Stéphan Tulkens <stephantul@gmail.com>
 License: MIT License
@@ -42,7 +42,7 @@ Classifier: Natural Language :: English
 Requires-Python: >=3.10
 Description-Content-Type: text/markdown
 Requires-Dist: model2vec<0.12.0,>=0.11.0
-Requires-Dist: vicinity[usearch]>=0.4.6
+Requires-Dist: vicinity[usearch]<0.6,>=0.5.0
 Requires-Dist: frozendict
 Requires-Dist: pyversity
 Provides-Extra: dev
@@ -57,7 +57,10 @@ Requires-Dist: ruff; extra == "dev"
 
 
 <h2 align="center">
-  <img width="30%" alt="SemHash logo" src="assets/images/semhash_logo_v2.png"><br/>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/MinishLab/semhash/main/assets/images/semhash_logo_dark.png">
+    <img width="38%" alt="SemHash logo" src="https://raw.githubusercontent.com/MinishLab/semhash/main/assets/images/semhash_logo_light.png">
+  </picture><br/>
   Fast Multimodal Semantic Deduplication & Filtering
 </h2>
 

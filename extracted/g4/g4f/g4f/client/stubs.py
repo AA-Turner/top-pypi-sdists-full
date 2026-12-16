@@ -1,42 +1,50 @@
 from __future__ import annotations
 
+import base64
 import json
 import os
-from typing import Optional, List
+from typing import Any, Collection, Optional, List, Union, cast
 from time import time
 
-from ..image import extract_data_uri
 from ..image.copy_images import get_media_dir
 from ..client.helper import filter_markdown
-from ..providers.response import Reasoning, ToolCalls, AudioResponse
+from ..providers.response import BaseConversation, Reasoning, ToolCalls, AudioResponse
 from .helper import filter_none
 
 try:
-    from pydantic import BaseModel, field_serializer
+    from pydantic import BaseModel as _PydanticBaseModel, field_serializer
 except ImportError:
 
-    class BaseModel:
+    class _PydanticBaseModel:  # type: ignore[no-redef]  # fallback when pydantic is missing
         @classmethod
-        def model_construct(cls, **data):
+        def model_construct(cls, **data: Any) -> Any:
             new = cls()
             for key, value in data.items():
                 setattr(new, key, value)
             return new
 
-    class field_serializer:
-        def __init__(self, field_name):
+    class field_serializer:  # type: ignore[no-redef]  # fallback when pydantic is missing
+        def __init__(self, field_name: str) -> None:
             self.field_name = field_name
 
-        def __call__(self, *args, **kwargs):
+        def __call__(self, *args: Any, **kwargs: Any) -> Any:
             return args[0]
 
 
-class BaseModel(BaseModel):
+class BaseModel(_PydanticBaseModel):
     @classmethod
-    def model_construct(cls, **data):
+    def model_construct(cls, **data: Any) -> Any:  # type: ignore[override, unused-ignore]  # custom constructor signature
         if hasattr(super(), "model_construct"):
             return super().model_construct(**data)
         return cls.construct(**data)
+
+
+def _save_base64(payload: str, path: str) -> None:
+    # Validate before opening the destination so malformed data cannot
+    # truncate an existing file. Allow line-wrapped base64.
+    data = base64.b64decode("".join(payload.split()), validate=True)
+    with open(path, "wb") as f:
+        f.write(data)
 
 
 class PromptTokenDetails(BaseModel):
@@ -62,19 +70,19 @@ class UsageModel(BaseModel):
     estimated_cost: Optional[float] = None
 
     @classmethod
-    def model_construct(
+    def model_construct(  # type: ignore[override, unused-ignore]  # custom constructor signature
         cls,
-        prompt_tokens=0,
-        completion_tokens=0,
-        total_tokens=0,
-        prompt_tokens_details=None,
-        completion_tokens_details=None,
-        estimated_cost=None,
-        market_cost=None,
-        pollen_cost=None,
-        **kwargs,
-    ):
-        return super().model_construct(
+        prompt_tokens: int = 0,
+        completion_tokens: int = 0,
+        total_tokens: int = 0,
+        prompt_tokens_details: Optional[dict[str, Any]] = None,
+        completion_tokens_details: Optional[dict[str, Any]] = None,
+        estimated_cost: Optional[float] = None,
+        market_cost: Optional[float] = None,
+        pollen_cost: Optional[float] = None,
+        **kwargs: Any,
+    ) -> UsageModel:
+        return cast(UsageModel, super().model_construct(
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
             total_tokens=total_tokens,
@@ -88,7 +96,7 @@ class UsageModel(BaseModel):
             ),
             estimated_cost=estimated_cost or market_cost or pollen_cost,
             **kwargs,
-        )
+        ))
 
 
 class ToolFunctionModel(BaseModel):
@@ -100,49 +108,55 @@ class ToolCallModel(BaseModel):
     index: int = 0
     id: str
     type: str
-    function: ToolFunctionModel
-    extra_content: Optional[dict] = None
+    function: Optional[ToolFunctionModel] = None
+    extra_content: Optional[dict[str, Any]] = None
 
     @classmethod
-    def model_construct(cls, function=None, index=0, **kwargs):
+    def model_construct(  # type: ignore[override, unused-ignore]  # custom constructor signature
+        cls, function: Optional[dict[str, Any]] = None, index: int = 0, **kwargs: Any
+    ) -> ToolCallModel:
+        # A provider can send the call header before its function delta.
+        if function is None:
+            return cast(ToolCallModel, super().model_construct(index=index, **kwargs))
+        function = dict(function)
         # Ensure arguments is always a JSON-encoded string (OpenAI schema)
-        if function and "arguments" in function:
+        if "arguments" in function:
             arguments = function["arguments"]
             if not isinstance(arguments, str):
                 try:
                     function["arguments"] = json.dumps(
-                        arguments if arguments else {}, ensure_ascii=True
+                        arguments if arguments is not None else {}, ensure_ascii=True
                     )
                 except (TypeError, ValueError):
                     function["arguments"] = str(arguments)
-        return super().model_construct(
+        return cast(ToolCallModel, super().model_construct(
             index=index,
             **kwargs,
             function=ToolFunctionModel.model_construct(**function),
-        )
+        ))
 
 
 class ChatCompletionChunk(BaseModel):
     id: str
     object: str
     created: int
-    model: str
+    model: Optional[str]
     provider: Optional[str]
     choices: List[ChatCompletionDeltaChoice]
     usage: UsageModel
-    conversation: dict
+    conversation: dict[str, Any]
 
     @classmethod
-    def model_construct(
+    def model_construct(  # type: ignore[override, unused-ignore]  # custom constructor signature
         cls,
-        content: str,
-        finish_reason: str,
-        completion_id: str = None,
-        created: int = None,
-        usage: UsageModel = None,
-        conversation: dict = None,
-    ):
-        return super().model_construct(
+        content: Optional[str],
+        finish_reason: Optional[str],
+        completion_id: Optional[str] = None,
+        created: Optional[int] = None,
+        usage: Optional[UsageModel] = None,
+        conversation: Optional[Union[dict[str, Any], BaseConversation]] = None,
+    ) -> ChatCompletionChunk:
+        return cast(ChatCompletionChunk, super().model_construct(
             id=f"chatcmpl-{completion_id}" if completion_id else None,
             object="chat.completion.chunk",
             created=created,
@@ -154,10 +168,10 @@ class ChatCompletionChunk(BaseModel):
                 )
             ],
             **filter_none(usage=usage, conversation=conversation),
-        )
+        ))
 
     @field_serializer("conversation")
-    def serialize_conversation(self, conversation: dict):
+    def serialize_conversation(self, conversation: Any) -> Any:
         if hasattr(conversation, "get_dict"):
             return conversation.get_dict()
         return conversation
@@ -169,10 +183,10 @@ class ResponseMessage(BaseModel):
     content: list[ResponseMessageContent]
 
     @classmethod
-    def model_construct(cls, content: str):
-        return super().model_construct(
+    def model_construct(cls, content: str) -> ResponseMessage:  # type: ignore[override, unused-ignore]  # custom constructor signature
+        return cast(ResponseMessage, super().model_construct(
             role="assistant", content=[ResponseMessageContent.model_construct(content)]
-        )
+        ))
 
 
 class ResponseMessageContent(BaseModel):
@@ -180,11 +194,11 @@ class ResponseMessageContent(BaseModel):
     text: str
 
     @classmethod
-    def model_construct(cls, text: str):
-        return super().model_construct(type="output_text", text=text)
+    def model_construct(cls, text: str) -> ResponseMessageContent:  # type: ignore[override, unused-ignore]  # custom constructor signature
+        return cast(ResponseMessageContent, super().model_construct(type="output_text", text=text))
 
     @field_serializer("text")
-    def serialize_text(self, text: str):
+    def serialize_text(self, text: str) -> str:
         return str(text)
 
 
@@ -193,48 +207,57 @@ class AudioResponseModel(BaseModel):
     transcript: Optional[str] = None
 
     @classmethod
-    def model_construct(cls, data: str, transcript: Optional[str] = None):
-        return super().model_construct(data=data, transcript=transcript)
+    def model_construct(  # type: ignore[override, unused-ignore]  # custom constructor signature
+        cls, data: str, transcript: Optional[str] = None
+    ) -> AudioResponseModel:
+        return cast(AudioResponseModel, super().model_construct(data=data, transcript=transcript))
 
 
 class ChatCompletionMessage(BaseModel):
     role: str
     content: str
     reasoning: Optional[str] = None
-    tool_calls: list[ToolCallModel] = None
-    audio: AudioResponseModel = None
+    tool_calls: Optional[list[ToolCallModel]] = None
+    audio: Optional[AudioResponseModel] = None
 
     @classmethod
-    def model_construct(
-        cls, content: str, reasoning: list[Reasoning] = None, tool_calls: list = None
-    ):
-        if isinstance(content, AudioResponse) and content.data.startswith("data:"):
-            return super().model_construct(
-                role="assistant",
-                audio=AudioResponseModel.model_construct(
-                    data=content.data.split(",")[-1], transcript=content.transcript
-                ),
-                content=content,
-            )
+    def model_construct(  # type: ignore[override, unused-ignore]  # custom constructor signature
+        cls, content: str, reasoning: Optional[list[Reasoning]] = None, tool_calls: Optional[list[Any]] = None
+    ) -> ChatCompletionMessage:
+        audio = None
+        if isinstance(content, AudioResponse):
+            uri = content.to_uri()
+            if uri.startswith("data:"):
+                audio = AudioResponseModel.model_construct(
+                    data=uri.partition(",")[2], transcript=content.transcript
+                )
+        reasoning_value: Any = reasoning
         if reasoning is not None and isinstance(reasoning, list):
-            reasoning = "".join([str(content) for content in reasoning])
-        return super().model_construct(
+            reasoning_value = "".join([str(part) for part in reasoning])
+        return cast(ChatCompletionMessage, super().model_construct(
             role="assistant",
             content=content,
-            **filter_none(tool_calls=tool_calls, reasoning=reasoning),
-        )
+            **filter_none(tool_calls=tool_calls, reasoning=reasoning_value, audio=audio),
+        ))
 
     @field_serializer("content")
-    def serialize_content(self, content: str):
-        return str(content)
+    def serialize_content(self, content: Optional[str]) -> Optional[str]:
+        # null (e.g. a tool-call-only message), not the string "None".
+        return None if content is None else str(content)
 
-    def save(self, filepath: str, allowed_types=None):
+    def save(
+        self,
+        filepath: str,
+        allowed_types: Optional[Collection[Optional[str]]] = None,
+    ) -> None:
+        if self.audio is not None:
+            _save_base64(self.audio.data, filepath)
+            return
         if hasattr(self.content, "data"):
             os.rename(self.content.data.replace("/media", get_media_dir()), filepath)
             return
         if self.content.startswith("data:"):
-            with open(filepath, "wb") as f:
-                f.write(extract_data_uri(self.content))
+            _save_base64(self.content.split(",", 1)[-1], filepath)
             return
         content = filter_markdown(
             self.content, allowed_types, self.content if not allowed_types else None
@@ -250,35 +273,37 @@ class ChatCompletionChoice(BaseModel):
     finish_reason: str
 
     @classmethod
-    def model_construct(cls, message: ChatCompletionMessage, finish_reason: str):
-        return super().model_construct(
+    def model_construct(  # type: ignore[override, unused-ignore]  # custom constructor signature
+        cls, message: ChatCompletionMessage, finish_reason: str
+    ) -> ChatCompletionChoice:
+        return cast(ChatCompletionChoice, super().model_construct(
             index=0, message=message, finish_reason=finish_reason
-        )
+        ))
 
 
 class ChatCompletion(BaseModel):
     id: str
     object: str
     created: int
-    model: str
+    model: Optional[str]
     provider: Optional[str]
     choices: list[ChatCompletionChoice]
     usage: UsageModel
-    conversation: dict
+    conversation: dict[str, Any]
 
     @classmethod
-    def model_construct(
+    def model_construct(  # type: ignore[override, unused-ignore]  # custom constructor signature
         cls,
         content: str,
         finish_reason: str,
-        completion_id: str = None,
-        created: int = None,
-        tool_calls: list[ToolCallModel] = None,
-        usage: UsageModel = None,
-        conversation: dict = None,
-        reasoning: list[Reasoning] = None,
-    ):
-        return super().model_construct(
+        completion_id: Optional[str] = None,
+        created: Optional[int] = None,
+        tool_calls: Optional[list[ToolCallModel]] = None,
+        usage: Optional[UsageModel] = None,
+        conversation: Optional[Union[dict[str, Any], BaseConversation]] = None,
+        reasoning: Optional[list[Reasoning]] = None,
+    ) -> ChatCompletion:
+        return cast(ChatCompletion, super().model_construct(
             id=f"chatcmpl-{completion_id}" if completion_id else None,
             object="chat.completion",
             created=created,
@@ -293,10 +318,10 @@ class ChatCompletion(BaseModel):
                 )
             ],
             **filter_none(usage=usage, conversation=conversation),
-        )
+        ))
 
     @field_serializer("conversation")
-    def serialize_conversation(self, conversation: dict):
+    def serialize_conversation(self, conversation: Any) -> Any:
         if hasattr(conversation, "get_dict"):
             return conversation.get_dict()
         return conversation
@@ -310,18 +335,18 @@ class ClientResponse(BaseModel):
     provider: Optional[str]
     output: list[ResponseMessage]
     usage: UsageModel
-    conversation: dict
+    conversation: dict[str, Any]
 
     @classmethod
-    def model_construct(
+    def model_construct(  # type: ignore[override, unused-ignore]  # custom constructor signature
         cls,
         content: str,
-        response_id: str = None,
-        created_at: int = None,
-        usage: UsageModel = None,
-        conversation: dict = None,
+        response_id: Optional[str] = None,
+        created_at: Optional[int] = None,
+        usage: Optional[UsageModel] = None,
+        conversation: Optional[dict[str, Any]] = None,
     ) -> ClientResponse:
-        return super().model_construct(
+        return cast(ClientResponse, super().model_construct(
             id=f"resp-{response_id}" if response_id else None,
             object="response",
             created_at=created_at,
@@ -331,10 +356,10 @@ class ClientResponse(BaseModel):
                 ResponseMessage.model_construct(content),
             ],
             **filter_none(usage=usage, conversation=conversation),
-        )
+        ))
 
     @field_serializer("conversation")
-    def serialize_conversation(self, conversation: dict):
+    def serialize_conversation(self, conversation: Any) -> Any:
         if hasattr(conversation, "get_dict"):
             return conversation.get_dict()
         return conversation
@@ -344,27 +369,27 @@ class ChatCompletionDelta(BaseModel):
     role: str
     content: Optional[str]
     reasoning: Optional[str] = None
-    tool_calls: list[ToolCallModel] = None
+    tool_calls: Optional[list[ToolCallModel]] = None
 
     @classmethod
-    def model_construct(cls, content: Optional[str]):
+    def model_construct(cls, content: Optional[str]) -> ChatCompletionDelta:  # type: ignore[override, unused-ignore]  # custom constructor signature
         if isinstance(content, Reasoning):
-            return super().model_construct(
+            return cast(ChatCompletionDelta, super().model_construct(
                 role="assistant", content=None, reasoning=str(content)
-            )
+            ))
         elif isinstance(content, ToolCalls) and content.get_list():
-            return super().model_construct(
+            return cast(ChatCompletionDelta, super().model_construct(
                 role="assistant",
                 content=None,
                 tool_calls=[
                     ToolCallModel.model_construct(**tool_call)
                     for tool_call in content.get_list()
                 ],
-            )
-        return super().model_construct(role="assistant", content=content)
+            ))
+        return cast(ChatCompletionDelta, super().model_construct(role="assistant", content=content))
 
     @field_serializer("content")
-    def serialize_content(self, content: Optional[str]):
+    def serialize_content(self, content: Optional[str]) -> Optional[str]:
         if content is None:
             return ""
         if isinstance(content, (Reasoning, ToolCalls)):
@@ -378,10 +403,12 @@ class ChatCompletionDeltaChoice(BaseModel):
     finish_reason: Optional[str]
 
     @classmethod
-    def model_construct(cls, delta: ChatCompletionDelta, finish_reason: Optional[str]):
-        return super().model_construct(
+    def model_construct(  # type: ignore[override, unused-ignore]  # custom constructor signature
+        cls, delta: ChatCompletionDelta, finish_reason: Optional[str]
+    ) -> ChatCompletionDeltaChoice:
+        return cast(ChatCompletionDeltaChoice, super().model_construct(
             index=0, delta=delta, finish_reason=finish_reason
-        )
+        ))
 
 
 class Image(BaseModel):
@@ -390,16 +417,22 @@ class Image(BaseModel):
     revised_prompt: Optional[str]
 
     @classmethod
-    def model_construct(
-        cls, url: str = None, b64_json: str = None, revised_prompt: str = None
-    ):
-        return super().model_construct(
+    def model_construct(  # type: ignore[override, unused-ignore]  # custom constructor signature
+        cls, url: Optional[str] = None, b64_json: Optional[str] = None, revised_prompt: Optional[str] = None
+    ) -> Image:
+        return cast(Image, super().model_construct(
             **filter_none(url=url, b64_json=b64_json, revised_prompt=revised_prompt)
-        )
+        ))
 
-    def save(self, path: str):
-        if self.url is not None and self.url.startswith("/media/"):
-            os.rename(self.url.replace("/media", get_media_dir()), path)
+    def save(self, path: str) -> None:
+        data = getattr(self, "b64_json", None)
+        url = getattr(self, "url", None)
+        if data is not None:
+            _save_base64(data, path)
+        elif url and url.startswith("data:"):
+            _save_base64(url.split(",", 1)[-1], path)
+        elif url and url.startswith("/media/"):
+            os.rename(url.replace("/media", get_media_dir()), path)
 
 
 class ImagesResponse(BaseModel):
@@ -409,15 +442,15 @@ class ImagesResponse(BaseModel):
     created: int
 
     @classmethod
-    def model_construct(
+    def model_construct(  # type: ignore[override, unused-ignore]  # custom constructor signature
         cls,
         data: List[Image],
-        created: int = None,
-        model: str = None,
-        provider: str = None,
-    ):
+        created: Optional[int] = None,
+        model: Optional[str] = None,
+        provider: Optional[str] = None,
+    ) -> ImagesResponse:
         if created is None:
             created = int(time())
-        return super().model_construct(
+        return cast(ImagesResponse, super().model_construct(
             data=data, model=model, provider=provider, created=created
-        )
+        ))

@@ -1,4 +1,8 @@
+import gc
+import sys
 import unittest
+from unittest import mock
+import weakref
 from unittests import wtc
 import wx
 import wx.grid
@@ -28,6 +32,12 @@ class grid_Tests(wtc.WidgetTestCase):
     def test_grid01(self):
         c1 = wx.grid.GridCellCoords()
         c2 = wx.grid.GridCellCoords(5,10)
+
+    def test_grid01a(self):
+        g = wx.grid.Grid(self.frame)
+        g.CreateGrid(5, 5)
+        g.SetGridCursor((1.9, 2.5))
+        self.assertEqual(g.GetGridCursorCoords().Get(), (1, 2))
 
 
     def test_grid02(self):
@@ -195,6 +205,28 @@ class grid_Tests(wtc.WidgetTestCase):
             def GetValue(self, row, col): return ""
             def SetValue(self, row, col, value): pass
         t = MyTable()
+
+    def test_gridTableNotOwnedOutlivesWrapper(self):
+        class MyTable(wx.grid.GridTableBase):
+            def GetNumberRows(self): return 1
+            def GetNumberCols(self): return 1
+            def GetValue(self, row, col): return ""
+            def SetValue(self, row, col, value): pass
+
+        # The grid is destroyed later than the dialog's wrapper, which holds
+        # the only reference to the table
+        dlg = wx.Dialog(self.frame)
+        dlg.grid = wx.grid.Grid(dlg)
+        dlg.table = MyTable()
+        dlg.grid.SetTable(dlg.table)
+        tableRef = weakref.ref(dlg.table)
+        dlg.Destroy()
+        del dlg
+        gc.collect()
+        self.assertIsNotNone(tableRef())
+        self.myYield()
+        gc.collect()
+        self.assertIsNone(tableRef())
 
 
     def test_grid29(self):
@@ -381,6 +413,103 @@ class grid_Tests(wtc.WidgetTestCase):
             assert isinstance(block, wx.grid.GridBlockCoords)
 
         assert count == 2
+
+    def test_grid47(self):
+        # The table owns its attribute provider, so Python must not delete it
+        class Provider(wx.grid.GridCellAttrProvider):
+            pass
+
+        t = wx.grid.GridStringTable(1, 1)
+        p = Provider()
+        ref = weakref.ref(p)
+        t.SetAttrProvider(p)
+        del p
+        gc.collect()
+        assert ref() is not None
+        assert t.GetAttrProvider() is ref()
+
+
+    def activate_cells(self, editor, cells):
+        g = wx.grid.Grid(self.frame)
+        g.CreateGrid(2, 2)
+        attr = wx.grid.GridCellAttr()
+        attr.SetEditor(editor)
+        g.SetColAttr(1, attr)
+        for row, col in cells:
+            g.SetGridCursor(row, col)
+            g.EnableCellEditControl()
+        return g
+
+    def test_grid48(self):
+        # Results returned from a Python TryActivate used to crash, see #2899
+        class Editor(wx.grid.GridCellActivatableEditor):
+            def Clone(self):
+                return Editor()
+            def TryActivate(self, row, col, grid, actSource):
+                self.newValue = f'changed {row}'
+                return wx.grid.GridActivationResult.DoChange(self.newValue)
+            def DoActivate(self, row, col, grid):
+                grid.SetCellValue(row, col, self.newValue)
+
+        g = self.activate_cells(Editor(), [(0, 1), (1, 1)])
+        assert g.GetCellValue(0, 1) == 'changed 0'
+        assert g.GetCellValue(1, 1) == 'changed 1'
+
+    def test_grid49(self):
+        class Editor(wx.grid.GridCellEditor):
+            calls = 0
+            def Clone(self): return Editor()
+            def BeginEdit(self, row, col, grid): pass
+            def Create(self, parent, id, evtHandler): pass
+            def EndEdit(self, row, col, grid, oldval): return None
+            def ApplyEdit(self, row, col, grid): pass
+            def Reset(self): pass
+            def GetValue(self): return ""
+            def TryActivate(self, row, col, grid, actSource):
+                self.calls += 1
+                return wx.grid.GridActivationResult.DoNothing()
+
+        e = Editor()
+        g = self.activate_cells(e, [(0, 1), (1, 1)])
+        assert e.calls == 2
+        assert not g.IsCellEditControlEnabled()
+
+    def test_grid50(self):
+        # An invalid result is reported and treated as DoNothing
+        class Editor(wx.grid.GridCellActivatableEditor):
+            def Clone(self):
+                return Editor()
+            def TryActivate(self, row, col, grid, actSource):
+                return None
+            def DoActivate(self, row, col, grid):
+                grid.SetCellValue(row, col, 'changed')
+
+        with mock.patch('sys.excepthook') as hook:
+            g = self.activate_cells(Editor(), [(0, 1)])
+        assert hook.call_count == 1
+        assert hook.call_args[0][0] is TypeError
+        assert g.GetCellValue(0, 1) == ''
+        assert not g.IsCellEditControlEnabled()
+        # Python keeps the reported exception, don't leave it to later tests
+        for name in ('last_exc', 'last_type', 'last_value', 'last_traceback'):
+            if hasattr(sys, name):
+                delattr(sys, name)
+
+    def test_grid51(self):
+        # Calling the base EndEdit from an override used to recurse
+        # infinitely, see #2584
+        class Editor(wx.grid.GridCellNumberEditor):
+            calls = 0
+            def EndEdit(self, row, col, grid, oldval):
+                Editor.calls += 1
+                return super().EndEdit(row, col, grid, oldval)
+
+        editor = Editor()
+        g = self.activate_cells(editor, [(0, 1)])
+        editor.GetControl().SetValue('42')
+        g.DisableCellEditControl()
+        assert Editor.calls == 1
+        assert g.GetCellValue(0, 1) == '42'
 
 #---------------------------------------------------------------------------
 

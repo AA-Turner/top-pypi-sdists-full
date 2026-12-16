@@ -33,10 +33,31 @@ class TestOnboardingV1Api(unittest.TestCase):
         """
         pass
 
+    def test_get_trace_providers(self) -> None:
+        """Test case for get_trace_providers
+
+        List Trace Providers
+        """
+        pass
+
+    def test_get_trace_source_test(self) -> None:
+        """Test case for get_trace_source_test
+
+        Get A Trace Source Test
+        """
+        pass
+
     def test_post_onboarding_analysis(self) -> None:
         """Test case for post_onboarding_analysis
 
         Start An Onboarding Analysis
+        """
+        pass
+
+    def test_post_trace_source_test(self) -> None:
+        """Test case for post_trace_source_test
+
+        Test A Trace Source
         """
         pass
 

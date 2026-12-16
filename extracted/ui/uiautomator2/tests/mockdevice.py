@@ -348,6 +348,9 @@ class MockAdbDevice(AdbDevice):
         }
         self.files: Dict[str, bytes] = {}
         self.pushed: List[str] = []
+        # IME policy per display, default FALLBACK_DISPLAY: the platform puts
+        # a secondary display's keyboard on the default display.
+        self.display_ime_policies: Dict[int, int] = {}
         self.shell_calls: List[List[str]] = []
         self.rpc_calls: List[Tuple[str, Any]] = []
         self.broadcasts: List[Tuple[str, Dict[str, str]]] = []
@@ -713,6 +716,23 @@ def _handle_rpc(device: MockAdbDevice, method: str, params: Any) -> Any:
     if method == "getDisplays":
         return [{"id": display_id, "width": size[0], "height": size[1]}
                 for display_id, size in sorted(device.display_sizes.items())]
+    if method == "getImeWindow":
+        display_id = params[0] if params else 0
+        if display_id == 0:
+            return [0, 1500, SCREEN_SIZE[0], SCREEN_SIZE[1]]
+        return None
+    if method == "setDisplayImePolicy":
+        display_id, policy = params[0], params[1]
+        if display_id == 0:
+            # The default display's policy is fixed by the platform.
+            return False
+        if policy not in (0, 1, 2):
+            raise MockRPCError(-32602, "unknown display IME policy %r" % (policy,))
+        device.display_ime_policies[display_id] = policy
+        return True
+    if method == "getDisplayImePolicy":
+        display_id = params[0] if params else 0
+        return device.display_ime_policies.get(display_id, 1)
     if method == "takeScreenshot":
         return device.take_screenshot_b64()
     if method == "objInfo":
@@ -752,7 +772,9 @@ def _handle_rpc(device: MockAdbDevice, method: str, params: Any) -> Any:
                     device.remove_node(node)
                     break
         return True
-    if method in ("pressKey", "pressKeyCode", "injectInputEvent", "swipe",
+    if method in ("pressKey", "pressKeyCode", "longPressKey", "longPressKeyCode",
+                  "sendText",
+                  "injectInputEvent", "swipe",
                   "swipePoints", "drag", "dragTo", "flingForward", "flingBackward",
                   "flingToBeginning", "flingToEnd", "scrollForward", "scrollBackward",
                   "scrollToBeginning", "scrollToEnd", "scrollTo", "gesture",

@@ -16,7 +16,6 @@ sleeps and one that does not. Windows' monotonic clock counts sleep and Python's
 no such pair there, so a sleep on Windows gives nothing back.
 """
 
-import sys
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -53,14 +52,31 @@ def retry_backoff_seconds(retry_number: int) -> float:
 _MIN_SLEEP_SECONDS = 1.0
 
 
+# Twin: mistralai_vibe_local_harness.vibe.adapters._retry._sleep_clock_ids picks the same pair.
+def _sleep_clock_ids() -> tuple[int, int] | None:
+    """The clock that counts the time asleep and the one that does not, of the pairs `time` has:
+    Linux's, then macOS's; `None` without either.
+
+    They come from `time` and not from `sys.platform`, which a host's tests may set to another
+    platform's name.
+    """
+    for counts_sleep, stops_asleep in (
+        ("CLOCK_BOOTTIME", "CLOCK_MONOTONIC"),
+        ("CLOCK_MONOTONIC_RAW", "CLOCK_UPTIME_RAW"),
+    ):
+        if hasattr(time, counts_sleep) and hasattr(time, stops_asleep):
+            return getattr(time, counts_sleep), getattr(time, stops_asleep)
+    return None
+
+
+_SLEEP_CLOCK_IDS = _sleep_clock_ids()
+
+
 def _clocks() -> tuple[float, float] | None:
-    """The clock that counts the time asleep and the one that does not; `None` without them."""
-    if sys.platform == "darwin":
-        counts_sleep, stops_asleep = time.CLOCK_MONOTONIC_RAW, time.CLOCK_UPTIME_RAW
-    elif sys.platform == "linux":
-        counts_sleep, stops_asleep = time.CLOCK_BOOTTIME, time.CLOCK_MONOTONIC
-    else:
+    """The time on the clock that counts the time asleep and on the one that does not."""
+    if _SLEEP_CLOCK_IDS is None:
         return None
+    counts_sleep, stops_asleep = _SLEEP_CLOCK_IDS
     return time.clock_gettime(counts_sleep), time.clock_gettime(stops_asleep)
 
 

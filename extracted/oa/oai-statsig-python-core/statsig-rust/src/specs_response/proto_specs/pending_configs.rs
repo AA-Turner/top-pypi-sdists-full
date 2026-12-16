@@ -63,10 +63,11 @@ pub(super) async fn repair_carried_configs(
             })
             .collect(),
     );
-    hydration.set_previous_mmap_values(InternedStore::mmap_verified_remote_values(
-        options.mmap_project_id,
-    ));
     for (name, config) in &pending {
+        hydration.set_previous_mmap_values(InternedStore::mapped_config_values(
+            options.mmap_project_id,
+            name,
+        ));
         let definition = &config.definition;
         let spec = pb::Spec::decode(definition.data.as_slice())
             .map_err(|error| map_decode_err("DynamicConfig", error))?;

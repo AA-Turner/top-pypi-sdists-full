@@ -245,7 +245,7 @@ fn validate_tool_groups(config: &HarnessConfig) -> Result<(), CoreError> {
                 ),
             ));
         }
-        if assembly::RESERVED_TOOL_NAMESPACES.contains(&group.name.as_str()) {
+        if assembly::is_reserved_namespace(&config.settings.tools, &group.name) {
             return Err(CoreError::invalid_configuration(
                 "tool_groups",
                 format!("tool group name {:?} is reserved", group.name),

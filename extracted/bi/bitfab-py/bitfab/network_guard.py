@@ -6,7 +6,6 @@ import functools
 import http.client
 import os
 import re
-import shlex
 import socket
 import subprocess
 import threading
@@ -16,6 +15,7 @@ from typing import Any
 from urllib3.connectionpool import HTTPConnectionPool
 
 from bitfab import service_calls, slack_calls
+from bitfab.child_commands import shell_words, writes_to_github
 from bitfab.github_sandbox import GITHUB_SANDBOX_NAME
 from bitfab.gmail_sandbox import GMAIL_SANDBOX_NAME
 from bitfab.linear_sandbox import LINEAR_SANDBOX_NAME
@@ -24,64 +24,6 @@ from bitfab.slack_sandbox import SLACK_SANDBOX_NAME
 
 MARKER = "_bitfab_network_guard"
 GITHUB_HOSTS = frozenset({"api.github.com", "uploads.github.com"})
-SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "fish"})
-SHELL_BREAKS = frozenset({";", "&&", "||", "|", "&", "(", ")", ";;", "|&"})
-COMMAND_PREFIXES = frozenset({"env", "sudo", "command", "exec", "nohup", "time"})
-GIT_OPTIONS_WITH_VALUES = frozenset(
-    {
-        "-C",
-        "-c",
-        "--attr-source",
-        "--config-env",
-        "--git-dir",
-        "--namespace",
-        "--super-prefix",
-        "--work-tree",
-    }
-)
-GIT_COMMANDS_THAT_NEVER_PUSH = frozenset(
-    {
-        "add",
-        "blame",
-        "branch",
-        "cat-file",
-        "checkout",
-        "cherry-pick",
-        "clone",
-        "commit",
-        "config",
-        "describe",
-        "diff",
-        "fetch",
-        "grep",
-        "help",
-        "init",
-        "log",
-        "ls-files",
-        "merge",
-        "mv",
-        "notes",
-        "pull",
-        "rebase",
-        "reflog",
-        "remote",
-        "reset",
-        "restore",
-        "rev-list",
-        "rev-parse",
-        "rm",
-        "shortlog",
-        "show",
-        "stash",
-        "status",
-        "switch",
-        "tag",
-        "worktree",
-    }
-)
-ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
-COMMAND_FLAG = re.compile(r"^-[A-Za-z]*c[A-Za-z]*$")
-ROUGH_WORD = re.compile(r"&&|\|\||[;&|()]|[^\s;&|()]+")
 HOST_NAME = re.compile(
     r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+\.?"
 )
@@ -209,81 +151,20 @@ def _text(value: Any) -> str:
 
 def _words(args: Any, shell: bool = False) -> list[str]:
     if isinstance(args, (str, bytes, os.PathLike)):
-        return _shell_words(_text(args))
+        return shell_words(_text(args))
     try:
         words = [_text(arg) for arg in args]
     except TypeError:
         return [_text(args)]
-    return [*_shell_words(words[0]), *words[1:]] if shell and words else words
-
-
-def _shell_words(command: str) -> list[str]:
-    lines = command.replace("\r", "\n").replace("\n", " ; ")
-    lexer = shlex.shlex(lines, posix=True, punctuation_chars=True)
-    lexer.whitespace_split = True
-    lexer.commenters = ""
-    try:
-        return list(lexer)
-    except ValueError:
-        return [word.strip("'\"") for word in ROUGH_WORD.findall(lines)]
-
-
-def _commands(words: list[str]) -> list[list[str]]:
-    commands: list[list[str]] = [[]]
-    for word in words:
-        if word in SHELL_BREAKS:
-            commands.append([])
-        else:
-            commands[-1].append(word)
-    return [command for command in commands if command]
-
-
-def _program(command: list[str]) -> tuple[str, list[str]]:
-    rest = list(command)
-    while rest and (
-        ASSIGNMENT.match(rest[0]) or os.path.basename(rest[0]) in COMMAND_PREFIXES
-    ):
-        rest.pop(0)
-    if not rest:
-        return "", []
-    return os.path.basename(rest[0]), rest[1:]
-
-
-def _git_command(words: list[str]) -> str:
-    rest = list(words)
-    while rest and rest[0].startswith("-"):
-        del rest[: 2 if rest[0] in GIT_OPTIONS_WITH_VALUES else 1]
-    return rest[0] if rest else ""
-
-
-def _git_pushes(words: list[str]) -> bool:
-    if "push" not in words:
-        return False
-    runs_another_command = any("`" in word for word in words)
-    return (
-        runs_another_command or _git_command(words) not in GIT_COMMANDS_THAT_NEVER_PUSH
-    )
-
-
-def _programs_writing(words: list[str]) -> list[str]:
-    names: list[str] = []
-    for command in _commands(words):
-        program, rest = _program(command)
-        if program == "gh" or (program == "git" and _git_pushes(rest)):
-            names.append(GITHUB_SANDBOX_NAME)
-        flag = next(
-            (i for i, word in enumerate(rest[:-1]) if COMMAND_FLAG.match(word)), None
-        )
-        if program in SHELLS and flag is not None:
-            names.extend(_programs_writing(_shell_words(rest[flag + 1])))
-    return names
+    return [*shell_words(words[0]), *words[1:]] if shell and words else words
 
 
 def writes_to(args: Any, shell: bool = False) -> list[str]:
     words = _words(args, shell)
     hosts = HOST_NAME.findall(" ".join(words).lower())
     named = [name for host in hosts for name in _owners(host.rstrip("."))]
-    return list(dict.fromkeys([*_programs_writing(words), *named]))
+    started = [GITHUB_SANDBOX_NAME] if writes_to_github(words) else []
+    return list(dict.fromkeys([*started, *named]))
 
 
 def _check_command(args: Any, shell: bool = False) -> None:

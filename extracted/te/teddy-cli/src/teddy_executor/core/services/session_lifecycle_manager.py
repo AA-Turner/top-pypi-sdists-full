@@ -452,7 +452,7 @@ class SessionLifecycleManager:
             # (Bug 54 / defect 4a).
             from teddy_executor.core.services.session_orchestrator import (
                 _print_header_bar,
-                _print_message_from_teddy,
+                _print_agent_message,
             )
 
             if plan is None:
@@ -466,7 +466,15 @@ class SessionLifecycleManager:
             )
             content = str(message_logs[0].params.get("content", ""))
             _print_header_bar(plan, True)
-            _print_message_from_teddy(content)
+            turn_agent_name = turn_meta.get("agent_name")
+            _print_agent_message(
+                content,
+                agent_name=(
+                    turn_agent_name
+                    if isinstance(turn_agent_name, str) and turn_agent_name.strip()
+                    else None
+                ),
+            )
             return (session_name, report)
         if not reply:
             self._user_interactor.display_message(
@@ -656,6 +664,35 @@ class SessionLifecycleManager:
             )
         )
 
+    def _install_history_log_tee(self, turn_dir: str) -> Optional[Any]:
+        """Install the history.log Tee, returning it or ``None`` when unavailable.
+
+        Extracted from the turn handler so that method stays within the
+        complexity budget while the held wait region's exception guard lives
+        there. A Tee already active (installed by an outer caller) is left
+        untouched and yields ``None``, mirroring the prior inline behavior; an
+        installation failure is logged and also yields ``None``.
+        """
+        if self.tee_active:
+            return None
+        try:
+            log_path = str(Path(turn_dir).parent / "history.log")
+            # Defensive guard: never write history.log to project root
+            resolved = str(Path(log_path).resolve())
+            project_root = str(Path.cwd().resolve())
+            if resolved.rstrip("/") == project_root.rstrip("/"):
+                safe_dir = str(Path(turn_dir).parent.parent / ".tmp")
+                self._file_system_manager.create_directory(safe_dir)
+                log_path = str(Path(safe_dir) / "history.log")
+            log_file = self._file_system_manager.open_file_for_append(log_path)
+            tee = _Tee(log_file)
+            tee.__enter__()
+            self.tee_active = True
+            return tee
+        except Exception:
+            logger.warning("Failed to install Tee in lifecycle manager")
+            return None
+
     def _handle_planning_and_execution(  # noqa: PLR0913
         self,
         turn_dir: str,
@@ -680,24 +717,7 @@ class SessionLifecycleManager:
             differ from the original if planning renames the session.
         """
         # Install Tee to capture planning output before trigger_new_plan
-        tee = None
-        if not self.tee_active:
-            try:
-                log_path = str(Path(turn_dir).parent / "history.log")
-                # Defensive guard: never write history.log to project root
-                resolved = str(Path(log_path).resolve())
-                project_root = str(Path.cwd().resolve())
-                if resolved.rstrip("/") == project_root.rstrip("/"):
-                    safe_dir = str(Path(turn_dir).parent.parent / ".tmp")
-                    self._file_system_manager.create_directory(safe_dir)
-                    log_path = str(Path(safe_dir) / "history.log")
-                log_file = self._file_system_manager.open_file_for_append(log_path)
-                tee = _Tee(log_file)
-                tee.__enter__()
-                self.tee_active = True
-            except Exception:
-                logger.warning("Failed to install Tee in lifecycle manager")
-                tee = None
+        tee = self._install_history_log_tee(turn_dir)
 
         try:
             # Print initial request before turn header (before planning).
@@ -731,6 +751,13 @@ class SessionLifecycleManager:
                 pipeline=pipeline,
             )
             return (new_name, report)
+        except BaseException:
+            # A held wait region opened during planning must never leak if
+            # planning or execution raises before the orchestrator erases it at
+            # the start of execute. Idempotent: an already-closed region is a
+            # no-op.
+            self._user_interactor.end_waiting()
+            raise
         finally:
             self.tee_active = False
             if tee is not None:

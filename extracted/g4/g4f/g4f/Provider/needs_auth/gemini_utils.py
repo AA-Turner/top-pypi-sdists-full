@@ -4,6 +4,7 @@ import json
 import re
 
 from ...errors import RateLimitError, ResponseError
+from typing import Any, Iterator, Optional, Sequence, Union
 
 
 BARD_ERROR_PATTERN = re.compile(r"BardErrorInfo\s*\[(\d+)\]")
@@ -46,7 +47,7 @@ GEMINI_ERROR_MESSAGES = {
 }
 
 
-def iter_wrb_payloads(value):
+def iter_wrb_payloads(value: Any) -> Iterator[str]:
     if isinstance(value, list):
         if len(value) >= 3 and value[0] == "wrb.fr" and isinstance(value[2], str):
             yield value[2]
@@ -55,7 +56,9 @@ def iter_wrb_payloads(value):
             yield from iter_wrb_payloads(item)
 
 
-def get_nested_value(value, path, default=None):
+def get_nested_value(
+    value: Any, path: Sequence[Union[int, str]], default: Any = None
+) -> Any:
     current = value
     for key in path:
         if isinstance(key, int):
@@ -67,7 +70,7 @@ def get_nested_value(value, path, default=None):
     return default if current is None else current
 
 
-def get_field(container, index, default=None):
+def get_field(container: Any, index: int, default: Any = None) -> Any:
     """Read a Gemini rich-block field.
 
     Gemini sometimes stores field N at list index N and sometimes stores it in a
@@ -90,7 +93,7 @@ def get_field(container, index, default=None):
     return default if value is None else value
 
 
-def extract_candidate_content(candidate: list) -> tuple[str, str]:
+def extract_candidate_content(candidate: list[Any]) -> tuple[str, str]:
     """Return (text, thoughts) from a Gemini candidate."""
     text = get_nested_value(candidate, [1, 0], "")
     thoughts = get_nested_value(candidate, [37, 0, 0], "")
@@ -106,7 +109,7 @@ def extract_candidate_content(candidate: list) -> tuple[str, str]:
     return text, thoughts
 
 
-def extract_candidate_state(candidate: list) -> tuple[int, bool]:
+def extract_candidate_state(candidate: list[Any]) -> tuple[int, bool]:
     state = get_nested_value(candidate, [8, 0], 0)
     if not isinstance(state, int):
         state = 0
@@ -115,11 +118,13 @@ def extract_candidate_state(candidate: list) -> tuple[int, bool]:
     return state, busy
 
 
-def _is_http_link(value) -> bool:
+def _is_http_link(value: Any) -> bool:
     return isinstance(value, str) and bool(re.match(r"^https?://\S+$", value)) and not value.startswith("http://googleusercontent.com/")
 
 
-def _find_links(node, out=None, depth=0):
+def _find_links(
+    node: Any, out: Optional[list[str]] = None, depth: int = 0
+) -> list[str]:
     if out is None:
         out = []
     if depth > 14 or len(out) >= 24:
@@ -136,8 +141,8 @@ def _find_links(node, out=None, depth=0):
     return out
 
 
-def _pick_pair(link_list, whole=None):
-    urls = []
+def _pick_pair(link_list: Any, whole: Any = None) -> Optional[dict[str, str]]:
+    urls: list[str] = []
     if isinstance(link_list, list):
         for item in link_list:
             if _is_http_link(item):
@@ -151,10 +156,12 @@ def _pick_pair(link_list, whole=None):
     return {"thumb": "", "url": urls[0]}
 
 
-def extract_rich_media(candidate: list) -> dict:
+def extract_rich_media(candidate: list[Any]) -> dict[str, Any]:
     """Extract web images, generated images, video/gif and music from rich block [12]."""
     rich = get_nested_value(candidate, [12])
-    result = {"generated_images": [], "web_images": [], "videos": [], "audio": []}
+    result: dict[str, list[Any]] = {
+        "generated_images": [], "web_images": [], "videos": [], "audio": []
+    }
     if not isinstance(rich, list):
         return result
 
@@ -223,7 +230,7 @@ def _utf16_char_count(value: str, start: int, units: int) -> tuple[int, int]:
     return count, found
 
 
-def parse_google_frames(content: str) -> tuple[list, str]:
+def parse_google_frames(content: str) -> tuple[list[Any], str]:
     """Parse Google's length-prefixed frames, including UTF-16 lengths."""
     frames = []
     position = 0
@@ -256,7 +263,7 @@ def parse_google_frames(content: str) -> tuple[list, str]:
     return frames, content[position:]
 
 
-def _iter_google_json(content: str):
+def _iter_google_json(content: str) -> Iterator[Any]:
     content = content.lstrip()
     if content.startswith(")]}'"):
         content = content[4:].lstrip()
@@ -289,7 +296,7 @@ def _iter_google_json(content: str):
 
 
 def _compute_model_capacity(
-    tier_flags: list, capability_flags: list
+    tier_flags: list[Any], capability_flags: list[Any]
 ) -> tuple[int, int]:
     if 21 in tier_flags:
         return 1, 13
@@ -331,9 +338,9 @@ def build_model_headers(
     }
 
 
-def parse_account_models(content: str) -> tuple[int | None, dict[str, dict]]:
-    status_code = None
-    registry = {}
+def parse_account_models(content: str) -> tuple[int | None, dict[str, dict[str, Any]]]:
+    status_code: int | None = None
+    registry: dict[str, dict[str, Any]] = {}
     for frame in _iter_google_json(content):
         for payload in iter_wrb_payloads(frame):
             try:
@@ -389,7 +396,7 @@ def parse_account_models(content: str) -> tuple[int | None, dict[str, dict]]:
     return status_code, registry
 
 
-def extract_reasoning(response_part: list) -> str | None:
+def extract_reasoning(response_part: list[Any]) -> str | None:
     candidates = get_nested_value(response_part, [4], [])
     if not isinstance(candidates, list):
         return None
@@ -400,7 +407,7 @@ def extract_reasoning(response_part: list) -> str | None:
     return None
 
 
-def extract_gemini_error_code(value) -> int | None:
+def extract_gemini_error_code(value: Any) -> int | None:
     if isinstance(value, str):
         match = BARD_ERROR_PATTERN.search(value)
         return int(match.group(1)) if match else None

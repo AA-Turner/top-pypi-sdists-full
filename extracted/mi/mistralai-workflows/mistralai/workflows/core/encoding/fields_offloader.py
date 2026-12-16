@@ -4,7 +4,7 @@ import urllib.parse
 import uuid
 from typing import Any, Generic, Type, TypeVar, cast, get_args, get_origin
 
-import orjson
+import meteorjson
 import temporalio.workflow
 from mistralai.extra.workflows.encoding.storage.blob_storage import get_blob_storage
 from pydantic import BaseModel, TypeAdapter
@@ -43,7 +43,7 @@ class OffloadableField(BaseModel, Generic[OffloadableType]):
             return self.value
         adapter = TypeAdapter(type(self.value))
         python_obj = adapter.dump_python(self.value, mode="python")
-        return orjson.dumps(python_obj)
+        return meteorjson.dumps(python_obj)
 
     @classmethod
     def from_serialized(
@@ -60,7 +60,7 @@ class OffloadableField(BaseModel, Generic[OffloadableType]):
         if isinstance(type_hint, type) and issubclass(type_hint, BaseModel):
             return cls(value=cast(OffloadableType, type_hint.model_validate_json(data)))
 
-        deserialized = orjson.loads(data)
+        deserialized = meteorjson.loads(data)
 
         origin = get_origin(type_hint)
         args = get_args(type_hint)

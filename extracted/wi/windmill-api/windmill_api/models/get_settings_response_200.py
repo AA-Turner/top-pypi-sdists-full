@@ -37,6 +37,7 @@ class GetSettingsResponse200:
         slack_command_script (Union[Unset, str]):
         slack_oauth_client_id (Union[Unset, str]):
         slack_oauth_client_secret (Union[Unset, str]):
+        slack_connection_notice (Union[Unset, str]): Why Slack needs to be reconnected, until it is.
         teams_team_id (Union[Unset, str]):
         teams_command_script (Union[Unset, str]):
         teams_team_name (Union[Unset, str]):
@@ -87,6 +88,7 @@ class GetSettingsResponse200:
     slack_command_script: Union[Unset, str] = UNSET
     slack_oauth_client_id: Union[Unset, str] = UNSET
     slack_oauth_client_secret: Union[Unset, str] = UNSET
+    slack_connection_notice: Union[Unset, str] = UNSET
     teams_team_id: Union[Unset, str] = UNSET
     teams_command_script: Union[Unset, str] = UNSET
     teams_team_name: Union[Unset, str] = UNSET
@@ -126,6 +128,7 @@ class GetSettingsResponse200:
         slack_command_script = self.slack_command_script
         slack_oauth_client_id = self.slack_oauth_client_id
         slack_oauth_client_secret = self.slack_oauth_client_secret
+        slack_connection_notice = self.slack_connection_notice
         teams_team_id = self.teams_team_id
         teams_command_script = self.teams_command_script
         teams_team_name = self.teams_team_name
@@ -218,6 +221,8 @@ class GetSettingsResponse200:
             field_dict["slack_oauth_client_id"] = slack_oauth_client_id
         if slack_oauth_client_secret is not UNSET:
             field_dict["slack_oauth_client_secret"] = slack_oauth_client_secret
+        if slack_connection_notice is not UNSET:
+            field_dict["slack_connection_notice"] = slack_connection_notice
         if teams_team_id is not UNSET:
             field_dict["teams_team_id"] = teams_team_id
         if teams_command_script is not UNSET:
@@ -311,6 +316,8 @@ class GetSettingsResponse200:
         slack_oauth_client_id = d.pop("slack_oauth_client_id", UNSET)
 
         slack_oauth_client_secret = d.pop("slack_oauth_client_secret", UNSET)
+
+        slack_connection_notice = d.pop("slack_connection_notice", UNSET)
 
         teams_team_id = d.pop("teams_team_id", UNSET)
 
@@ -453,6 +460,7 @@ class GetSettingsResponse200:
             slack_command_script=slack_command_script,
             slack_oauth_client_id=slack_oauth_client_id,
             slack_oauth_client_secret=slack_oauth_client_secret,
+            slack_connection_notice=slack_connection_notice,
             teams_team_id=teams_team_id,
             teams_command_script=teams_command_script,
             teams_team_name=teams_team_name,

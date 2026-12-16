@@ -166,8 +166,12 @@ class ReceiptsMixin:
 
     def _receipt_dirs(self) -> None:
         self._ensure()
-        for path in (self.intents_dir, self.receipts_dir, self.dir / "correlations"):
-            path.mkdir(mode=0o700, parents=True, exist_ok=True)
+
+        def make() -> None:
+            for path in (self.intents_dir, self.receipts_dir, self.dir / "correlations"):
+                path.mkdir(mode=0o700, exist_ok=True)  # never `parents`: a deleted queue is `_ensure_again`'s
+
+        self._retry_if_folder_gone(make)
 
     def _replay_correlation(self, correlation: str, request: dict) -> dict | None:
         digest = self._request_digest(request)

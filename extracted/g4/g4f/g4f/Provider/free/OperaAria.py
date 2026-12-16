@@ -13,19 +13,20 @@ from ..helper import format_prompt
 from ...providers.response import JsonConversation, FinishReason, ImageResponse
 from ...image import is_data_an_media
 from ...tools.media import merge_media
+from typing import Any, Optional
 
 
 class Conversation(JsonConversation):
     """Manages session state for Opera Aria."""
 
-    access_token: str = None
-    refresh_token: str = None
-    encryption_key: str = None
+    access_token: Optional[str] = None
+    refresh_token: Optional[str] = None
+    encryption_key: Optional[str] = None
     expires_at: float = 0
-    conversation_id: str = None
+    conversation_id: Optional[str] = None
     is_first_request: bool = True
 
-    def __init__(self, refresh_token: str = None):
+    def __init__(self, refresh_token: Optional[str] = None) -> None:
         self.refresh_token = refresh_token
         self.encryption_key = base64.b64encode(os.urandom(32)).decode("utf-8")
         self.is_first_request = True
@@ -33,7 +34,7 @@ class Conversation(JsonConversation):
     def is_token_expired(self) -> bool:
         return time.time() >= self.expires_at
 
-    def update_token(self, access_token: str, expires_in: int):
+    def update_token(self, access_token: str, expires_in: int) -> None:
         self.access_token = access_token
         self.expires_at = time.time() + expires_in - 60
 
@@ -134,7 +135,7 @@ class OperaAria(AsyncGeneratorProvider, ProviderModelMixin):
             },
         ) as response:
             response.raise_for_status()
-            return (await response.json())["refresh_token"]
+            return str((await response.json())["refresh_token"])
 
     @classmethod
     async def get_access_token(
@@ -169,15 +170,15 @@ class OperaAria(AsyncGeneratorProvider, ProviderModelMixin):
             conversation.update_token(
                 result["access_token"], result.get("expires_in", 3600)
             )
-            return result["access_token"]
+            return str(result["access_token"])
 
     # ==================== V2 Media Upload ====================
 
     @classmethod
-    def _detect_mimetype(cls, data: bytes, filename: str = None) -> str:
+    def _detect_mimetype(cls, data: bytes, filename: Optional[str] = None) -> str:
         """Detect mimetype from bytes."""
         mimetype = is_data_an_media(data, filename)
-        if mimetype:
+        if mimetype and isinstance(mimetype, str):
             return mimetype
         if data[:4] == b"\x89PNG":
             return "image/png"
@@ -195,7 +196,7 @@ class OperaAria(AsyncGeneratorProvider, ProviderModelMixin):
         session: ClientSession,
         access_token: str,
         media_bytes: bytes,
-        filename: str = None,
+        filename: Optional[str] = None,
     ) -> str:
         """Upload file via signed GCS URL (V2 only)."""
         mimetype = cls._detect_mimetype(media_bytes, filename)
@@ -248,7 +249,7 @@ class OperaAria(AsyncGeneratorProvider, ProviderModelMixin):
                 result = await response.json()
                 status = result.get("upload_status")
                 if status == "finished":
-                    return file_id
+                    return str(file_id)
                 if status in ("failed", "error"):
                     raise Exception(f"Upload failed: {result}")
             await asyncio.sleep(min(1 + attempt * 0.3, 2))
@@ -262,7 +263,7 @@ class OperaAria(AsyncGeneratorProvider, ProviderModelMixin):
         access_token: str,
         media: MediaListType,
         messages: Messages,
-    ) -> list:
+    ) -> list[Any]:
         """Process and upload all media (V2 only)."""
         attachments = []
         for media_data, media_name in merge_media(media, messages):
@@ -299,7 +300,7 @@ class OperaAria(AsyncGeneratorProvider, ProviderModelMixin):
     # ==================== Request Building ====================
 
     @classmethod
-    def _build_headers(cls, access_token: str, version: str) -> dict:
+    def _build_headers(cls, access_token: str, version: str) -> dict[str, Any]:
         """Build request headers."""
         if version == "v1":
             return {
@@ -328,10 +329,10 @@ class OperaAria(AsyncGeneratorProvider, ProviderModelMixin):
         cls,
         messages: Messages,
         conversation: Conversation,
-        attachments: list,
+        attachments: list[Any],
         version: str,
-        **kwargs,
-    ) -> dict:
+        **kwargs: Any,
+    ) -> dict[str, Any]:
         """Build request payload."""
         query = format_prompt(messages)
 
@@ -363,7 +364,7 @@ class OperaAria(AsyncGeneratorProvider, ProviderModelMixin):
     # ==================== SSE Parsing ====================
 
     @classmethod
-    def _parse_sse(cls, line: str) -> tuple[str | None, dict | None]:
+    def _parse_sse(cls, line: str) -> tuple[str | None, dict[str, Any] | None]:
         """Parse SSE line into (event_type, data)."""
         line = line.strip()
         if line.startswith("event:"):
@@ -380,7 +381,7 @@ class OperaAria(AsyncGeneratorProvider, ProviderModelMixin):
 
     @classmethod
     def _extract_content(
-        cls, data: dict, version: str
+        cls, data: dict[str, Any], version: str
     ) -> tuple[str | None, str | None]:
         """
         Extract (text, image_url) from response.
@@ -414,7 +415,7 @@ class OperaAria(AsyncGeneratorProvider, ProviderModelMixin):
         return text, None
 
     @classmethod
-    def _extract_conversation_id(cls, data: dict, version: str) -> str | None:
+    def _extract_conversation_id(cls, data: dict[str, Any], version: str) -> str | None:
         """Extract conversation ID."""
         if version == "v1":
             return data.get("conversation_id")
@@ -428,13 +429,13 @@ class OperaAria(AsyncGeneratorProvider, ProviderModelMixin):
         cls,
         model: str,
         messages: Messages,
-        proxy: str = None,
-        refresh_token: str = None,
-        conversation: Conversation = None,
+        proxy: Optional[str] = None,
+        refresh_token: Optional[str] = None,
+        conversation: Optional[Conversation] = None,
         return_conversation: bool = False,
-        media: MediaListType = None,
-        prompt: str = None,
-        **kwargs,
+        media: Optional[MediaListType] = None,
+        prompt: Optional[str] = None,
+        **kwargs: Any,
     ) -> AsyncResult:
         model = cls.get_model(model)
         version = cls._get_api_version(model)
@@ -454,7 +455,7 @@ class OperaAria(AsyncGeneratorProvider, ProviderModelMixin):
                 media or any(isinstance(m, dict) and m.get("media") for m in messages)
             ):
                 attachments = await cls._process_media(
-                    session, access_token, media, messages
+                    session, access_token, media or [], messages
                 )
 
             headers = cls._build_headers(access_token, version)
@@ -507,7 +508,7 @@ class OperaAria(AsyncGeneratorProvider, ProviderModelMixin):
 
                 # Yield generated images with original prompt as alt
                 if image_urls:
-                    yield ImageResponse(image_urls, original_prompt)
+                    yield ImageResponse(image_urls, str(original_prompt or ""))
 
                 conversation.is_first_request = False
 

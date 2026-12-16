@@ -337,6 +337,8 @@ class AgentOperationFinished(RuntimeModel):
     outcome: AgentOperationOutcome
     operation: GenAIAgentOperation | None = None
     session_inputs: dict[str, JsonValue] = Field(default_factory=dict)
+    # Whether the model's tool list offered `search_tool_functions` when the Turn ended.
+    tool_discovery_offered: bool = False
 
 
 class ModelOperationStarted(RuntimeModel):
@@ -457,6 +459,11 @@ class ToolOperationFinished(RuntimeModel):
     # From dispatch for an abandoned call, which may never have run. None only for a
     # cancelled call whose saved Action has no dispatch time (see the abandoned builder).
     duration_seconds: float | None = Field(ge=0)
+    # The tool's run time as its host measured it, without the Temporal round trip. None when
+    # the host did not measure it.
+    run_duration_seconds: float | None = Field(
+        ge=0, default=None, exclude_if=lambda value: value is None
+    )
     outcome: ToolOperationOutcome
     operation: GenAIToolOperation | None = None
     builtin_file_metrics: BuiltinFileMetricsObservation | None = None

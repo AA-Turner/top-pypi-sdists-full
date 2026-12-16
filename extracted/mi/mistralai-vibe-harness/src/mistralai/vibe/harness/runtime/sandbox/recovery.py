@@ -14,6 +14,9 @@ model chose, cannot pass for an exhausted sandbox.
 """
 
 import re
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from functools import cache
 from typing import TYPE_CHECKING, Annotated, Literal
 
@@ -56,6 +59,29 @@ PROCESS_RESET_OPERATION_NAME = "sandbox_helper.reset_processes"
 """The ``operation_name`` of the command that stops the sandbox's processes."""
 
 UNHEALTHY_SANDBOX_METRIC = "agents_platform.agent_runtime.sandbox.unhealthy.total"
+
+_recovers_unstartable: ContextVar[bool] = ContextVar("sandbox_recovers_unstartable", default=False)
+
+
+@contextmanager
+def recovering_unstartable_commands(recovers: bool = True) -> Iterator[None]:
+    """Let the sandbox commands that the block runs come back as a result when the sandbox could not
+    start them: the sandbox tools read that result (``sandbox_exhaustion``) and recover the sandbox
+    themselves, so a sandbox driver must not fail it as a loss first. ``recovers=False`` turns this
+    off for a step of theirs that reads no such result."""
+
+    token = _recovers_unstartable.set(recovers)
+    try:
+        yield
+    finally:
+        _recovers_unstartable.reset(token)
+
+
+def recovers_unstartable_commands() -> bool:
+    """Whether the sandbox command that runs now is one the sandbox tools recover when the sandbox
+    could not start it (``recovering_unstartable_commands``)."""
+
+    return _recovers_unstartable.get()
 
 
 class SandboxRecoverySettings(RuntimeModel):
@@ -366,6 +392,8 @@ __all__ = [
     "not_started_stderr",
     "open_file_limit",
     "record_unhealthy_sandbox",
+    "recovering_unstartable_commands",
+    "recovers_unstartable_commands",
     "recovery_notice",
     "reset_meanwhile_notice",
     "unrecovered_here_notice",

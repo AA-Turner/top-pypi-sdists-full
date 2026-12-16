@@ -146,9 +146,7 @@ class NDArraysRegressionFixture:
                 if not_close_mask.ndim == 0:
                     diff_ids = [()]
                 else:
-                    diff_ids = np.array(
-                        np.nonzero(not_close_mask)
-                    ).T  # type: ignore[unreachable]
+                    diff_ids = np.array(np.nonzero(not_close_mask)).T  # type: ignore[unreachable]
                 comparison_tables_dict[k] = (
                     expected_array.size,
                     expected_array.shape,
@@ -306,9 +304,8 @@ class NDArraysRegressionFixture:
         :param basename: basename of the file to test/record. If not given the name
             of the test is used.
 
-        :param fullpath: complete path to use as a reference file. This option
-            will ignore embed_data completely, being useful if a reference file is located
-            in the session data dir for example.
+        :param fullpath: complete path to the recorded reference, overriding the default path
+            under ``original_datadir``. Obtained files are still written to ``lazy_datadir``.
 
         :param tolerances: dict mapping keys from the data_dict to tolerance settings
             for the given data. Example::
@@ -341,8 +338,9 @@ class NDArraysRegressionFixture:
             )
         for key, array in data_dict.items():
             assert isinstance(key, str), (
-                "The dictionary keys must be strings. "
-                "Found key with type '{}'".format(str(type(key)))
+                "The dictionary keys must be strings. Found key with type '{}'".format(
+                    str(type(key))
+                )
             )
             data_dict[key] = np.asarray(array)
 

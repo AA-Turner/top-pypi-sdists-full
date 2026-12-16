@@ -57,7 +57,7 @@ class TestOptimizationsList:
         )
         handle_list(mock_client, args)
         body = mock_client.post.call_args[1]["json"]
-        assert body == {"page": 1, "per_page": 50}
+        assert body == {"per_page": 50}
 
     def test_with_filters(self, mock_client):
         mock_client.post.return_value = {"optimization_runs": []}
@@ -103,7 +103,6 @@ class TestOptimizationsList:
             handle_list(ApiClient(api_key="k", endpoint="http://serve.test"), args)
         assert [(r.method, r.url.path) for r in sent] == [("POST", "/api/v1/optimizations/search")]
         assert json.loads(sent[0].content) == {
-            "page": 1,
             "per_page": 50,
             "statuses": ["running", "completed"],
             "models": ["x", "y"],
@@ -167,6 +166,48 @@ class TestOptimizationsList:
         args = parser.parse_args(["optimizations", "list", "--limit", "10", "--offset", "5"])
         with pytest.raises(CliError):
             handle_list(mock_client, args)
+
+    def test_a_cursor_reads_the_page_after_it(self, mock_client, capsys):
+        args = _build_parser().parse_args(
+            ["optimizations", "list", "--limit", "10", "--cursor", "2026-12-14T09:00:00Z~op_1"]
+        )
+        mock_client.post.return_value = {"optimization_runs": []}
+        handle_list(mock_client, args)
+        assert mock_client.post.call_args[1]["json"] == {"per_page": 10, "cursor": "2026-12-14T09:00:00Z~op_1"}
+        assert capsys.readouterr().err == ""
+
+    def test_offset_warns_and_names_cursor(self, mock_client, capsys):
+        args = _build_parser().parse_args(["optimizations", "list", "--limit", "10", "--offset", "20"])
+        mock_client.post.return_value = {"optimization_runs": []}
+        handle_list(mock_client, args)
+        assert mock_client.post.call_args[1]["json"] == {"page": 3, "per_page": 10}
+        assert "'--offset' is deprecated; use '--cursor' instead." in capsys.readouterr().err
+
+    def test_a_cursor_beside_offset_is_refused(self, mock_client):
+        args = _build_parser().parse_args(["optimizations", "list", "--cursor", "c", "--offset", "50"])
+        with pytest.raises(CliError, match="--cursor"):
+            handle_list(mock_client, args)
+        mock_client.post.assert_not_called()
+
+    def test_the_table_names_the_next_cursor(self, mock_client, capsys):
+        args = _build_parser().parse_args(["optimizations", "list", "--limit", "1", "--text"])
+        mock_client.post.return_value = {
+            "optimization_runs": [{"run_id": "op_1", "status": "completed"}],
+            "total": 4,
+            "next_cursor": "2026-12-14T09:00:00Z~op_1",
+        }
+        handle_list(mock_client, args)
+        assert "1 of 4 runs. Read the next page with --cursor 2026-12-14T09:00:00Z~op_1" in capsys.readouterr().out
+
+    def test_the_last_page_names_no_cursor(self, mock_client, capsys):
+        args = _build_parser().parse_args(["optimizations", "list", "--text"])
+        mock_client.post.return_value = {
+            "optimization_runs": [{"run_id": "op_1", "status": "completed"}],
+            "total": 1,
+            "next_cursor": None,
+        }
+        handle_list(mock_client, args)
+        assert "--cursor" not in capsys.readouterr().out
 
 
 _WRIGHT_MAP = {

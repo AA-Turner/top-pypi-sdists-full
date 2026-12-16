@@ -446,6 +446,53 @@ async fn test_analytical_secondary_gate_forces_sampled_parent_exposures() {
 }
 
 #[tokio::test]
+async fn test_rollout_boost_marks_forced_parent_without_dropping_holdout_exposures() {
+    for (mode, enabled, expected) in [("on", 1, 2), ("shadow", 1, 0), ("on", 0, 0)] {
+        let mut dcs = nested_sampling_dcs("holdout", false, Some(true), None);
+        dcs["feature_gates"]["parent"]["rules"][0]["passPercentage"] = json!(50);
+        let now = chrono::Utc::now().timestamp_millis();
+        dcs["sdk_configs"] = json!({
+            "sampling_mode": mode,
+            "rollout_boost_enabled": enabled,
+            "rollout_boost_duration_seconds": 3600,
+            "rollout_boost_window_seconds": 300,
+            "rollout_boost_per_rollout_limit": 2,
+            "rollout_boost_global_limit": 5,
+            "rollout_boost_max_rollouts": 4,
+            "rollout_boost_rules": json!({"parent":{"child_path":[now,50]}}).to_string()
+        });
+        let (statsig, adapter) = setup_with_json_data(dcs).await;
+        for i in 0..8 {
+            let user = StatsigUser::with_user_id(format!("holdout_user_{i}"));
+            let _ = statsig.check_gate(&user, "parent");
+            let _ = statsig.check_gate(&user, "parent");
+        }
+        statsig.shutdown().await.unwrap();
+
+        assert_eq!(
+            adapter
+                .no_diagnostics_logged_event_count
+                .load(Ordering::SeqCst),
+            8
+        );
+        let mut boosted = 0;
+        for i in 0..8 {
+            let event = adapter.force_get_event_at(i);
+            assert_eq!(event["secondaryExposures"][0]["gate"], "child");
+            let metadata = &event["statsigMetadata"];
+            if metadata["samplingReason"] == "rollout_boost" {
+                boosted += 1;
+                assert_eq!(metadata["samplingRate"], 1);
+                assert_eq!(metadata["samplingMode"], "on");
+            } else {
+                assert!(metadata.get("samplingMode").is_none());
+            }
+        }
+        assert_eq!(boosted, expected, "{mode}, enabled={enabled}");
+    }
+}
+
+#[tokio::test]
 async fn test_nested_gate_sampling_preserves_analytical_paths() {
     let cases = [
         ("ordinary_default", "feature_gate", false, None, None, false),

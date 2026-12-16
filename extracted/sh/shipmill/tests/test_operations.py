@@ -18,6 +18,7 @@ from shipmill.decision_label import _triage
 from shipmill.decision_note import NoteRequest
 from shipmill.decision_veto import VetoRequest
 from shipmill.errors import ReleaseError
+from shipmill.model import ItemRef
 from shipmill.operations import Code, Done, Next, Refusal, Refused
 
 from .test_answer import BOT, MAINTAINERS, QUESTION, FakeHub, asked, at, compose, decision, goal_plan, item, opportunity
@@ -25,7 +26,7 @@ from .test_app import FakeSigner
 from .test_app_gh import Host, checkout, host
 from .test_app_gh_relay_question import HOST_CONFIG
 from .test_app_token import MintApi
-from .test_moves import FakeGh, ItemState, intake
+from .test_moves import FakeGh, intake
 from .test_plans import PLAN
 from .test_pr_gate_json import SCENARIOS
 
@@ -257,7 +258,7 @@ def test_s143_7_decision_veto_writes_a_relay_read_as_the_maintainers_veto() -> N
     done = decision_veto.run(VetoRequest(7, "amy", "keep the flag"), hub, MAINTAINERS, said.append)
     [(_, body)] = hub.written
     assert body == "Decision by `@amy`, relayed by Claude Code\n\nown: veto keep the flag"
-    assert done == Done("https://github.com/o/r/issues/7#issuecomment-1", False, False)
+    assert done == Done("https://github.com/o/r/issues/7#issuecomment-1", False, False, touched=(ItemRef("o/r", 7),))
     ts = _triage()
     comments = _decided_item(Comment(BOT, "NONE", marked(body), at(5))).triage_comments()
     assert ts.vetoed(comments, BOT, MAINTAINERS) == "amy"  # D-103: read as amy's veto
@@ -320,7 +321,6 @@ def _run(root: Path, host: Host, gh: FakeGh, *args: str, by: str = "amy") -> int
         gh_capture=gh,
         login=lambda: "amy",
         state=intake(),
-        item_state=ItemState(),
     )
 
 
@@ -420,7 +420,7 @@ def test_s143_3_without_json_each_refusal_line_starts_with_its_code(
 def test_s143_3_a_failure_after_the_relay_names_what_it_wrote() -> None:
     found = json.loads(operations.as_json("project focus", "o/r#7", ReleaseError("label failed"), "https://x/1"))
     assert (found["ok"], found["written"], found["refusals"][0]["code"]) == (False, "https://x/1", "FAILED")
-    written = operations.Written("needs-decision is still on", "https://x/2")
+    written = operations.Written("needs-decision is still on", "https://x/2", touched=(ItemRef("o/r", 7),))
     assert json.loads(operations.as_json("decision answer", "o/r#7", written))["written"] == "https://x/2"
     assert "written" not in json.loads(operations.as_json("decision answer", "o/r#7", ReleaseError("read failed")))
 

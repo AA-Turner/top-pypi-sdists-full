@@ -18,6 +18,25 @@
 
 #ifdef ISOLATION_AWARE_ENABLED
 
+// Is comctl32.dll already redirected to version 6 by the active context or
+// the process's own manifest, as for python.exe?
+static bool wxPyHaveCommonControls6()
+{
+    // ACTIVATION_CONTEXT_SECTION_KEYED_DATA_FLAG_FOUND_IN_SYSTEM_DEFAULT, not
+    // in the SDK headers. The system default context redirects comctl32.dll
+    // to version 5.82, so a match found only there doesn't count.
+    const ULONG foundInSystemDefault = 0x00000002;
+
+    ACTCTX_SECTION_KEYED_DATA data;
+    wxZeroMemory(data);
+    data.cbSize = sizeof(data);
+    if (!FindActCtxSectionString(FIND_ACTCTX_SECTION_KEY_RETURN_FLAGS, NULL,
+                                 ACTIVATION_CONTEXT_SECTION_DLL_REDIRECTION,
+                                 wxT("comctl32.dll"), &data))
+        return false;
+    return !(data.ulFlags & foundInSystemDefault);
+}
+
 static ULONG_PTR wxPySetActivationContext()
 {
 
@@ -26,6 +45,11 @@ static ULONG_PTR wxPySetActivationContext()
     info.dwOSVersionInfoSize = sizeof(OSVERSIONINFO);
     GetVersionEx(&info);
     if (info.dwMajorVersion < 5)
+        return 0;
+
+    // Our context is never deactivated, so it would stay on top of a host
+    // application's own one and make the host's DeactivateActCtx fail
+    if (wxPyHaveCommonControls6())
         return 0;
 
     ULONG_PTR cookie = 0;
@@ -62,6 +86,96 @@ static void wxPyClearActivationContext(ULONG_PTR cookie)
 #endif  // ISOLATION_AWARE_ENABLED
 
 #endif // __WXMSW__
+
+#include <wx/calctrl.h>
+#include <wx/collpane.h>
+#include <wx/filectrl.h>
+#include <wx/tracker.h>
+
+#include <unordered_map>
+
+// Find the SIP type for the most derived wrapped class of an object, from its
+// wxRTTI info. Some ports #define a public class to a port-specific one
+// (wxCalendarCtrl is wxGtkCalendarCtrl in wxGTK), whose name SIP doesn't
+// know, so those are looked up by the public name.
+static const sipTypeDef* wxPyFindSubClassType(const wxClassInfo* info)
+{
+    static const struct {
+        const char* rttiName;
+        const char* sipName;
+    } aliases[] = {
+        { wxSTRINGIZE(wxCalendarCtrl), "wxCalendarCtrl" },
+        { wxSTRINGIZE(wxCollapsiblePane), "wxCollapsiblePane" },
+        { wxSTRINGIZE(wxFileCtrl), "wxFileCtrl" },
+    };
+
+    for ( ; info; info = info->GetBaseClass1() ) {
+        wxString name = info->GetClassName();
+        for (const auto& alias : aliases) {
+            if (name == alias.rttiName) {
+                name = alias.sipName;
+                break;
+            }
+        }
+        const sipTypeDef* type = sipFindType(name.c_str());
+        if (type)
+            return type;
+    }
+    return NULL;
+}
+
+// SIP is told when an object created from Python is deleted, but not when
+// one created by C++ code (by XRC, for example) is. Its wrapper would then
+// stay in SIP's object map, and be handed out again, with the old type, for
+// a new object at the same address. Event handlers are trackable, so tell
+// SIP when they go away.
+class wxPyWrapperTracker;
+static std::unordered_map<sipSimpleWrapper*, wxPyWrapperTracker*> wxPyWrapperTrackers;
+
+class wxPyWrapperTracker : public wxTrackerNode
+{
+public:
+    wxPyWrapperTracker(wxEvtHandler* handler, sipSimpleWrapper* wrapper)
+        : m_handler(handler), m_wrapper(wrapper) { }
+
+    void OnObjectDestroy() override
+    {
+        // The handler may outlive Python
+        if (Py_IsInitialized() || PyGILState_GetThisThreadState() != NULL) {
+            wxPyThreadBlocker blocker;
+            wxPyWrapperTrackers.erase(m_wrapper);
+            sipInstanceDestroyedEx(&m_wrapper);
+        }
+        delete this;
+    }
+
+    wxEvtHandler* m_handler;
+    sipSimpleWrapper* m_wrapper;
+};
+
+static void wxPyTrackWrappedEvtHandler(void* cpp)
+{
+    sipSimpleWrapper* wrapper = (sipSimpleWrapper*)sipGetPyObject(cpp, sipType_wxEvtHandler);
+    if (!wrapper || wxPyWrapperTrackers.count(wrapper))
+        return;
+    wxEvtHandler* handler = (wxEvtHandler*)sipGetCppPtr(wrapper, sipType_wxEvtHandler);
+    if (!handler)
+        return;
+    wxPyWrapperTracker* tracker = new wxPyWrapperTracker(handler, wrapper);
+    handler->AddNode(tracker);
+    wxPyWrapperTrackers[wrapper] = tracker;
+}
+
+static void wxPyUntrackWrapper(sipSimpleWrapper* wrapper)
+{
+    auto it = wxPyWrapperTrackers.find(wrapper);
+    if (it == wxPyWrapperTrackers.end())
+        return;
+    wxPyWrapperTracker* tracker = it->second;
+    wxPyWrapperTrackers.erase(it);
+    tracker->m_handler->RemoveNode(tracker);
+    delete tracker;
+}
 
 void wxPyPreInit(PyObject* moduleDict)
 {
@@ -214,4 +328,8 @@ void wxPyCoreModuleInject(PyObject* moduleDict)
     Py_DECREF(PlatformInfo);
     PyDict_SetItemString(moduleDict, "PlatformInfo", PlatformInfoTuple);
 
+    sipRegisterEventHandler(sipEventWrappedInstance, sipType_wxEvtHandler,
+                            (void*)wxPyTrackWrappedEvtHandler);
+    sipRegisterEventHandler(sipEventCollectingWrapper, sipType_wxEvtHandler,
+                            (void*)wxPyUntrackWrapper);
 }

@@ -26,7 +26,10 @@ WRITER_KEY = sorted(path.stem for path in LEXICONS.glob("*.json") if "writer" in
 WRITERS = sorted(name for name in WRITER_KEY if json.loads((LEXICONS / f"{name}.json").read_text("utf-8"))["writer"])
 FRACTION_WRITERS = [name for name in WRITERS
                     if json.loads((LEXICONS / f"{name}.json").read_text("utf-8"))["writer"].get("fraction") is not None]
-ORDINAL_WRITERS = [name for name in WRITERS if "ordinal" in json.loads((LEXICONS / f"{name}.json").read_text("utf-8"))["writer"]["forms"]]
+# The writers that a reader reads back: a writer-only lexicon reads nothing.
+READ_BACK = [name for name in WRITERS if lexicon_module.is_reader(name)]
+READ_BACK_ORDINALS = [name for name in READ_BACK
+                      if "ordinal" in json.loads((LEXICONS / f"{name}.json").read_text("utf-8"))["writer"]["forms"]]
 
 
 # https://github.com/TigreGotico/numtag/issues/305: the pt-PT reader splits an ordinal with two scale
@@ -139,8 +142,8 @@ def _issue_339(lang: str, text: str) -> bool:
 
 def _ar_bound(lang: str, text: str) -> bool:
     """The lexicon marks أحد, إحدى and the ordinals الحادي and حادية as bound: they read only before عشر, عشرة or a ten,
-    so the bare word is no number."""
-    return lang == "ar" and text in ("إحدى", "الحادي", "الحادية", "حادية")
+    so the bare word is no number. The definite six الست is "the lady" alone and reads only inside a number."""
+    return lang == "ar" and text in ("إحدى", "الحادي", "الحادية", "حادية", "الست")
 
 
 def _mwl_bint(lang: str, text: str) -> bool:
@@ -585,12 +588,17 @@ class TestGolden(unittest.TestCase):
         self.assertTrue({"id", "ms", "pt-PT", "es", "nb"} <= langs)
         self.assertEqual(langs, {row["lang"] for row in golden_writers.stored()} & set(WRITERS))
         # ar has 624 more rows than the other languages: the rows of the three cases of ovos-number-parser ar.
-        self.assertEqual(len(rows), 11349 * len(langs) + 624 * ("ar" in langs))
+        # A writer of scripts/writer_rbnf.py has the rows of scripts/onp_rbnf_rows.py: 1301 numbers, and the same
+        # 1301 ordinals where ovos-number-parser has an ordinal.
+        counts = {lang: sum(row["lang"] == lang for row in rows) for lang in langs}
+        rbnf = {"af": 2602, "am": 2602, "fil": 2602, "hy": 1301, "ka": 1301, "kk": 2602, "km": 2602, "lo": 2602,
+                "my": 2602, "th": 2602}
+        self.assertEqual(counts, {lang: rbnf.get(lang, 11349 + 624 * (lang == "ar")) for lang in langs})
         found = golden_writers.mismatches(rows, golden_writers.allowed())
         self.assertEqual([(row, got) for row, got in found[:5]], [])
 
     def test_the_golden_file_is_the_stored_one(self):
-        self.assertEqual(len(golden_writers.stored()), 488631)
+        self.assertEqual(len(golden_writers.stored()), 488631 + 23418)
 
     def test_a_changed_rule_makes_the_rows_fail(self):
         variants = Variants(self)
@@ -632,7 +640,7 @@ class TestRoundTrip(unittest.TestCase):
         return [number for number in numbers if number <= maximum]
 
     def test_the_reader_reads_every_cardinal_back(self):
-        for lang in WRITERS:
+        for lang in READ_BACK:
             failures = []
             for number in self.numbers(lang):
                 words = spell(str(number), lang)[0].text
@@ -711,7 +719,7 @@ class TestRoundTrip(unittest.TestCase):
         self.assertEqual(failures, [])
 
     def test_every_literal_word_of_a_rule_is_a_form_of_the_reader(self):
-        for lang in WRITERS:
+        for lang in READ_BACK:
             lexicon = load(lang)
             known = set(lexicon.readings) | lexicon.minus_words | lexicon.decimal_markers | lexicon.joiners \
                 | {word for phrase in (*lexicon.fraction_over, *lexicon.fraction_over_one, *lexicon.fraction_over_two) for word in phrase}
@@ -786,7 +794,7 @@ class TestRoundTrip(unittest.TestCase):
                 yield from cls.literals(value, glued and not k)
 
     def test_the_reader_reads_every_ordinal_back(self):
-        for lang in ORDINAL_WRITERS:
+        for lang in READ_BACK_ORDINALS:
             failures = []
             for number in self.numbers(lang, "ordinal"):
                 if number == 0:
@@ -798,8 +806,9 @@ class TestRoundTrip(unittest.TestCase):
                         raise
                     continue  # he: the masculine ordinal 2 reads as a cardinal (#782)
                 found = [(m.text, m.value, m.kind) for m in tag_numbers(words, lang)]
-                # Wright §330: Arabic ordinal tens are "identical in form with the cardinals", so a bare ten reads cardinal
-                kind = Kind.CARDINAL if lang == "ar" and number >= 20 and number % 10 == 0 else Kind.ORDINAL
+                # Wright §330: Arabic ordinal tens are "identical in form with the cardinals", so a bare ten reads cardinal,
+                # and so does a round hundred or thousand (Makkah Academy fatwa 2091: "ألفاظ العقود وما فوقها ... تبقى على هيئتها")
+                kind = Kind.CARDINAL if lang == "ar" and (number % 100 == 0 or number % 100 >= 20 and number % 10 == 0) else Kind.ORDINAL
                 if lang == "he" and number > 10:
                     kind = Kind.CARDINAL  # Hebrew Wikipedia: from 11 on the ordinal is the cardinal with the article
                 if found != [(words, str(number), kind)] and not _skipped(ORDINAL_SKIPS, lang, words):
@@ -2686,7 +2695,7 @@ class TestRomanian(unittest.TestCase):
 
 class TestArabic(unittest.TestCase):
     """Cardinals of Modern Standard Arabic, unvocalised, nominative. Wright, A Grammar of the Arabic Language I
-    (3rd ed. 1896) §§318-327; the Cairo Arabic Language Academy fatwa 23; CLDR RBNF ar for the scale words."""
+    (3rd ed. 1896) §§318-327; Makkah Academy fatwa 23, which reports the Cairo Academy decision of 1963; CLDR RBNF ar for the scale words."""
 
     def say(self, value: str, gender: str = "masculine") -> str:
         return spell(value, "ar", gender=gender)[0].text
@@ -2725,7 +2734,7 @@ class TestArabic(unittest.TestCase):
         self.assertEqual(self.all("21"), ["واحد وعشرون"])
 
     def test_hundreds_are_written_apart_with_the_academy_spelling_first(self):
-        # Cairo Academy fatwa 23: «فيكتب العدد (300) هكذا: ثلاث مئة»; Wright §325: 200 مائتان, 300 ثلاث مائة, 700 سبع مائة
+        # Makkah Academy fatwa 23 (the Cairo Academy decision of 1963): «فيكتب العدد (300) هكذا: ثلاث مئة»; Wright §325: 200 مائتان, 300 ثلاث مائة, 700 سبع مائة
         self.assertEqual([self.say(n) for n in ("100", "101", "111", "200", "300", "700", "999")],
                          ["مئة", "مئة وواحد", "مئة وأحد عشر", "مئتان", "ثلاث مئة", "سبع مئة", "تسع مئة وتسعة وتسعون"])
         self.assertEqual(self.say("101", "feminine"), "مئة وواحدة")
@@ -2762,11 +2771,41 @@ class TestArabic(unittest.TestCase):
         self.assertEqual(self.all("3000000"), ["ثلاثة ملايين", "ثلاثة مليون"])
         self.assertEqual(self.say("3000000000"), "ثلاثة مليارات")
 
-    def test_negative_and_the_limit(self):
+    def test_negative(self):
         # CLDR RBNF ar: "-x: ناقص >>;"
         self.assertEqual(self.say("-5"), "ناقص خمسة")
-        with self.assertRaises(ValueError):
-            spell("1000000000000", "ar")
+
+    def test_trillions_and_quadrillions(self):
+        # CLDR RBNF ar: "1000000000000: ترليون[ و>>];", "1000000000000000: كوادرليون[ و>>];"
+        self.assertEqual([self.say(n) for n in ("1000000000000", "1000000000000000", "1000000000001")],
+                         ["ترليون", "كوادرليون", "ترليون وواحد"])
+        # SILVER: the dual and plural follow ملياران and مليارات; CLDR keeps the singular after a count
+        self.assertEqual(self.all("2000000000000000"), ["كوادرليونان", "اثنان كوادرليون"])
+        self.assertEqual(self.say("5000000000000000"), "خمسة كوادرليونات")
+        self.assertEqual(self.say("12000000000000"), "اثنا عشر ترليون")
+        self.assertEqual(self.say("2000000000000", "feminine"), "ترليونان")
+        self.assertEqual(self.say("2000000000000000", "feminine"), "كوادرليونان")
+        self.assertEqual([s.text for s in spell("2000000000000000", "ar", case="genitive")][0], "كوادرليونين")
+
+    def test_the_limit_is_below_a_quintillion(self):
+        # CLDR RBNF ar writes "1000000000000000000: =#,##0=;" from 10^18, so the words stop at 10^18 - 1
+        nines = "تسع مئة وتسعة وتسعون"
+        self.assertEqual(self.say("999999999999999999"), " و".join(
+            f"{nines} {group}" for group in ("كوادرليون", "ترليون", "مليار", "مليون", "ألف")) + " و" + nines)
+        with self.assertRaises(OutOfRangeError):
+            spell("1000000000000000000", "ar")
+        self.assertEqual(capabilities("ar")["forms"]["cardinal"]["maximum"], "9" * 18)
+        self.assertEqual(capabilities("ar")["forms"]["ordinal"]["maximum"], "9" * 18)
+
+    def test_the_long_scale_stops_at_the_trillion(self):
+        # in the long scale 10^12 is a billion, a word the lexicon has no entry for: the words stop at 10^12 - 1
+        self.assertEqual([s.text for s in spell("999999999999", "ar", scale="long")][0],
+                         " و".join(f"{nines} {g}" for nines, g in [("تسع مئة وتسعة وتسعون", "مليار"), ("تسع مئة وتسعة وتسعون", "مليون"),
+                                                                    ("تسع مئة وتسعة وتسعون", "ألف")]) + " وتسع مئة وتسعة وتسعون")
+        for form in (SpokenForm.CARDINAL, SpokenForm.ORDINAL):
+            with self.assertRaises(OutOfRangeError):
+                spell("1000000000000", "ar", form=form, scale="long")
+        self.assertEqual(spell("1000000000000", "ar")[0].text, "ترليون")
 
     def frac(self, value: str) -> list[str]:
         return [s.text for s in spell(value, "ar")]
@@ -2799,7 +2838,7 @@ class TestArabic(unittest.TestCase):
         # docs/api.md: capabilities lists the name, a number with no such spelling gives the spellings of the call
         # with no variant, and a returned spelling keeps its rank in the full list
         from numtag import capabilities
-        self.assertEqual(capabilities("ar")["forms"]["cardinal"]["names"], ("alif", "fuel", "joined"))
+        self.assertEqual(capabilities("ar")["forms"]["cardinal"]["names"], ("alif", "fuel", "joined", "yaa"))
         self.assertEqual(capabilities("ar")["forms"]["ordinal"]["names"], ())
         self.assertEqual([(s.text, s.rank) for s in spell("1/5", "ar", variant="fuel")], [("خمس", 1)])
         self.assertEqual([s.text for s in spell("3/5", "ar", variant="fuel")], ["ثلاثة أخماس"])
@@ -2826,7 +2865,7 @@ class TestArabic(unittest.TestCase):
                          ["أحد عشر ربع", "ثلاثة عشر سدس", "مئة وثلاثة أخماس", "أحد عشر جزء من اثنين", "ناقص نصف"])
 
     def test_the_joined_hundreds_come_after_the_apart_forms(self):
-        # Cairo Academy fatwa 23 «ثلاث مئة بدلاً من ثلاث مائة، ومن ثلاثمائة»; SILVER for the joined مئة: the text2spoken
+        # Makkah Academy fatwa 23 (the Cairo Academy decision of 1963) «ثلاث مئة بدلاً من ثلاث مائة، ومن ثلاثمائة»; SILVER for the joined مئة: the text2spoken
         # ar rows ar-041 «خمسمئة», ar-310, ar-358 «ثلاثمئة», ar-366 and ar-371 (Ryding 2005, pp. 348 and 350)
         self.assertEqual(self.all("500"), ["خمس مئة", "خمس مائة", "خمسمئة", "خمسمائة"])
         self.assertEqual(self.all("500", "feminine"), ["خمس مئة", "خمس مائة", "خمسمئة", "خمسمائة"])
@@ -2838,7 +2877,7 @@ class TestArabic(unittest.TestCase):
         self.assertEqual(self.all("100"), ["مئة", "مائة"])
 
     def test_the_hundreds_variants_carry_their_names(self):
-        # Texts typed from the four spellings of the Cairo Academy fatwa 23 and Wright §325: apart مئة, apart مائة,
+        # Texts typed from the four spellings of Makkah Academy fatwa 23 and Wright §325: apart مئة, apart مائة,
         # joined مئة, joined مائة; the one-word forms are "joined", the مائة forms "alif".
         for number, words in (("300", ("ثلاث", "ثلاث")), ("500", ("خمس", "خمس")), ("900", ("تسع", "تسع")),
                               ("1900", ("ألف وتسع", "ألف وتسع"))):
@@ -2976,8 +3015,9 @@ class TestArabic(unittest.TestCase):
                     with self.subTest(case=case, gender=gender, value=value):
                         self.assertEqual([s.text for s in spell(value, "ar", form=SpokenForm.ORDINAL, gender=gender, case=case)], words)
         self.assertEqual(self.ordinals("21"), ["الحادي والعشرون", "حاد وعشرون"])
-        with self.assertRaisesRegex(ValueError, "above 99"):
-            spell("100", "ar", form=SpokenForm.ORDINAL, case="genitive")
+        self.assertEqual(self.ordinals("100"), ["المئة", "مئة"])
+        self.assertEqual([s.text for s in spell("200", "ar", form=SpokenForm.ORDINAL, case="genitive")][0], "المئتين")
+        self.assertEqual([s.text for s in spell("2000", "ar", form=SpokenForm.ORDINAL, case="genitive")][0], "الألفين")
 
     def test_every_oblique_ordinal_reads_back_as_one_ordinal_mention(self):
         for case in ("genitive", "accusative"):
@@ -2989,10 +3029,29 @@ class TestArabic(unittest.TestCase):
                         kind = Kind.CARDINAL if n >= 20 and n % 10 == 0 else Kind.ORDINAL
                         self.assertEqual([(m.text, m.value, m.kind) for m in mentions], [(s.text, str(n), kind)], (case, gender, n))
 
+    def test_ordinals_above_99_keep_the_group_words_and_end_in_the_ordinal(self):
+        # Makkah Academy fatwa 2091: "الصفحة المئة والثالثة والعشرون" (feminine noun), the hundred and the thousand keep the
+        # cardinal form with the article; the commentator's alternative "الثالثة والعشرون بعد المئة" is not written
+        self.assertEqual(spell("123", "ar", form=SpokenForm.ORDINAL, gender="feminine")[0].text, "المئة والثالثة والعشرون")
+        self.assertEqual(self.ordinals("123"), ["المئة والثالث والعشرون", "مئة وثالث وعشرون"])
+        self.assertEqual([self.ordinals(n)[0] for n in ("101", "111", "1000", "1001", "2000", "1000000")],
+                         ["المئة والأول", "المئة والحادي عشر", "الألف", "الألف والأول", "الألفان", "المليون"])
+        # Wright §330: both parts of a defined compound take the article
+        self.assertEqual(self.ordinals("1123")[0], "الألف والمئة والثالث والعشرون")
+        self.assertEqual([s.text for s in spell("1000000000000000", "ar", form=SpokenForm.ORDINAL)][0], "الكوادرليون")
+        self.assertEqual([s.text for s in spell("123", "ar", form=SpokenForm.ORDINAL, case="accusative")][0], "المئة والثالث والعشرين")
+
+    def test_every_ordinal_above_99_that_ends_in_an_ordinal_reads_back_as_one_ordinal_mention(self):
+        for gender in ("masculine", "feminine"):
+            for case in ("nominative", "genitive"):
+                for n in (101, 102, 111, 119, 121, 123, 199, 301, 1001, 1011, 1101, 1123, 5021, 100099, 1000005, 2000000000000023):
+                    for s in spell(str(n), "ar", form=SpokenForm.ORDINAL, gender=gender, case=case):
+                        mentions = tag_numbers(s.text, "ar")
+                        self.assertEqual([(m.text, m.value, m.kind) for m in mentions], [(s.text, str(n), Kind.ORDINAL)], (case, gender, n))
+
     def test_ordinal_limits(self):
-        # the writer covers 1 to 99; the Academy's 100 and above ("المئة والثالثة والعشرون") is no one-ordinal reading
-        with self.assertRaisesRegex(ValueError, "above 99"):
-            spell("100", "ar", form=SpokenForm.ORDINAL)
+        with self.assertRaises(OutOfRangeError):
+            spell("1000000000000000000", "ar", form=SpokenForm.ORDINAL)
         for value in ("0", "-5", "2.5"):
             with self.assertRaises(ValueError, msg=value):
                 spell(value, "ar", form=SpokenForm.ORDINAL)
@@ -3030,7 +3089,7 @@ class TestPortugueseScales(unittest.TestCase):
 class TestExtends(unittest.TestCase):
     def test_a_null_writer_drops_the_writer_of_the_base(self):
         variants = Variants(self)
-        variants.write("variant", {"format_version": 29, "extends": "id", "writer": None})
+        variants.write("variant", {"format_version": 32, "extends": "id", "writer": None})
         with self.assertRaises(UnsupportedLanguageError):
             spell("2", "variant")
 
@@ -3044,14 +3103,69 @@ class TestExtends(unittest.TestCase):
 
     def test_a_lexicon_with_no_writer_inherits_the_writer_of_its_base(self):
         variants = Variants(self)
-        variants.write("variant", {"format_version": 29, "extends": "id"})
+        variants.write("variant", {"format_version": 32, "extends": "id"})
         self.assertEqual(spell("21", "variant")[0].text, "dua puluh satu")
         self.assertEqual(writer_module.writer_block("variant"), _file("id")["writer"])
 
     def test_a_writer_of_the_file_replaces_the_writer_of_its_base(self):
         variants = Variants(self)
-        variants.write("variant", {"format_version": 29, "extends": "id", "writer": _file("ms")["writer"]})
+        variants.write("variant", {"format_version": 32, "extends": "id", "writer": _file("ms")["writer"]})
         self.assertEqual(spell("0", "variant")[0].text, "sifar")
+
+
+def _writer_only(**changes) -> dict:
+    """A writer-only lexicon with the writer block and the scale and digit marks of id."""
+    data = {"format_version": lexicon_module.FORMAT_VERSION,
+            "settings": {key: _file("id")["settings"][key] for key in ("scale", "decimal_mark", "group_mark")},
+            "writer": _file("id")["writer"]}
+    return {**data, **changes}
+
+
+class TestWriterOnly(unittest.TestCase):
+    """A lexicon with no words list writes numbers and reads none."""
+
+    def test_a_writer_only_lexicon_spells_as_its_writer_block_says(self):
+        Variants(self).write("variant", _writer_only())
+        self.assertEqual(spell("21", "variant")[0].text, "dua puluh satu")
+        self.assertEqual(spell("-3", "variant")[0].text, "minus tiga")
+
+    def test_it_reads_nothing_and_says_so(self):
+        Variants(self).write("variant", _writer_only())
+        for call in (lambda: tag_numbers("dua puluh satu", "variant"), lambda: numtag.numbers_to_digits("dua", "variant"),
+                     lambda: numtag.tag_vague_quantities("dua", "variant"), lambda: load("variant")):
+            with self.assertRaisesRegex(UnsupportedLanguageError, "no reader for language 'variant'"):
+                call()
+
+    def test_its_capabilities_say_that_it_writes_and_does_not_read(self):
+        Variants(self).write("variant", _writer_only())
+        table = capabilities("variant")
+        self.assertEqual((table["reader"], table["writer"]), (False, True))
+        self.assertEqual((capabilities("id")["reader"], capabilities("id")["writer"]), (True, True))
+        self.assertEqual(table["forms"], capabilities("id")["forms"])
+
+    def test_another_key_or_setting_is_refused_by_name(self):
+        space = _file("id")["settings"]["space_groups"]
+        for data, message in (
+                (_writer_only(entries=[]), r"variant: unknown key 'entries' in a writer-only lexicon"),
+                (_writer_only(inflection={}), r"variant: unknown key 'inflection' in a writer-only lexicon"),
+                (_writer_only(settings={**_writer_only()["settings"], "space_groups": space}),
+                 r"variant: unknown key 'space_groups' in the settings of a writer-only lexicon"),
+                (_writer_only(settings={"scale": _file("id")["settings"]["scale"]}),
+                 r"variant: a writer-only lexicon needs the settings 'decimal_mark', 'group_mark'"),
+                ({key: value for key, value in _writer_only().items() if key != "writer"},
+                 r"variant: a lexicon with no 'words' is a writer-only lexicon and needs a writer block"),
+                (_writer_only(writer=None), r"variant: a lexicon with no 'words' is a writer-only lexicon and needs a writer block")):
+            variants = Variants(self)
+            variants.write("variant", data)
+            with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
+                spell("2", "variant")
+
+    def test_a_lexicon_does_not_extend_a_writer_only_lexicon(self):
+        variants = Variants(self)
+        variants.write("base", _writer_only())
+        variants.write("variant", {"format_version": lexicon_module.FORMAT_VERSION, "extends": "base"})
+        with self.assertRaisesRegex(ValueError, "variant: the base 'base' is a writer-only lexicon"):
+            spell("2", "variant")
 
 
 class TestLoader(unittest.TestCase):
@@ -3824,7 +3938,7 @@ def test_variant_unknown_name_raises():
     with pytest.raises(numtag.UnsupportedFormError) as caught:
         spell("5", "ar", variant="spaced")
     assert caught.value.missing == "form"
-    assert "['alif', 'joined']" in str(caught.value)
+    assert "['alif', 'joined', 'yaa']" in str(caught.value)
 
 
 class TestLevantine(unittest.TestCase):

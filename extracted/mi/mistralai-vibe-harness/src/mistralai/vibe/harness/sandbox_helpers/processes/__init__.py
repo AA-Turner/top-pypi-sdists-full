@@ -48,6 +48,7 @@ def process_start(
     limit: int,
     state_root: str | Path | None = None,
     bundle_digest: str | None = None,
+    idle_timeout_seconds: float | None = None,
 ) -> JsonObject:
     process_id = process_id_for(session_id, action_id, call_id)
     operation_id = operation_id_for("start", session_id, action_id, call_id)
@@ -62,7 +63,7 @@ def process_start(
         "owner": owner,
         "stdio": stdio,
     }
-    return _client(session_id, state_root, bundle_digest, process_limit=limit).request(
+    return _open_client(session_id, state_root, bundle_digest, limit, idle_timeout_seconds).request(
         "process_start",
         payload,
     )
@@ -80,8 +81,9 @@ def process_output(
     limit: int,
     state_root: str | Path | None = None,
     bundle_digest: str | None = None,
+    idle_timeout_seconds: float | None = None,
 ) -> JsonObject:
-    return _client(session_id, state_root, bundle_digest, process_limit=limit).request(
+    return _open_client(session_id, state_root, bundle_digest, limit, idle_timeout_seconds).request(
         "process_output",
         {
             "processId": process_id,
@@ -107,6 +109,7 @@ def process_write(
     limit: int,
     state_root: str | Path | None = None,
     bundle_digest: str | None = None,
+    idle_timeout_seconds: float | None = None,
 ) -> JsonObject:
     payload: JsonObject = {
         "operationId": operation_id_for("write", session_id, action_id, call_id),
@@ -119,7 +122,7 @@ def process_write(
         payload["control"] = cast(list[JsonValue], control)
     if bytes_base64 is not None:
         payload["bytesBase64"] = bytes_base64
-    return _client(session_id, state_root, bundle_digest, process_limit=limit).request(
+    return _open_client(session_id, state_root, bundle_digest, limit, idle_timeout_seconds).request(
         "process_write", payload
     )
 
@@ -132,6 +135,7 @@ def process_list(
     limit: int,
     state_root: str | Path | None = None,
     bundle_digest: str | None = None,
+    idle_timeout_seconds: float | None = None,
 ) -> JsonObject:
     requested_start_process_ids = start_intent_process_ids or []
     if len(set(requested_start_process_ids)) != len(requested_start_process_ids) or any(
@@ -141,7 +145,7 @@ def process_list(
         raise ProcessProtocolError(
             "invalid_request", "start intent process IDs must be unique and belong to the Session"
         )
-    client = _client(session_id, state_root, bundle_digest, process_limit=limit)
+    client = _open_client(session_id, state_root, bundle_digest, limit, idle_timeout_seconds)
     records: list[JsonObject] = []
     seen_process_ids: set[str] = set()
     unresolved_start_process_ids: set[str] = set()
@@ -220,8 +224,9 @@ def process_stop(
     limit: int,
     state_root: str | Path | None = None,
     bundle_digest: str | None = None,
+    idle_timeout_seconds: float | None = None,
 ) -> JsonObject:
-    return _client(session_id, state_root, bundle_digest, process_limit=limit).request(
+    return _open_client(session_id, state_root, bundle_digest, limit, idle_timeout_seconds).request(
         "process_stop",
         {
             "operationId": operation_id_for("stop", session_id, action_id, call_id),
@@ -239,8 +244,9 @@ def process_wait(
     limit: int,
     state_root: str | Path | None = None,
     bundle_digest: str | None = None,
+    idle_timeout_seconds: float | None = None,
 ) -> JsonObject:
-    return _client(session_id, state_root, bundle_digest, process_limit=limit).request(
+    return _open_client(session_id, state_root, bundle_digest, limit, idle_timeout_seconds).request(
         "process_wait",
         {"afterCursor": after_cursor, "waitMs": wait_ms},
     )
@@ -321,12 +327,27 @@ def execute(operation: str, request: Mapping[str, object]) -> JsonObject:
         return failure(error)
 
 
+def _open_client(
+    session_id: str,
+    state_root: str | Path | None,
+    bundle_digest: str | None,
+    limit: int,
+    timeout: float | None,
+) -> ProcessClient:
+    if timeout is None:
+        return _client(session_id, state_root, bundle_digest, process_limit=limit)
+    return _client(
+        session_id, state_root, bundle_digest, process_limit=limit, idle_timeout_seconds=timeout
+    )
+
+
 def _client(
     session_id: str,
     state_root: str | Path | None,
     bundle_digest: str | None,
     *,
     process_limit: int,
+    idle_timeout_seconds: float | None = None,
 ) -> ProcessClient:
     if bundle_digest is None:
         from .. import BUNDLE_DIGEST
@@ -337,6 +358,7 @@ def _client(
         state_root=state_root,
         bundle_digest=bundle_digest,
         process_limit=process_limit,
+        idle_timeout_seconds=idle_timeout_seconds,
     )
 
 

@@ -133,7 +133,25 @@ class OfflineRunNotCreated(RosError):
     exists on the server: the run's create op has not been delivered (it is
     still queued, or was refused and sits in ``failed/``). Not the op's fault,
     so the drain stops the pass without charging it an attempt; ``probe sync``
-    names the fix."""
+    names the fix. ``waits_for``: the `local:` run it waits for, when one is named."""
+
+    def __init__(self, message: str, *, waits_for: "str | None" = None, **kwargs: Any):
+        super().__init__(message, **kwargs)
+        self.waits_for = waits_for
+
+
+class RunWaitsForChatProject(OfflineRunNotCreated):
+    """A run's create waits on this machine for its chat's project (`create_waiting_run`, daemon-files-runs B4, D18):
+    nothing a drain can change. The drain holds it on its run's lane (no attempt charged, never dead-lettered) and,
+    when nothing else is left, exits as an idle one does: `probe session home set` wakes a drain (D20) and the rescue
+    sweep is the backstop (P24). ``session_id``: the chat; ``home_mark``: its project record as this drain read it
+    (`waiting_creates.get_session_home_mark`: None while unset, else one set for another Probe server or team), so a worker
+    passes again only once it changed."""
+
+    def __init__(self, message: str, *, session_id: str, home_mark: "str | None" = None):
+        super().__init__(message)
+        self.session_id = session_id
+        self.home_mark = home_mark
 
 
 class WaitsInOutbox(RosError):
@@ -609,12 +627,11 @@ class WorkspaceRequired(ValidationError):
 class ProjectRequired(ValidationError):
     """A run was opened with no project or experiment, and none came from where it may look.
 
-    Raised before any request: every run has a home. Fix: `project=` / `experiment=`
-    (`--project` / `--experiment`), or `project=probe.FROM_ENV` (`--project-from-env`) to read
-    `PROBE_PROJECT`, the session's project (the daemon's) or `probe project use <slug>`. Its
-    message names the fix that fits (`runs.home.MISSING_HOME_FIXES`): nothing named and no
-    `FROM_ENV`, a script run by hand, a session the daemon does not record, a daemon that is not
-    running, or one that did not pick in time.
+    Raised before any request: every run has a home. A run naming no project reads
+    `PROBE_PROJECT`, the session's project (the daemon's) or `probe project use <slug>`; fix:
+    set `PROBE_PROJECT`, or pass `project=` (`--project`). Its message names the fix that fits
+    (`runs.home.MISSING_HOME_FIXES`): a script run by hand, a session the daemon does not record,
+    a daemon that is not running, or one that did not pick in time.
     """
 
     def __init__(self, message: str = "", **kw: Any):
@@ -623,10 +640,9 @@ class ProjectRequired(ValidationError):
 
 #: What a run with no home is told (`ProjectRequired`): every way to name one.
 PROJECT_REQUIRED_FIX = (
-    'A run needs a project. Pass project="<slug>" (or experiment=; CLI: --project / --experiment); '
-    "a new slug creates the project. project=probe.FROM_ENV (CLI: --project-from-env) uses "
-    "PROBE_PROJECT, this session's project (where the Probe daemon records the session, waiting "
-    "for it to set one) or `probe project use <slug>`."
+    "A run needs a project. Set PROBE_PROJECT=<slug>, or pass project=\"<slug>\" (CLI: --project); "
+    "a new slug creates the project. Naming none uses PROBE_PROJECT, this session's project (where "
+    "the Probe daemon records the session, waiting for it to set one) or `probe project use <slug>`."
 )
 
 

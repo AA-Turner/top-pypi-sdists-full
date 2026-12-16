@@ -1,4 +1,4 @@
-"""Owned browser sessions and capability-scoped iframe/stream endpoints."""
+"""Owned browser sessions and capability-scoped stream endpoints."""
 
 from __future__ import annotations
 
@@ -7,38 +7,22 @@ import base64
 import contextlib
 import hmac
 import secrets
-import posixpath
 import time
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Literal
-from urllib.parse import urljoin, urlsplit, urlunsplit
 
-import httpx
-import websockets
 from fastapi import (
     APIRouter,
     Depends,
     HTTPException,
-    Query,
     Request,
     WebSocket,
-    WebSocketDisconnect,
 )
-from fastapi.responses import Response, StreamingResponse
-from starlette.middleware.cors import CORSMiddleware
+from fastapi.responses import Response
 from pydantic import BaseModel, Field, model_validator
 
 from open_terminal.dependencies import get_filesystem, verify_api_key
-from open_terminal.env import BROWSER_MODE
 from open_terminal.utils.fs import UserFS
-from .rewrite import (
-    proxy_path,
-    rewrite_css,
-    rewrite_html,
-    rewrite_javascript,
-    target_url,
-)
 
 router = APIRouter(prefix="/browser", tags=["browser"])
 
@@ -52,21 +36,12 @@ class Session:
     fs: UserFS
     url: str = ""
     title: str = ""
-    mode: str = "proxy"
     active: bool = False
     last_used: float = 0
     chrome: object | None = None
     touched: float = field(default_factory=time.monotonic)
     peers: set = field(default_factory=set)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
-
-
-class BrowserCORSMiddleware(CORSMiddleware):
-    async def __call__(self, scope, receive, send):
-        if scope.get("path", "").startswith("/browser/view/"):
-            await self.app(scope, receive, send)
-        else:
-            await super().__call__(scope, receive, send)
 
 
 sessions: dict[str, Session] = {}
@@ -90,29 +65,6 @@ async def reap_idle():
         for session in list(sessions.values()):
             if time.monotonic() - session.touched > IDLE_TIMEOUT:
                 await remove(session)
-
-
-profiles: dict[str, httpx.AsyncClient] = {}
-HOP = {
-    "connection",
-    "keep-alive",
-    "proxy-authenticate",
-    "proxy-authorization",
-    "te",
-    "trailer",
-    "transfer-encoding",
-    "upgrade",
-}
-SKIP_RESPONSE = HOP | {
-    "content-encoding",
-    "content-length",
-    "content-security-policy",
-    "content-security-policy-report-only",
-    "x-frame-options",
-    "set-cookie",
-    "access-control-allow-origin",
-    "access-control-allow-credentials",
-}
 
 
 def owner(request):
@@ -148,15 +100,14 @@ def capability(sid, token):
 
 
 def payload(session):
-    from .chrome import find_browser
-
     return {
         "id": session.id,
         "token": session.token,
         "url": session.url,
         "title": session.title,
-        "mode": session.mode,
-        "chrome_available": BROWSER_MODE == "personal" or find_browser() is not None,
+        # Open WebUI picks the Browser view and its menu from these.
+        "mode": "chrome",
+        "chrome_available": True,
     }
 
 
@@ -167,12 +118,13 @@ class CreateSession(BaseModel):
 class UpdateSession(BaseModel):
     url: str | None = Field(default=None, max_length=16384)
     title: str | None = Field(default=None, max_length=512)
-    mode: str | None = None
     active: bool | None = None
     chat_id: str | None = Field(default=None, min_length=1, max_length=128)
 
 
 def valid_url(url):
+    from .chrome import target_url
+
     try:
         return target_url(url)
     except ValueError as exc:
@@ -198,11 +150,13 @@ async def create(
         fs,
         url=body.url,
     )
+    from .chrome import Chrome
+
+    try:
+        session.chrome = await Chrome.create(session)
+    except Exception as exc:
+        raise HTTPException(409, str(exc)) from exc
     sessions[session.id] = session
-    if session.owner not in profiles:
-        profiles[session.owner] = httpx.AsyncClient(
-            follow_redirects=False, timeout=httpx.Timeout(60, connect=10)
-        )
     return payload(session)
 
 
@@ -214,8 +168,6 @@ async def get_session(request: Request, sid: str):
 @router.patch("/sessions/{sid}", include_in_schema=False, dependencies=[Depends(verify_api_key)])
 async def update(request: Request, sid: str, body: UpdateSession):
     session = owned(request, sid)
-    if body.mode not in (None, "proxy", "chrome"):
-        raise HTTPException(400, "Invalid browser mode")
     if body.url:
         valid_url(body.url)
     async with session.lock:
@@ -237,18 +189,6 @@ async def update(request: Request, sid: str, body: UpdateSession):
             session.url = body.url
         if body.title is not None:
             session.title = body.title
-        if body.mode == "chrome" and session.chrome is None:
-            from .chrome import Chrome
-
-            try:
-                session.chrome = await Chrome.create(session)
-            except Exception as exc:
-                raise HTTPException(409, str(exc)) from exc
-        elif body.mode == "proxy" and session.chrome is not None:
-            await session.chrome.close()
-            session.chrome = None
-        if body.mode:
-            session.mode = body.mode
     return payload(session)
 
 
@@ -270,222 +210,9 @@ async def shutdown():
         return_exceptions=True,
     )
     sessions.clear()
-    await asyncio.gather(
-        *(p.aclose() for p in profiles.values()), return_exceptions=True
-    )
-    profiles.clear()
     from .chrome import shutdown_hosts
 
     await shutdown_hosts()
-
-
-def view_prefix(request, sid, token):
-    # Relative references survive both direct access and the WebUI relay unchanged.
-    return posixpath.relpath(
-        f"/browser/view/{sid}/{token}", posixpath.dirname(request.url.path)
-    )
-
-
-def response_headers(upstream):
-    return {
-        **{k: v for k, v in upstream.headers.items() if k.lower() not in SKIP_RESPONSE},
-        "access-control-allow-origin": "*",
-        "referrer-policy": "no-referrer",
-        "cache-control": "no-store",
-        # Keep remote pages isolated even when their URL is opened outside the iframe.
-        "content-security-policy": "sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads",
-    }
-
-
-@router.get("/view/{sid}/{token}/runtime.js", include_in_schema=False)
-async def runtime(sid: str, token: str):
-    capability(sid, token)
-    return Response(
-        Path(__file__).with_name("runtime.js").read_text(),
-        media_type="application/javascript",
-        headers={"access-control-allow-origin": "*", "cache-control": "no-store"},
-    )
-
-
-@router.api_route(
-    "/view/{sid}/{token}/frame/{scheme}/{host}/{path:path}",
-    include_in_schema=False,
-    methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"],
-)
-async def frame(
-    request: Request, sid: str, token: str, scheme: str, host: str, path: str
-):
-    session = capability(sid, token)
-    url = valid_url(
-        urlunsplit((scheme, host, "/" + path, str(request.query_params), ""))
-    )
-    prefix = view_prefix(request, sid, token)
-    if request.method == "OPTIONS" and request.headers.get(
-        "access-control-request-method"
-    ):
-        return Response(
-            headers={
-                "access-control-allow-origin": "*",
-                "access-control-allow-methods": "GET,POST,PUT,PATCH,DELETE,HEAD,OPTIONS",
-                "access-control-allow-headers": request.headers.get(
-                    "access-control-request-headers", ""
-                ),
-            }
-        )
-    headers = {
-        k: v
-        for k, v in request.headers.items()
-        if k.lower()
-        not in HOP
-        | {
-            "host",
-            "cookie",
-            "authorization",
-            "accept-encoding",
-            "content-length",
-            "origin",
-            "referer",
-        }
-        and not k.lower().startswith("x-")
-    }
-    headers["accept-encoding"] = "gzip, deflate"
-    if request.headers.get("origin"):
-        headers["origin"] = f"{scheme}://{host}"
-    client = profiles[session.owner]
-    body = request.stream() if request.headers.get("content-length") or request.headers.get("transfer-encoding") else None
-    try:
-        upstream = await client.send(
-            client.build_request(
-                request.method, url, headers=headers, content=body
-            ),
-            stream=True,
-        )
-    except httpx.HTTPError as exc:
-        raise HTTPException(502, "Cannot connect to this website") from exc
-    output_headers = response_headers(upstream)
-    if location := upstream.headers.get("location"):
-        output_headers["location"] = proxy_path(prefix, urljoin(url, location))
-    content_type = upstream.headers.get("content-type", "")
-    rewrite = any(
-        t in content_type
-        for t in ("text/html", "application/xhtml", "text/css", "javascript")
-    )
-    if rewrite:
-        try:
-            data = bytearray()
-            async for chunk in upstream.aiter_bytes():
-                data.extend(chunk)
-                if len(data) > 16 * 1024 * 1024:
-                    raise HTTPException(413, "Browser resource exceeds 16 MiB")
-            text = data.decode(upstream.encoding or "utf-8", errors="replace")
-            if "html" in content_type:
-                text = rewrite_html(text, url, prefix, url)
-            elif "css" in content_type:
-                text = rewrite_css(text, url, prefix)
-            else:
-                text = rewrite_javascript(text, url, prefix)
-            output_headers["content-type"] = (
-                content_type.split(";")[0] + "; charset=utf-8"
-            )
-            return Response(
-                text, status_code=upstream.status_code, headers=output_headers
-            )
-        finally:
-            await upstream.aclose()
-
-    async def stream():
-        try:
-            async for chunk in upstream.aiter_bytes():
-                yield chunk
-        finally:
-            await upstream.aclose()
-
-    return StreamingResponse(
-        stream(), status_code=upstream.status_code, headers=output_headers
-    )
-
-
-@router.websocket("/view/{sid}/{token}/ws")
-async def proxy_socket(ws: WebSocket, sid: str, token: str):
-    try:
-        session = capability(sid, token)
-    except HTTPException:
-        await ws.close(code=4004)
-        return
-    await ws.accept()
-    session.peers.add(ws)
-    tasks = []
-    try:
-        message = await asyncio.wait_for(ws.receive_json(), 10)
-        url = str(message.get("url", ""))
-        parsed = urlsplit(url)
-        if parsed.scheme not in ("ws", "wss"):
-            raise ValueError("Invalid WebSocket URL")
-        http_url = valid_url(
-            urlunsplit(
-                (
-                    "https" if parsed.scheme == "wss" else "http",
-                    parsed.netloc,
-                    parsed.path,
-                    parsed.query,
-                    "",
-                )
-            )
-        )
-        protocols = message.get("protocols") or []
-        if isinstance(protocols, str):
-            protocols = [protocols]
-        prepared = profiles[session.owner].build_request("GET", http_url)
-        headers = (
-            {"cookie": prepared.headers["cookie"]}
-            if "cookie" in prepared.headers
-            else None
-        )
-        async with websockets.connect(
-            url,
-            subprotocols=protocols,
-            additional_headers=headers,
-            max_size=16 * 1024 * 1024,
-        ) as upstream:
-            await ws.send_json({"type": "open", "protocol": upstream.subprotocol or ""})
-
-            async def send():
-                while True:
-                    msg = await ws.receive()
-                    if msg["type"] == "websocket.disconnect":
-                        return
-                    await upstream.send(
-                        msg.get("bytes")
-                        if msg.get("bytes") is not None
-                        else msg["text"]
-                    )
-
-            async def receive():
-                async for msg in upstream:
-                    await (
-                        ws.send_bytes(msg)
-                        if isinstance(msg, bytes)
-                        else ws.send_text(msg)
-                    )
-
-            tasks = [asyncio.create_task(send()), asyncio.create_task(receive())]
-            await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-    except (
-        WebSocketDisconnect,
-        ValueError,
-        TimeoutError,
-        httpx.HTTPError,
-        websockets.WebSocketException,
-    ):
-        with contextlib.suppress(Exception):
-            await ws.close(code=1011)
-    finally:
-        session.peers.discard(ws)
-        with contextlib.suppress(Exception):
-            await ws.close()
-        for task in tasks:
-            task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 @router.websocket("/view/{sid}/{token}/stream")
@@ -525,7 +252,7 @@ def current(request, session_id=None):
     if not candidates:
         raise HTTPException(
             404,
-            "No Browser tab is open in this chat. Open a Browser tab from the + menu.",
+            "No Browser tab is open in this chat. Open one with create.",
         )
     selected = max(candidates, key=lambda s: (s.active, s.last_used, s.touched))
     return owned(request, selected.id)
@@ -535,11 +262,6 @@ def current(request, session_id=None):
 async def browser_page(request, session_id=None):
     session = current(request, session_id)
     async with session.lock:
-        if session.mode != "chrome" or session.chrome is None:
-            raise HTTPException(
-                409,
-                "This Browser tab is in Proxy mode. Switch that tab to Chrome to control it.",
-            )
         chrome = session.chrome
         if chrome.detached or chrome.host.reader.done():
             raise HTTPException(409, "Chrome tab disconnected. Reopen this browser tab.")
@@ -565,71 +287,6 @@ async def image(chrome):
     return Response(base64.b64decode(result["data"]), media_type="image/png")
 
 
-@router.get(
-    "/tabs", operation_id="browser_tabs", summary="List the user's open Browser tabs", dependencies=[Depends(verify_api_key)]
-)
-async def tabs(request: Request):
-    """List this user's open browser tabs in this chat, including their session IDs,
-    URLs, titles, and modes. The selected tab is the active browser tab, or the
-    last-used browser tab when hidden.
-    """
-    candidates = visible_sessions(request)
-    for session in candidates:
-        async with session.lock:
-            if session.chrome:
-                await session.chrome.state()
-    selected = current(request).id if candidates else None
-    return {
-        "current_session_id": selected,
-        "tabs": [
-            {
-                "session_id": s.id,
-                "url": s.url,
-                "title": s.title,
-                "mode": s.mode,
-                "active": s.active,
-                "selected": s.id == selected,
-            }
-            for s in candidates
-        ],
-    }
-
-
-@router.get(
-    "/snapshot",
-    operation_id="browser_snapshot",
-    dependencies=[Depends(verify_api_key)],
-    summary="Read the current Browser tab",
-)
-async def snapshot(
-    request: Request, session_id: str | None = Query(default=None, max_length=128)
-):
-    """Return the page's accessibility tree with text, roles, values, states, and
-    element refs such as @e1 for browser_action. Defaults to the active browser tab,
-    or the last-used browser tab when hidden. Accepts a session_id from browser_tabs.
-    """
-    async with browser_page(request, session_id) as chrome:
-        return await chrome.snapshot()
-
-
-@router.get(
-    "/screenshot",
-    operation_id="browser_screenshot",
-    dependencies=[Depends(verify_api_key)],
-    summary="Capture a Browser tab image",
-)
-async def screenshot(
-    request: Request, session_id: str | None = Query(default=None, max_length=128)
-):
-    """Return a PNG for visual inspection of layouts, canvas, and other page graphics.
-    Defaults to the active
-    browser tab, or the last-used browser tab when hidden. Accepts a session_id
-    from browser_tabs. Action coordinates are pixels in the returned image.
-    """
-    async with browser_page(request, session_id) as chrome:
-        return await image(chrome)
-
-
 ActionType = Literal[
     "navigate",
     "back",
@@ -651,7 +308,7 @@ class Action(BaseModel):
     action: ActionType
     ref: str | None = Field(
         default=None, pattern=r"^@?e[0-9]+$", max_length=64,
-        description="Element ref from browser_snapshot, e.g. @e1",
+        description="Element ref from view, e.g. @e1",
     )
     x: int | None = Field(default=None, ge=0, le=16384)
     y: int | None = Field(default=None, ge=0, le=16384)
@@ -690,14 +347,22 @@ class Action(BaseModel):
         return self
 
 
-class ActionRequest(BaseModel):
+class ManageBrowserRequest(BaseModel):
     model_config = {"extra": "forbid"}
 
-    session_id: str | None = Field(default=None, max_length=128)
-    actions: list[Action] = Field(
-        min_length=1,
+    method: Literal["view", "screenshot", "create", "update", "delete"]
+    session_id: str | None = Field(
+        default=None,
+        max_length=128,
+        description="Browser tab from view or create. Required for delete; otherwise defaults to the active tab, or the last-used tab when hidden. Not for create.",
+    )
+    url: str | None = Field(
+        default=None, max_length=16384, description="Page to open in the new tab, for create"
+    )
+    actions: list[Action] | None = Field(
+        default=None,
         max_length=50,
-        description="Actions to run in order in one tab, with one final accessibility snapshot.",
+        description="1-50 actions for update, run in order in one tab.",
     )
 
 
@@ -858,29 +523,8 @@ async def perform_action(chrome, body):
     await asyncio.sleep(0.1)
 
 
-@router.post(
-    "/action",
-    operation_id="browser_action",
-    dependencies=[Depends(verify_api_key)],
-    summary="Interact with the user's Browser tab",
-)
-async def action(request: Request, body: ActionRequest):
-    """Batch known steps in one call; stop when you need a fresh observation.
-    Executes 1–50 actions in one tab and returns one final accessibility snapshot.
-    Refs may expire after page changes.
-    Each item can navigate, click, drag, scroll, type, or press a key in the
-    existing Chrome browser tab using refs from browser_snapshot. Typing with a ref
-    replaces that input's contents; without a ref it types into the focused element.
-    Pixel coordinates from browser_screenshot are also supported for visual targets.
-    Defaults to the active tab, or the last-used browser tab when hidden. Set a
-    session_id from browser_tabs at the top level to target one tab for the batch.
-    Batches stop on failure and report completed_actions and failed_action_index
-    (zero-based, null if only the final snapshot failed). Completed actions are
-    not rolled back; the failed action may also have taken effect. Inspect the
-    page before retrying, and do not blindly replay the batch.
-    """
-    actions = body.actions
-    async with browser_page(request, body.session_id) as chrome:
+async def run_actions(request, session_id, actions):
+    async with browser_page(request, session_id) as chrome:
         # Reject invalid input anywhere in the batch before acting on the page.
         for item in actions:
             for x, y in ((item.x, item.y), (item.to_x, item.to_y)):
@@ -905,3 +549,65 @@ async def action(request: Request, body: ActionRequest):
                     "error": exc.detail if isinstance(exc, HTTPException) else str(exc),
                 },
             ) from exc
+
+
+@router.post(
+    "/manage",
+    operation_id="manage_browser",
+    dependencies=[Depends(verify_api_key)],
+    summary="Use the Browser tabs of this chat",
+)
+async def manage_browser(
+    request: Request, body: ManageBrowserRequest, fs: UserFS = Depends(get_filesystem)
+):
+    """View, screenshot, create, update or delete a Browser tab: a Chrome tab shared with the user.
+
+    view returns the page's accessibility tree with text, roles, values, states and element refs such as @e1, plus every tab open in this chat.
+    screenshot returns a PNG for layouts, canvas and other page graphics. Action coordinates are pixels in that image.
+    create opens a new tab, at url when given, and returns its session_id and page.
+    update runs actions in an existing tab and returns the page once they finish. Each action can navigate, click, drag, scroll, type or press a key. Batch known steps in one call; stop when you need a fresh observation.
+    delete closes the tab.
+
+    Refs may expire after page changes. Typing with a ref replaces that input's contents; without a ref it types into the focused element.
+    A batch stops on failure and reports completed_actions and failed_action_index (zero-based, null if only the final view failed). Completed actions are not rolled back, and the failed action may also have taken effect. View the page before retrying, and do not blindly replay the batch.
+    """
+    if body.method == "create":
+        session = sessions[(await create(request, CreateSession(url=body.url or ""), fs))["id"]]
+        # Later calls without a session_id mean the tab just opened.
+        await update(request, session.id, UpdateSession(active=True))
+        if session.chrome.navigation:
+            await session.chrome.navigation
+            await asyncio.sleep(0.1)
+        async with browser_page(request, session.id) as chrome:
+            page = await chrome.snapshot()
+            return {**page, "error": chrome.error} if chrome.error else page
+
+    if body.method == "delete":
+        if not body.session_id:
+            raise HTTPException(400, "Delete requires the session_id of the tab to close")
+        return await close(request, body.session_id)
+
+    if body.method == "update":
+        if not body.actions:
+            raise HTTPException(400, "Update requires actions")
+        return await run_actions(request, body.session_id, body.actions)
+
+    if body.method == "screenshot":
+        async with browser_page(request, body.session_id) as chrome:
+            return await image(chrome)
+
+    open_tabs = visible_sessions(request)
+    if not open_tabs:
+        return {"tabs": []}
+    async with browser_page(request, body.session_id) as chrome:
+        page = await chrome.snapshot()
+    for session in open_tabs:
+        with contextlib.suppress(RuntimeError):
+            await session.chrome.state()
+    return {
+        "tabs": [
+            {"session_id": s.id, "url": s.url, "title": s.title, "active": s.active}
+            for s in open_tabs
+        ],
+        **page,
+    }

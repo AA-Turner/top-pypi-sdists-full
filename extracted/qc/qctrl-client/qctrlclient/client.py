@@ -369,7 +369,9 @@ def _prepare_transport_args(
         transport_options,
         url=url,
         headers=headers or {},
-        timeout=timeout,
+        # NOTE: gql uses httpx2 instead of httpx when it is installed, and each library rejects
+        # the other's `Timeout`. Both accept a tuple.
+        timeout=(timeout.connect, timeout.read, timeout.write, timeout.pool),
         event_hooks=event_hooks,
     )
 

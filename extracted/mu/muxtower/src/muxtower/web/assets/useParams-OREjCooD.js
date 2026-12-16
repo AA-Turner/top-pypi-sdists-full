@@ -1,1 +1,0 @@
-import{kr as e}from"./time-BFgMTNBD.js";var t=`__root__`;function n(t){return e({from:t.from,shouldThrow:t.shouldThrow,structuralSharing:t.structuralSharing,strict:t.strict,select:e=>{let n=t.strict===!1?e.params:e._strictParams;return t.select?t.select(n):n}})}export{t as n,n as t};

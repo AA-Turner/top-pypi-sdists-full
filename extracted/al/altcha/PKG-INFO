@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: altcha
-Version: 2.5.0
+Version: 2.6.0
 Summary: A library for creating and verifying challenges for ALTCHA.
 Home-page: https://github.com/altcha-org/altcha-lib-py
 Author: Daniel Regeci
@@ -426,7 +426,9 @@ Creates a new v1 challenge.
 
 Verifies a server signature with the v1 API. Returns `(verified, data, error)`, where `data`
 exposes the known fields (`classification`, `expire`, `fields`, `fieldsHash`, `score`, …)
-as attributes. Prefer `verify_server_signature`.
+as attributes. `verified` requires a valid signature, an unexpired `expire`, and `verified`
+set to `true` (or `1`) in both the payload and the signed verification data. Prefer
+`verify_server_signature`.
 
 #### `verify_solution_v1(payload, hmac_secret, check_expires) → (bool, str | None)`
 

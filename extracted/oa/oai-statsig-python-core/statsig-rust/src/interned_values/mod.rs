@@ -1,6 +1,7 @@
 pub use interned_store::{
-    InternedStore, MmapArtifactSnapshot, MmapArtifactState, MmapPreloadFailure, MmapPreloadOptions,
-    MmapPreloadReport, MmapReaderMemorySnapshot, MmapSyncCursor, MmapWriteOutcome,
+    InternedStore, MmapArtifactSnapshot, MmapArtifactState, MmapPreloadFailure, MmapPreloadFormat,
+    MmapPreloadOptions, MmapPreloadReport, MmapReaderMemorySnapshot, MmapSyncCursor,
+    MmapWriteOptions, MmapWriteOutcome,
 };
 
 /// Current full-graph interned mmap format emitted by the SDK writer.

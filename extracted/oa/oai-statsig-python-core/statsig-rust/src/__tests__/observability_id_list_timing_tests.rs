@@ -1,4 +1,6 @@
-use crate::id_lists_adapter::id_list_load_timing::{Phase, measure, time_list_load};
+use crate::id_lists_adapter::id_list_load_timing::{
+    Phase, measure, record_response_format, time_list_load,
+};
 use crate::observability::observability_client_adapter::{MetricType, ObservabilityEvent};
 use crate::observability::ops_stats::{OpsStatsEvent, OpsStatsForInstance};
 use crate::{ObservabilityClient, OpsStatsEventObserver};
@@ -72,6 +74,7 @@ async fn id_list_summary_exports_both_metric_families_with_independent_tags() {
     let mut events = ops.subscribe_for_test();
     time_list_load(&ops, "members", true, async {
         measure(Phase::HttpBody, || {});
+        record_response_format(true);
         measure(Phase::ParsePublish, || measure(Phase::Processing, || {}));
         Ok(true)
     })
@@ -91,6 +94,7 @@ async fn id_list_summary_exports_both_metric_families_with_independent_tags() {
         assert_eq!(tags["mode"], "lazy");
         assert_eq!(tags["outcome"], "success");
         assert_eq!(tags["list_name"], "members");
+        assert_eq!(tags["response_format"], "prebuilt_ef");
         let phase = tags["phase"].as_str();
         assert_eq!(
             metric.metric_name,

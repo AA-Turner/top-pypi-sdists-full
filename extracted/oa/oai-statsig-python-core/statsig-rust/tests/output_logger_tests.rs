@@ -422,3 +422,61 @@ async fn test_custom_logger_no_error_on_multiple_instances() {
     let _ = statsig1.shutdown().await;
     let _ = statsig2.shutdown().await;
 }
+
+#[tokio::test]
+#[serial]
+async fn unavailable_local_downloader_keeps_partial_evaluations_quiet() {
+    for custom in [false, true] {
+        shutdown_output_logger();
+        let logs = Arc::new(MockLogProvider::new());
+        let mut options = StatsigOptions {
+            lazy_load_id_lists: Some(true),
+            disable_network: Some(true),
+            disable_all_logging: Some(true),
+            disable_disk_access: Some(true),
+            output_log_level: Some(LogLevel::Debug),
+            output_logger_provider: Some(logs.clone()),
+            ..Default::default()
+        };
+        if custom {
+            options.id_lists_adapter = Some(Arc::new(
+                statsig_rust::StatsigHttpIdListsAdapter::new("secret-quiet-lists", &options),
+            ));
+        }
+        let sdk = Statsig::new("secret-quiet-lists", Some(Arc::new(options)));
+        sdk.get_context().spec_store.set_values(statsig_rust::SpecsUpdate {
+            data: statsig_rust::networking::ResponseData::from_bytes(serde_json::to_vec(&serde_json::json!({
+                "has_updates": true, "time": 1, "feature_gates": {}, "layer_configs": {},
+                "experiment_to_layer": {},
+                "dynamic_configs": {"config": {
+                    "type": "dynamic_config", "entity": "dynamic_config", "enabled": true,
+                    "salt": "config", "idType": "userID", "defaultValue": {"member": false},
+                    "rules": [{"id": "member", "name": "member", "idType": "userID",
+                               "passPercentage": 100, "conditions": ["member"],
+                               "returnValue": {"member": true}}]
+                }},
+                "condition_map": {"member": {"type": "unit_id", "operator": "in_segment_list",
+                                             "idType": "userID", "targetValue": "missing"}}
+            })).unwrap()),
+            source: statsig_rust::SpecsSource::Adapter("data-store".into()),
+            received_at: 0, source_api: None, has_updates: None,
+        }).unwrap();
+        logs.clear();
+        let user = statsig_rust::StatsigUser::with_user_id("member");
+        for _ in 0..4 {
+            let sync = sdk.get_dynamic_config(&user, "config");
+            let asynchronous = sdk.get_dynamic_config_async(&user, "config").await;
+            for config in [sync, asynchronous] {
+                assert_eq!(config.value["member"], false);
+                assert!(config.details.reason.contains("PartialEvaluation"));
+            }
+        }
+        assert!(
+            logs.get_error_logs().is_empty(),
+            "{:?}",
+            logs.get_error_logs()
+        );
+        sdk.shutdown().await.unwrap();
+        shutdown_output_logger();
+    }
+}

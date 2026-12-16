@@ -136,6 +136,10 @@ def run():
     m1.find('descent').out = True
     m1.find('externalLeading').out = True
 
+    c.find('GetViewStartPixels').findOverload('()').ignore()
+    c.find('GetViewStartPixels.x').out = True
+    c.find('GetViewStartPixels.y').out = True
+
     c.find('GetHandle').type = 'wxUIntPtr*'
     c.find('GetHandle').detailedDoc = [
         """The returned value differs from the C++ version of GetHandle when \
@@ -307,12 +311,25 @@ def run():
     c.find('FindWindowByLabel.parent').default='NULL'
     c.find('FindWindowByName.parent').default='NULL'
 
-    # Transfer ownership of the wx.EvtHandler when pushing/popping them...
-    c.find('PushEventHandler.handler').transfer = True
-    c.find('PopEventHandler').transferBack = True
+    # Transfer ownership of the wx.EvtHandler when pushing/setting it. A
+    # handler created in Python is kept alive until the C++ handler is
+    # deleted, rather than until this window's proxy goes away, since that
+    # may be a temporary one (like the proxies for the internal windows of a
+    # wx.grid.Grid), and the handler's Python overrides would be lost with it.
+    for name in ['PushEventHandler', 'SetEventHandler']:
+        c.find(name).setCppCode_sip(f"""\
+            sipCpp->{name}(handler);
+            PyObject* wrapper = sipConvertFromType(handler, sipType_wxEvtHandler, NULL);
+            if (wrapper && wrapper != Py_None &&
+                    sipIsDerivedClass((sipSimpleWrapper*)wrapper))
+                sipTransferTo(wrapper, Py_None);
+            else
+                sipTransferTo(wrapper, sipSelf);
+            Py_XDECREF(wrapper);
+            """)
 
-    # ...and for Set/RemoveEventHandler too
-    c.find('SetEventHandler.handler').transfer = True
+    # ...and transfer it back when popping/removing it
+    c.find('PopEventHandler').transferBack = True
     c.find('RemoveEventHandler.handler').transferBack = True
 
 
@@ -364,6 +381,7 @@ def run():
     c.addProperty('ToolTip GetToolTip SetToolTip')
     c.addProperty('UpdateClientRect GetUpdateClientRect')
     c.addProperty('UpdateRegion GetUpdateRegion')
+    c.addProperty('ViewStartPixels GetViewStartPixels')
     c.addProperty('Validator GetValidator SetValidator')
     c.addProperty('VirtualSize GetVirtualSize SetVirtualSize')
     c.addProperty('WindowStyle GetWindowStyle SetWindowStyle')

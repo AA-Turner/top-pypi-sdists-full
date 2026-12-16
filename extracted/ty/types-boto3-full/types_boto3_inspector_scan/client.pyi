@@ -79,8 +79,8 @@ class InspectorscanClient(BaseClient):
 
     def scan_sbom(self, **kwargs: Unpack[ScanSbomRequestTypeDef]) -> ScanSbomResponseTypeDef:
         """
-        Scans a provided CycloneDX 1.5 SBOM and reports on any vulnerabilities
-        discovered in that SBOM.
+        Scans a provided CycloneDX 1.5 SBOM and reports on any discovered
+        vulnerabilities.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/inspector-scan/client/scan_sbom.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_inspector_scan/client/#scan_sbom)

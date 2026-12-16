@@ -1,4 +1,5 @@
 pub mod cmab_types;
+pub mod dynamic_config_load_mode;
 pub mod explicit_params;
 pub mod param_store_types;
 pub mod parse_options;

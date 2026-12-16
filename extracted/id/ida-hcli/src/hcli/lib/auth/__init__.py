@@ -10,7 +10,7 @@ from urllib.parse import urlencode
 import httpx
 
 from hcli.env import ENV, OAUTH_REDIRECT_URL, OAUTH_SERVER_PORT
-from hcli.lib.config import config_store
+from hcli.lib.config import ConfigStore, config_store
 from hcli.lib.constants.auth import (
     CONFIG_CREDENTIALS,
     Credentials,
@@ -90,6 +90,33 @@ class GoTrueClient:
         qs = {"provider": provider, "redirect_to": redirect_to, **query_params}
         return GoTrueOAuthResponse(url=f"{self.base_url}/authorize?{urlencode(qs)}")
 
+    def refresh_session(self, refresh_token: str) -> GoTrueSession:
+        """Exchange a refresh token for a new session.
+
+        GoTrue rotates refresh tokens: after this call, `refresh_token` is spent and
+        the returned session holds its replacement.
+
+        Raises:
+            httpx.HTTPError: if the request fails or the server rejects the refresh token.
+            ValueError: if the response is not JSON.
+            KeyError: if the response has no token pair.
+        """
+        resp = httpx.post(
+            f"{self.base_url}/token",
+            params={"grant_type": "refresh_token"},
+            json={"refresh_token": refresh_token},
+            headers=self._headers(self.anon_key),
+        )
+        resp.raise_for_status()
+        data = resp.json()
+        email = (data.get("user") or {}).get("email")
+        # the client keeps no session, so that later login requests send only the anon key
+        return GoTrueSession(
+            access_token=data["access_token"],
+            refresh_token=data["refresh_token"],
+            user=GoTrueUser(email=email) if email else None,
+        )
+
     def sign_in_with_otp(self, params: dict) -> None:
         resp = httpx.post(f"{self.base_url}/otp", json=params, headers=self._headers())
         resp.raise_for_status()
@@ -101,12 +128,16 @@ class GoTrueClient:
         if data.get("access_token"):
             self.set_session(data["access_token"], data.get("refresh_token", ""))
 
-    def sign_out(self) -> None:
-        if self._session:
-            try:
-                httpx.post(f"{self.base_url}/logout", headers=self._headers())
-            except Exception:
-                pass
+    def sign_out(self, access_token: str) -> None:
+        """End the server session of `access_token`, which also revokes its refresh tokens.
+
+        The local scope ends only this session, so the user's logins on other machines continue.
+
+        Raises:
+            httpx.HTTPError: if the request fails or the server rejects the access token.
+        """
+        resp = httpx.post(f"{self.base_url}/logout", params={"scope": "local"}, headers=self._headers(access_token))
+        resp.raise_for_status()
         self._session = None
 
 
@@ -115,14 +146,12 @@ class AuthService:
 
     _instance: "AuthService | None" = None
 
-    def __init__(self):
-        if AuthService._instance is not None:
-            raise RuntimeError("AuthService is a singleton. Use AuthService.instance")
-
-        self.supabase_auth = GoTrueClient(
+    def __init__(self, supabase_auth: GoTrueClient | None = None, store: ConfigStore | None = None):
+        self.supabase_auth = supabase_auth or GoTrueClient(
             base_url=f"{ENV.HCLI_SUPABASE_URL}/auth/v1",
             anon_key=ENV.HCLI_SUPABASE_ANON_KEY,
         )
+        self._store = store or config_store
 
         # Current session state (for active interactive auth)
         self.session: GoTrueSession | None = None
@@ -132,8 +161,12 @@ class AuthService:
 
         # Multi-source auth state
         self._auth_config: CredentialsConfig | None = None
+        # the credentials as loaded, to find the ones that this process changed
+        self._loaded_config = CredentialsConfig()
         self._current_source: Credentials | None = None
         self._forced_credentials: str | None = None  # For --auth-source override
+        # why the login server could not check the current login, e.g. an outage
+        self._login_server_error: str | None = None
 
     @classmethod
     def instance(cls) -> "AuthService":
@@ -161,22 +194,63 @@ class AuthService:
 
     def _load_auth_config(self) -> None:
         """Load credentials configuration."""
-        config_data = config_store.get_object(CONFIG_CREDENTIALS)
-        if config_data:
-            try:
-                self._auth_config = CredentialsConfig(**config_data)
-            except Exception:
-                self._auth_config = CredentialsConfig()
-        else:
-            self._auth_config = CredentialsConfig()
+        self._auth_config = _parse_credentials_config(self._store.get_object(CONFIG_CREDENTIALS)) or CredentialsConfig()
+        self._loaded_config = self._auth_config.model_copy(deep=True)
 
     def _save_auth_config(self) -> None:
-        """Save credentials configuration."""
+        """Save credentials configuration.
+
+        Raises:
+            OSError: if hcli cannot write config.json.
+        """
         if self._auth_config:
-            config_store.set_object(CONFIG_CREDENTIALS, self._auth_config.model_dump())
+            saved = self._store.update_object(CONFIG_CREDENTIALS, self._merge_stored_credentials)
+            self._use_saved_credentials(CredentialsConfig(**saved))
+
+    def _merge_stored_credentials(self, stored: dict | None) -> dict:
+        """Merge the changes of this process into the credentials that config.json holds now.
+
+        Another hcli process can renew, add or remove credentials while this one runs. GoTrue
+        rotates refresh tokens, so writing back what this process loaded would replace a renewed
+        login with a spent refresh token, or bring back a login that the user removed.
+        """
+        assert self._auth_config is not None
+        # if hcli cannot parse the stored credentials, it keeps the ones that it loaded
+        merged = _parse_credentials_config(stored) or self._auth_config.model_copy(deep=True)
+        loaded = self._loaded_config
+        for name in loaded.credentials.keys() | self._auth_config.credentials.keys():
+            ours = self._auth_config.credentials.get(name)
+            if _get_login(ours) == _get_login(loaded.credentials.get(name)):
+                stored_source = merged.credentials.get(name)
+                if ours and stored_source and _is_same_account(stored_source, ours):
+                    stored_source.last_used = max(stored_source.last_used, ours.last_used)
+                continue
+            if ours is None:
+                merged.credentials.pop(name, None)
+            else:
+                merged.credentials[name] = ours
+        if self._auth_config.default != loaded.default:
+            merged.default = self._auth_config.default
+        if merged.default not in merged.credentials:
+            merged.default = next(iter(merged.credentials), None)
+        return merged.model_dump()
+
+    def _use_saved_credentials(self, saved: CredentialsConfig) -> None:
+        """Continue with the credentials that config.json holds after a save."""
+        self._auth_config = saved
+        self._loaded_config = saved.model_copy(deep=True)
+        # a command keeps its account, also when another process replaced the entry of the same name
+        current = self._current_source
+        stored_current = saved.credentials.get(current.name) if current else None
+        if current and stored_current and _is_same_account(stored_current, current):
+            self._current_source = stored_current
 
     def _load_current_credentials(self) -> None:
         """Load the current active credentials."""
+        # a session belongs to the credentials it came from, never to the ones loaded now
+        self.session = None
+        self.user = None
+        self._login_server_error = None
         if not self._auth_config:
             return
 
@@ -194,19 +268,114 @@ class AuthService:
 
         # Initialize session for interactive sources
         if self._current_source and self._current_source.type == CredentialType.INTERACTIVE:
+            self._start_interactive_session(self._current_source)
+
+    def _start_interactive_session(self, source: Credentials, retry: bool = True) -> None:
+        """Check the stored access token with the server, and renew it if the server rejects it.
+
+        Another hcli process can renew the same login at the same time. GoTrue spends a refresh
+        token when it renews a login, so before a renewal, and again after the server rejects the
+        refresh token, take the tokens that another process stored, and start again with them once.
+        """
+        if source.token:
             try:
-                if self._current_source.token:
-                    # Validate the stored token against the server
-                    user_response = self.supabase_auth.get_user(self._current_source.token)
-                    if user_response and user_response.user:
-                        self.user = user_response.user
-                        self.session = GoTrueSession(
-                            access_token=self._current_source.token,
-                            refresh_token="",
-                            user=user_response.user,
-                        )
-            except Exception:
-                pass
+                user_response = self.supabase_auth.get_user(source.token)
+            except httpx.HTTPStatusError as e:
+                if e.response.status_code not in (401, 403):
+                    self._set_login_server_error(source, e)
+                    return
+            except (httpx.HTTPError, ValueError) as e:
+                self._set_login_server_error(source, e)
+                return
+            else:
+                if user_response.user:
+                    self.user = user_response.user
+                    self.session = GoTrueSession(access_token=source.token, refresh_token="", user=user_response.user)
+                    return
+        if retry and self._take_tokens_renewed_elsewhere(source):
+            self._start_interactive_session(source, retry=False)
+            return
+        if self._refresh_credentials(source) is False and retry and self._take_tokens_renewed_elsewhere(source):
+            self._start_interactive_session(source, retry=False)
+
+    def _take_tokens_renewed_elsewhere(self, source: Credentials) -> bool:
+        """Take the tokens of `source` that another process stored since this one loaded them.
+
+        Return False if config.json holds no other tokens for the same account.
+        """
+        self._store.reload()
+        stored = _parse_credentials_config(self._store.get_object(CONFIG_CREDENTIALS))
+        stored_source = stored.credentials.get(source.name) if stored else None
+        if (
+            stored_source is None
+            or not _is_same_account(stored_source, source)
+            or stored_source.refresh_token in (None, source.refresh_token)
+        ):
+            return False
+        # mark the entry as loaded, so that the merge on save keeps the change of the other process
+        loaded = self._loaded_config.credentials.get(source.name)
+        for entry in (source, loaded):
+            if entry is not None:
+                entry.token = stored_source.token
+                entry.refresh_token = stored_source.refresh_token
+        logger.debug("using the login of %s that another process renewed", source.email)
+        return True
+
+    def _refresh_credentials(self, source: Credentials) -> bool | None:
+        """Renew the expired interactive login with its refresh token, if it has one.
+
+        Return True if the login is renewed, False if the server rejected the refresh token,
+        and None if hcli did not ask the server or the server failed.
+        """
+        if not source.refresh_token:
+            return None
+        # the server spends the refresh token, so hcli must be able to store its replacement
+        if not self._store.is_writable():
+            logger.debug("cannot renew the login of %s: the config is read-only", source.email)
+            return None
+        try:
+            session = self.supabase_auth.refresh_session(source.refresh_token)
+        except httpx.HTTPStatusError as e:
+            # GoTrue rejects a refresh token that is spent, revoked or unknown with 400
+            if e.response.status_code == 400:
+                logger.debug("could not renew the login of %s: %s", source.email, e)
+                return False
+            self._set_login_server_error(source, e)
+            return None
+        except (httpx.HTTPError, KeyError, ValueError) as e:
+            self._set_login_server_error(source, e)
+            return None
+
+        source.token = session.access_token
+        source.refresh_token = session.refresh_token
+        try:
+            self._save_auth_config()
+        except OSError as e:
+            logger.warning(
+                "could not save the renewed login of %s, so the next command needs a new login: %s", source.email, e
+            )
+        if session.user is None:
+            session.user = GoTrueUser(email=source.email)
+        self.session = session
+        self.user = session.user
+        logger.debug("renewed the login of %s", source.email)
+        return True
+
+    def _set_login_server_error(self, source: Credentials, error: Exception) -> None:
+        if isinstance(error, httpx.HTTPStatusError):
+            reason = f"HTTP {error.response.status_code}"
+        else:
+            reason = str(error) or type(error).__name__
+        logger.debug("could not check the login of %s: %s", source.email, error)
+        self._login_server_error = reason
+
+    def get_login_server_error(self) -> str | None:
+        """Why the login server could not check the current login, or None if it answered."""
+        return self._login_server_error
+
+    def can_store_credentials(self) -> bool:
+        """Whether hcli can save a new login, e.g. False on a read-only config mount."""
+        return self._store.is_writable()
 
     def force_credentials(self, name: str) -> bool:
         """Force a specific credentials for this session."""
@@ -247,7 +416,12 @@ class AuthService:
         self._save_auth_config()
 
     def remove_credentials(self, name: str) -> bool:
-        """Remove an credentials."""
+        """Remove the credentials, and end the server session of an interactive login."""
+        source = self._auth_config.credentials.get(name) if self._auth_config else None
+        if source and source.type == CredentialType.INTERACTIVE:
+            self._take_tokens_renewed_elsewhere(source)
+            if not self._end_server_session(source):
+                logger.warning("could not end the server session of %s", source.email)
         if self._auth_config and self._auth_config.remove_credentials(name):
             self._save_auth_config()
             # Reload current source if we removed the active one
@@ -255,6 +429,31 @@ class AuthService:
                 self._load_current_credentials()
             return True
         return False
+
+    def _end_server_session(self, source: Credentials) -> bool:
+        """End the server session of an interactive login, so that copies of its refresh token stop working.
+
+        The caller first takes the tokens that another process stored, because the tokens that
+        this process loaded can be spent.
+
+        Return False if the session may still be active.
+        """
+        try:
+            if source.token:
+                try:
+                    self.supabase_auth.sign_out(source.token)
+                    return True
+                except httpx.HTTPStatusError as e:
+                    if e.response.status_code not in (401, 403):
+                        raise
+            if not source.refresh_token:
+                return not source.token
+            # GoTrue ends a session only for a valid access token, so renew the expired one first
+            self.supabase_auth.sign_out(self.supabase_auth.refresh_session(source.refresh_token).access_token)
+            return True
+        except (httpx.HTTPError, KeyError, ValueError) as e:
+            logger.debug("could not end the server session of %s: %s", source.email, e)
+            return False
 
     def generate_unique_name(self, base_name: str) -> str:
         """Generate a unique name for an credentials."""
@@ -286,27 +485,8 @@ class AuthService:
 
         if self._current_source.type == CredentialType.KEY:
             return bool(self._current_source.token)
-        elif self._current_source.type == CredentialType.INTERACTIVE:
-            # For interactive auth, check if session is valid by attempting to get user
-            if self.session is not None and self.session.user is not None:
-                return True
-            # If we have credentials but no valid session, try to refresh
-            if self._current_source.token:
-                try:
-                    user_response = self.supabase_auth.get_user(self._current_source.token)
-                    if user_response and user_response.user:
-                        self.user = user_response.user
-                        self.session = GoTrueSession(
-                            access_token=self._current_source.token,
-                            refresh_token="",
-                            user=user_response.user,
-                        )
-                        return True
-                except Exception:
-                    # Token exists but is expired/invalid
-                    return False
-            return False
 
+        # an interactive login has a session only after the server accepted it
         return False
 
     def has_expired_session(self) -> bool:
@@ -323,16 +503,12 @@ class AuthService:
         if self._current_source.type != CredentialType.INTERACTIVE:
             return False
 
-        # Has credentials but session is invalid/expired
-        if self._current_source.token and (self.session is None or self.session.user is None):
-            try:
-                # Try to verify if token is actually expired
-                user_response = self.supabase_auth.get_user(self._current_source.token)
-                return user_response is None or user_response.user is None
-            except Exception:
-                return True
+        # the server did not check the login, so hcli cannot tell if it expired
+        if self._login_server_error is not None:
+            return False
 
-        return False
+        has_login = bool(self._current_source.token or self._current_source.refresh_token)
+        return has_login and (self.session is None or self.session.user is None)
 
     def get_auth_type(self) -> dict[str, str]:
         """Get the type of authentication being used."""
@@ -389,7 +565,7 @@ class AuthService:
 
     # Auth flow methods (updated for multi-source)
     def _create_or_update_interactive_credentials(
-        self, email: str, token: str, name: str | None = None
+        self, email: str, token: str, refresh_token: str | None, name: str | None = None
     ) -> Credentials | None:
         """Create new or update existing interactive credentials for the given email."""
         # Check if interactive credentials already exist for this email
@@ -398,10 +574,19 @@ class AuthService:
             existing_source = self._auth_config.find_credentials_by_email_and_type(email, CredentialType.INTERACTIVE)
 
         if existing_source:
+            self._take_tokens_renewed_elsewhere(existing_source)
+            previous = existing_source.model_copy()
+
             # Update existing credentials with new token
             existing_source.token = token
+            existing_source.refresh_token = refresh_token
             existing_source.update_last_used()
             self._save_auth_config()
+
+            # the new login has its own session, so end the old one that copies of config.json may hold;
+            # only after the save, so that a failed save leaves the user with the old login
+            if previous.token != token and not self._end_server_session(previous):
+                logger.debug("the previous session of %s may still be active", email)
 
             # Set as current/default
             self._current_source = existing_source
@@ -414,7 +599,9 @@ class AuthService:
             source_name = self.generate_unique_name(source_name)
 
             # Create new credentials
-            source = Credentials.create_credentials(source_name, CredentialType.INTERACTIVE, token, email)
+            source = Credentials.create_credentials(
+                source_name, CredentialType.INTERACTIVE, token, email, refresh_token=refresh_token
+            )
             self.add_credentials(source)
 
             # Set as current/default
@@ -427,9 +614,9 @@ class AuthService:
         """Login using OAuth flow and create new credentials."""
         await self._login_flow(prompt=force)
         if self.is_logged_in() and self.session and self.session.user:
-            email = self.session.user.email
-            token = self.session.access_token if self.session else ""
-            return self._create_or_update_interactive_credentials(email, token, name)
+            return self._create_or_update_interactive_credentials(
+                self.session.user.email, self.session.access_token, self.session.refresh_token or None, name
+            )
         return None
 
     async def login_otp(self, email: str, name: str | None = None, force: bool = False) -> bool:
@@ -451,8 +638,9 @@ class AuthService:
                 self.user = session.user
                 self.session = session
 
-                token = session.access_token
-                return self._create_or_update_interactive_credentials(email, token, name)
+                return self._create_or_update_interactive_credentials(
+                    email, session.access_token, session.refresh_token or None, name
+                )
         except Exception:
             pass
         return None
@@ -489,10 +677,7 @@ class AuthService:
             return None
 
     def logout_current(self) -> None:
-        """Logout from current session (for interactive auth)."""
-        if self._current_source and self._current_source.type == CredentialType.INTERACTIVE:
-            self.supabase_auth.sign_out()
-
+        """Forget the current session in this process. This does not change the stored credentials."""
         self.session = None
         self.user = None
 
@@ -654,6 +839,28 @@ class AuthService:
             from hcli.lib.console import console
 
             console.print("Login timeout or failed")
+
+
+def _parse_credentials_config(data: dict | None) -> CredentialsConfig | None:
+    """Parse the stored credentials: empty if there are none, None if they are invalid."""
+    if not data:
+        return CredentialsConfig()
+    try:
+        return CredentialsConfig(**data)
+    except Exception:
+        return None
+
+
+def _is_same_account(a: Credentials, b: Credentials) -> bool:
+    """Whether two credentials log in to the same account, also with different tokens."""
+    return (a.type, a.email) == (b.type, b.email)
+
+
+def _get_login(source: Credentials | None) -> tuple[str, str, str | None, str | None] | None:
+    """The fields that identify a login, without the timestamps that every command updates."""
+    if source is None:
+        return None
+    return (source.type, source.email, source.token, source.refresh_token)
 
 
 # Global auth service instance accessor

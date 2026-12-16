@@ -31,7 +31,7 @@ if TYPE_CHECKING:
     from autumn_sdk.analytics import Analytics
     from autumn_sdk.approval_rules import ApprovalRules
     from autumn_sdk.auth import Auth
-    from autumn_sdk.balances import Balances
+    from autumn_sdk.balances_sdk import BalancesSDK
     from autumn_sdk.billing import Billing
     from autumn_sdk.customers import Customers
     from autumn_sdk.entities import Entities
@@ -43,7 +43,8 @@ if TYPE_CHECKING:
     from autumn_sdk.licenses import Licenses
     from autumn_sdk.logs import Logs
     from autumn_sdk.migrations import Migrations
-    from autumn_sdk.plans import Plans
+    from autumn_sdk.organization import Organization
+    from autumn_sdk.plans_sdk import PlansSDK
     from autumn_sdk.platform import Platform
     from autumn_sdk.referrals import Referrals
     from autumn_sdk.rewards_sdk import RewardsSDK
@@ -54,10 +55,10 @@ if TYPE_CHECKING:
 class Autumn(BaseSDK):
     accounts: "Accounts"
     customers: "Customers"
-    plans: "Plans"
+    plans: "PlansSDK"
     features: "Features"
     billing: "Billing"
-    balances: "Balances"
+    balances: "BalancesSDK"
     events: "Events"
     logs: "Logs"
     analytics: "Analytics"
@@ -74,13 +75,14 @@ class Autumn(BaseSDK):
     webhooks: "Webhooks"
     approval_rules: "ApprovalRules"
     migrations: "Migrations"
+    organization: "Organization"
     _sub_sdk_map = {
         "accounts": ("autumn_sdk.accounts", "Accounts"),
         "customers": ("autumn_sdk.customers", "Customers"),
-        "plans": ("autumn_sdk.plans", "Plans"),
+        "plans": ("autumn_sdk.plans_sdk", "PlansSDK"),
         "features": ("autumn_sdk.features", "Features"),
         "billing": ("autumn_sdk.billing", "Billing"),
-        "balances": ("autumn_sdk.balances", "Balances"),
+        "balances": ("autumn_sdk.balances_sdk", "BalancesSDK"),
         "events": ("autumn_sdk.events", "Events"),
         "logs": ("autumn_sdk.logs", "Logs"),
         "analytics": ("autumn_sdk.analytics", "Analytics"),
@@ -97,6 +99,7 @@ class Autumn(BaseSDK):
         "webhooks": ("autumn_sdk.webhooks", "Webhooks"),
         "approval_rules": ("autumn_sdk.approval_rules", "ApprovalRules"),
         "migrations": ("autumn_sdk.migrations", "Migrations"),
+        "organization": ("autumn_sdk.organization", "Organization"),
     }
 
     def __init__(

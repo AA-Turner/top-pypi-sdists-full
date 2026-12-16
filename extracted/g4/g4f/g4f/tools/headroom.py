@@ -22,7 +22,7 @@ from ..typing import Messages
 from .. import debug
 
 _AVAILABLE: Optional[bool] = None
-_COMPRESS_FUNC = None  # type: Optional[Any]
+_COMPRESS_FUNC = None  # type: Any
 
 
 def _detect() -> Tuple[bool, Any]:
@@ -42,7 +42,7 @@ def _detect() -> Tuple[bool, Any]:
         return _AVAILABLE, _COMPRESS_FUNC
 
     try:
-        from headroom import compress  # type: ignore
+        from headroom import compress
 
         _COMPRESS_FUNC = compress
         _AVAILABLE = True

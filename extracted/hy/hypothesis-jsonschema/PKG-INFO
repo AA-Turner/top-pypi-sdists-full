@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: hypothesis-jsonschema
-Version: 0.23.2
+Version: 0.23.3
 Summary: Generate test data from JSON schemata with Hypothesis
 Home-page: https://github.com/Zac-HD/hypothesis-jsonschema
 Author: Zac Hatfield-Dodds
@@ -25,7 +25,7 @@ Classifier: Typing :: Typed
 Requires-Python: >=3.11
 Description-Content-Type: text/markdown
 License-File: LICENSE
-Requires-Dist: hypothesis>=6.170.10
+Requires-Dist: hypothesis>=6.172.0
 Requires-Dist: jsonschema>=4.18.0
 Dynamic: author
 Dynamic: author-email

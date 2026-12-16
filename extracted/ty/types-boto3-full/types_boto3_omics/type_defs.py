@@ -2544,6 +2544,8 @@ class GetRunTaskResponseTypeDef(TypedDict):
     failureReason: str
     imageDetails: ImageDetailsTypeDef
     uuid: str
+    networkingMode: NetworkingModeType
+    configuration: ConfigurationDetailsTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
 
 

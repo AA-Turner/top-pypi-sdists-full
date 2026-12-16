@@ -35,6 +35,7 @@ class ConnectorType(str, Enum):
     SNOWFLAKE = 'snowflake'
     DATABRICKS = 'databricks'
     AZUREBLOB = 'AzureBlob'
+    GOOGLE_CLOUD_TRACE = 'google_cloud_trace'
 
     @classmethod
     def from_json(cls, json_str: str) -> Self:

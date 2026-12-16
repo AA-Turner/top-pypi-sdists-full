@@ -4718,7 +4718,7 @@ def isreal(x):
 
 class Kron(Operation):
     def call(self, x1, x2):
-        return backend.ops.numpy.kron(x1, x2)
+        return _kron(x1, x2)
 
     def compute_output_spec(self, x1, x2):
         # As in NumPy, the input of lower rank gets leading dimensions of 1.
@@ -4754,7 +4754,36 @@ def kron(x1, x2):
     """
     if any_symbolic_tensors((x1, x2)):
         return Kron().symbolic_call(x1, x2)
-    return backend.ops.numpy.kron(x1, x2)
+    return _kron(x1, x2)
+
+
+def _kron(x1, x2):
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "kron"
+    ):
+        return backend.ops.numpy.kron(x1, x2)
+    if not isinstance(x1, (int, float)):
+        x1 = backend.ops.convert_to_tensor(x1)
+    if not isinstance(x2, (int, float)):
+        x2 = backend.ops.convert_to_tensor(x2)
+    dtype = dtypes.result_type(
+        getattr(x1, "dtype", type(x1)), getattr(x2, "dtype", type(x2))
+    )
+    x1 = backend.ops.convert_to_tensor(x1, dtype)
+    x2 = backend.ops.convert_to_tensor(x2, dtype)
+    for _ in range(len(x2.shape) - len(x1.shape)):
+        x1 = backend.ops.numpy.expand_dims(x1, 0)
+    for _ in range(len(x1.shape) - len(x2.shape)):
+        x2 = backend.ops.numpy.expand_dims(x2, 0)
+    ndim = len(x1.shape)
+    output_shape = [
+        a * b for a, b in zip(backend.ops.shape(x1), backend.ops.shape(x2))
+    ]
+    x1 = backend.ops.numpy.expand_dims(x1, tuple(range(1, 2 * ndim, 2)))
+    x2 = backend.ops.numpy.expand_dims(x2, tuple(range(0, 2 * ndim, 2)))
+    return backend.ops.numpy.reshape(
+        backend.ops.numpy.multiply(x1, x2), output_shape
+    )
 
 
 def _lcm(x1, x2):
@@ -4815,7 +4844,17 @@ def lcm(x1, x2):
 
 class Ldexp(ElementwiseBinaryOperation):
     call_fn = backend.ops.numpy.ldexp
-    promote_to_float = True
+
+    def compute_output_spec(self, x1, x2):
+        output = super().compute_output_spec(x1, x2)
+        # The integer exponents in `x2` don't change the dtype, as in JAX.
+        dtype = dtypes.result_type(getattr(x1, "dtype", type(x1)))
+        return KerasTensor(
+            output.shape,
+            dtype=dtypes.promote_to_float_dtype(dtype),
+            sparse=output.sparse,
+            ragged=output.ragged,
+        )
 
 
 @keras_export(["keras.ops.ldexp", "keras.ops.numpy.ldexp"])
@@ -9618,9 +9657,7 @@ class Trapezoid(Operation):
         self.axis = axis
 
     def call(self, y):
-        return backend.ops.numpy.trapezoid(
-            y, x=self.x, dx=self.dx, axis=self.axis
-        )
+        return _trapezoid(y, x=self.x, dx=self.dx, axis=self.axis)
 
     def compute_output_spec(self, y):
         out_shape = list(y.shape)
@@ -9651,7 +9688,33 @@ def trapezoid(y, x=None, dx=1.0, axis=-1):
     """
     if any_symbolic_tensors((y,)):
         return Trapezoid(x=x, dx=dx, axis=axis).symbolic_call(y)
-    return backend.ops.numpy.trapezoid(y, x=x, dx=dx, axis=axis)
+    return _trapezoid(y, x=x, dx=dx, axis=axis)
+
+
+def _trapezoid(y, x=None, dx=1.0, axis=-1):
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "trapezoid"
+    ):
+        return backend.ops.numpy.trapezoid(y, x=x, dx=dx, axis=axis)
+    y = backend.ops.convert_to_tensor(y)
+    dtype = dtypes.promote_to_float_dtype(y.dtype)
+    y = backend.ops.cast(y, dtype)
+    if x is None:
+        dx = backend.ops.convert_to_tensor(dx, dtype=dtype)
+    else:
+        x = backend.ops.convert_to_tensor(x, dtype=dtype)
+        if len(x.shape) == 1:
+            dx = backend.ops.numpy.diff(x)
+        else:
+            dx = backend.ops.numpy.moveaxis(
+                backend.ops.numpy.diff(x, axis=axis), axis, -1
+            )
+    y = backend.ops.numpy.moveaxis(y, axis, -1)
+    y = backend.ops.numpy.add(y[..., 1:], y[..., :-1])
+    return backend.ops.numpy.multiply(
+        backend.ops.numpy.sum(backend.ops.numpy.multiply(dx, y), axis=-1),
+        0.5,
+    )
 
 
 class Mean(Operation):
@@ -10121,7 +10184,7 @@ def _correlate(x1, x2, mode="valid"):
 
 class Select(Operation):
     def call(self, condlist, choicelist, default=0):
-        return backend.ops.numpy.select(condlist, choicelist, default)
+        return _select(condlist, choicelist, default)
 
     def compute_output_spec(self, condlist, choicelist, default=0):
         # `select` broadcasts every array in `condlist` and `choicelist` (and
@@ -10192,9 +10255,38 @@ def select(condlist, choicelist, default=0):
             f"condlist = {condlist}, "
             f"choicelist = {choicelist}"
         )
+    if len(condlist) != len(choicelist):
+        raise ValueError(
+            "condlist and choicelist must have the same length. Received: "
+            f"len(condlist) = {len(condlist)}, "
+            f"len(choicelist) = {len(choicelist)}"
+        )
     if any_symbolic_tensors(condlist + choicelist + [default]):
         return Select().symbolic_call(condlist, choicelist, default)
-    return backend.ops.numpy.select(condlist, choicelist, default)
+    return _select(condlist, choicelist, default)
+
+
+def _select(condlist, choicelist, default=0):
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "select"
+    ):
+        return backend.ops.numpy.select(condlist, choicelist, default)
+    choicelist = [
+        x if isinstance(x, (int, float)) else backend.ops.convert_to_tensor(x)
+        for x in choicelist
+    ]
+    if not isinstance(default, (int, float)):
+        default = backend.ops.convert_to_tensor(default)
+    dtype = dtypes.result_type(
+        *[getattr(x, "dtype", type(x)) for x in choicelist],
+        getattr(default, "dtype", type(default)),
+    )
+    output = backend.ops.cast(default, dtype)
+    for condition, x in reversed(list(zip(condlist, choicelist))):
+        output = backend.ops.numpy.where(
+            condition, backend.ops.cast(x, dtype), output
+        )
+    return output
 
 
 class Slogdet(Operation):

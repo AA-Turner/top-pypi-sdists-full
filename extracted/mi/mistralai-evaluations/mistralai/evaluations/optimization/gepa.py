@@ -65,7 +65,7 @@ def _is_perfect(candidate: Candidate, size: int) -> bool:
         candidate.passed_goals
         and candidate.aggregate >= _CEILING
         and len(scores) == size
-        and all(score >= _CEILING for score in scores)
+        and all(score is not None and score >= _CEILING for score in scores)
     )
 
 

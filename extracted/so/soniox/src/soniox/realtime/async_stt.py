@@ -8,15 +8,11 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from types import TracebackType
 from typing import TYPE_CHECKING
 
-from websockets import connect as async_ws_connect
-from websockets.exceptions import (
-    ConnectionClosed,
-    InvalidStatus,
-    WebSocketException,
-)
+from websockets.exceptions import ConnectionClosed
 
 from ..errors import SonioxRealtimeError, SonioxValidationError
 from ..types.realtime import RealtimeControlType, RealtimeEvent, RealtimeSTTConfig
+from ._constants import END_AUDIO
 from ._reconnect import (
     CLOSE_DIAL_TIMEOUT_SEC,
     MAX_RESUMES_WITHOUT_A_FRAME,
@@ -25,12 +21,17 @@ from ._reconnect import (
     Ending,
     Reconnect,
 )
+from ._transport import (
+    HandshakeRejectedError,
+    as_bytes,
+    async_connect,
+    async_recv,
+)
 from ._utils import (
     DEFAULT_CONNECT_TIMEOUT_SEC,
     DEFAULT_IDLE_TIMEOUT_MS,
     KEEP_ALIVE_INTERVAL_SEC,
     KeepaliveTask,
-    auth_headers,
     validate_connect_timeout_sec,
 )
 
@@ -126,11 +127,7 @@ class AsyncRealtimeSTTSession:
                 If the WebSocket connection or session initialization fails.
         """
         try:
-            self._ws = await async_ws_connect(
-                self._url,
-                open_timeout=self._connect_timeout_sec,
-                additional_headers=auth_headers(self._api_key),
-            )
+            self._ws = await async_connect(self._url, self._api_key, self._connect_timeout_sec)
         except TimeoutError as exc:
             raise SonioxRealtimeError("Connection timed out") from exc
         except Exception as exc:
@@ -202,7 +199,7 @@ class AsyncRealtimeSTTSession:
                 # `finish()` already said so; saying it twice is a second
                 # message the server counts and would be resent on a reconnect.
                 self._end_audio()
-                await self._ws.send("")
+                await self._ws.send(END_AUDIO)
         except Exception:
             pass
         finally:
@@ -246,9 +243,13 @@ class AsyncRealtimeSTTSession:
 
         Accepts either a single bytes object or an async iterator yielding
         byte chunks (e.g. from `throttle_audio_async`). If `finish=True`
-        (the default), an end-of-audio signal is sent after the last chunk;
-        pass `finish=False` when you intend to send more audio later in the
-        same session.
+        (the default), an end-of-audio signal is sent after the last chunk,
+        whichever of the two was passed; pass `finish=False` when you intend
+        to send more audio later in the same session.
+
+        Without that signal the stream runs to its idle timeout, billed on
+        wall clock and holding a concurrent request slot.
+        docs: api-reference/stt/websocket-api.mdx#ending-the-stream
 
         Args:
             chunks: Raw bytes or an async iterator of byte chunks.
@@ -256,11 +257,9 @@ class AsyncRealtimeSTTSession:
         """
         if isinstance(chunks, bytes):
             await self.send_byte_chunk(chunks)
-            return
-
-        async for chunk in chunks:
-            await self.send_byte_chunk(chunk)
-
+        else:
+            async for chunk in chunks:
+                await self.send_byte_chunk(chunk)
         if finish:
             await self.finish()
 
@@ -287,7 +286,7 @@ class AsyncRealtimeSTTSession:
                     # second message - resent as well, on a reconnect.
                     return
                 self._end_audio()
-                await self._send("")
+                await self._send(END_AUDIO)
             elif control_type == RealtimeControlType.KEEP_ALIVE:
                 await self._send(json.dumps({"type": "keepalive"}))
             elif control_type == RealtimeControlType.FINALIZE:
@@ -383,11 +382,7 @@ class AsyncRealtimeSTTSession:
             raise SonioxRealtimeError("Realtime session is not connected")
         state = self._reconnect
         if state is None:
-            try:
-                message = await socket.recv()
-            except ConnectionClosed:
-                return b""
-            return message.encode("utf-8") if isinstance(message, str) else message
+            return await async_recv(socket)
 
         while True:
             ws = self._ws
@@ -433,7 +428,7 @@ class AsyncRealtimeSTTSession:
                 return (await self._continue_stream()) or b""
             # A frame is the proof of life the window is counted from.
             state.heard_from_server()
-            return message.encode("utf-8") if isinstance(message, str) else message
+            return as_bytes(message)
 
     def parse_event(self, raw: str | bytes) -> RealtimeEvent:
         """
@@ -521,11 +516,7 @@ class AsyncRealtimeSTTSession:
         url = state.url
         assert url is not None
         try:
-            ws = await async_ws_connect(
-                url,
-                open_timeout=CLOSE_DIAL_TIMEOUT_SEC,
-                additional_headers=auth_headers(self._api_key),
-            )
+            ws = await async_connect(url, self._api_key, CLOSE_DIAL_TIMEOUT_SEC)
         except Exception:
             return
         try:
@@ -694,13 +685,10 @@ class AsyncRealtimeSTTSession:
         """
         ws = None
         try:
-            ws = await async_ws_connect(
+            ws = await async_connect(
                 url,
-                open_timeout=min(
-                    self._connect_timeout_sec,
-                    max(attempt_ends - time.monotonic(), 0.1),
-                ),
-                additional_headers=auth_headers(self._api_key),
+                self._api_key,
+                min(self._connect_timeout_sec, max(attempt_ends - time.monotonic(), 0.1)),
             )
             await ws.send(
                 json.dumps(
@@ -718,12 +706,18 @@ class AsyncRealtimeSTTSession:
                     max(attempt_ends - time.monotonic(), 0.1),
                 ),
             )
-        except (OSError, TimeoutError, WebSocketException) as exc:
-            if isinstance(exc, InvalidStatus) and exc.response.status_code < 500:
-                # A 5xx is the way in being down, not a refusal, so that one
-                # is tried again. `InvalidStatus` subclasses `InvalidHandshake`.
-                self._over = Ending.ENDED
-                raise SonioxRealtimeError(f"The stream could not be continued: {exc}") from exc
+        except HandshakeRejectedError as exc:
+            if exc.status_code == 429:
+                # A limit, not a refusal: the docs say to retry after a delay,
+                # and the loop above already spaces its attempts.
+                # docs: api-reference/stt/websocket-api.mdx#429
+                return None
+            # Any other refusal is an answer, not a lost connection: there
+            # is nothing here to dial again for.
+            self._over = Ending.ENDED
+            raise SonioxRealtimeError(f"The stream could not be continued: {exc}") from exc
+        except Exception:
+            # Everything else, a 5xx included, is worth another attempt.
             if ws is not None:
                 # The connection is open and will stay open: nothing else holds
                 # it, and the server counts it against our limit.
@@ -743,7 +737,7 @@ class AsyncRealtimeSTTSession:
             # closed, and nothing dials again.
             ws.transport.abort()
             self._over = Ending.TAKEN
-            return raw.encode("utf-8") if isinstance(raw, str) else raw
+            return as_bytes(raw)
 
         if reply.type != "reconnected" or not reply.reconnect_token or reply.last_request is None:
             # No count means no telling what the server has, and it
@@ -763,10 +757,10 @@ class AsyncRealtimeSTTSession:
             try:
                 for message in resend:
                     await ws.send(message)
-            except (OSError, WebSocketException):
+            except Exception:
                 # The log is untouched, so the next read continues again.
                 pass
-        return raw.encode("utf-8") if isinstance(raw, str) else raw
+        return as_bytes(raw)
 
     async def _drop_socket(self) -> None:
         """

@@ -4,6 +4,7 @@ use crate::statsig_err::StatsigErr;
 use async_trait::async_trait;
 use serde::Deserialize;
 use serde::Serialize;
+use std::borrow::Cow;
 use std::fmt::{self, Debug};
 use std::sync::Arc;
 use std::time::Duration;
@@ -61,23 +62,23 @@ impl SpecsSource {
             _ => SpecsSource::Error,
         }
     }
+
+    pub(crate) fn label(&self) -> Cow<'static, str> {
+        Cow::Borrowed(match self {
+            Self::Adapter(name) => return Cow::Owned(format!("Adapter({name})")),
+            Self::Uninitialized => "Uninitialized",
+            Self::NoValues => "NoValues",
+            Self::Error => "Error",
+            Self::Loading => "Loading",
+            Self::Network => "Network",
+            Self::Bootstrap => "Bootstrap",
+        })
+    }
 }
 
 impl fmt::Display for SpecsSource {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        let s = match self {
-            SpecsSource::Adapter(name) => {
-                let type_name = format!("Adapter({name})");
-                type_name
-            }
-            SpecsSource::Uninitialized => "Uninitialized".to_string(),
-            SpecsSource::NoValues => "NoValues".to_string(),
-            SpecsSource::Error => "Error".to_string(),
-            SpecsSource::Loading => "Loading".to_string(),
-            SpecsSource::Network => "Network".to_string(),
-            SpecsSource::Bootstrap => "Bootstrap".to_string(),
-        };
-        write!(f, "{s}")
+        f.write_str(&self.label())
     }
 }
 
@@ -100,6 +101,19 @@ pub trait SpecsAdapter: Send + Sync {
         self: Arc<Self>,
         statsig_runtime: &Arc<StatsigRuntime>,
     ) -> Result<(), StatsigErr>;
+
+    /// After successful background setup, will this adapter retry a failed first fetch?
+    /// Return true only if it scheduled further specs checks. One-shot adapters
+    /// can complete setup successfully without scheduling any work.
+    fn retries_failed_start(&self) -> bool {
+        false
+    }
+
+    /// Local-only specs skip the default ID-list endpoint. An explicit manifest URL
+    /// still allows downloads unless networking is disabled.
+    fn is_local_only(&self) -> bool {
+        false
+    }
 
     fn get_type_name(&self) -> String;
 }

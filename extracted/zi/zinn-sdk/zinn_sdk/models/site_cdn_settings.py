@@ -36,8 +36,8 @@ class SiteCdnSettings:
 
             ⛔ Per FIELD was still not fine-grained enough, and the gap arrived as an error on the customer's save button.
             `cache_level` is `basic | simplified | aggressive`, while Bunny's and KeyCDN's controls are booleans, and
-            CDN77's and Gcore's third state is a named parameter list rather than `basic`. So four of five providers take
-            two of the three values, and a client must grey out the option rather than offering it and failing the save.
+            CDN77's third state is a named parameter list rather than `basic`. So every provider but Cloudflare takes two of
+            the three values, and a client must grey out the option rather than offering it and failing the save.
 
             ⚠️ It narrows **writes only**. `cache_level` may be reported as `by_parameters`, which appears in no provider's
             list here by construction, so a client validating the CURRENT value against this map would reject two adapters'
@@ -48,8 +48,7 @@ class SiteCdnSettings:
             {'cache_level': ['simplified', 'aggressive']}.
         cache_level (CdnCacheLevelReported): What a provider may REPORT for `cache_level` — the writable vocabulary plus
             the read-only states. `by_parameters` means the edge caches by a **named list of query parameters** configured
-            directly at the provider (CDN77's `query_string.ignore_type = list`, Gcore's
-            `query_params_whitelist`/`blacklist`).
+            directly at the provider (CDN77's `query_string.ignore_type = list`).
 
             ⛔ It is reported and **never writable**, which is why this is a separate schema from `CdnCacheLevel` rather than
             three more values on it. This platform does not manage that parameter list and does not show it, so offering it
@@ -58,9 +57,9 @@ class SiteCdnSettings:
             `supported_values` by construction.
 
             `provider_default` means the provider reports **no** query-string option at all — nobody has set one, so the
-            provider's own built-in default applies (Gcore answers `"ignoreQueryString": null`). It is deliberately not
-            reported as `aggressive` or any other level: the platform has not measured that default and does not invent one.
-            It is read-only for the same reason as `by_parameters`; choosing a writable level replaces it.
+            provider's own built-in default applies. It is deliberately not reported as `aggressive` or any other level: the
+            platform has not measured that default and does not invent one. It is read-only for the same reason as
+            `by_parameters`; choosing a writable level replaces it.
 
             ⭐ A client renders the current value even when it is not selectable — as a disabled option — rather than showing
             a control whose value is missing from its own list. Example: simplified.

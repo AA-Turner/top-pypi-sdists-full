@@ -109,3 +109,26 @@ class EnrollOut(BaseModel):
     server_time: datetime
     #: The team salt for hashing identity evidence on this machine.
     evidence_salt: str
+
+
+#: probe-node renews its install's reusable token this long before it expires (D16).
+RENEW_BEFORE_SECONDS = 30 * 24 * 3600
+
+
+class EnrollmentTokenStatus(BaseModel):
+    """`GET /v1/nodes/enrollment-token`: the enrollment token in the Authorization header, never its secret."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: UUID
+    token_prefix: str
+    kind: EnrollmentTokenKind
+    expires_at: datetime
+
+
+class EnrollmentTokenRenewed(EnrollmentTokenStatus):
+    """`POST /v1/nodes/enrollment-token/renew`: the install's next token (the secret shown once). The old one is
+    revoked once a node enrolls with this one."""
+
+    token: str
+    renewed_from_id: UUID

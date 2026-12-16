@@ -123,7 +123,7 @@ fn try_merge_batch(mut list: IdList, changes: &str) -> Option<IdListImage> {
     pending.base.try_merge_heap(
         &list.metadata.name,
         list.ids.len(),
-        pending.changes.inline.iter().map(|(key, &op)| (key, op)),
+        pending.changes.inline.iter().map(|(key, &op)| (&key.0, op)),
     )
 }
 
@@ -136,7 +136,12 @@ fn assert_private_rebuild(list: &IdList, bodies: &[&str], compact: bool) {
     assert_eq!(list.metadata.size, reference.metadata.size);
     assert!(list.ids.pending().is_none());
     assert_eq!(*list.ids, *reference.ids);
-    let expected = IdListImage::build_heap(&[0; 32], &list.metadata.name, &reference.ids).unwrap();
+    let expected = IdListImage::build_heap(
+        &[0; 32],
+        &list.metadata.name,
+        reference.ids.collect_image_keys(),
+    )
+    .unwrap();
     assert_eq!(image(&list.ids).is_compact(), compact);
     assert_eq!(image(&list.ids).content_digest(), expected.content_digest());
 }

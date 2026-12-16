@@ -116,6 +116,8 @@ class CompactionModelFacts:
     """What it reads, or ``None`` when it reads what the agent model reads."""
     window: core_protocol.CompactionModelWindow
     """Its window, which sizes the summary requests."""
+    max_images: int | None = None
+    """The most images one of its requests holds, or ``None`` for the agent model's limit."""
 
 
 def build_default_harness_settings(
@@ -150,6 +152,9 @@ def build_default_harness_settings(
             ),
             compaction_model_window=(
                 compaction_model.window if compaction_model is not None else None
+            ),
+            compaction_model_max_images=(
+                compaction_model.max_images if compaction_model is not None else None
             ),
         ),
         tools=core_protocol.ToolSettings(

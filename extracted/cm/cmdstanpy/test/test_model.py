@@ -1,22 +1,19 @@
 """CmdStanModel tests"""
 
-import contextlib
-import io
 import logging
 import os
 import re
 import shutil
 import tempfile
-from glob import glob
-from test import check_present, raises_nested
-from typing import List
-from unittest.mock import MagicMock, patch
+from test import check_present, delete_file
+from unittest.mock import patch
 
 import numpy as np
 import pytest
 
+from cmdstanpy import _TMPDIR
 from cmdstanpy.model import CmdStanModel
-from cmdstanpy.utils import EXTENSION, cmdstan_version_before
+from cmdstanpy.utils import EXTENSION
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATAFILES_PATH = os.path.join(HERE, 'data')
@@ -42,16 +39,10 @@ BERN_BASENAME = 'bernoulli'
 
 def test_model_good() -> None:
     # compile on instantiation, override model name
-    model = CmdStanModel(model_name='bern', stan_file=BERN_STAN)
+    model = CmdStanModel(stan_file=BERN_STAN)
     assert BERN_STAN == model.stan_file
     assert os.path.samefile(model.exe_file, BERN_EXE)
-    assert 'bern' == model.name
-
-    # compile with external header
-    model = CmdStanModel(
-        stan_file=os.path.join(DATAFILES_PATH, "external.stan"),
-        user_header=os.path.join(DATAFILES_PATH, 'return_one.hpp'),
-    )
+    assert 'bernoulli' == model.name
 
     # default model name
     model = CmdStanModel(stan_file=BERN_STAN)
@@ -63,22 +54,30 @@ def test_model_good() -> None:
     assert os.path.samefile(model.exe_file, BERN_EXE)
 
 
+def test_model_compile_user_header() -> None:
+    """The header path is passed with this platform's native separators."""
+    model = CmdStanModel(
+        stan_file=os.path.join(DATAFILES_PATH, "external.stan"),
+        user_header=os.path.join(DATAFILES_PATH, 'return_one.hpp'),
+        force_compile=True,
+    )
+    assert os.path.exists(model.exe_file)
+
+
 def test_ctor_compile_arg() -> None:
-    # instantiate, don't compile
     if os.path.exists(BERN_EXE):
         os.remove(BERN_EXE)
-    model = CmdStanModel(stan_file=BERN_STAN, compile=False)
-    assert BERN_STAN == model.stan_file
-    assert model.exe_file is None
 
-    model = CmdStanModel(stan_file=BERN_STAN, compile=True)
+    model = CmdStanModel(stan_file=BERN_STAN)
+    assert model.stan_file is not None
+    assert os.path.samefile(model.stan_file, BERN_STAN)
     assert os.path.samefile(model.exe_file, BERN_EXE)
     exe_time = os.path.getmtime(model.exe_file)
 
     model = CmdStanModel(stan_file=BERN_STAN)
     assert exe_time == os.path.getmtime(model.exe_file)
 
-    model = CmdStanModel(stan_file=BERN_STAN, compile='force')
+    model = CmdStanModel(stan_file=BERN_STAN, force_compile=True)
     assert exe_time < os.path.getmtime(model.exe_file)
 
 
@@ -91,26 +90,24 @@ def test_exe_only() -> None:
     model2 = CmdStanModel(exe_file=exe_only)
     with pytest.raises(RuntimeError):
         model2.code()
-    with pytest.raises(RuntimeError):
-        model2.compile()
+
     assert not model2._fixed_param
 
 
 def test_legacy_fixed_param() -> None:
     stan = os.path.join(DATAFILES_PATH, 'datagen_poisson_glm.stan')
     model = CmdStanModel(stan_file=stan)
-    if cmdstan_version_before(2, 36):
-        assert model._fixed_param
-    else:
-        assert not model._fixed_param
+    assert not model._fixed_param
 
 
 def test_model_pedantic(caplog: pytest.LogCaptureFixture) -> None:
     stan_file = os.path.join(DATAFILES_PATH, 'bernoulli_pedantic.stan')
     with caplog.at_level(logging.WARNING):
-        logging.getLogger()
-        model = CmdStanModel(model_name='bern', stan_file=stan_file)
-        model.compile(force=True, stanc_options={'warn-pedantic': True})
+        CmdStanModel(
+            stan_file=stan_file,
+            stanc_options={'warn-pedantic': True},
+            force_compile=True,
+        )
 
     check_present(
         caplog,
@@ -122,85 +119,46 @@ def test_model_pedantic(caplog: pytest.LogCaptureFixture) -> None:
     )
 
 
-@pytest.mark.order(before="test_model_good")
 def test_model_bad() -> None:
     with pytest.raises(ValueError):
         CmdStanModel(stan_file=None, exe_file=None)
     with pytest.raises(ValueError):
-        CmdStanModel(model_name='bad')
-    with pytest.raises(ValueError):
-        CmdStanModel(model_name='', stan_file=BERN_STAN)
-    with pytest.raises(ValueError):
-        CmdStanModel(model_name='   ', stan_file=BERN_STAN)
+        CmdStanModel()
     with pytest.raises(ValueError):
         CmdStanModel(stan_file=os.path.join(DATAFILES_PATH, "external.stan"))
+
     CmdStanModel(stan_file=BERN_STAN)
+    exe2 = os.path.join(DATAFILES_PATH, 'bern2oulli' + EXTENSION)
+
+    shutil.copyfile(BERN_EXE, exe2)
+    with pytest.raises(ValueError):
+        CmdStanModel(stan_file=BERN_STAN, exe_file=exe2)
+    os.remove(exe2)
     os.remove(BERN_EXE)
     with pytest.raises(ValueError):
         CmdStanModel(stan_file=BERN_STAN, exe_file=BERN_EXE)
 
 
-def test_stanc_options() -> None:
-    allowed_optims = ("", "0", "1", "experimental")
-    for optim in allowed_optims:
-        opts = {
-            f'O{optim}': True,
-            'allow-undefined': True,
-            'use-opencl': True,
-            'name': 'foo',
-        }
-        model = CmdStanModel(
-            stan_file=BERN_STAN, compile=False, stanc_options=opts
-        )
-        stanc_opts = model.stanc_options
-        assert stanc_opts[f'O{optim}']
-        assert stanc_opts['allow-undefined']
-        assert stanc_opts['use-opencl']
-        assert stanc_opts['name'] == 'foo'
-
-        cpp_opts = model.cpp_options
-        assert cpp_opts['STAN_OPENCL'] == 'TRUE'
-
+def test_bad_stanc_options() -> None:
     with pytest.raises(ValueError):
         bad_opts = {'X': True}
-        model = CmdStanModel(
-            stan_file=BERN_STAN, compile=False, stanc_options=bad_opts
-        )
+        CmdStanModel(stan_file=BERN_STAN, stanc_options=bad_opts)
     with pytest.raises(ValueError):
         bad_opts = {'include-paths': True}
-        model = CmdStanModel(
-            stan_file=BERN_STAN, compile=False, stanc_options=bad_opts
-        )
+        CmdStanModel(stan_file=BERN_STAN, stanc_options=bad_opts)
     with pytest.raises(ValueError):
-        bad_opts = {'include-paths': 'lkjdf'}
-        model = CmdStanModel(
-            stan_file=BERN_STAN, compile=False, stanc_options=bad_opts
-        )
-
-
-def test_cpp_options() -> None:
-    opts = {
-        'STAN_OPENCL': 'TRUE',
-        'STAN_MPI': 'TRUE',
-        'STAN_THREADS': 'TRUE',
-    }
-    model = CmdStanModel(stan_file=BERN_STAN, compile=False, cpp_options=opts)
-    cpp_opts = model.cpp_options
-    assert cpp_opts['STAN_OPENCL'] == 'TRUE'
-    assert cpp_opts['STAN_MPI'] == 'TRUE'
-    assert cpp_opts['STAN_THREADS'] == 'TRUE'
+        bad_opts = {'include-paths': 'lkjdf'}  # type: ignore
+        CmdStanModel(stan_file=BERN_STAN, stanc_options=bad_opts)
 
 
 def test_model_info() -> None:
-    model = CmdStanModel(stan_file=BERN_STAN, compile=False)
-    model.compile(force=True)
+    model = CmdStanModel(stan_file=BERN_STAN, force_compile=True)
     info_dict = model.exe_info()
     assert info_dict['STAN_THREADS'].lower() == 'false'
 
-    if model.exe_file is not None and os.path.exists(model.exe_file):
-        os.remove(model.exe_file)
-    empty_dict = model.exe_info()
-    assert len(empty_dict) == 0
+    delete_file(model.exe_file)
+    with pytest.raises(RuntimeError):
+        model.exe_info()
 
     model_info = model.src_info()
     assert model_info != {}
@@ -208,7 +166,6 @@ def test_model_info() -> None:
 
     model_include = CmdStanModel(
         stan_file=os.path.join(DATAFILES_PATH, "bernoulli_include.stan"),
-        compile=False,
     )
     model_info_include = model_include.src_info()
     assert model_info_include != {}
@@ -228,20 +185,24 @@ def test_compile_with_bad_includes(caplog: pytest.LogCaptureFixture) -> None:
         )
         include_target = os.path.join(include_path, "add_one_function.stan")
         shutil.copy(include_source, include_target)
-        model = CmdStanModel(
-            stan_file=stan_file,
-            compile=False,
-            stanc_options={"include-paths": [include_path]},
-        )
         with caplog.at_level(logging.INFO):
-            model.compile()
+            CmdStanModel(
+                stan_file=stan_file,
+                stanc_options={"include-paths": [include_path]},
+                force_compile=True,
+            )
+
         check_present(
             caplog, ('cmdstanpy', 'INFO', re.compile('compiling stan file'))
         )
         with open(include_target, "w") as fd:
             fd.write("gobbledygook")
         with pytest.raises(ValueError, match="Failed to get source info"):
-            model.compile()
+            CmdStanModel(
+                stan_file=stan_file,
+                stanc_options={"include-paths": [include_path]},
+                force_compile=True,
+            )
 
 
 @pytest.mark.parametrize(
@@ -252,7 +213,7 @@ def test_compile_with_bad_includes(caplog: pytest.LogCaptureFixture) -> None:
     ],
 )
 def test_compile_with_includes(
-    caplog: pytest.LogCaptureFixture, stan_file: str, include_paths: List[str]
+    caplog: pytest.LogCaptureFixture, stan_file: str, include_paths: list[str]
 ) -> None:
     getmtime = os.path.getmtime
     stan_file = os.path.join(DATAFILES_PATH, stan_file)
@@ -263,21 +224,22 @@ def test_compile_with_includes(
         os.path.join(DATAFILES_PATH, path) for path in include_paths
     ]
 
-    # Compile for the first time.
-    model = CmdStanModel(
-        stan_file=stan_file,
-        compile=False,
-        stanc_options={"include-paths": include_paths},
-    )
     with caplog.at_level(logging.INFO):
-        model.compile()
+        # Compile for the first time.
+        CmdStanModel(
+            stan_file=stan_file,
+            stanc_options={"include-paths": include_paths},
+        )
     check_present(
         caplog, ('cmdstanpy', 'INFO', re.compile('compiling stan file'))
     )
 
     # Compile for the second time, ensuring cache is used.
     with caplog.at_level(logging.DEBUG):
-        model.compile()
+        CmdStanModel(
+            stan_file=stan_file,
+            stanc_options={"include-paths": include_paths},
+        )
     check_present(
         caplog, ('cmdstanpy', 'DEBUG', re.compile('found newer exe file'))
     )
@@ -290,10 +252,14 @@ def test_compile_with_includes(
         return getmtime(filename)
 
     caplog.clear()
-    with caplog.at_level(logging.INFO), patch(
-        'os.path.getmtime', side_effect=_patched_getmtime
+    with (
+        caplog.at_level(logging.INFO),
+        patch('os.path.getmtime', side_effect=_patched_getmtime),
     ):
-        model.compile()
+        CmdStanModel(
+            stan_file=stan_file,
+            stanc_options={"include-paths": include_paths},
+        )
     check_present(
         caplog, ('cmdstanpy', 'INFO', re.compile('compiling stan file'))
     )
@@ -302,40 +268,21 @@ def test_compile_with_includes(
 def test_compile_force() -> None:
     if os.path.exists(BERN_EXE):
         os.remove(BERN_EXE)
-    model = CmdStanModel(stan_file=BERN_STAN, compile=False, cpp_options={})
-    assert model.exe_file is None
+    more_opts = {'STAN_THREADS': 'TRUE'}
 
-    model.compile(force=True)
-    assert model.exe_file is not None
+    model = CmdStanModel(
+        stan_file=BERN_STAN, cpp_options=more_opts, force_compile=True
+    )
+
     assert os.path.exists(model.exe_file)
 
     info_dict = model.exe_info()
-    assert info_dict['STAN_THREADS'].lower() == 'false'
-
-    more_opts = {'STAN_THREADS': 'TRUE'}
-
-    model.compile(force=True, cpp_options=more_opts)
-    assert model.exe_file is not None
-    assert os.path.exists(model.exe_file)
-
-    info_dict2 = model.exe_info()
-    assert info_dict2['STAN_THREADS'].lower() == 'true'
-
-    override_opts = {'STAN_NO_RANGE_CHECKS': 'TRUE'}
-
-    model.compile(force=True, cpp_options=override_opts, override_options=True)
-    info_dict3 = model.exe_info()
-    assert info_dict3['STAN_THREADS'].lower() == 'false'
-    assert info_dict3['STAN_NO_RANGE_CHECKS'].lower() == 'true'
-
-    model.compile(force=True, cpp_options=more_opts)
-    info_dict4 = model.exe_info()
-    assert info_dict4['STAN_THREADS'].lower() == 'true'
+    assert info_dict['STAN_THREADS'].lower() == 'true'
 
     # test compile='force' in constructor
-    model2 = CmdStanModel(stan_file=BERN_STAN, compile='force')
-    info_dict5 = model2.exe_info()
-    assert info_dict5['STAN_THREADS'].lower() == 'false'
+    model2 = CmdStanModel(stan_file=BERN_STAN, force_compile=True)
+    info_dict2 = model2.exe_info()
+    assert info_dict2['STAN_THREADS'].lower() == 'false'
 
 
 def test_model_paths() -> None:
@@ -354,7 +301,7 @@ def test_model_paths() -> None:
     assert model1.stan_file == dotdot_stan
     assert model1.exe_file == dotdot_exe
     os.remove(dotdot_stan)
-    os.remove(dotdot_exe)
+    delete_file(dotdot_exe)
 
     tilde_stan = os.path.realpath(
         os.path.join(os.path.expanduser('~'), 'bernoulli.stan')
@@ -371,7 +318,7 @@ def test_model_paths() -> None:
     assert model2.stan_file == tilde_stan
     assert model2.exe_file == tilde_exe
     os.remove(tilde_stan)
-    os.remove(tilde_exe)
+    delete_file(tilde_exe)
 
 
 def test_model_none() -> None:
@@ -394,15 +341,9 @@ def test_model_syntax_error() -> None:
         CmdStanModel(stan_file=stan)
 
 
-def test_model_syntax_error_without_compile():
-    stan = os.path.join(DATAFILES_PATH, 'bad_syntax.stan')
-    CmdStanModel(stan_file=stan, compile=False)
-
-
 def test_repr() -> None:
     model = CmdStanModel(stan_file=BERN_STAN)
-    model_repr = repr(model)
-    assert 'name=bernoulli' in model_repr
+    assert repr(BERN_STAN) in repr(model)
 
 
 def test_print() -> None:
@@ -414,14 +355,6 @@ def test_model_compile() -> None:
     model = CmdStanModel(stan_file=BERN_STAN)
     assert os.path.samefile(model.exe_file, BERN_EXE)
 
-    model = CmdStanModel(stan_file=BERN_STAN)
-    assert os.path.samefile(model.exe_file, BERN_EXE)
-    old_exe_time = os.path.getmtime(model.exe_file)
-    os.remove(BERN_EXE)
-    model.compile()
-    new_exe_time = os.path.getmtime(model.exe_file)
-    assert new_exe_time > old_exe_time
-
     # test compile with existing exe - timestamp on exe unchanged
     exe_time = os.path.getmtime(model.exe_file)
     model2 = CmdStanModel(stan_file=BERN_STAN)
@@ -431,24 +364,15 @@ def test_model_compile() -> None:
 @pytest.mark.parametrize("path", ["space in path", "tilde~in~path"])
 def test_model_compile_special_char(path: str) -> None:
     with tempfile.TemporaryDirectory(
-        prefix="cmdstanpy_testfolder_"
+        prefix="cmdstanpy_testfolder_", ignore_cleanup_errors=True
     ) as tmp_path:
         path_with_special_char = os.path.join(tmp_path, path)
         os.makedirs(path_with_special_char, exist_ok=True)
         bern_stan_new = os.path.join(
             path_with_special_char, os.path.split(BERN_STAN)[1]
         )
-        bern_exe_new = os.path.join(
-            path_with_special_char, os.path.split(BERN_EXE)[1]
-        )
         shutil.copyfile(BERN_STAN, bern_stan_new)
         model = CmdStanModel(stan_file=bern_stan_new)
-
-        old_exe_time = os.path.getmtime(model.exe_file)
-        os.remove(bern_exe_new)
-        model.compile()
-        new_exe_time = os.path.getmtime(model.exe_file)
-        assert new_exe_time > old_exe_time
 
         # test compile with existing exe - timestamp on exe unchanged
         exe_time = os.path.getmtime(model.exe_file)
@@ -504,10 +428,10 @@ def test_model_compile_with_explicit_includes() -> None:
     if os.path.isfile(exe_file):
         os.unlink(exe_file)
 
-    model = CmdStanModel(stan_file=stan_file, compile=False)
     include_paths = [os.path.join(DATAFILES_PATH, "include-path")]
     stanc_options = {"include-paths": include_paths}
-    model.compile(stanc_options=stanc_options)
+    model = CmdStanModel(stan_file=stan_file, stanc_options=stanc_options)
+    assert os.path.exists(model.exe_file)
 
 
 def test_model_includes_implicit() -> None:
@@ -519,87 +443,7 @@ def test_model_includes_implicit() -> None:
     assert os.path.samefile(model2.exe_file, exe)
 
 
-@pytest.mark.skipif(
-    not cmdstan_version_before(2, 32),
-    reason="Deprecated syntax removed in Stan 2.32",
-)
-def test_model_format_deprecations() -> None:
-    stan = os.path.join(DATAFILES_PATH, 'format_me_deprecations.stan')
-
-    model = CmdStanModel(stan_file=stan, compile=False)
-
-    sys_stdout = io.StringIO()
-    with contextlib.redirect_stdout(sys_stdout):
-        model.format(canonicalize=True)
-
-    formatted = sys_stdout.getvalue()
-    assert "//" in formatted
-    assert "#" not in formatted
-    assert "<-" not in formatted
-    assert formatted.count('(') == 0
-
-    shutil.copy(stan, stan + '.testbak')
-    try:
-        model.format(overwrite_file=True, canonicalize=True)
-        assert len(glob(stan + '.bak-*')) == 1
-    finally:
-        shutil.copy(stan + '.testbak', stan)
-
-
-@pytest.mark.skipif(
-    cmdstan_version_before(2, 29), reason='Options only available later'
-)
-def test_model_format_options() -> None:
-    stan = os.path.join(DATAFILES_PATH, 'format_me.stan')
-
-    model = CmdStanModel(stan_file=stan, compile=False)
-
-    sys_stdout = io.StringIO()
-    with contextlib.redirect_stdout(sys_stdout):
-        model.format(max_line_length=10)
-    formatted = sys_stdout.getvalue()
-    assert len(formatted.splitlines()) > 11
-
-    sys_stdout = io.StringIO()
-    with contextlib.redirect_stdout(sys_stdout):
-        model.format(canonicalize='braces')
-    formatted = sys_stdout.getvalue()
-    assert formatted.count('{') == 3
-    assert formatted.count('(') == 4
-
-    sys_stdout = io.StringIO()
-    with contextlib.redirect_stdout(sys_stdout):
-        model.format(canonicalize=['parentheses'])
-    formatted = sys_stdout.getvalue()
-    assert formatted.count('{') == 1
-    assert formatted.count('(') == 1
-
-    sys_stdout = io.StringIO()
-    with contextlib.redirect_stdout(sys_stdout):
-        model.format(canonicalize=True)
-    formatted = sys_stdout.getvalue()
-    assert formatted.count('{') == 3
-    assert formatted.count('(') == 1
-
-
-@patch(
-    'cmdstanpy.utils.cmdstan.cmdstan_version',
-    MagicMock(return_value=(2, 27)),
-)
-def test_format_old_version() -> None:
-    assert cmdstan_version_before(2, 28)
-
-    stan = os.path.join(DATAFILES_PATH, 'format_me.stan')
-    model = CmdStanModel(stan_file=stan, compile=False)
-    with raises_nested(RuntimeError, r"--canonicalize"):
-        model.format(canonicalize='braces')
-    with raises_nested(RuntimeError, r"--max-line"):
-        model.format(max_line_length=88)
-
-    model.format(canonicalize=True)
-
-
-def test_diagnose():
+def test_diagnose() -> None:
     # Check the gradients.
     model = CmdStanModel(stan_file=BERN_STAN)
     gradients = model.diagnose(data=BERN_DATA)
@@ -629,3 +473,36 @@ def test_diagnose():
         require_gradients_ok=False,
     )
     assert np.abs(gradients["error"]).max() > 1e-3
+
+
+def test_diagnose_error_argument(caplog: pytest.LogCaptureFixture) -> None:
+    model = CmdStanModel(stan_file=BERN_STAN)
+    with caplog.at_level(logging.DEBUG, logger="cmdstanpy"):
+        model.diagnose(data=BERN_DATA, epsilon=1e-5, error=1e-3)
+    cmds = [r.getMessage() for r in caplog.records if "Cmd:" in r.message]
+    assert len(cmds) == 1
+    assert "'epsilon=1e-05'" in cmds[0]
+    assert "'error=0.001'" in cmds[0]
+    assert cmds[0].count("epsilon=") == 1
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_diagnose_removes_output_dir(
+    fails: bool, caplog: pytest.LogCaptureFixture
+) -> None:
+    model = CmdStanModel(stan_file=BERN_STAN)
+    cmdstanpy_tmp = set(os.listdir(_TMPDIR))
+
+    with caplog.at_level(logging.DEBUG, logger="cmdstanpy"):
+        if fails:
+            with pytest.raises(RuntimeError, match="may exceed"):
+                model.diagnose(data=BERN_DATA, epsilon=3)
+        else:
+            model.diagnose(data=BERN_DATA)
+
+    assert set(os.listdir(_TMPDIR)) == cmdstanpy_tmp
+    # the command is logged as a list repr, which escapes Windows separators
+    output_arg = "file=" + repr(str(_TMPDIR))[1:-1]
+    cmds = [r.getMessage() for r in caplog.records if "Cmd:" in r.message]
+    assert len(cmds) == 1
+    assert output_arg in cmds[0]

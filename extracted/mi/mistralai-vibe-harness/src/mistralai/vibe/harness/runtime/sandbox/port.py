@@ -73,6 +73,7 @@ from .recovery import (
     not_started_stderr,
     open_file_limit,
     record_unhealthy_sandbox,
+    recovering_unstartable_commands,
     recovery_notice,
     reset_meanwhile_notice,
     sandbox_exhaustion,
@@ -183,11 +184,20 @@ class WorkflowSandboxLostError(WorkflowSandboxUnavailableError):
 
     ``before_start`` says the failed call never reached the Sandbox: even an at-most-once call did
     not run, so it can be retried once the Sandbox is replaced.
+
+    ``cannot_start_commands`` says the Sandbox still exists but cannot start any command, as when
+    its memory or process table is full. Every caller handles it as a loss; the resource that owns
+    the Sandbox also deletes it, destroy hooks first, and a resource that borrows it leaves it to
+    the owner. An activity carries it out in its failure's details
+    (``SANDBOX_CANNOT_START_COMMANDS_DETAIL``), so the failure keeps this error's type.
     """
 
-    def __init__(self, *args: object, before_start: bool = False) -> None:
+    def __init__(
+        self, *args: object, before_start: bool = False, cannot_start_commands: bool = False
+    ) -> None:
         super().__init__(*args)
         self.before_start = before_start
+        self.cannot_start_commands = cannot_start_commands
 
 
 class WorkflowSandboxCommandPreparationError(RuntimeError):
@@ -541,6 +551,11 @@ class SandboxHelperRoute(SandboxToolExecutor):
     async def execute(self, request: SandboxToolRequest) -> ToolExecutionResult:
         """Execute one helper operation with adapter-owned workspace context."""
 
+        # This route reads a sandbox that could not start its commands and recovers it (`_recover`).
+        with recovering_unstartable_commands():
+            return await self._execute(request)
+
+    async def _execute(self, request: SandboxToolRequest) -> ToolExecutionResult:
         effective_arguments = dict(request.arguments)
         execution_timeout_seconds: int | None = None
         helper_timeout_seconds = request.timeout_seconds
@@ -1203,7 +1218,10 @@ class HelperRequestTransport:
             return
         name = self._calls.request_file_name()
         try:
-            path = await self._store_request(name, encoded, cwd)
+            # Staging reads no exhaustion from its exit: a sandbox that cannot start it fails as a
+            # loss, which its owner answers by replacing it.
+            with recovering_unstartable_commands(False):
+                path = await self._store_request(name, encoded, cwd)
             yield f"{prefix} --request-file {shlex.quote(path)}"
         finally:
             await self._remove_request(name, cwd)

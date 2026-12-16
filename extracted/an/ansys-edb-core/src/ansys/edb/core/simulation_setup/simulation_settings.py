@@ -1,18 +1,39 @@
+# Copyright (C) 2022 - 2026 Synopsys, Inc. and ANSYS, Inc. All rights reserved.
+# SPDX-License-Identifier: MIT
+#
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
 """Simulation Settings."""
+
 from enum import Enum
 
 import ansys.api.edb.v1.simulation_settings_pb2 as pb
 
 from ansys.edb.core.inner import messages
-from ansys.edb.core.session import (
-    AdvancedMeshingSettingsServiceStub,
-    AdvancedSettingsServiceStub,
-    SettingsOptionsServiceStub,
-    SimulationSettingsServiceStub,
-    SolverSettingsServiceStub,
-    StubAccessor,
-    StubType,
-)
+from ansys.edb.core.session import AdvancedMeshingSettingsServiceStub
+from ansys.edb.core.session import AdvancedSettingsServiceStub
+from ansys.edb.core.session import SettingsOptionsServiceStub
+from ansys.edb.core.session import SimulationSettingsServiceStub
+from ansys.edb.core.session import SolverSettingsServiceStub
+from ansys.edb.core.session import StubAccessor
+from ansys.edb.core.session import StubType
 
 
 class ViaStyle(Enum):
@@ -135,9 +156,7 @@ class AdvancedSettings(SimulationSettingsBase):
 
     @use_defeature_absolute_length.setter
     def use_defeature_absolute_length(self, use_defeature_absolute_length):
-        self.__stub.SetUseDefeatureAbsoluteLength(
-            messages.bool_property_message(self, use_defeature_absolute_length)
-        )
+        self.__stub.SetUseDefeatureAbsoluteLength(messages.bool_property_message(self, use_defeature_absolute_length))
 
     @property
     def remove_floating_geometry(self):
@@ -146,9 +165,7 @@ class AdvancedSettings(SimulationSettingsBase):
 
     @remove_floating_geometry.setter
     def remove_floating_geometry(self, remove_floating_geometry):
-        self.__stub.SetRemoveFloatingGeometry(
-            messages.bool_property_message(self, remove_floating_geometry)
-        )
+        self.__stub.SetRemoveFloatingGeometry(messages.bool_property_message(self, remove_floating_geometry))
 
     @property
     def healing_option(self):
@@ -166,9 +183,7 @@ class AdvancedSettings(SimulationSettingsBase):
 
     @defeature_absolute_length.setter
     def defeature_absolute_length(self, defeature_absolute_length):
-        self.__stub.SetDefeatureAbsoluteLength(
-            messages.string_property_message(self, defeature_absolute_length)
-        )
+        self.__stub.SetDefeatureAbsoluteLength(messages.string_property_message(self, defeature_absolute_length))
 
     @property
     def defeature_ratio(self):
@@ -243,10 +258,17 @@ class AdvancedSettings(SimulationSettingsBase):
     @model_type.setter
     def model_type(self, model_type):
         self.__stub.SetModelType(
-            pb.DefeatureModelTypePropertyMessage(
-                target=self.msg, defeature_model_type=model_type.value
-            )
+            pb.DefeatureModelTypePropertyMessage(target=self.msg, defeature_model_type=model_type.value)
         )
+
+    @property
+    def zero_metal_layer_thickness(self) -> str:
+        """:obj:`str`: Pwr/Gnd layers with a thickness smaller than this value are simplified during simulation."""
+        return self.__stub.GetZeroMetalLayerThickness(self.msg).value
+
+    @zero_metal_layer_thickness.setter
+    def zero_metal_layer_thickness(self, zero_metal_layer_thickness):
+        self.__stub.SetZeroMetalLayerThickness(messages.string_property_message(self, zero_metal_layer_thickness))
 
 
 class AdvancedMeshingSettings(SimulationSettingsBase):
@@ -270,9 +292,7 @@ class AdvancedMeshingSettings(SimulationSettingsBase):
 
     @circle_start_azimuth.setter
     def circle_start_azimuth(self, circle_start_azimuth):
-        self.__stub.SetCircleStartAzimuth(
-            messages.string_property_message(self, circle_start_azimuth)
-        )
+        self.__stub.SetCircleStartAzimuth(messages.string_property_message(self, circle_start_azimuth))
 
     @property
     def max_num_arc_points(self):
@@ -290,9 +310,7 @@ class AdvancedMeshingSettings(SimulationSettingsBase):
 
     @use_arc_chord_error_approx.setter
     def use_arc_chord_error_approx(self, use_arc_chord_error_approx):
-        self.__stub.SetUseArcChordErrorApprox(
-            messages.bool_property_message(self, use_arc_chord_error_approx)
-        )
+        self.__stub.SetUseArcChordErrorApprox(messages.bool_property_message(self, use_arc_chord_error_approx))
 
     @property
     def arc_to_chord_error(self):
@@ -301,9 +319,7 @@ class AdvancedMeshingSettings(SimulationSettingsBase):
 
     @arc_to_chord_error.setter
     def arc_to_chord_error(self, arc_to_chord_error):
-        self.__stub.SetArcChordErrorApprox(
-            messages.string_property_message(self, arc_to_chord_error)
-        )
+        self.__stub.SetArcChordErrorApprox(messages.string_property_message(self, arc_to_chord_error))
 
 
 class SolverSettings(SimulationSettingsBase):
@@ -318,9 +334,7 @@ class SolverSettings(SimulationSettingsBase):
 
     @thin_signal_layer_threshold.setter
     def thin_signal_layer_threshold(self, thin_signal_layer_threshold):
-        self.__stub.SetThinSignalLayerThreshold(
-            messages.string_property_message(self, thin_signal_layer_threshold)
-        )
+        self.__stub.SetThinSignalLayerThreshold(messages.string_property_message(self, thin_signal_layer_threshold))
 
     @property
     def thin_dielectric_layer_threshold(self):

@@ -36,7 +36,7 @@ def _add_list_args(p: ArgumentParser) -> None:
     p.add_argument("--q", help="Search for text in the program name")
     p.add_argument("--owner", choices=["mine", "others"], help="Limit runs to your own or other users' runs")
     p.add_argument("--min-score", type=float, help="Minimum best score")
-    pagination.add_args(p, with_page_aliases=True, default_limit=50)
+    pagination.add_cursor_args(p, with_page_aliases=True, default_limit=50)
     views.add_text_flag(p)
 
 
@@ -373,9 +373,10 @@ def handle_list(client: api_client.ApiClient, args: Any) -> Any:
             _render_queued(payload)
             return None
         return payload
-    # This route paginates by page/per_page; the shared helper maps the
-    # user-facing --limit/--offset onto that pair.
-    body: dict[str, Any] = pagination.wire(args, "per_page")
+    # The run list pages by cursor: --limit is the page's size and --cursor the
+    # next_cursor of the page before. The deprecated --offset and --page still
+    # read a page by number.
+    body: dict[str, Any] = pagination.cursor_wire(args, size_field="per_page")
     if isinstance(statuses, list) and "queued" in statuses:
         raise api_client.CliError("Use --status queued on its own to list runs waiting to start.")
     for singular, plural in [
@@ -509,9 +510,11 @@ def _render_runs(payload: Any) -> None:
     )
     if any(_past_budget(run) for run in runs):
         print(_PAST_BUDGET_NOTE)
-    total = payload.get("total") if isinstance(payload, dict) else None
-    if isinstance(total, int) and total > len(runs):
-        print(f"{len(runs)} of {total} runs. Page with --limit and --offset.")
+    next_cursor = payload.get("next_cursor") if isinstance(payload, dict) else None
+    if isinstance(next_cursor, str) and next_cursor:
+        total = payload.get("total")
+        shown = f"{len(runs)} of {total} runs" if isinstance(total, int) else f"{len(runs)} runs"
+        print(f"{shown}. Read the next page with --cursor {next_cursor}")
 
 
 def _render_queued(payload: Any) -> None:

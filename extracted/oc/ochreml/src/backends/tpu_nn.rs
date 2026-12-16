@@ -9,9 +9,10 @@ use crate::backends::tpu::{
     PjrtBufferMemoryLayoutTiled, PjrtBufferMemoryLayoutUnion, PjrtBufferToHostBufferArgs,
     PjrtClient, PjrtClientAddressableDevicesArgs, PjrtClientBufferFromHostBufferArgs,
     PjrtClientCompileArgs, PjrtClientCreateArgs, PjrtClientDestroyArgs, PjrtDevice, PjrtError,
-    PjrtErrorDestroyArgs, PjrtEvent, PjrtEventAwaitArgs, PjrtEventDestroyArgs, PjrtExecuteOptions,
-    PjrtLoadedExecutable, PjrtLoadedExecutableExecuteArgs, PjrtPluginInitializeArgs, PjrtProgram,
-    next_pow2_dim,
+    PjrtErrorDestroyArgs, PjrtErrorMessageArgs, PjrtEvent, PjrtEventAwaitArgs,
+    PjrtEventDestroyArgs, PjrtExecuteOptions, PjrtLoadedExecutable,
+    PjrtLoadedExecutableExecuteArgs, PjrtPluginInitializeArgs, PjrtProgram, next_pow2_dim,
+    tpu_force_enabled,
 };
 use crate::error::{OchreError, OchreResult};
 use crate::nn::dtype::{bf16_to_f32, f32_to_bf16};
@@ -23,14 +24,80 @@ use std::ptr;
 use std::sync::{Mutex, OnceLock};
 
 // PJRT C API constants matching `src/backends/tpu.rs` and OpenXLA `pjrt_c_api.h`
+// (PRED=1, S8=2, S16=3, S32=4, S64=5, U8=6, U16=7, U32=8, U64=9, F16=10, F32=11, F64=12, BF16=13)
+const PJRT_BUFFER_TYPE_S32: c_int = 4;
 const PJRT_BUFFER_TYPE_F32: c_int = 11;
-const PJRT_BUFFER_TYPE_BF16: c_int = 16;
+const PJRT_BUFFER_TYPE_BF16: c_int = 13;
 const PJRT_HOST_BUFFER_SEMANTICS_IMMUTABLE_ONLY_DURING_CALL: c_int = 0;
 const PJRT_BUFFER_MEMORY_LAYOUT_TYPE_TILED: c_int = 0;
 
-// Serialized xla::CompileOptionsProto { executable_build_options: { num_replicas: 1, num_partitions: 1 } }
-const COMPILE_OPTIONS_PROTO: [u8; 6] = [0x1A, 0x04, 0x20, 0x01, 0x28, 0x01];
-const MIN_TPU_NN_OPS: usize = 16_777_216;
+/// Minimum total multiply-add work (`batch * m * n * k`) for TPU NN batched matmul dispatch
+/// (`134_217_728` = `512^3`, 128 MiMACs). Smaller ops run faster via CPU Rayon BLIS SGEMM
+/// without PJRT StableHLO compilation or host<->TPU H2D/D2H round-trip latency.
+pub const MIN_TPU_NN_MATMUL_OPS: usize = 134_217_728;
+
+/// Minimum matrix dimension (`m`, `n`, `k`) for TPU NN batched matmul dispatch so small
+/// `Conv2d`/`LSTM`/`MultiHeadAttention` projections stay on CPU instead of padding over PJRT.
+pub const MIN_TPU_NN_MATMUL_DIM: usize = 64;
+
+/// Minimum fused per-step multiply-add work (`3 * batch_size * sum_l(d_in * d_out)`) to
+/// dispatch a whole-step `TpuStepGraph` MLP training program to TPU.
+pub const MIN_TPU_NN_STEP_OPS: usize = 67_108_864;
+
+#[inline]
+pub(crate) fn should_dispatch_tpu_nn_matmul_with_override(
+    batch: usize,
+    m: usize,
+    n: usize,
+    k: usize,
+    force_tpu: bool,
+) -> bool {
+    if batch == 0 || m == 0 || n == 0 || k == 0 {
+        return false;
+    }
+    if force_tpu {
+        return true;
+    }
+    m >= MIN_TPU_NN_MATMUL_DIM
+        && n >= MIN_TPU_NN_MATMUL_DIM
+        && k >= MIN_TPU_NN_MATMUL_DIM
+        && batch.saturating_mul(m).saturating_mul(n).saturating_mul(k) >= MIN_TPU_NN_MATMUL_OPS
+}
+
+/// Decides whether a batched neural-network matmul `(batch, m, k) * (batch, k, n)` should
+/// dispatch to TPU via PJRT or fall back to CPU Rayon SGEMM.
+#[inline]
+pub fn should_dispatch_tpu_nn_matmul(batch: usize, m: usize, n: usize, k: usize) -> bool {
+    should_dispatch_tpu_nn_matmul_with_override(batch, m, n, k, tpu_force_enabled())
+}
+
+#[inline]
+pub(crate) fn should_dispatch_tpu_mlp_step_with_override(
+    graph: &TpuStepGraph,
+    force_tpu: bool,
+) -> bool {
+    if graph.batch_size == 0 || graph.layer_dims.len() < 2 || graph.layer_dims.contains(&0) {
+        return false;
+    }
+    if force_tpu {
+        return true;
+    }
+    let layer_macs: usize = graph.layer_dims.windows(2).fold(0usize, |acc, w| {
+        acc.saturating_add(w[0].saturating_mul(w[1]))
+    });
+    // Forward + dW + dX = 3x forward MACs per training step.
+    let step_ops = 3usize
+        .saturating_mul(graph.batch_size)
+        .saturating_mul(layer_macs);
+    step_ops >= MIN_TPU_NN_STEP_OPS
+}
+
+/// Decides whether a fused 1-graph `TpuStepGraph` MLP training step is large enough to
+/// amortize PJRT StableHLO execution over CPU Rayon.
+#[inline]
+pub fn should_dispatch_tpu_mlp_step(graph: &TpuStepGraph) -> bool {
+    should_dispatch_tpu_mlp_step_with_override(graph, tpu_force_enabled())
+}
 
 struct SendExecutable(*mut PjrtLoadedExecutable);
 // SAFETY: PJRT loaded executables are thread-safe across execute calls.
@@ -91,9 +158,31 @@ fn candidate_pjrt_paths() -> Vec<String> {
     paths
 }
 
-fn check_pjrt_err(api: &PjrtApiPrefix, err: *mut PjrtError) -> bool {
+fn take_pjrt_err_msg(api: &PjrtApiPrefix, err: *mut PjrtError) -> Option<String> {
     if err.is_null() {
-        return true;
+        return None;
+    }
+    let mut msg = String::from("PJRT error");
+    if let Some(msg_fn) = api.error_message {
+        let mut msg_args = PjrtErrorMessageArgs {
+            struct_size: std::mem::size_of::<PjrtErrorMessageArgs>(),
+            extension_start: ptr::null_mut(),
+            error: err,
+            message: ptr::null(),
+            message_size: 0,
+        };
+        // SAFETY: `err` is a valid non-null PJRT_Error returned by `api`.
+        unsafe { msg_fn(&mut msg_args) };
+        if !msg_args.message.is_null() && msg_args.message_size > 0 {
+            // SAFETY: PJRT guarantees `message` points to `message_size` valid bytes until destroyed.
+            let slice = unsafe {
+                std::slice::from_raw_parts(
+                    msg_args.message.cast::<u8>(),
+                    msg_args.message_size.min(512),
+                )
+            };
+            msg = String::from_utf8_lossy(slice).into_owned();
+        }
     }
     if let Some(destroy_fn) = api.error_destroy {
         let mut args = PjrtErrorDestroyArgs {
@@ -101,10 +190,14 @@ fn check_pjrt_err(api: &PjrtApiPrefix, err: *mut PjrtError) -> bool {
             extension_start: ptr::null_mut(),
             error: err,
         };
-        // SAFETY: `err` is a valid non-null PJRT_Error returned by `api`.
+        // SAFETY: `err` is valid and destroyed once.
         unsafe { destroy_fn(&mut args) };
     }
-    false
+    Some(msg)
+}
+
+fn check_pjrt_err(api: &PjrtApiPrefix, err: *mut PjrtError) -> bool {
+    take_pjrt_err_msg(api, err).is_none()
 }
 
 fn await_and_destroy_event(api: &PjrtApiPrefix, event: *mut PjrtEvent) -> bool {
@@ -269,23 +362,73 @@ fn get_tpu_nn_ctx() -> Option<&'static TpuNnContext> {
     TPU_NN_CTX.get_or_init(try_init_tpu_nn).as_ref()
 }
 
-fn get_or_compile(
+fn push_varint_u32(out: &mut Vec<u8>, mut val: u32) {
+    loop {
+        let mut byte = (val & 0x7F) as u8;
+        val >>= 7;
+        if val != 0 {
+            byte |= 0x80;
+            out.push(byte);
+        } else {
+            out.push(byte);
+            break;
+        }
+    }
+}
+
+/// Encodes an `xla::CompileOptionsProto` specifying `num_replicas`, `num_partitions`, and
+/// optional `use_spmd_partitioning` for multi-chip TPU pods (`v5e-4`, `v5e-8`, `v6e-8`) (＾▽＾).
+pub fn encode_compile_options_proto(
+    num_replicas: u32,
+    num_partitions: u32,
+    use_spmd: bool,
+) -> Vec<u8> {
+    let mut ebo = Vec::with_capacity(12);
+    // field 4: num_replicas (varint, tag = (4 << 3) | 0 = 0x20)
+    ebo.push(0x20);
+    push_varint_u32(&mut ebo, num_replicas.max(1));
+    // field 5: num_partitions (varint, tag = (5 << 3) | 0 = 0x28)
+    ebo.push(0x28);
+    push_varint_u32(&mut ebo, num_partitions.max(1));
+    if use_spmd {
+        // field 15: use_spmd_partitioning (bool varint, tag = (15 << 3) | 0 = 0x78)
+        ebo.push(0x78);
+        ebo.push(0x01);
+    }
+    // outer CompileOptionsProto field 3: executable_build_options (length-delimited, tag = 0x1A)
+    let mut proto = Vec::with_capacity(2 + ebo.len());
+    proto.push(0x1A);
+    push_varint_u32(&mut proto, ebo.len() as u32);
+    proto.extend_from_slice(&ebo);
+    proto
+}
+
+fn get_or_compile_with_partitions(
     ctx: &TpuNnContext,
     key: &str,
     mlir_src: &str,
-) -> Option<*mut PjrtLoadedExecutable> {
+    num_replicas: u32,
+    num_partitions: u32,
+) -> Result<*mut PjrtLoadedExecutable, String> {
     {
-        let cache = ctx.exec_cache.lock().ok()?;
+        let cache = ctx
+            .exec_cache
+            .lock()
+            .map_err(|_| "TPU exec cache mutex poisoned".to_string())?;
         if let Some(exec) = cache.get(key) {
-            return Some(exec.0);
+            return Ok(exec.0);
         }
     }
 
-    let code_cstr = CString::new(mlir_src).ok()?;
-    let format_cstr = CString::new("mlir").ok()?;
+    let code_cstr = CString::new(mlir_src).map_err(|_| "MLIR contains interior NUL".to_string())?;
+    let format_cstr = CString::new("mlir").map_err(|_| "format CString error".to_string())?;
+    let compile_opts_bytes =
+        encode_compile_options_proto(num_replicas, num_partitions, num_partitions > 1);
     // SAFETY: `ctx.api.0` points to static PJRT C API table.
     let api = unsafe { &*ctx.api.0 };
-    let compile_fn = api.client_compile?;
+    let compile_fn = api
+        .client_compile
+        .ok_or_else(|| "PJRT_Client_Compile unavailable".to_string())?;
 
     let program = PjrtProgram {
         struct_size: std::mem::size_of::<PjrtProgram>(),
@@ -300,21 +443,40 @@ fn get_or_compile(
         extension_start: ptr::null_mut(),
         client: ctx.client.0,
         program: &program,
-        compile_options: COMPILE_OPTIONS_PROTO.as_ptr().cast::<c_char>(),
-        compile_options_size: COMPILE_OPTIONS_PROTO.len(),
+        compile_options: compile_opts_bytes.as_ptr().cast::<c_char>(),
+        compile_options_size: compile_opts_bytes.len(),
         executable: ptr::null_mut(),
     };
     // SAFETY: Compiling StableHLO MLIR module with valid PJRT client and options proto.
     let err = unsafe { compile_fn(&mut compile_args) };
-    if !check_pjrt_err(api, err) || compile_args.executable.is_null() {
-        return None;
+    if let Some(msg) = take_pjrt_err_msg(api, err) {
+        return Err(msg);
+    }
+    if compile_args.executable.is_null() {
+        return Err("PJRT_Client_Compile returned null executable".to_string());
     }
 
     let exec_ptr = compile_args.executable;
     if let Ok(mut cache) = ctx.exec_cache.lock() {
         cache.insert(key.to_string(), SendExecutable(exec_ptr));
     }
-    Some(exec_ptr)
+    Ok(exec_ptr)
+}
+
+fn get_or_compile_result(
+    ctx: &TpuNnContext,
+    key: &str,
+    mlir_src: &str,
+) -> Result<*mut PjrtLoadedExecutable, String> {
+    get_or_compile_with_partitions(ctx, key, mlir_src, 1, 1)
+}
+
+fn get_or_compile(
+    ctx: &TpuNnContext,
+    key: &str,
+    mlir_src: &str,
+) -> Option<*mut PjrtLoadedExecutable> {
+    get_or_compile_result(ctx, key, mlir_src).ok()
 }
 
 fn upload_raw_buffer(
@@ -332,7 +494,11 @@ fn upload_raw_buffer(
         client,
         data,
         buffer_type,
-        dims: dims.as_ptr(),
+        dims: if dims.is_empty() {
+            ptr::null()
+        } else {
+            dims.as_ptr()
+        },
         num_dims: dims.len(),
         byte_strides: ptr::null(),
         num_byte_strides: 0,
@@ -394,6 +560,539 @@ fn download_buffer(
     // SAFETY: `dst` has `dst_size` bytes matching the device buffer's row-major layout.
     let err = unsafe { to_host_fn(&mut args) };
     check_pjrt_err(api, err) && await_and_destroy_event(api, args.event)
+}
+
+/// Safe RAII handle around a persistent TPU HBM `PJRT_Buffer` (*≧ω≦*).
+pub struct TpuHbmBuffer {
+    api: *const PjrtApiPrefix,
+    raw: *mut PjrtBuffer,
+    dims: Vec<i64>,
+    is_bf16: bool,
+}
+
+// SAFETY: PJRT buffers are immutable device handles whose destruction is thread-safe.
+unsafe impl Send for TpuHbmBuffer {}
+// SAFETY: PJRT buffers are immutable after creation; `api` points to a static function table.
+unsafe impl Sync for TpuHbmBuffer {}
+
+impl Drop for TpuHbmBuffer {
+    fn drop(&mut self) {
+        if !self.raw.is_null() && !self.api.is_null() {
+            // SAFETY: `self.api` lives for `'static` in `TPU_NN_CTX` and `self.raw` is owned once.
+            let api = unsafe { &*self.api };
+            destroy_buffer(api, self.raw);
+            self.raw = ptr::null_mut();
+        }
+    }
+}
+
+impl TpuHbmBuffer {
+    /// Tensor dimensions stored in TPU HBM.
+    #[inline]
+    pub fn dims(&self) -> &[i64] {
+        &self.dims
+    }
+
+    /// Total scalar element count in this HBM buffer.
+    #[inline]
+    pub fn numel(&self) -> usize {
+        self.dims
+            .iter()
+            .fold(1usize, |acc, &d| acc.saturating_mul(d.max(0) as usize))
+    }
+}
+
+/// Active TPU PJRT HBM session for compiling and executing cached StableHLO programs (＾▽＾).
+pub struct TpuSession {
+    ctx: &'static TpuNnContext,
+    device_idx: usize,
+}
+
+impl TpuSession {
+    fn api(&self) -> &'static PjrtApiPrefix {
+        // SAFETY: `ctx.api.0` points to the static PJRT API table loaded in `TPU_NN_CTX`.
+        unsafe { &*self.ctx.api.0 }
+    }
+
+    fn device(&self) -> *mut PjrtDevice {
+        let idx = self
+            .device_idx
+            .min(self.ctx.devices.len().saturating_sub(1));
+        self.ctx.devices[idx].0
+    }
+
+    /// Returns the number of addressable TPU devices in this PJRT client (e.g., 1, 4, or 8).
+    #[inline]
+    pub fn num_devices(&self) -> usize {
+        self.ctx.devices.len()
+    }
+
+    /// Uploads an `f32` host slice to a specific TPU device index (for SPMD multi-partition execution).
+    pub fn upload_f32_on_device(
+        &self,
+        device_idx: usize,
+        data: &[f32],
+        dims: &[i64],
+    ) -> OchreResult<TpuHbmBuffer> {
+        let dev = self.ctx.devices.get(device_idx).ok_or_else(|| {
+            OchreError::InvalidParameter(format!(
+                "TPU device_idx={device_idx} out of range (num_devices={}) ( >_< )",
+                self.ctx.devices.len()
+            ))
+        })?;
+        let raw = upload_raw_buffer(
+            self.api(),
+            self.ctx.client.0,
+            dev.0,
+            data.as_ptr().cast::<c_void>(),
+            PJRT_BUFFER_TYPE_F32,
+            dims,
+        )
+        .ok_or_else(|| {
+            OchreError::DeviceError("TPU HBM upload_f32_on_device failed (´；ω；`)".into())
+        })?;
+        Ok(TpuHbmBuffer {
+            api: self.ctx.api.0,
+            raw,
+            dims: dims.to_vec(),
+            is_bf16: false,
+        })
+    }
+
+    /// Uploads a raw `bf16` (`u16`) host slice to a specific TPU device index.
+    pub fn upload_bf16_on_device(
+        &self,
+        device_idx: usize,
+        data: &[u16],
+        dims: &[i64],
+    ) -> OchreResult<TpuHbmBuffer> {
+        let dev = self.ctx.devices.get(device_idx).ok_or_else(|| {
+            OchreError::InvalidParameter(format!(
+                "TPU device_idx={device_idx} out of range (num_devices={}) ( >_< )",
+                self.ctx.devices.len()
+            ))
+        })?;
+        let raw = upload_raw_buffer(
+            self.api(),
+            self.ctx.client.0,
+            dev.0,
+            data.as_ptr().cast::<c_void>(),
+            PJRT_BUFFER_TYPE_BF16,
+            dims,
+        )
+        .ok_or_else(|| {
+            OchreError::DeviceError("TPU HBM upload_bf16_on_device failed (´；ω；`)".into())
+        })?;
+        Ok(TpuHbmBuffer {
+            api: self.ctx.api.0,
+            raw,
+            dims: dims.to_vec(),
+            is_bf16: true,
+        })
+    }
+
+    /// Uploads an `f32` host slice into TPU HBM.
+    pub fn upload_f32(&self, data: &[f32], dims: &[i64]) -> OchreResult<TpuHbmBuffer> {
+        let raw = upload_raw_buffer(
+            self.api(),
+            self.ctx.client.0,
+            self.device(),
+            data.as_ptr().cast::<c_void>(),
+            PJRT_BUFFER_TYPE_F32,
+            dims,
+        )
+        .ok_or_else(|| OchreError::DeviceError("TPU HBM upload_f32 failed (´；ω；`)".into()))?;
+        Ok(TpuHbmBuffer {
+            api: self.ctx.api.0,
+            raw,
+            dims: dims.to_vec(),
+            is_bf16: false,
+        })
+    }
+
+    /// Uploads raw `bf16` (`u16`) bits directly into TPU HBM (zero FP32 conversion overhead).
+    pub fn upload_bf16(&self, data: &[u16], dims: &[i64]) -> OchreResult<TpuHbmBuffer> {
+        let raw = upload_raw_buffer(
+            self.api(),
+            self.ctx.client.0,
+            self.device(),
+            data.as_ptr().cast::<c_void>(),
+            PJRT_BUFFER_TYPE_BF16,
+            dims,
+        )
+        .ok_or_else(|| OchreError::DeviceError("TPU HBM upload_bf16 failed (´；ω；`)".into()))?;
+        Ok(TpuHbmBuffer {
+            api: self.ctx.api.0,
+            raw,
+            dims: dims.to_vec(),
+            is_bf16: true,
+        })
+    }
+
+    /// Converts an `f32` slice to `bf16` on host and uploads it into TPU HBM.
+    pub fn upload_f32_as_bf16(&self, data: &[f32], dims: &[i64]) -> OchreResult<TpuHbmBuffer> {
+        let bf16: Vec<u16> = data.iter().map(|&v| f32_to_bf16(v)).collect();
+        self.upload_bf16(&bf16, dims)
+    }
+
+    /// Uploads an `i32` host slice (e.g., token indices or KV position) into TPU HBM.
+    pub fn upload_i32(&self, data: &[i32], dims: &[i64]) -> OchreResult<TpuHbmBuffer> {
+        let raw = upload_raw_buffer(
+            self.api(),
+            self.ctx.client.0,
+            self.device(),
+            data.as_ptr().cast::<c_void>(),
+            PJRT_BUFFER_TYPE_S32,
+            dims,
+        )
+        .ok_or_else(|| OchreError::DeviceError("TPU HBM upload_i32 failed (´；ω；`)".into()))?;
+        Ok(TpuHbmBuffer {
+            api: self.ctx.api.0,
+            raw,
+            dims: dims.to_vec(),
+            is_bf16: false,
+        })
+    }
+
+    /// Downloads an `f32` or `bf16` TPU HBM buffer into a row-major `f32` host slice.
+    pub fn download_f32(&self, buf: &TpuHbmBuffer, dst: &mut [f32]) -> OchreResult<()> {
+        let expected = buf.numel();
+        if dst.len() != expected {
+            return Err(OchreError::InvalidParameter(format!(
+                "TPU download_f32 length mismatch: dst={} vs buf={} ( >_< )",
+                dst.len(),
+                expected
+            )));
+        }
+        let rank = buf.dims.len();
+        let minor_to_major: Vec<i64> = (0..rank).rev().map(|i| i as i64).collect();
+        if buf.is_bf16 {
+            let mut raw_bf16 = vec![0u16; expected];
+            let ok = download_buffer(
+                self.api(),
+                buf.raw,
+                raw_bf16.as_mut_ptr().cast::<c_void>(),
+                expected * std::mem::size_of::<u16>(),
+                &minor_to_major,
+            );
+            if !ok {
+                return Err(OchreError::DeviceError(
+                    "TPU HBM download_bf16 failed (´；ω；`)".into(),
+                ));
+            }
+            for (d, &b) in dst.iter_mut().zip(raw_bf16.iter()) {
+                *d = bf16_to_f32(b);
+            }
+            Ok(())
+        } else {
+            let ok = download_buffer(
+                self.api(),
+                buf.raw,
+                dst.as_mut_ptr().cast::<c_void>(),
+                expected * std::mem::size_of::<f32>(),
+                &minor_to_major,
+            );
+            if !ok {
+                return Err(OchreError::DeviceError(
+                    "TPU HBM download_f32 failed (´；ω；`)".into(),
+                ));
+            }
+            Ok(())
+        }
+    }
+
+    /// Compiles (with persistent cache) and executes a StableHLO MLIR program on TPU HBM buffers.
+    pub fn compile_and_run(
+        &self,
+        cache_key: &str,
+        mlir_src: &str,
+        inputs: &[&TpuHbmBuffer],
+        out_specs: &[(Vec<i64>, bool)],
+    ) -> OchreResult<Vec<TpuHbmBuffer>> {
+        let exec = get_or_compile_result(self.ctx, cache_key, mlir_src).map_err(|reason| {
+            OchreError::DeviceError(format!(
+                "TPU StableHLO compile failed for '{cache_key}': {reason} (´；ω；`)"
+            ))
+        })?;
+        let api = self.api();
+        let exec_fn = api.loaded_executable_execute.ok_or_else(|| {
+            OchreError::DeviceError("PJRT_LoadedExecutable_Execute unavailable ( >_< )".into())
+        })?;
+
+        let mut arg_ptrs: Vec<*mut PjrtBuffer> = inputs.iter().map(|b| b.raw).collect();
+        let arg_lists: [*const *mut PjrtBuffer; 1] = [arg_ptrs.as_mut_ptr()];
+        let mut out_ptrs: Vec<*mut PjrtBuffer> = vec![ptr::null_mut(); out_specs.len()];
+        let out_lists: [*mut *mut PjrtBuffer; 1] = [out_ptrs.as_mut_ptr()];
+        let mut complete_event: *mut PjrtEvent = ptr::null_mut();
+
+        let options = PjrtExecuteOptions {
+            struct_size: std::mem::size_of::<PjrtExecuteOptions>(),
+            extension_start: ptr::null_mut(),
+            send_callbacks: ptr::null_mut(),
+            recv_callbacks: ptr::null_mut(),
+            num_send_ops: 0,
+            num_recv_ops: 0,
+            launch_id: 0,
+            non_donatable_input_indices: ptr::null(),
+            num_non_donatable_input_indices: 0,
+            context: ptr::null_mut(),
+            call_location: ptr::null(),
+            num_tasks: 0,
+            task_ids: ptr::null_mut(),
+            incarnation_ids: ptr::null_mut(),
+            multi_slice_config: ptr::null_mut(),
+            use_major_to_minor_data_layout_for_callbacks: false,
+            hlo_output_callbacks: ptr::null_mut(),
+            num_hlo_output_callbacks: 0,
+            custom_options: ptr::null(),
+            num_custom_options: 0,
+        };
+        let mut exec_args = PjrtLoadedExecutableExecuteArgs {
+            struct_size: std::mem::size_of::<PjrtLoadedExecutableExecuteArgs>(),
+            extension_start: ptr::null_mut(),
+            executable: exec,
+            options: &options,
+            argument_lists: arg_lists.as_ptr(),
+            num_devices: 1,
+            num_args: arg_ptrs.len(),
+            output_lists: out_lists.as_ptr(),
+            device_complete_events: &mut complete_event,
+            execute_device: ptr::null_mut(),
+        };
+
+        // SAFETY: `exec` and all `arg_ptrs` are valid PJRT handles owned on `ctx.client`.
+        let err = unsafe { exec_fn(&mut exec_args) };
+        if let Some(msg) = take_pjrt_err_msg(api, err) {
+            let _ = await_and_destroy_event(api, complete_event);
+            for p in out_ptrs {
+                destroy_buffer(api, p);
+            }
+            return Err(OchreError::DeviceError(format!(
+                "TPU StableHLO execute failed for '{cache_key}': {msg} (´；ω；`)"
+            )));
+        }
+        if !await_and_destroy_event(api, complete_event) {
+            for p in out_ptrs {
+                destroy_buffer(api, p);
+            }
+            return Err(OchreError::DeviceError(format!(
+                "TPU StableHLO event await failed for '{cache_key}' (´；ω；`)"
+            )));
+        }
+
+        let mut results = Vec::with_capacity(out_specs.len());
+        for (raw, (dims, is_bf16)) in out_ptrs.into_iter().zip(out_specs.iter()) {
+            if raw.is_null() {
+                return Err(OchreError::DeviceError(format!(
+                    "TPU StableHLO returned null output buffer for '{cache_key}' (´；ω；`)"
+                )));
+            }
+            results.push(TpuHbmBuffer {
+                api: self.ctx.api.0,
+                raw,
+                dims: dims.clone(),
+                is_bf16: *is_bf16,
+            });
+        }
+        Ok(results)
+    }
+
+    /// Compiles and executes an SPMD multi-partition StableHLO program across `num_partitions`
+    /// TPU chips (`v5e-4`, `v5e-8`, `v6e-8`) with `use_spmd_partitioning = true` (*≧ω≦*).
+    pub fn compile_and_run_sharded(
+        &self,
+        cache_key: &str,
+        mlir_src: &str,
+        per_device_inputs: &[Vec<&TpuHbmBuffer>],
+        out_specs: &[(Vec<i64>, bool)],
+        num_partitions: usize,
+    ) -> OchreResult<Vec<Vec<TpuHbmBuffer>>> {
+        if num_partitions == 0 || num_partitions > self.ctx.devices.len() {
+            return Err(OchreError::InvalidParameter(format!(
+                "TPU compile_and_run_sharded num_partitions={num_partitions} must be in 1..={} ( >_< )",
+                self.ctx.devices.len()
+            )));
+        }
+        if per_device_inputs.len() != num_partitions {
+            return Err(OchreError::InvalidParameter(format!(
+                "TPU compile_and_run_sharded expected {num_partitions} device input lists, got {} ( >_< )",
+                per_device_inputs.len()
+            )));
+        }
+        let num_args = per_device_inputs[0].len();
+        for (d, list) in per_device_inputs.iter().enumerate() {
+            if list.len() != num_args {
+                return Err(OchreError::InvalidParameter(format!(
+                    "TPU compile_and_run_sharded device {d} arg count {} != {num_args} ( >_< )",
+                    list.len()
+                )));
+            }
+        }
+
+        let exec = get_or_compile_with_partitions(
+            self.ctx,
+            cache_key,
+            mlir_src,
+            1,
+            num_partitions as u32,
+        )
+        .map_err(|reason| {
+            OchreError::DeviceError(format!(
+                "TPU SPMD StableHLO compile failed for '{cache_key}' (partitions={num_partitions}): {reason} (´；ω；`)"
+            ))
+        })?;
+
+        let api = self.api();
+        let exec_fn = api.loaded_executable_execute.ok_or_else(|| {
+            OchreError::DeviceError("PJRT_LoadedExecutable_Execute unavailable ( >_< )".into())
+        })?;
+
+        let mut per_dev_arg_ptrs: Vec<Vec<*mut PjrtBuffer>> = per_device_inputs
+            .iter()
+            .map(|list| list.iter().map(|b| b.raw).collect())
+            .collect();
+        let arg_lists: Vec<*const *mut PjrtBuffer> = per_dev_arg_ptrs
+            .iter_mut()
+            .map(|v| v.as_mut_ptr() as *const *mut PjrtBuffer)
+            .collect();
+        let mut per_dev_out_ptrs: Vec<Vec<*mut PjrtBuffer>> =
+            vec![vec![ptr::null_mut(); out_specs.len()]; num_partitions];
+        let out_lists: Vec<*mut *mut PjrtBuffer> = per_dev_out_ptrs
+            .iter_mut()
+            .map(|v| v.as_mut_ptr())
+            .collect();
+        let mut complete_events: Vec<*mut PjrtEvent> = vec![ptr::null_mut(); num_partitions];
+
+        let options = PjrtExecuteOptions {
+            struct_size: std::mem::size_of::<PjrtExecuteOptions>(),
+            extension_start: ptr::null_mut(),
+            send_callbacks: ptr::null_mut(),
+            recv_callbacks: ptr::null_mut(),
+            num_send_ops: 0,
+            num_recv_ops: 0,
+            launch_id: 0,
+            non_donatable_input_indices: ptr::null(),
+            num_non_donatable_input_indices: 0,
+            context: ptr::null_mut(),
+            call_location: ptr::null(),
+            num_tasks: 0,
+            task_ids: ptr::null_mut(),
+            incarnation_ids: ptr::null_mut(),
+            multi_slice_config: ptr::null_mut(),
+            use_major_to_minor_data_layout_for_callbacks: false,
+            hlo_output_callbacks: ptr::null_mut(),
+            num_hlo_output_callbacks: 0,
+            custom_options: ptr::null(),
+            num_custom_options: 0,
+        };
+        let mut exec_args = PjrtLoadedExecutableExecuteArgs {
+            struct_size: std::mem::size_of::<PjrtLoadedExecutableExecuteArgs>(),
+            extension_start: ptr::null_mut(),
+            executable: exec,
+            options: &options,
+            argument_lists: arg_lists.as_ptr(),
+            num_devices: num_partitions,
+            num_args,
+            output_lists: out_lists.as_ptr(),
+            device_complete_events: complete_events.as_mut_ptr(),
+            execute_device: ptr::null_mut(),
+        };
+
+        // SAFETY: `exec` and all `num_partitions` device argument/output lists are valid PJRT handles.
+        let err = unsafe { exec_fn(&mut exec_args) };
+        if let Some(msg) = take_pjrt_err_msg(api, err) {
+            for ev in complete_events {
+                let _ = await_and_destroy_event(api, ev);
+            }
+            for dev_outs in per_dev_out_ptrs {
+                for p in dev_outs {
+                    destroy_buffer(api, p);
+                }
+            }
+            return Err(OchreError::DeviceError(format!(
+                "TPU SPMD execute failed for '{cache_key}': {msg} (´；ω；`)"
+            )));
+        }
+
+        let mut all_ok = true;
+        for ev in complete_events {
+            if !await_and_destroy_event(api, ev) {
+                all_ok = false;
+            }
+        }
+        if !all_ok {
+            for dev_outs in per_dev_out_ptrs {
+                for p in dev_outs {
+                    destroy_buffer(api, p);
+                }
+            }
+            return Err(OchreError::DeviceError(format!(
+                "TPU SPMD event await failed for '{cache_key}' (´；ω；`)"
+            )));
+        }
+
+        let mut all_results = Vec::with_capacity(num_partitions);
+        for dev_outs in per_dev_out_ptrs {
+            let mut dev_res = Vec::with_capacity(out_specs.len());
+            for (raw, (dims, is_bf16)) in dev_outs.into_iter().zip(out_specs.iter()) {
+                if raw.is_null() {
+                    return Err(OchreError::DeviceError(format!(
+                        "TPU SPMD returned null output buffer for '{cache_key}' (´；ω；`)"
+                    )));
+                }
+                dev_res.push(TpuHbmBuffer {
+                    api: self.ctx.api.0,
+                    raw,
+                    dims: dims.clone(),
+                    is_bf16: *is_bf16,
+                });
+            }
+            all_results.push(dev_res);
+        }
+        Ok(all_results)
+    }
+}
+
+/// Emits an SPMD-sharded StableHLO matmul (`A[m,k] @ B[k,n]`) with `mhlo.sharding` annotations
+/// partitioning columns of `B` and output `C` across `num_partitions` TPU chips (＾▽＾).
+pub fn emit_tpu_spmd_matmul_mlir(
+    m: usize,
+    k: usize,
+    n: usize,
+    num_partitions: usize,
+    bf16: bool,
+) -> String {
+    let dt = if bf16 { "bf16" } else { "f32" };
+    let p = num_partitions.max(1);
+    let col_sharding = if p > 1 {
+        format!("{{devices=[1,{p}]<=[{p}]}}")
+    } else {
+        "{replicated}".to_string()
+    };
+    format!(
+        "module @ochreml_tpu_spmd_matmul {{\n\
+  func.func @main(\n\
+    %a: tensor<{m}x{k}x{dt}> {{mhlo.sharding = \"{{replicated}}\"}},\n\
+    %b: tensor<{k}x{n}x{dt}> {{mhlo.sharding = \"{col_sharding}\"}}\n\
+  ) -> (tensor<{m}x{n}x{dt}> {{mhlo.sharding = \"{col_sharding}\"}}) {{\n\
+    %c = stablehlo.dot_general %a, %b, contracting_dims = [1] x [0], precision = [HIGHEST, HIGHEST] : (tensor<{m}x{k}x{dt}>, tensor<{k}x{n}x{dt}>) -> tensor<{m}x{n}x{dt}>\n\
+    return %c : tensor<{m}x{n}x{dt}>\n\
+  }}\n\
+}}\n"
+    )
+}
+
+/// Opens a TPU PJRT HBM session on `tpu_id`. Returns `None` cleanly if TPU runtime is absent.
+pub fn with_tpu_session<R>(
+    tpu_id: usize,
+    f: impl FnOnce(&TpuSession) -> OchreResult<R>,
+) -> Option<OchreResult<R>> {
+    let ctx = get_tpu_nn_ctx()?;
+    let sess = TpuSession {
+        ctx,
+        device_idx: tpu_id,
+    };
+    Some(f(&sess))
 }
 
 /// Emit StableHLO MLIR for batched matrix multiplication (`stablehlo.dot_general`) in `f32` or `bf16`.
@@ -511,12 +1210,7 @@ fn tpu_batched_matmul_impl(
     trans_b: bool,
     bf16: bool,
 ) -> Option<OchreResult<Vec<f32>>> {
-    if batch == 0
-        || m == 0
-        || n == 0
-        || k == 0
-        || batch.saturating_mul(m).saturating_mul(n).saturating_mul(k) < MIN_TPU_NN_OPS
-    {
+    if !should_dispatch_tpu_nn_matmul(batch, m, n, k) {
         return None;
     }
     let ctx = get_tpu_nn_ctx()?;
@@ -1016,7 +1710,7 @@ fn emit_mlp_step_ops(
             );
             let _ = writeln!(
                 body,
-                "{indent}{sum_all} = stablehlo.reduce({sq} init: {z0}) across dimensions = [0, 1] : ({logits_ty}, tensor<f32>) -> tensor<f32> reducer(%a: tensor<f32>, %b: tensor<f32>) {{ %s = stablehlo.add %a, %b : tensor<f32>; stablehlo.return %s : tensor<f32> }}"
+                "{indent}{sum_all} = stablehlo.reduce({sq} init: {z0}) across dimensions = [0, 1] : ({logits_ty}, tensor<f32>) -> tensor<f32> reducer(%a: tensor<f32>, %b: tensor<f32>) {{\n      %s = stablehlo.add %a, %b : tensor<f32>\n      stablehlo.return %s : tensor<f32>\n    }}"
             );
             let _ = writeln!(
                 body,
@@ -1069,7 +1763,7 @@ fn emit_mlp_step_ops(
             );
             let _ = writeln!(
                 body,
-                "{indent}{max_r} = stablehlo.reduce({cur_act_f32} init: {ninf}) across dimensions = [1] : ({logits_ty}, tensor<f32>) -> {row_ty} reducer(%a: tensor<f32>, %b: tensor<f32>) {{ %m = stablehlo.maximum %a, %b : tensor<f32>; stablehlo.return %m : tensor<f32> }}"
+                "{indent}{max_r} = stablehlo.reduce({cur_act_f32} init: {ninf}) across dimensions = [1] : ({logits_ty}, tensor<f32>) -> {row_ty} reducer(%a: tensor<f32>, %b: tensor<f32>) {{\n      %m = stablehlo.maximum %a, %b : tensor<f32>\n      stablehlo.return %m : tensor<f32>\n    }}"
             );
             let _ = writeln!(
                 body,
@@ -1089,7 +1783,7 @@ fn emit_mlp_step_ops(
             );
             let _ = writeln!(
                 body,
-                "{indent}{sum_exp} = stablehlo.reduce({exps} init: {z0}) across dimensions = [1] : ({logits_ty}, tensor<f32>) -> {row_ty} reducer(%a: tensor<f32>, %b: tensor<f32>) {{ %s = stablehlo.add %a, %b : tensor<f32>; stablehlo.return %s : tensor<f32> }}"
+                "{indent}{sum_exp} = stablehlo.reduce({exps} init: {z0}) across dimensions = [1] : ({logits_ty}, tensor<f32>) -> {row_ty} reducer(%a: tensor<f32>, %b: tensor<f32>) {{\n      %s = stablehlo.add %a, %b : tensor<f32>\n      stablehlo.return %s : tensor<f32>\n    }}"
             );
             let _ = writeln!(
                 body,
@@ -1117,7 +1811,7 @@ fn emit_mlp_step_ops(
             );
             let _ = writeln!(
                 body,
-                "{indent}{sum_loss} = stablehlo.reduce({prod} init: {z0}) across dimensions = [0, 1] : ({logits_ty}, tensor<f32>) -> tensor<f32> reducer(%a: tensor<f32>, %b: tensor<f32>) {{ %s = stablehlo.add %a, %b : tensor<f32>; stablehlo.return %s : tensor<f32> }}"
+                "{indent}{sum_loss} = stablehlo.reduce({prod} init: {z0}) across dimensions = [0, 1] : ({logits_ty}, tensor<f32>) -> tensor<f32> reducer(%a: tensor<f32>, %b: tensor<f32>) {{\n      %s = stablehlo.add %a, %b : tensor<f32>\n      stablehlo.return %s : tensor<f32>\n    }}"
             );
             let _ = writeln!(
                 body,
@@ -1174,7 +1868,7 @@ fn emit_mlp_step_ops(
         );
         let _ = writeln!(
             body,
-            "{indent}{db} = stablehlo.reduce({d_out} init: {zb}) across dimensions = [0] : (tensor<{b}x{d_out_dim}xf32>, tensor<f32>) -> tensor<{d_out_dim}xf32> reducer(%a: tensor<f32>, %b: tensor<f32>) {{ %s = stablehlo.add %a, %b : tensor<f32>; stablehlo.return %s : tensor<f32> }}"
+            "{indent}{db} = stablehlo.reduce({d_out} init: {zb}) across dimensions = [0] : (tensor<{b}x{d_out_dim}xf32>, tensor<f32>) -> tensor<{d_out_dim}xf32> reducer(%a: tensor<f32>, %b: tensor<f32>) {{\n      %s = stablehlo.add %a, %b : tensor<f32>\n      stablehlo.return %s : tensor<f32>\n    }}"
         );
         db_vars[l] = db;
 
@@ -1941,6 +2635,9 @@ pub fn execute_tpu_mlp_train_step(
     m_biases: &[Vec<f32>],
     v_biases: &[Vec<f32>],
 ) -> Option<OchreResult<TpuStepOutput>> {
+    if !should_dispatch_tpu_mlp_step(graph) {
+        return None;
+    }
     let ctx = get_tpu_nn_ctx()?;
     let device = ctx
         .devices
@@ -2316,8 +3013,124 @@ mod tests {
 
     #[test]
     fn test_tpu_nn_graceful_fallback_without_hardware() {
+        assert_eq!(PJRT_BUFFER_TYPE_S32, 4);
+        assert_eq!(PJRT_BUFFER_TYPE_F32, 11);
+        assert_eq!(PJRT_BUFFER_TYPE_BF16, 13);
         let small = vec![1.0f32; 64];
         assert!(tpu_batched_matmul_f32(0, 2, 4, 4, 4, &small, &small, false, false).is_none());
         assert!(tpu_batched_matmul_bf16(0, 2, 4, 4, 4, &small, &small, false, false).is_none());
+    }
+
+    #[test]
+    fn test_tpu_nn_matmul_threshold_decisions() {
+        // Zero dims never dispatch even with force override.
+        assert!(!should_dispatch_tpu_nn_matmul_with_override(
+            0, 512, 512, 512, true
+        ));
+        assert!(!should_dispatch_tpu_nn_matmul_with_override(
+            1, 0, 512, 512, true
+        ));
+        assert!(!should_dispatch_tpu_nn_matmul_with_override(
+            1, 512, 0, 512, true
+        ));
+        assert!(!should_dispatch_tpu_nn_matmul_with_override(
+            1, 512, 512, 0, true
+        ));
+
+        // Small Conv2d, LSTM, MultiHeadAttention, and MLP projections stay on CPU SGEMM.
+        assert!(!should_dispatch_tpu_nn_matmul_with_override(
+            1, 32, 8192, 144, false
+        ));
+        assert!(!should_dispatch_tpu_nn_matmul_with_override(
+            1, 1024, 256, 32, false
+        ));
+        assert!(!should_dispatch_tpu_nn_matmul_with_override(
+            32, 64, 64, 16, false
+        ));
+        assert!(!should_dispatch_tpu_nn_matmul_with_override(
+            1, 256, 256, 256, false
+        ));
+
+        // Large Transformer / Linear / Conv2d workloads dispatch to TPU.
+        assert!(should_dispatch_tpu_nn_matmul_with_override(
+            1, 512, 512, 512, false
+        ));
+        assert!(should_dispatch_tpu_nn_matmul_with_override(
+            32, 512, 512, 64, false
+        ));
+        assert!(should_dispatch_tpu_nn_matmul_with_override(
+            1, 256, 1024, 576, false
+        ));
+
+        // Force override dispatches any valid non-zero shape.
+        assert!(should_dispatch_tpu_nn_matmul_with_override(
+            2, 4, 4, 4, true
+        ));
+    }
+
+    #[test]
+    fn test_tpu_mlp_step_threshold_decisions() {
+        let small_mlp = TpuStepGraph::new(
+            64,
+            vec![32, 64, 2],
+            TpuActivation::Relu,
+            TpuLossKind::CrossEntropy,
+            TpuDType::F32,
+            1e-3,
+            0.9,
+            0.999,
+            1e-8,
+            0.0,
+        )
+        .unwrap();
+        assert!(!should_dispatch_tpu_mlp_step_with_override(
+            &small_mlp, false
+        ));
+        assert!(should_dispatch_tpu_mlp_step_with_override(&small_mlp, true));
+
+        let large_mlp = TpuStepGraph::new(
+            256,
+            vec![784, 512, 256, 10],
+            TpuActivation::Gelu,
+            TpuLossKind::CrossEntropy,
+            TpuDType::BF16,
+            1e-3,
+            0.9,
+            0.999,
+            1e-8,
+            0.01,
+        )
+        .unwrap();
+        assert!(should_dispatch_tpu_mlp_step_with_override(
+            &large_mlp, false
+        ));
+    }
+
+    #[test]
+    fn test_encode_compile_options_proto_and_spmd_mlir() {
+        // Single-chip (1, 1, false) must match verified OpenXLA PJRT 0.116 bytes exactly.
+        assert_eq!(
+            encode_compile_options_proto(1, 1, false),
+            vec![0x1A, 0x04, 0x20, 0x01, 0x28, 0x01]
+        );
+        // 4-chip SPMD pod (v5e-4 / v6e-4): num_replicas=1, num_partitions=4, use_spmd=true.
+        assert_eq!(
+            encode_compile_options_proto(1, 4, true),
+            vec![0x1A, 0x06, 0x20, 0x01, 0x28, 0x04, 0x78, 0x01]
+        );
+        // 8-chip SPMD pod (v5e-8 / v6e-8): num_replicas=1, num_partitions=8, use_spmd=true.
+        assert_eq!(
+            encode_compile_options_proto(1, 8, true),
+            vec![0x1A, 0x06, 0x20, 0x01, 0x28, 0x08, 0x78, 0x01]
+        );
+
+        let mlir = emit_tpu_spmd_matmul_mlir(64, 2048, 8192, 4, true);
+        assert!(mlir.contains("mhlo.sharding = \"{replicated}\""));
+        assert!(mlir.contains("mhlo.sharding = \"{devices=[1,4]<=[4]}\""));
+        assert!(mlir.contains("tensor<64x8192xbf16>"));
+        assert!(
+            !mlir.contains(';'),
+            "StableHLO MLIR must not contain semicolons"
+        );
     }
 }

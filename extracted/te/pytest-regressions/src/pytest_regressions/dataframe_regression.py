@@ -1,4 +1,5 @@
 import os
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 from typing import Optional
@@ -28,7 +29,7 @@ class DataFrameRegressionFixture:
         original_datadir: Path,
         request: pytest.FixtureRequest,
     ) -> None:
-        self._tolerances_dict: dict[str, dict[str, float]] = {}
+        self._tolerances_dict: Mapping[Any, Mapping[str, float]] = {}
         self._default_tolerance: dict[str, float] = {}
 
         self.request = request
@@ -89,13 +90,27 @@ class DataFrameRegressionFixture:
             error_msg = (
                 "Obtained and expected data shape are not the same.\n"
                 "Obtained: %s\n"
-                "Expected: %s\n" % (obtained_data_shape, expected_data_shape)
+                "Expected: %s\n"
+                "To update values, use --force-regen option.\n"
+                % (obtained_data_shape, expected_data_shape)
             )
             raise AssertionError(error_msg)
 
-    def _check_fn(self, obtained_filename: Path, expected_filename: Path) -> None:
+    def _check_fn(
+        self,
+        obtained_filename: Path,
+        expected_filename: Path,
+        *,
+        obtained_float_dtypes: dict[int, type[float]],
+    ) -> None:
         """
-        Check if dict contents dumped to a file match the contents in expected file.
+        Check the obtained CSV against the expected one.
+
+        ``obtained_float_dtypes`` maps CSV field positions to ``float`` for the input's
+        floating-point index levels and columns, which ``%g`` may have written without
+        a decimal point.
+
+        Both files must have the same columns, in any order.
         """
         try:
             import numpy as np
@@ -108,26 +123,30 @@ class DataFrameRegressionFixture:
 
         __tracebackhide__ = True
 
-        obtained_data = pd.read_csv(str(obtained_filename))
-        expected_data = pd.read_csv(str(expected_filename))
+        obtained_data = pd.read_csv(str(obtained_filename), dtype=obtained_float_dtypes)
+        try:
+            expected_data = pd.read_csv(str(expected_filename))
+        except (pd.errors.ParserError, pd.errors.EmptyDataError) as error:
+            # Raised as AssertionError so that --force-regen can replace the file.
+            raise AssertionError(
+                f"Could not read the expected data: {error}\n"
+                "To update values, use --force-regen option.\n"
+            ) from error
+
+        missing = expected_data.columns.difference(obtained_data.columns, sort=False)
+        unexpected = obtained_data.columns.difference(expected_data.columns, sort=False)
+        if not missing.empty or not unexpected.empty:
+            raise AssertionError(
+                "Obtained and expected data have different columns.\n"
+                f"Missing from the obtained data: {missing.tolist()}\n"
+                f"Not in the expected data: {unexpected.tolist()}\n"
+                "To update values, use --force-regen option.\n"
+            )
 
         comparison_tables_dict = {}
         for k in obtained_data.keys():
             obtained_column = obtained_data[k]
-            expected_column = expected_data.get(k)
-
-            if expected_column is None:
-                error_msg = f"Could not find key '{k}' in the expected results.\n"
-                error_msg += "Keys in the obtained data table: ["
-                for k in obtained_data.keys():
-                    error_msg += f"'{k}', "
-                error_msg += "]\n"
-                error_msg += "Keys in the expected data table: ["
-                for k in expected_data.keys():
-                    error_msg += f"'{k}', "
-                error_msg += "]\n"
-                error_msg += "To update values, use --force-regen option.\n\n"
-                raise AssertionError(error_msg)
+            expected_column = expected_data[k]
 
             tolerance_args = self._tolerances_dict.get(k, self._default_tolerance)
 
@@ -199,11 +218,22 @@ class DataFrameRegressionFixture:
         data_frame: Any,
         basename: str | None = None,
         fullpath: Optional["os.PathLike[str]"] = None,
-        tolerances: dict[str, dict[str, float]] | None = None,
+        # Any, because Mapping keys are invariant and keys may be str or column tuples.
+        tolerances: Mapping[Any, Mapping[str, float]] | None = None,
         default_tolerance: dict[str, float] | None = None,
     ) -> None:
         """
-        Checks a pandas dataframe, containing only numeric data, against a previously recorded version, or generate a new file.
+        Checks a pandas DataFrame against a previously recorded version, or generates a new file.
+
+        Data is stored and compared as CSV. Floating-point input columns and index
+        levels are compared using ``numpy.isclose``, with ``tolerances`` and
+        ``default_tolerance``.
+        Other supported columns, including strings, booleans, integers and datetimes,
+        are compared for equality. Missing values in the same positions compare equal.
+        The obtained data must have the same columns as the recorded file, in any order.
+
+        ``MultiIndex`` columns are stored as one header row of flattened labels like
+        ``('a', 'x')``; their level names are not stored.
 
         Example::
 
@@ -216,19 +246,30 @@ class DataFrameRegressionFixture:
             })
             dataframe_regression.check(data_frame)
 
+        Numeric and string columns can be checked together.
+
+        .. code-block:: python
+
+            data_frame = pandas.DataFrame({
+                'measurement': [1.25, 2.5],
+                'label': ['gas', 'liquid'],
+            })
+            dataframe_regression.check(data_frame)
+
         :param data_frame: pandas DataFrame containing data for regression check.
 
         :param basename: basename of the file to test/record. If not given the name
             of the test is used.
 
-        :param fullpath: complete path to use as a reference file. This option
-            will ignore embed_data completely, being useful if a reference file is located
-            in the session data dir for example.
+        :param fullpath: complete path to the recorded reference, overriding the default path
+            under ``original_datadir``. Obtained files are still written to ``lazy_datadir``.
 
         :param tolerances: dict mapping keys from the data_frame to tolerance settings for the
             given data. Example::
 
                 tolerances={'U': dict(atol=1e-2)}
+
+            For ``MultiIndex`` columns, use the column tuples as keys.
 
         :param default_tolerance: dict mapping the default tolerance for the current check
             call. Example::
@@ -260,6 +301,10 @@ class DataFrameRegressionFixture:
             if isinstance(array.dtype, pd.CategoricalDtype):
                 continue
 
+            # pandas StringDtype columns are supported (#208).
+            if isinstance(array.dtype, pd.StringDtype):
+                continue
+
             # Arrays of strings are supported.
             if (array.dtype.kind == "O") and (type(array.iloc[0]) is str):
                 continue
@@ -271,12 +316,33 @@ class DataFrameRegressionFixture:
 
         if tolerances is None:
             tolerances = {}
+        if isinstance(data_frame.columns, pd.MultiIndex):
+            # A multi-row CSV header does not round-trip, so store one label per column.
+            labels = {column: str(column) for column in data_frame.columns}
+            data_frame = data_frame.set_axis(
+                [labels[column] for column in data_frame.columns], axis=1
+            )
+            # Looked up by equality, so keys like `df.columns[0]` (numpy scalars) match.
+            tolerances = {
+                labels.get(key, key): value for key, value in tolerances.items()
+            }
         self._tolerances_dict = tolerances
 
         if default_tolerance is None:
             default_tolerance = {}
         self._default_tolerance = default_tolerance
 
+        # %g writes whole floats without a decimal point, so read_csv would infer ints.
+        # Keys are CSV field positions: the row-index levels first, then the columns.
+        csv_dtypes = [
+            data_frame.index.get_level_values(level).dtype
+            for level in range(data_frame.index.nlevels)
+        ] + list(data_frame.dtypes)
+        obtained_float_dtypes = {
+            position: float
+            for position, dtype in enumerate(csv_dtypes)
+            if pd.api.types.is_float_dtype(dtype)
+        }
         dump_fn = functools.partial(self._dump_fn, data_frame)
 
         with pd.option_context(*self._pandas_display_options):
@@ -284,7 +350,9 @@ class DataFrameRegressionFixture:
                 datadir=self.datadir,
                 original_datadir=self.original_datadir,
                 request=self.request,
-                check_fn=self._check_fn,
+                check_fn=functools.partial(
+                    self._check_fn, obtained_float_dtypes=obtained_float_dtypes
+                ),
                 dump_fn=dump_fn,
                 extension=".csv",
                 basename=basename,

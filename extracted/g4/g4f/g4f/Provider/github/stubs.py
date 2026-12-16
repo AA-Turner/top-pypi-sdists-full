@@ -1,16 +1,16 @@
-from typing import Dict, Optional, Union
+from typing import Any, Dict, Optional, Union
 
 
-class ErrorDataDict(Dict):
+class ErrorDataDict(Dict[str, Any]):
     pass
 
 
-class GithubCredentials(Dict):
+class GithubCredentials(Dict[str, Any]):
     pass
 
 
 class IGithubOAuth2Client:
-    def setCredentials(self, credentials: GithubCredentials):
+    def setCredentials(self, credentials: GithubCredentials) -> None:
         raise NotImplementedError
 
     def getCredentials(self) -> GithubCredentials:
@@ -20,9 +20,9 @@ class IGithubOAuth2Client:
         raise NotImplementedError
 
     async def requestDeviceAuthorization(
-        self, options: dict
-    ) -> Union[Dict, ErrorDataDict]:
+        self, options: dict[str, Any]
+    ) -> Union[Dict[str, Any], ErrorDataDict]:
         raise NotImplementedError
 
-    async def pollDeviceToken(self, options: dict) -> Union[Dict, ErrorDataDict]:
+    async def pollDeviceToken(self, options: dict[str, Any]) -> Union[Dict[str, Any], ErrorDataDict]:
         raise NotImplementedError

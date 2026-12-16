@@ -56,6 +56,7 @@ module leaf(input logic [4:0] a, b, input logic [1:0] op,
     for (int k = 0; k < 5; k++) z[k] = third[k] ^ first[k];
     z *= second;
     z -= first;
+    z ^= 5'($clog2(b));
     y >>= op;
     if ($signed(first) >= $signed(second) && first != second) y = first;
     if (first < second) z[{3'b0, op}] = ^(first + second);
@@ -496,8 +497,12 @@ def worker(kind, source, output, run):
             obj.addAttribute(naja.SNLAttribute("tag", "23"))
             obj.addAttribute(naja.SNLAttribute("tag", 23))
             obj.addAttribute(naja.SNLAttribute("marker"))
-    elif kind in ("vhd", "vhd_intent"):
+    elif kind in ("vhd", "vhd_intent", "vhd_lowered"):
         db.loadVHDL(source, top="top", diagnostics_report_path=None, keep_ast_link=kind == "vhd_intent")
+        if kind == "vhd_lowered":
+            top = universe.getTopDesign()
+            assert top.lowerArithmetic() == 3
+            assert top.lowerArithmetic() == 0
         if kind == "vhd_intent":
             catalogue = []
             for library in db.getLibraries():
@@ -612,6 +617,30 @@ class NajaEDADeterminismTest(unittest.TestCase):
                 else:
                     with self.subTest(language=kind, run=run, phase="fresh process"):
                         self.assert_artifacts_equal(baseline, original)
+
+    def test_word_arithmetic_and_explicit_lowering(self):
+        source = """
+library ieee; use ieee.std_logic_1164.all; use ieee.numeric_std.all;
+entity top is port (p: in signed(2 downto 0); q: in signed(4 downto 0);
+                    y: out signed(7 downto 0)); end;
+architecture rtl of top is begin
+  y <= (p * q) - resize(q + 2, 8);
+end;
+"""
+        for kind in ("vhd", "vhd_lowered"):
+            with self.subTest(kind=kind):
+                self.check_determinism(kind, source)
+
+    def test_systemverilog_narrow_word_operators(self):
+        self.check_determinism("sv", """
+module top(input logic [2:0] p, q, output logic [15:0] total,
+           output logic [9:0] low_ones, output logic above, below);
+  assign total = int'(p) + int'(q);
+  assign low_ones = (1 << (1 << q)) - 1;
+  assign above = (int'(p) + (1 << q)) > 7;
+  assign below = int'(q) <= 3;
+endmodule
+""")
 
     def test_multi_output_constant_propagation(self):
         self.check_determinism("liberty_cp", """
@@ -960,6 +989,24 @@ end;
 
     def test_systemverilog(self):
         self.check_determinism("sv", SYSTEMVERILOG)
+
+    def test_systemverilog_function_loop_transfers(self):
+        self.check_determinism("sv", """
+module top(input logic [4:0] x, output logic [2:0] y);
+  function automatic logic [2:0] choose(input logic [4:0] v);
+    logic [2:0] n;
+    n = 0;
+    for (int i = 0; i < 4 && n < 2; ++i) begin
+      if (!v[i]) continue;
+      if (v[i+1]) return n;
+      if (v[4]) break;
+      n = n + 1;
+    end
+    return n + 2;
+  endfunction
+  assign y = choose(x);
+endmodule
+""")
 
     def test_systemverilog_zero_iteration_sequential_loops(self):
         self.check_determinism("sv", """

@@ -66,7 +66,8 @@ class ExtendedJobsJobsItemType1:
         is_retry (Union[Unset, bool]):
         trigger_kind (Union[Unset, ExtendedJobsJobsItemType1TriggerKind]): job trigger kind (schedule, http,
             websocket...)
-        trigger_path (Union[Unset, str]): Path of the trigger, schedule or app that started the job, if any
+        trigger_path (Union[Unset, str]): Path of the trigger, schedule or app that started the job, or the id of the
+            job that did, if any
         token_prefix (Union[Unset, str]): Prefix of the token whose request started the job. Only returned by getJob, to
             a caller with read access to the job
         token_label (Union[Unset, str]): Label of that token, while it still exists

@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: jcodemunch-mcp
-Version: 1.108.541
+Version: 1.108.544
 Summary: MCP server that gives AI coding agents the exact function or class they asked for, not the whole file. Runs on your machine, 81 languages. Free for non-commercial use; commercial use needs a one-time license.
 Project-URL: Homepage, https://github.com/jgravelle/jcodemunch-mcp
 Project-URL: Repository, https://github.com/jgravelle/jcodemunch-mcp
@@ -302,9 +302,9 @@ That's the highlight reel. The complete tour of the full tool set (90+ tools beh
 <!-- WHATSNEW:START -->
 #### What's new
 
-- **[v1.108.541](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.541)** (2026-12-13) — a non-ASCII file gets its last author, and two files differing only by a blank stay two
-- **[v1.108.540](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.540)** (2026-12-13) — an impact preview on a hub symbol returns what fits instead of an error
-- **[v1.108.539](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.539)** (2026-12-13) — a group contract whose churn was never measured is no longer scored stable
+- **[v1.108.544](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.544)** (2026-12-15) — assemble_task_context and find_implementations say what their budget cut
+- **[v1.108.543](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.543)** (2026-12-15) — a test that only imports a function no longer counts as testing it
+- **[v1.108.542](https://github.com/jgravelle/jcodemunch-mcp/releases/tag/v1.108.542)** (2026-12-15) — a savings file that cannot be written says why
 <!-- WHATSNEW:END -->
 
 ---

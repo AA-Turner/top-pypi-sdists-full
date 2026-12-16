@@ -17,7 +17,7 @@ from ...runtime.hosts.local.residency import (
     validate_max_retained_events,
 )
 from ...runtime.logging import get_logger
-from ...runtime.model import keep_unknown_fields
+from ...runtime.model import restore_unknown_fields, saved_unknown_fields
 from ...runtime.session.callbacks import CALLBACK_BATCH_MARKER, closed_without_answer
 from ...runtime.session.definition import SessionDefinition
 from ...runtime.session.events.completion import TRANSIENT_BATCH_MARKER
@@ -419,10 +419,9 @@ class LocalSessionRecord:
     # manager saves them) while this process holds its lock: each change of the read model is
     # saved before memory takes it, so a new process can reopen the Session.
     files: LocalSessionFiles | None = None
-    # The read model this Session last saved or was reopened from. The next save keeps the
-    # fields a newer build saved in it and in its lineage (ADR 0050).
-    # Its history holds only the resident entries when ``cold`` was set at load.
-    saved_snapshot: LocalSessionSnapshot | None = None
+    # Unknown fields a newer build saved on the read model snapshot or its lineage (ADR 0050).
+    saved_snapshot_unknown_fields: dict[str, object] | None = None
+    saved_lineage_unknown_fields: dict[str, object] | None = None
     # The history entries a reopen left in the saved read model: ``state.history`` holds only the
     # newer ones. See ``cold_history``.
     cold: ColdHistory | None = None
@@ -469,7 +468,8 @@ class LocalSessionRecord:
             # from a disposal or a cancel: the Session serves reads and refuses commands.
             closed=snapshot.state.session.status == "terminated",
             receipts=snapshot.receipts.model_copy(deep=True),
-            saved_snapshot=snapshot,
+            saved_snapshot_unknown_fields=saved_unknown_fields(snapshot),
+            saved_lineage_unknown_fields=saved_unknown_fields(lineage),
         )
         record.events = list(saved_events)
         no_file_held_before = (
@@ -958,13 +958,12 @@ class LocalSessionRecord:
             if batch_id is not None and CALLBACK_BATCH_MARKER not in batch_id
         )
         self.files.set_has_children(self.has_children)
-        saved = self.saved_snapshot
         lineage = self.saved_lineage()
         snapshot = LocalSessionSnapshot(
             session_id=self.session_id,
             lineage=None
             if lineage is None
-            else keep_unknown_fields(lineage, saved.lineage if saved is not None else None),
+            else restore_unknown_fields(lineage, self.saved_lineage_unknown_fields),
             definition=self.definition,
             # A pending retry is live output: a reopened Session has no call waiting for it.
             state=state.model_copy(update={"retrying": None}),
@@ -974,10 +973,9 @@ class LocalSessionRecord:
             event_count=self.event_number_base + self.numbered_events + len(new_events),
             receipts=self.receipts.model_copy(deep=True),
         )
-        keep_unknown_fields(snapshot, saved)
+        restore_unknown_fields(snapshot, self.saved_snapshot_unknown_fields)
         await self.files.save(snapshot, cold=self.cold, events=events)
         self.unsaved_events.clear()
-        self.saved_snapshot = snapshot
 
     async def read_events(
         self,

@@ -1,7 +1,9 @@
-from typing import Any, Dict, List, Type, TypeVar
+from typing import Any, Dict, List, Type, TypeVar, Union
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
+
+from ..types import UNSET, Unset
 
 T = TypeVar("T", bound="GetGithubAppTokenJsonBody")
 
@@ -11,13 +13,17 @@ class GetGithubAppTokenJsonBody:
     """
     Attributes:
         job_token (str):
+        repo_url (Union[Unset, str]): the repository url the job holds; the credential is issued only when the
+            repository resource names this same url
     """
 
     job_token: str
+    repo_url: Union[Unset, str] = UNSET
     additional_properties: Dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
         job_token = self.job_token
+        repo_url = self.repo_url
 
         field_dict: Dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -26,6 +32,8 @@ class GetGithubAppTokenJsonBody:
                 "job_token": job_token,
             }
         )
+        if repo_url is not UNSET:
+            field_dict["repo_url"] = repo_url
 
         return field_dict
 
@@ -34,8 +42,11 @@ class GetGithubAppTokenJsonBody:
         d = src_dict.copy()
         job_token = d.pop("job_token")
 
+        repo_url = d.pop("repo_url", UNSET)
+
         get_github_app_token_json_body = cls(
             job_token=job_token,
+            repo_url=repo_url,
         )
 
         get_github_app_token_json_body.additional_properties = d

@@ -14,10 +14,12 @@ import threading
 import time
 import uuid
 
-from .vocabularies import Cap
+from .vocabularies import FENCED_SDK_METHODS, Cap
 
 #: What a start waits for the new service to answer (a cold start is 0.3 to 1 s).
 START_WAIT_S = 5.0
+#: Why a job's start (`_connect`) gave up: it runs off its thread, and the home did not answer within its bound.
+HOME_NOT_ANSWERING = "the Probe folder in the home did not answer"
 #: One request's answer, at most, unless the caller names its own (`api.call` names its own).
 REQUEST_TIMEOUT_S = 30.0
 #: `telemetry.send`'s answer, at most: the analytics sender's own exit flush is 3.5 s.
@@ -34,10 +36,8 @@ OWN_ROOT_NAME = "sdk-service"
 OWN_FALLBACK_ROOT_NAME = ".probe-sdk-service"
 _log = logging.getLogger(__name__)
 
-#: The SDK's methods a machine service serves a fenced caller only when it says `sdk_fenced` (D31, N1): an older one
-#: refuses them `sandboxed`, and the SDK process moves to a service of its own (`check_own_service_first`, `request`).
-FENCED_SDK_METHODS = frozenset({"api.call", "files.hash", "credentials.hold", "outbox.drain", "box.watch"})
-#: The hello cap of a machine service that serves those to a fenced caller that drains itself (`Cap.SDK_FENCED`).
+#: The hello cap of a machine service that serves `FENCED_SDK_METHODS` to a fenced caller that drains
+#: itself (`Cap.SDK_FENCED`).
 SDK_FENCED_CAP = Cap.SDK_FENCED
 #: An interpreter's file name (`python3.12`, `pypy3`, `python3.13t`); an embedded Python's
 #: `sys.executable` is its host's (blender, kit, uwsgi), which cannot run a service.
@@ -237,6 +237,8 @@ def use_own_service(reason: str = "the Probe service on this machine is older th
     (`paths.set_root`, the D13 pattern; PROBE_SERVICE_ROOT for the service it starts), which its next
     request starts. One stderr line names `reason` and the folder. True when it switched now; False
     when it already uses one."""
+    from probe.foundation.outbox_root import set_job_outbox_root
+
     from . import paths
 
     with _lock:
@@ -245,6 +247,7 @@ def use_own_service(reason: str = "the Probe service on this machine is older th
         root = get_own_root()
         _own_root.append(str(root))
         paths.set_root(str(root))
+        set_job_outbox_root(root)  # its writes follow it, unless a writer already picked a root (D12)
     with _drain_hello_lock:
         _drain_hello.clear()  # N1: the machine service's answer was not this one's; ask its own when asked
     _drop_held()  # the keep-alive moves to the new service with the next request
@@ -276,18 +279,84 @@ def get_own_root():
     return root / job if job else root
 
 
+#: `<service dir>/outbox-roots/`: one file per outbox root a process on this machine queued in off the home (D12),
+#: so the machine's service finds one in a temp dir only that process named (a job's own `$TMPDIR`).
+RECORDED_ROOTS_DIRNAME = "outbox-roots"
+_recorded: set = set()
+
+
+def record_outbox_root(root) -> None:
+    """Note ``root`` for this machine's service (`get_recorded_outbox_roots`), once per process. Never raises."""
+    import hashlib
+
+    from probe.foundation.durable.durable import write_text_atomic
+
+    from . import paths
+
+    key = str(root)
+    if key in _recorded:
+        return
+    _recorded.add(key)
+    try:
+        folder = paths.service_dir() / RECORDED_ROOTS_DIRNAME
+        folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+        write_text_atomic(folder / hashlib.sha256(key.encode()).hexdigest()[:16], key + "\n", mode=0o600)
+    except Exception:  # noqa: BLE001 -- a note for the service's sweep, never a failed write
+        pass
+
+
+def get_recorded_outbox_roots() -> list:
+    """The outbox roots processes on this machine noted (`record_outbox_root`) that are still there; the note of
+    one gone (a job's temp dir, removed with the job) is dropped."""
+    from pathlib import Path
+
+    from . import paths
+
+    found = []
+    try:
+        notes = sorted((paths.service_dir() / RECORDED_ROOTS_DIRNAME).iterdir())
+    except OSError:
+        return found
+    for note in notes:
+        try:
+            root = Path(note.read_text(errors="replace").strip())
+            if not root.is_absolute():
+                continue
+            if os.path.lexists(root):
+                found.append(root)
+            else:
+                note.unlink()
+        except OSError:
+            continue
+    return found
+
+
+def get_job_outbox_roots(fallback_roots) -> list:
+    """Every outbox of a service of a process's own here (Q1, `set_job_outbox_root`): in each own root under
+    the state dir and under each of ``fallback_roots`` (`get_own_root`), so the machine's service drains a job's
+    queue once that job and its service are gone (D12)."""
+    from pathlib import Path
+
+    from probe.foundation.outbox_root import JOB_OUTBOX_NAME
+
+    from . import paths
+
+    found = []
+    for parent in (paths.state_dir() / OWN_ROOT_NAME, *(Path(root) / OWN_FALLBACK_ROOT_NAME for root in fallback_roots)):
+        try:
+            jobs = sorted(child for child in parent.iterdir() if child.name != JOB_OUTBOX_NAME and child.is_dir()
+                          and not child.is_symlink())
+        except OSError:
+            continue
+        found += [own / JOB_OUTBOX_NAME for own in (parent, *jobs) if (own / JOB_OUTBOX_NAME).is_dir()]
+    return found
+
+
 def _get_job_name() -> str:
     """This job's folder name: `slurm-<job id>-<node>`, or `pod-<pod name>`; "" outside a job."""
-    job = os.environ.get("SLURM_JOB_ID")
-    if job:
-        name = f"slurm-{job}-{os.environ.get('SLURMD_NODENAME') or socket.gethostname()}"
-    elif os.environ.get("POD_NAME"):
-        name = f"pod-{os.environ['POD_NAME']}"
-    elif os.environ.get("KUBERNETES_SERVICE_HOST"):
-        name = f"pod-{socket.gethostname()}"
-    else:
-        return ""
-    return re.sub(r"[^A-Za-z0-9._-]", "_", name)[:80]
+    from probe.foundation.identity import get_environment
+
+    return get_environment().job_name
 
 
 _is_first_checked = False
@@ -595,7 +664,8 @@ def _connect(timeout: float, should_start: bool):
     """A raw connection (no hello yet), starting the service when none answers and `start`; a drop folder
     channel (`transports.DropChannel`) once a sandbox refused this process the socket (N1-3), which the OS
     starts the service for (D19)."""
-    from . import service_api
+    from ..durable import home_look
+    from . import paths, service_api, start
 
     if time.monotonic() < _silent_until and not _closing_count[0]:
         raise ServiceUnavailable("silent", "it did not answer lately")
@@ -605,7 +675,10 @@ def _connect(timeout: float, should_start: bool):
     if connection is None and _is_drop_picked():
         return _open_drop(timeout)
     if connection is None and should_start:
-        outcome = ensure_service()
+        # It touches the home: on the service folder's helper (S6b), bound by `start.lock`'s wait, a look and its own.
+        outcome = home_look.run_home_look(ensure_service, f"{start.Ensured.UNAVAILABLE}: {HOME_NOT_ANSWERING}",
+                                          paths.state_dir() / paths.SERVICE_DIRNAME,
+                                          bound=START_WAIT_S + start.START_LOCK_WAIT_S + 1.0)
         connection = service_api.connect(min(timeout, 2.0))
         if connection is None:
             raise ServiceUnavailable(outcome)
@@ -783,8 +856,11 @@ def is_fate_shared() -> bool:
     and the service is its own (a delivery service this SDK started inside it) or shares its cgroup
     (or, in a container, its pid namespace). A desktop terminal's processes share a cgroup too: no
     evidence there. Linux reads /proc. Never raises."""
+    from probe.foundation.identity import get_environment
+
     try:
-        if not _is_in_ending_job():
+        environment = get_environment()
+        if not environment.is_in_job:
             return False
         hello = hello_answer()
         if hello.get("role") == "delivery":
@@ -795,31 +871,9 @@ def is_fate_shared() -> bool:
         with open("/proc/self/cgroup", encoding="utf-8") as mine, open(f"/proc/{pid}/cgroup", encoding="utf-8") as its:
             if mine.read() == its.read():
                 return True
-        return _is_in_container() and os.stat("/proc/self/ns/pid").st_ino == os.stat(f"/proc/{pid}/ns/pid").st_ino
+        return environment.is_container and os.stat("/proc/self/ns/pid").st_ino == os.stat(f"/proc/{pid}/ns/pid").st_ino
     except (OSError, ValueError):
         return False
-
-
-#: A cgroup path of a job that ends every process in it: a container runtime's, a pod's, a Slurm job's.
-JOB_CGROUP_WORDS = ("docker", "containerd", "libpod", "kubepods", "crio", "slurm")
-
-
-def _is_in_ending_job() -> bool:
-    """Does this process run where the end of the job ends every process: a container, a pod, or a
-    Slurm job (its environment, or a job's cgroup)?"""
-    if _is_in_container() or os.environ.get("SLURM_JOB_ID"):
-        return True
-    try:
-        with open("/proc/self/cgroup", encoding="utf-8") as handle:
-            text = handle.read()
-    except OSError:
-        return False
-    return any(word in text for word in JOB_CGROUP_WORDS)
-
-
-def _is_in_container() -> bool:
-    return (os.path.exists("/.dockerenv") or os.path.exists("/run/.containerenv")
-            or bool(os.environ.get("KUBERNETES_SERVICE_HOST")) or bool(os.environ.get("container")))
 
 
 def get_start_id() -> str | None:

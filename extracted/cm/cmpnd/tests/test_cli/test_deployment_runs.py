@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 
@@ -629,6 +630,9 @@ def without_dspy(name, *args, **kwargs):
 builtins.__import__ = without_dspy
 replies = {replies!r}
 def answer(request):
+    if request.url.path == "/api/v1/platform/addresses":
+        origin = "https://example.test"
+        return httpx.Response(200, json={{"app": origin, "api": origin, "ingest": origin}}, request=request)
     status, body = replies.pop(0)
     return httpx.Response(status, json=body, request=request)
 original_client = httpx.Client
@@ -656,9 +660,10 @@ main()
         ),
     ],
 )
-def test_json_run_commands_do_not_import_dspy(argv: list[str], replies: list):
+def test_json_run_commands_do_not_import_dspy(argv: list[str], replies: list, tmp_path):
     code = _WITHOUT_DSPY.format(replies=replies, argv=argv)
-    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    env = {**os.environ, "CMPND_CONFIG_DIR": str(tmp_path)}
+    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env)
     assert result.returncode == 0, result.stderr
     assert "JSON run command imported dspy" not in result.stderr
     out = json.loads(result.stdout)

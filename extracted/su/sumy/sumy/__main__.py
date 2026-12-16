@@ -1,12 +1,11 @@
-
 """
 Sumy - automatic text summarizer.
 
 Usage:
-    sumy (luhn | edmundson | lsa | text-rank | lex-rank | sum-basic | kl) [--length=<length>] [--language=<lang>] [--stopwords=<file_path>] [--format=<format>]
-    sumy (luhn | edmundson | lsa | text-rank | lex-rank | sum-basic | kl) [--length=<length>] [--language=<lang>] [--stopwords=<file_path>] [--format=<format>] --url=<url>
-    sumy (luhn | edmundson | lsa | text-rank | lex-rank | sum-basic | kl) [--length=<length>] [--language=<lang>] [--stopwords=<file_path>] [--format=<format>] --file=<file_path>
-    sumy (luhn | edmundson | lsa | text-rank | lex-rank | sum-basic | kl) [--length=<length>] [--language=<lang>] [--stopwords=<file_path>] [--format=<format>] --text=<text>
+    sumy (luhn | edmundson | lsa | text-rank | lex-rank | sum-basic | kl) [--length=<length>] [--language=<lang>] [--stopwords=<file_path>] [--bonus-words=<file_path>] [--stigma-words=<file_path>] [--format=<format>]
+    sumy (luhn | edmundson | lsa | text-rank | lex-rank | sum-basic | kl) [--length=<length>] [--language=<lang>] [--stopwords=<file_path>] [--bonus-words=<file_path>] [--stigma-words=<file_path>] [--format=<format>] --url=<url>
+    sumy (luhn | edmundson | lsa | text-rank | lex-rank | sum-basic | kl) [--length=<length>] [--language=<lang>] [--stopwords=<file_path>] [--bonus-words=<file_path>] [--stigma-words=<file_path>] [--format=<format>] --file=<file_path>
+    sumy (luhn | edmundson | lsa | text-rank | lex-rank | sum-basic | kl) [--length=<length>] [--language=<lang>] [--stopwords=<file_path>] [--bonus-words=<file_path>] [--stigma-words=<file_path>] [--format=<format>] --text=<text>
     sumy --version
     sumy --help
 
@@ -16,6 +15,10 @@ Options:
     --language=<lang>        Natural language of summarized text. [default: english]
     --stopwords=<file_path>  Path to a file containing a list of stopwords. One word per line in UTF-8 encoding.
                              If it's not provided default list of stop-words is used according to chosen language.
+    --bonus-words=<file_path>  Path to a file with bonus words for the cue method of Edmundson. Same format as
+                             stop-words. If it's not provided the words are taken from headings, and from emphasis in HTML.
+    --stigma-words=<file_path>  Path to a file with stigma words for the cue method of Edmundson. Same format as
+                             stop-words. If it's not provided the words are taken from links or struck text in HTML.
     --format=<format>        Format of input document. Possible values: html, plaintext
     --url=<url>              URL address of the web page to summarize.
     --file=<file_path>       Path to the text file to summarize.
@@ -31,7 +34,6 @@ import sys
 from docopt import docopt
 
 from . import __version__
-from ._compat import to_string, to_unicode
 from .nlp.stemmers import Stemmer
 from .nlp.tokenizers import Tokenizer
 from .parsers.html import HtmlParser
@@ -41,6 +43,7 @@ from .summarizers.kl import KLSummarizer
 from .summarizers.lex_rank import LexRankSummarizer
 from .summarizers.lsa import LsaSummarizer
 from .summarizers.luhn import LuhnSummarizer
+from .summarizers.random import RandomSummarizer
 from .summarizers.sum_basic import SumBasicSummarizer
 from .summarizers.text_rank import TextRankSummarizer
 from .utils import ItemsCount, fetch_url, get_stop_words, read_stop_words
@@ -62,16 +65,16 @@ AVAILABLE_METHODS = {
 
 
 def main(args=None):
-    args = docopt(to_string(__doc__), args, version=__version__)
+    args = docopt(__doc__, args, version=__version__)
     summarizer, parser, items_count = handle_arguments(args)
 
     for sentence in summarizer(parser.document, items_count):
-        print(to_unicode(sentence))
+        print(sentence)
 
     return 0
 
 
-def handle_arguments(args, default_input_stream=sys.stdin):
+def handle_arguments(args, default_input_stream=sys.stdin, available_methods=AVAILABLE_METHODS):
     document_format = args['--format']
     if document_format is not None and document_format not in PARSERS:
         raise ValueError("Unsupported format of input document. Possible values are: {}. Given: {}.".format(
@@ -96,16 +99,27 @@ def handle_arguments(args, default_input_stream=sys.stdin):
     items_count = ItemsCount(args["--length"])
 
     language = args["--language"]
+    summarizer_class = next(cls for name, cls in available_methods.items() if args[name])
+    if summarizer_class is not EdmundsonSummarizer and (args["--bonus-words"] or args["--stigma-words"]):
+        raise ValueError("--bonus-words and --stigma-words are only for edmundson.")
     if args["--stopwords"]:
         stop_words = read_stop_words(args["--stopwords"])
+    elif summarizer_class is RandomSummarizer:
+        stop_words = ()  # it ignores them, so it works for languages without a stop-word list
     else:
         stop_words = get_stop_words(language)
 
     parser = parser(document_content, Tokenizer(language))
     stemmer = Stemmer(language)
 
-    summarizer_class = next(cls for name, cls in AVAILABLE_METHODS.items() if args[name])
-    summarizer = build_summarizer(summarizer_class, stop_words, stemmer, parser)
+    summarizer =build_summarizer(summarizer_class, stop_words, stemmer, parser)
+    if summarizer_class is EdmundsonSummarizer and args["--bonus-words"]:
+        summarizer.bonus_words = read_stop_words(args["--bonus-words"])
+    if summarizer_class is EdmundsonSummarizer and args["--stigma-words"]:
+        summarizer.stigma_words = read_stop_words(args["--stigma-words"])
+    if summarizer_class is EdmundsonSummarizer and not (summarizer.bonus_words or summarizer.stigma_words):
+        raise ValueError("The document has no bonus or stigma words for the cue method of Edmundson. "
+            "Please give them with --bonus-words or --stigma-words.")
 
     return summarizer, parser, items_count
 

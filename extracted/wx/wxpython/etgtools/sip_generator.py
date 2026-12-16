@@ -529,6 +529,11 @@ from .%s import *
 
         for item in public:
             self.dispatchClassItem(klass, item, stream, indent2)
+            # Code like addPrivateCopyCtor's switches the access, which would
+            # otherwise also apply to all the items generated after it.
+            if isinstance(item, extractors.WigCode) and not item.ignored and \
+                    re.search(r'^\s*(private|protected)\s*:', item.code, re.MULTILINE):
+                stream.write('%spublic:\n' % indent)
 
         if protected and [i for i in protected if not i.ignored]:
             stream.write('\nprotected:\n')
@@ -951,6 +956,10 @@ from .%s import *
             # We only write a docstring for the first overload, otherwise
             # SIP appends them all together.
             _needDocstring = False
+        if method.preMethodCode:
+            stream.write('%s%%PreMethodCode\n' % indent)
+            stream.write(nci(method.preMethodCode, len(indent)+4))
+            stream.write('%s%%End\n' % indent)
         stream.write('%s%%MethodCode\n' % indent)
         if not (method.isCtor or method.isDtor):
             stream.write('%sPyErr_Clear();\n' % (indent+' '*4))
@@ -1032,6 +1041,8 @@ from .%s import *
                 annotations.append('PyInt')
             if item.noSetter:
                 annotations.append('NoSetter')
+            if item.encoding:
+                annotations.append(f'Encoding="{item.encoding}"')
 
         if isinstance(item, extractors.TypedefDef):
             if item.noTypeName:

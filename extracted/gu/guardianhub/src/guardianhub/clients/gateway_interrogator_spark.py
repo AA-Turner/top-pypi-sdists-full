@@ -27,6 +27,7 @@ from typing import Dict, Any, List, Optional
 
 import httpx
 import websockets
+from websockets.exceptions import ConnectionClosed
 
 from guardianhub import get_logger
 from guardianhub.agents.services.prompt_manager import SovereignPromptRegistry
@@ -620,6 +621,9 @@ class GatewayInterrogatorSpark:
                 msg = await asyncio.wait_for(self.ws.recv(), timeout=1.0)
                 await asyncio.sleep(0.01)  # 🎯 ADD THIS: Prevents buffer flooding on GTX 1650
                 resp = json.loads(msg)
+                if not isinstance(resp, dict):
+                    packets_ignored += 1
+                    continue
                 packet_type = resp.get("type")
                 packet_id = resp.get("id")
 
@@ -637,12 +641,17 @@ class GatewayInterrogatorSpark:
 
             except asyncio.TimeoutError:
                 continue
+            except ConnectionClosed as e:
+                # A closed socket raises on every recv(): stop now instead of spinning until the timeout.
+                logger.warning(f"[RESPONSE] 🔌 Connection closed while waiting for {req_id[:8]}...: {e}")
+                return None
             except json.JSONDecodeError as e:
                 logger.error(f"[RESPONSE] ❌ JSON decode error: {e}, raw_msg: {msg}")
                 continue
             except Exception as e:
-                logger.error(f"[RESPONSE] ❌ Unexpected error: {e}")
-                continue
+                # Anything else is not a bad packet we can skip; retrying would just raise again.
+                logger.error(f"[RESPONSE] ❌ Unexpected error waiting for {req_id[:8]}...: {e!r}")
+                return None
 
         logger.warning(f"[RESPONSE] ⏱️ Timeout waiting for {req_id[:8]}... after {timeout}s ({packets_ignored} packets ignored)")
         return None

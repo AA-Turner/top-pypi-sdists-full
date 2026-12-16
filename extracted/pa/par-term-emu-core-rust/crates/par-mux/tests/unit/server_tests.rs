@@ -74,6 +74,8 @@ fn held_state_replay_reports_held_panes_and_zoomed_windows() {
         shutdown: None,
         config: None,
         client_id: None,
+        in_flight: None,
+        client_fd: None,
     };
     let run = |line: &str| {
         dispatch_command(
@@ -145,6 +147,8 @@ fn registration_after_a_death_delivers_the_held_exit_once() {
         shutdown: None,
         config: None,
         client_id: None,
+        in_flight: None,
+        client_fd: None,
     };
     let created = dispatch_command(
         crate::mux::command::parse_command("new-session -s main").unwrap(),
@@ -462,7 +466,7 @@ fn read_control_line_flags_invalid_utf8() {
     let mut reader = std::io::Cursor::new(b"\xff\nok\n".to_vec());
     assert_eq!(
         read_control_line(&mut reader, &evicted),
-        ControlLine::Undecodable(2)
+        ControlLine::Undecodable(2, Some(b'\xff'))
     );
     assert_eq!(
         read_control_line(&mut reader, &evicted),
@@ -2463,7 +2467,7 @@ fn persist_worker_coalesces_a_burst_to_the_newest_state() {
             rx,
             exit_rx,
             Path::new("/nonexistent-par-mux-coalescing-test"),
-            |_origin: SaveOrigin, state: &PersistState, _path| {
+            |_origin: SaveOrigin, state: PersistState, _path| {
                 write_count.fetch_add(1, Ordering::Relaxed);
                 *seen.lock() = Some(state.saved_at_unix_ms);
                 Ok(())
@@ -2484,6 +2488,7 @@ fn persist_worker_coalesces_a_burst_to_the_newest_state() {
             next_ids: (0, 0, 0, 0),
             sessions: Vec::new(),
             buffers: std::collections::HashMap::new(),
+            persist_nonce: None,
         };
         tx.send((SaveOrigin::Command, state))
             .expect("worker owns the receiver");
@@ -2520,7 +2525,7 @@ fn persist_worker_releases_each_state_after_its_write() {
             rx,
             exit_rx,
             Path::new("/nonexistent-par-mux-release-test"),
-            |_origin: SaveOrigin, _state: &PersistState, _path| {
+            |_origin: SaveOrigin, _state: PersistState, _path| {
                 write_count.fetch_add(1, Ordering::Relaxed);
                 Ok(())
             },
@@ -2539,6 +2544,7 @@ fn persist_worker_releases_each_state_after_its_write() {
             next_ids: (0, 0, 0, 0),
             sessions: Vec::new(),
             buffers: std::collections::HashMap::new(),
+            persist_nonce: None,
         };
         tx.send((SaveOrigin::Command, state))
             .expect("worker owns the receiver");
@@ -2570,7 +2576,7 @@ fn persist_worker_survives_a_failed_write_and_completes_the_next() {
             rx,
             exit_rx,
             Path::new("/nonexistent-par-mux-worker-test"),
-            move |_origin: SaveOrigin, state: &PersistState, _path| {
+            move |_origin: SaveOrigin, state: PersistState, _path| {
                 let attempt = attempts_cell.fetch_add(1, Ordering::Relaxed);
                 if attempt == 0 {
                     return Err(crate::mux::persist::PersistError::Io(
@@ -2595,6 +2601,7 @@ fn persist_worker_survives_a_failed_write_and_completes_the_next() {
         next_ids: (0, 0, 0, 0),
         sessions: Vec::new(),
         buffers: std::collections::HashMap::new(),
+        persist_nonce: None,
     };
     tx.send((SaveOrigin::Command, state(1)))
         .expect("worker owns the receiver");
@@ -3000,6 +3007,7 @@ fn an_evicted_clients_connection_closes() {
                 None,
                 std::sync::Arc::default(),
                 None,
+                None,
             ),
             Err(err) => panic!("accept_connection failed: {err}"),
         },
@@ -3107,6 +3115,8 @@ fn a_pane_streams_exit_closes_the_connection_while_the_client_stays_silent() {
             shutdown: None,
             config: None,
             client_id: None,
+            in_flight: None,
+            client_fd: None,
         },
         None,
         None,
@@ -3125,6 +3135,7 @@ fn a_pane_streams_exit_closes_the_connection_while_the_client_stays_silent() {
                 abort,
                 None,
                 std::sync::Arc::default(),
+                None,
                 None,
             ),
             Err(err) => panic!("accept_connection failed: {err}"),
@@ -3201,6 +3212,8 @@ fn a_pane_streams_exit_closes_the_connection_while_the_client_stays_silent() {
             shutdown: None,
             config: None,
             client_id: None,
+            in_flight: None,
+            client_fd: None,
         },
         None,
         None,
@@ -3322,6 +3335,7 @@ fn one_connection_listener(
                 None,
                 std::sync::Arc::default(),
                 None,
+                None,
             );
         }
     })
@@ -3410,6 +3424,8 @@ fn a_pane_stream_adds_no_watch_thread() {
             shutdown: None,
             config: None,
             client_id: None,
+            in_flight: None,
+            client_fd: None,
         },
         None,
         None,
@@ -3458,6 +3474,8 @@ fn a_pane_stream_adds_no_watch_thread() {
             shutdown: None,
             config: None,
             client_id: None,
+            in_flight: None,
+            client_fd: None,
         },
         None,
         None,
@@ -3510,6 +3528,10 @@ fn a_wedged_observer_is_evicted_after_its_stream_ends() {
             shutdown: None,
             config: None,
             client_id: None,
+
+            in_flight: None,
+
+            client_fd: None,
         }
     }
     let __output_epoch: crate::mux::server::OutputEpoch = std::sync::Arc::default();
@@ -3627,6 +3649,8 @@ fn exit_flush_survives_scripted_writer_delay() {
             shutdown: None,
             config: None,
             client_id: None,
+            in_flight: None,
+            client_fd: None,
         },
         None,
         None,
@@ -3645,6 +3669,7 @@ fn exit_flush_survives_scripted_writer_delay() {
                 abort,
                 None,
                 std::sync::Arc::default(),
+                None,
                 None,
             ),
             Err(err) => panic!("accept_connection failed: {err}"),
@@ -3734,6 +3759,8 @@ fn exit_flush_survives_scripted_writer_delay() {
             shutdown: None,
             config: None,
             client_id: None,
+            in_flight: None,
+            client_fd: None,
         },
         None,
         None,
@@ -3798,6 +3825,8 @@ fn a_panicking_command_yields_an_error_block_and_the_next_command_survives() {
         shutdown: None,
         config: None,
         client_id: None,
+        in_flight: None,
+        client_fd: None,
     };
     let poisoned = parse_command("list-sessions").expect("parses");
     let reply = dispatch_contained(poisoned, &ctx, None, None);
@@ -3819,6 +3848,8 @@ fn a_panicking_command_yields_an_error_block_and_the_next_command_survives() {
         shutdown: None,
         config: None,
         client_id: None,
+        in_flight: None,
+        client_fd: None,
     };
     let healthy = parse_command("list-sessions").expect("parses");
     let reply = dispatch_contained(healthy, &ctx, None, None);
@@ -5095,7 +5126,7 @@ fn the_persist_worker_exits_on_its_signal_while_a_sender_is_held() {
             rx,
             exit_rx,
             Path::new("/nonexistent-par-mux-exit-signal-test"),
-            move |_origin: SaveOrigin, _state: &PersistState, _path| {
+            move |_origin: SaveOrigin, _state: PersistState, _path| {
                 counted.fetch_add(1, Ordering::Relaxed);
                 Ok(())
             },
@@ -5110,6 +5141,7 @@ fn the_persist_worker_exits_on_its_signal_while_a_sender_is_held() {
         next_ids: (0, 0, 0, 0),
         sessions: Vec::new(),
         buffers: std::collections::HashMap::new(),
+        persist_nonce: None,
     };
     tx.send((SaveOrigin::Command, state))
         .expect("worker owns the receiver");
@@ -5675,6 +5707,7 @@ fn an_idle_client_is_evicted_within_two_seconds_of_overflowing_its_queue() {
                 None,
                 std::sync::Arc::default(),
                 None,
+                None,
             );
         }
     });
@@ -5725,4 +5758,46 @@ fn an_idle_client_is_evicted_within_two_seconds_of_overflowing_its_queue() {
         "eviction to close took {:?}",
         eof - overflowed_at
     );
+}
+
+/// PM-013: once a shutdown is requested, a mutating command is refused
+/// ("server shutting down") instead of executing after the shutdown save
+/// snapshot — an acknowledged creation the save never captured.
+#[test]
+fn a_mutating_command_after_the_shutdown_is_refused() {
+    let (tree, _clients) = harness();
+    let clients: Clients = Arc::new(Mutex::new(Vec::new()));
+    let __output_epoch: crate::mux::server::OutputEpoch = std::sync::Arc::default();
+    let shutdown = crate::mux::server::ShutdownSignal::new().expect("shutdown signal");
+    shutdown.request();
+    let ctx = Ctx {
+        layouts_dir: None,
+        output_epoch: &__output_epoch,
+        tree: &tree,
+        clients: &clients,
+        command_number: 1,
+        shutdown: Some(&shutdown),
+        config: None,
+        client_id: None,
+        in_flight: None,
+        client_fd: None,
+    };
+    let reply = dispatch_command(
+        crate::mux::command::parse_command("new-session -d -s late").unwrap(),
+        &ctx,
+        None,
+        None,
+    );
+    assert!(
+        reply.contains("server shutting down"),
+        "a mutating command during teardown is refused: {reply}"
+    );
+    // Read-only commands keep working during teardown.
+    let reply = dispatch_command(
+        crate::mux::command::parse_command("list-sessions").unwrap(),
+        &ctx,
+        None,
+        None,
+    );
+    assert!(!reply.contains("server shutting down"), "{reply}");
 }

@@ -1548,7 +1548,7 @@ class JobState(StrEnum):
 
 class KeyDropFailure(StrEnum):
     """
-    Why the CLI could not keep the key (`failure`): W&B refused it, or it could not be written.
+    Why the CLI could not keep the key (`failure`): the tracker refused it, or it could not be written.
     """
 
     rejected = 'rejected'
@@ -2614,6 +2614,16 @@ class Content3(StrEnum):
     stale = 'stale'
 
 
+class QueueAuthMode(StrEnum):
+    """
+    How people sign in to a cluster's scheduler server (T7, D5).
+    """
+
+    oidc = 'oidc'
+    service_account = 'service_account'
+    tunnel = 'tunnel'
+
+
 class QueueStatus(StrEnum):
     """
     How far the job list can be trusted, judged over the team's schedulers (DESIGN.md "Queue read").
@@ -2819,6 +2829,14 @@ class TriggerOptions1Enum(StrEnum):
 class PointReadMode(StrEnum):
     snapshot = 'snapshot'
     live = 'live'
+
+
+class RunClaimOutcome(StrEnum):
+    created = 'created'
+    existing = 'existing'
+    finished = 'finished'
+    linked = 'linked'
+    existing_elsewhere = 'existing_elsewhere'
 
 
 class RunCodeState(StrEnum):
@@ -3412,6 +3430,19 @@ class TimelineState(StrEnum):
     ok = 'ok'
     stale = 'stale'
     unavailable = 'unavailable'
+
+
+class TokenEndResult(StrEnum):
+    """
+    What `POST .../tokens/end` did. Anything but `revoked` leaves the token to the 30-day silence limit.
+    """
+
+    revoked = 'revoked'
+    not_leases = 'not_leases'
+    reopened = 'reopened'
+    writers_left = 'writers_left'
+    busy = 'busy'
+    already = 'already'
 
 
 class TraceSourceName(StrEnum):

@@ -378,6 +378,15 @@ class InspectionFrame(wx.Frame):
 
 
     def OnToggleFilling(self, evt):
+        if not self.crust.ToolsShown():
+            # Make room for both the shell and the tools below it
+            needed = 3 * self.crust.GetMinimumPaneSize()
+            if self.crust.GetSize().height < needed:
+                pane = self.mgr.GetPane('crust')
+                pane.MinSize((-1, needed))
+                # Update() only lays out the panes later
+                self.mgr.DoUpdate()
+                pane.MinSize((-1, -1))
         self.crust.ToggleTools()
 
 
@@ -971,8 +980,8 @@ class _InspectionHighlighter(object):
             #for item in sizer.GetChildren():
             #    rh = max(rh, item.Size.height)
             #    cw = max(cw, item.Size.width)
-            cw = (rect.width - sizer.HGap*(sizer.Cols-1)) / sizer.Cols
-            rh = (rect.height - sizer.VGap*(sizer.Rows-1)) / sizer.Rows
+            cw = (rect.width - sizer.HGap * (sizer.Cols - 1)) // sizer.Cols
+            rh = (rect.height - sizer.VGap * (sizer.Rows - 1)) // sizer.Rows
             y = rect.y
             for i in range(sizer.Rows-1):
                 y += rh
@@ -988,7 +997,7 @@ class _InspectionHighlighter(object):
 
         # Anything else is probably a custom sizer, just highlight the items
         else:
-            del dc, odc
+            del dc, dco
             for item in sizer.GetChildren():
                 self.HighlightSizerItem(item, sizer, 1)
 

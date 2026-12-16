@@ -4,10 +4,14 @@ import re
 import json
 import logging
 
-from typing import AsyncIterator, Iterator, AsyncGenerator, Optional
+from typing import Any, AsyncGenerator, AsyncIterator, Collection, Iterator, Optional
 
 
-def filter_markdown(text: str, allowed_types=None, default=None) -> str:
+def filter_markdown(
+    text: Any,
+    allowed_types: Optional[Collection[Optional[str]]] = None,
+    default: Optional[str] = None,
+) -> Optional[str]:
     """
     Parses code block from a string.
 
@@ -53,20 +57,24 @@ def filter_json(text: str) -> str:
     Returns:
         dict: A dictionary parsed from the JSON code block.
     """
-    return filter_markdown(text, ["", "json"], text.strip("^\n "))
+    stripped = text.strip("^\n ")
+    code = filter_markdown(text, ["", "json"], stripped)
+    return stripped if code is None else code
 
 
-def find_stop(stop: Optional[list[str]], content: str, chunk: str = None):
+def find_stop(
+    stop: Optional[list[str]], content: str, chunk: Optional[str] = None
+) -> tuple[int, str, Optional[str]]:
     first = -1
-    word = None
-    if stop is not None:
-        content = str(content)
+    # A standalone media object is not text. In particular, never scan
+    # its rendered markup or URL for a stop marker.
+    if stop and isinstance(content, str):
         full_length = len(content)
         # Use the earliest stop sequence, not the first one in the list.
         for candidate in list(stop):
             position = content.find(candidate) if candidate else -1
             if position != -1 and (first == -1 or position < first):
-                first, word = position, candidate
+                first = position
         if first != -1:
             content = content[:first]
         if chunk is not None and first != -1:
@@ -79,19 +87,23 @@ def find_stop(stop: Optional[list[str]], content: str, chunk: str = None):
     return first, content, chunk
 
 
-def filter_none(**kwargs) -> dict:
+def filter_none(**kwargs: Any) -> dict[str, Any]:
     return {key: value for key, value in kwargs.items() if value is not None}
 
 
-async def safe_aclose(generator: AsyncGenerator) -> None:
+async def safe_aclose(generator: Optional[AsyncIterator[Any]]) -> None:
     try:
-        if generator and hasattr(generator, "aclose"):
-            await generator.aclose()
+        if generator:
+            aclose = getattr(generator, "aclose", None)
+            if aclose is not None:
+                await aclose()
     except Exception as e:
         logging.warning(f"Error while closing generator: {e}")
 
 
-def merge_tool_calls(existing: Optional[list], new: Optional[list]) -> list:
+def merge_tool_calls(
+    existing: Optional[list[dict[str, Any]]], new: Optional[list[Any]]
+) -> list[dict[str, Any]]:
     """Merge streamed tool-call fragments into complete tool calls.
 
     Providers yield OpenAI style deltas: the first fragment of a call carries
@@ -100,7 +112,8 @@ def merge_tool_calls(existing: Optional[list], new: Optional[list]) -> list:
     with a name replaces the call (cumulative providers); any other fragment
     with a new id or index starts a new call.
     """
-    result = list(existing or [])
+    # Each merge produces a new snapshot. Do not rewrite earlier deltas.
+    result = [dict(call) for call in existing or []]
     for fragment in new or []:
         if not isinstance(fragment, dict):
             continue
@@ -113,11 +126,11 @@ def merge_tool_calls(existing: Optional[list], new: Optional[list]) -> list:
             except (TypeError, ValueError):
                 arguments = str(arguments)
         index, call_id, name = fragment.get("index"), fragment.get("id"), function.get("name")
-        target = None
+        target: Optional[dict[str, Any]] = None
         for call in reversed(result):
             same_index = index is not None and call.get("index") == index
             same_id = call_id is not None and call.get("id") == call_id
-            if same_id or (same_index and not call_id):
+            if same_id or (same_index and (not call_id or not call.get("id"))):
                 target = call
                 break
         if target is None or (call_id and name and target.get("id") == call_id
@@ -125,7 +138,8 @@ def merge_tool_calls(existing: Optional[list], new: Optional[list]) -> list:
             function["arguments"] = arguments or ""
             fragment["function"] = function
             if target is not None:
-                result[result.index(target)] = fragment
+                # Cumulative updates may omit the original index and type.
+                target.update(fragment)
             else:
                 result.append(fragment)
             continue
@@ -135,6 +149,7 @@ def merge_tool_calls(existing: Optional[list], new: Optional[list]) -> list:
         if arguments:
             target_function["arguments"] = (target_function.get("arguments") or "") + arguments
         target["function"] = target_function
-        if call_id and not target.get("id"):
-            target["id"] = call_id
+        for key in ("id", "index", "type"):
+            if fragment.get(key) is not None and target.get(key) is None:
+                target[key] = fragment[key]
     return result

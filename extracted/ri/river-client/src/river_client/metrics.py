@@ -16,6 +16,8 @@ from urllib.parse import quote
 from urllib.request import Request as _UrlRequest
 from urllib.request import urlopen as _urlopen
 
+from river_client import _env_overrides
+
 _logger = logging.getLogger(__name__)
 
 _DEFAULT_BASE_URL = "https://console.river.ai"
@@ -283,7 +285,9 @@ def _post_metric_points(
         method="POST",
     )
     try:
-        with _urlopen(request, timeout=_HTTP_TIMEOUT_S) as response:
+        opener = _env_overrides.river_proxy_opener()
+        send = _urlopen if opener is None else opener.open
+        with send(request, timeout=_HTTP_TIMEOUT_S) as response:
             return response.getcode()
     except HTTPError as error:
         error.read()

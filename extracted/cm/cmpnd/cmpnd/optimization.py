@@ -34,6 +34,8 @@ from typing import TYPE_CHECKING, Any, Callable
 import httpx
 from httpx import HTTPError
 
+from cmpnd_ingest.endpoints import Endpoints
+
 from . import (
     _deployments,
     _http,
@@ -1191,7 +1193,7 @@ def _run_optimization(
     with _http.new_client(timeout=_HTTP_TIMEOUT_SECONDS) as client:
         initiated = _initiate_step(
             client,
-            cfg.endpoint,
+            cfg.endpoints,
             headers,
             deployment_id,
             optimizer,
@@ -1204,11 +1206,11 @@ def _run_optimization(
         deployment.report_bindings(
             initiated, "optimize", named_credential=_names_a_credential(credential_name, run_config)
         )
-        _upload_bundle(client, initiated, bundle, endpoint=cfg.endpoint, api_key=cfg.api_key)
+        _upload_bundle(client, initiated, bundle, endpoints=cfg.endpoints, api_key=cfg.api_key)
         _report_accepted(initiated["optimization_id"])
         status = _poll_until_terminal(
             client,
-            cfg.endpoint,
+            cfg.endpoints,
             headers,
             deployment_id,
             optimizer,
@@ -1259,7 +1261,7 @@ def list_candidates(run_id: str, *, cfg: configuration.Config) -> list[dict[str,
     with _http.new_client(timeout=_HTTP_TIMEOUT_SECONDS) as client:
         resp = _request(
             lambda: client.get(
-                f"{cfg.endpoint}/api/v1/optimizations/{run_id}/candidates",
+                cfg.endpoints.url("GET", f"/api/v1/optimizations/{run_id}/candidates"),
                 params={"include": "instructions"},
                 headers=headers,
             ),
@@ -1290,7 +1292,7 @@ def deploy_candidate(run_id: str, candidate_id: str, *, cfg: configuration.Confi
     with _http.new_client(timeout=timeout) as client:
         resp = _request(
             lambda: client.post(
-                f"{cfg.endpoint}/api/v1/optimizations/{run_id}/candidates/{candidate_id}/deploy",
+                cfg.endpoints.url("POST", f"/api/v1/optimizations/{run_id}/candidates/{candidate_id}/deploy"),
                 headers=headers,
             ),
             what,
@@ -1362,7 +1364,9 @@ def start_continuation(
         # Like an initiate, this POST creates a run, so it is re-sent only when serve
         # says the first one did not land.
         resp = _request(
-            lambda: client.post(f"{cfg.endpoint}/api/v1/optimizations/{run_id}/continue", json=body, headers=headers),
+            lambda: client.post(
+                cfg.endpoints.url("POST", f"/api/v1/optimizations/{run_id}/continue"), json=body, headers=headers
+            ),
             what,
             retry_transport=False,
             retryable=retry.signalled_retryable,
@@ -1427,7 +1431,7 @@ def wait_for_continuation(
     with _http.new_client(timeout=_HTTP_TIMEOUT_SECONDS) as client:
         status = _poll_until_terminal(
             client,
-            cfg.endpoint,
+            cfg.endpoints,
             headers,
             started["deployment_id"],
             started["optimizer"],
@@ -1443,8 +1447,10 @@ def wait_for_continuation(
     )
 
 
-def _run_request(run_id: str, verb: str, *, cfg: configuration.Config) -> dict[str, Any]:
-    """POST a user's request about run ``run_id`` (``pause``, ``resume`` or ``cancel``) and return serve's answer.
+def _run_request(run_id: str, verb: str, path: str, *, cfg: configuration.Config) -> dict[str, Any]:
+    """POST a user's request about run ``run_id`` to ``path`` and return serve's answer.
+
+    ``verb`` names the request, ``pause``, ``resume`` or ``cancel``, and ``path`` spells its route whole.
 
     Each request is idempotent, as serve answers a repeated one the way it answered the
     first, so a transient answer is re-sent. A refusal raises OptimizeError with serve's
@@ -1454,7 +1460,7 @@ def _run_request(run_id: str, verb: str, *, cfg: configuration.Config) -> dict[s
     what = f"{verb} optimization {run_id}"
     with _http.new_client(timeout=_HTTP_TIMEOUT_SECONDS) as client:
         resp = _request(
-            lambda: client.post(f"{cfg.endpoint}/api/v1/optimizations/{run_id}/{verb}", headers=headers),
+            lambda: client.post(cfg.endpoints.url("POST", path), headers=headers),
             what,
             optimization_id=run_id,
         )
@@ -1473,12 +1479,12 @@ def _run_request(run_id: str, verb: str, *, cfg: configuration.Config) -> dict[s
 
 def pause_optimization(run_id: str, *, cfg: configuration.Config) -> dict[str, Any]:
     """Ask serve to pause run ``run_id`` on ``cfg``'s account; ``cmpnd.Client.pause_optimization`` documents it."""
-    return _run_request(run_id, "pause", cfg=cfg)
+    return _run_request(run_id, "pause", f"/api/v1/optimizations/{run_id}/pause", cfg=cfg)
 
 
 def cancel_optimization(run_id: str, *, cfg: configuration.Config) -> dict[str, Any]:
     """Stop run ``run_id`` on ``cfg``'s account; ``cmpnd.Client.cancel_optimization`` documents it."""
-    return _run_request(run_id, "cancel", cfg=cfg)
+    return _run_request(run_id, "cancel", f"/api/v1/optimizations/{run_id}/cancel", cfg=cfg)
 
 
 def delete_optimization(run_id: str, *, cfg: configuration.Config) -> None:
@@ -1492,7 +1498,7 @@ def delete_optimization(run_id: str, *, cfg: configuration.Config) -> None:
     what = f"delete optimization {run_id}"
     with _http.new_client(timeout=_HTTP_TIMEOUT_SECONDS) as client:
         resp = _request(
-            lambda: client.delete(f"{cfg.endpoint}/api/v1/optimizations/{run_id}", headers=headers),
+            lambda: client.delete(cfg.endpoints.url("DELETE", f"/api/v1/optimizations/{run_id}"), headers=headers),
             what,
             retry_transport=False,
             retryable=retry.signalled_retryable,
@@ -1513,7 +1519,7 @@ def resume_optimization(
     timeout: float = 600.0,
 ) -> execution.DeployedProgram | dict[str, Any]:
     """Resume paused run ``run_id`` on ``cfg``'s account; ``cmpnd.Client.resume_optimization`` documents it."""
-    answer = _run_request(run_id, "resume", cfg=cfg)
+    answer = _run_request(run_id, "resume", f"/api/v1/optimizations/{run_id}/resume", cfg=cfg)
     if not wait:
         return answer
     return wait_for_continuation(
@@ -1752,7 +1758,7 @@ def _deployment_signature_response(
         return _deployments.get_signature(
             deployment_id,
             api_key=cfg.api_key,
-            endpoint=cfg.endpoint,
+            endpoint=cfg.endpoints,
             timeout=_HTTP_TIMEOUT_SECONDS,
         )
     except (HTTPError, _http.ApiError, DeploymentMetadataError, TypeError, ValueError) as exc:
@@ -1781,7 +1787,9 @@ def _refuse_conflicting_members(
     conflicting: list[str] = []
     try:
         with _http.new_client(timeout=_HTTP_TIMEOUT_SECONDS) as client:
-            listing = client.get(f"{cfg.endpoint}/api/v1/deployments/{deployment_id}/source", headers=headers)
+            listing = client.get(
+                cfg.endpoints.url("GET", f"/api/v1/deployments/{deployment_id}/source"), headers=headers
+            )
             if not listing.is_success:
                 return
             shared = sorted(set(listing.json().get("members") or []) & set(members))
@@ -1792,7 +1800,7 @@ def _refuse_conflicting_members(
                     # the executor reads each from its own bundle.
                     continue
                 deployed = client.get(
-                    f"{cfg.endpoint}/api/v1/deployments/{deployment_id}/source",
+                    cfg.endpoints.url("GET", f"/api/v1/deployments/{deployment_id}/source"),
                     params={"path": name},
                     headers=headers,
                 )
@@ -1936,7 +1944,7 @@ def _names_a_credential(credential_name: str | None, config: dict[str, Any]) -> 
 
 def _initiate_step(
     client: httpx.Client,
-    endpoint: str,
+    endpoints: Endpoints,
     headers: dict[str, str],
     deployment_id: str,
     optimizer: str,
@@ -1976,7 +1984,7 @@ def _initiate_step(
         body["labels"] = labels
     resp = _request(
         lambda: client.post(
-            f"{endpoint}/api/v1/deployments/{deployment_id}/optimize/{optimizer}",
+            endpoints.url("POST", f"/api/v1/deployments/{deployment_id}/optimize/{optimizer}"),
             json=body,
             headers=headers,
         ),
@@ -1990,13 +1998,13 @@ def _initiate_step(
 
 
 def _upload_bundle(
-    client: httpx.Client, initiated: dict[str, Any], bundle: bytes, *, endpoint: str, api_key: str
+    client: httpx.Client, initiated: dict[str, Any], bundle: bytes, *, endpoints: Endpoints, api_key: str
 ) -> None:
     """PUT the optimization bundle, raw, to the slot the initiate step returned.
 
     Serve answers an ``awaiting_data`` initiate with an ``upload_url`` on its own
     bundle route, and authenticates that route with the API key. The key rides
-    the PUT only when ``upload_url`` is on ``endpoint``'s origin
+    the PUT only when ``upload_url`` is on the API address's origin
     (``_http.upload_auth_headers``).
 
     The slot pins its destination, so re-sending the same bytes writes the same
@@ -2011,7 +2019,7 @@ def _upload_bundle(
     if not upload_url:
         raise OptimizeError("upload step did not return an upload_url", optimization_id=run_id)
     what = "upload optimization bundle"
-    headers = {"Content-Type": "application/zip", **_http.upload_auth_headers(upload_url, endpoint, api_key)}
+    headers = {"Content-Type": "application/zip", **_http.upload_auth_headers(upload_url, endpoints, api_key)}
     resp = _request(lambda: client.put(upload_url, content=bundle, headers=headers), what, optimization_id=run_id)
     if not resp.is_success:
         body = (resp.text or "").strip()[:400]
@@ -2027,7 +2035,7 @@ _QUEUED_FOR_ORG_LIMIT = "org_concurrency_limit"
 
 def _poll_until_terminal(
     client: httpx.Client,
-    endpoint: str,
+    endpoints: Endpoints,
     headers: dict[str, str],
     deployment_id: str,
     optimizer: str,
@@ -2048,7 +2056,7 @@ def _poll_until_terminal(
     explained at ``_MISSING_GRACE_SECONDS``. ``timeout`` stays the outer bound —
     no retry extends the poll past it.
     """
-    url = f"{endpoint}/api/v1/deployments/{deployment_id}/optimize/{optimizer}/{optimization_id}"
+    url = endpoints.url("GET", f"/api/v1/deployments/{deployment_id}/optimize/{optimizer}/{optimization_id}")
     what = f"poll {optimizer} status"
     start = time.monotonic()
     deadline = start + timeout

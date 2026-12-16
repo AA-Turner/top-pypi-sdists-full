@@ -79,6 +79,8 @@ _EXPECTED_TOOL_FAILURE_CODES = {
     "process_limit_reached",
     "sandbox_lost",
     "sandbox_provisioning_failed",
+    # No sandbox exists to run the operation, such as before the first start creates it.
+    "sandbox_unavailable",
     "tool_execution_unavailable",
     # The sandbox could not carry the operation, or its helper failed: it may have run.
     "process_transport_error",

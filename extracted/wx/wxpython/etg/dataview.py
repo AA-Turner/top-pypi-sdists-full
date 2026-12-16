@@ -93,7 +93,8 @@ def run():
 
 
     module.addItem(
-        tools.wxArrayWrapperTemplate('wxDataViewItemArray', 'wxDataViewItem', module))
+        tools.wxArrayWrapperTemplate('wxDataViewItemArray', 'wxDataViewItem', module,
+                                     getItemCopy=True))
     module.addPyCode("NullDataViewItem = DataViewItem()")
 
 
@@ -247,6 +248,13 @@ def run():
     c.addPrivateCopyCtor()
     c.abstract = True
     c.find('GetView').ignore(False)
+
+    # Every port has it, but it's missing from the interface docs
+    c.insertItemAfter(c.find('GetMode'), etgtools.MethodDef(
+        type='void', name='SetMode',
+        items=[etgtools.ParamDef(type='wxDataViewCellMode', name='mode')],
+        briefDoc="Sets the cell mode, for example ``DATAVIEW_CELL_INERT`` to stop "
+                 "the cells of this renderer from being edited."))
 
     # TODO: This is only available when wxUSE_ACCESSIBILITY is set to 1
     c.find('GetAccessibleDescription').ignore()
@@ -463,10 +471,6 @@ def run():
 
     c.find('SetCache.from').name = 'from_'
     c.find('SetCache.to').name = 'to_'
-
-    c.find('SetDataViewColumn').ignore()
-    c.find('SetModel').ignore()
-    c.find('SetItem').ignore()
 
     c.find('GetDataBuffer').ignore()
     c.addCppMethod('PyObject*', 'GetDataBuffer', '()', isConst=True,

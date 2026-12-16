@@ -47,6 +47,8 @@ __all__ = (
     "SessionKeyDerivationModeType",
     "SymmetricKeyAlgorithmType",
     "WrappedKeyMaterialFormatType",
+    "ZkaEncryptionModeType",
+    "ZkaMacAlgorithmType",
 )
 
 
@@ -95,6 +97,8 @@ SymmetricKeyAlgorithmType = Literal[
     "TDES_3KEY",
 ]
 WrappedKeyMaterialFormatType = Literal["KEY_CRYPTOGRAM", "TR31_KEY_BLOCK", "TR34_KEY_BLOCK"]
+ZkaEncryptionModeType = Literal["CBC"]
+ZkaMacAlgorithmType = Literal["ISO9797_ALGORITHM3"]
 PaymentCryptographyDataPlaneServiceName = Literal["payment-cryptography-data"]
 ServiceName = Literal[
     "abuse-signal",

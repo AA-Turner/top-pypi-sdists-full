@@ -293,6 +293,8 @@ block(SCOPE_FOR VARIABLES)
       GIT_REPOSITORY https://github.com/open-telemetry/opentelemetry-cpp.git
       GIT_TAG v1.16.1
       GIT_SHALLOW TRUE
+      # Trace, in-memory and ostream targets use no vendored submodules.
+      GIT_SUBMODULES ""
       SYSTEM)
     FetchContent_MakeAvailable(opentelemetry-cpp)
     install(
@@ -534,7 +536,11 @@ if(NOT A11_SANITIZE AND NOT A11_ALLOCATOR STREQUAL "system")
               "${_a11_mimalloc_libdir}/${_a11_mimalloc_version}"
               "${_a11_mimalloc_libdir}"
         NO_DEFAULT_PATH REQUIRED)
-      target_link_libraries(a11_allocator INTERFACE "${A11_MIMALLOC_OBJECT}")
+      # The replacement allocator must initialize before consumer global
+      # constructors. Library propagation places this object after them, which
+      # crashes during pre-main allocation/deallocation on macOS (including
+      # GoogleTest registration). Link options precede every consumer object.
+      target_link_options(a11_allocator INTERFACE "${A11_MIMALLOC_OBJECT}")
       set(A11_RESOLVED_ALLOCATOR mimalloc)
       if(TARGET mimalloc)
         get_target_property(A11_ALLOCATOR_SHARED_LIBRARY mimalloc

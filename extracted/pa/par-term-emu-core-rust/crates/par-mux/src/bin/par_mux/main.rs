@@ -118,8 +118,11 @@ struct Cli {
     /// Relay this invocation to a saved machine over SSH (the machine's
     /// profile in `[machines.<label>]` names the ssh target; credentials
     /// stay with ssh itself). One-shot commands (`--cmd`, `status`, `ls`,
-    /// `observe`, `control`, `--stop`) run non-interactively; `attach`
-    /// forces passthrough under a pty — the thin client.
+    /// `observe`, `control`, `--stop`) run non-interactively.
+    #[cfg_attr(
+        feature = "attach",
+        doc = "`attach` forces passthrough under a pty — the thin client."
+    )]
     #[arg(long, value_name = "LABEL", global = true)]
     machine: Option<String>,
 
@@ -212,14 +215,21 @@ struct Cli {
     #[arg(
         long,
         default_value = "http://127.0.0.1:4317",
-        env = "PAR_MUX_OTEL_ENDPOINT"
+        env = "PAR_MUX_OTEL_ENDPOINT",
+        value_parser = parse_otel_endpoint
     )]
     otel_endpoint: String,
 
-    /// OTLP exporter transport: `grpc` (default) or `http` (protobuf POSTed
-    /// to the full endpoint URL — the transport CF-Access-fronted collectors
-    /// like par-obs's obs-ingest expose)
-    #[arg(long, default_value = "grpc", env = "PAR_MUX_OTEL_PROTOCOL")]
+    /// OTLP exporter transport: `grpc` (default), `http`, or the OTel
+    /// standard's `http/protobuf`/`http/json` spellings (all HTTP forms run
+    /// the protobuf-over-HTTP transport — CF-Access-fronted collectors like
+    /// par-obs's obs-ingest expose it)
+    #[arg(
+        long,
+        default_value = "grpc",
+        env = "PAR_MUX_OTEL_PROTOCOL",
+        value_parser = parse_otel_protocol
+    )]
     otel_protocol: String,
 
     /// Newline-separated `Key: Value` headers attached to HTTP OTLP exports
@@ -391,8 +401,10 @@ enum AttachCommand {
     Attach(AttachArgs),
 }
 
-/// The `par-mux attach` argument set.
-#[cfg(feature = "attach")]
+/// The `par-mux attach` argument set. Compiled in both feature
+/// configurations: with `attach` the interactive client parses it; without,
+/// the stub subcommand refuses the invocation with the rebuild spelling
+/// (PM-005) instead of the name being misread as a daemon NAME.
 #[derive(clap::Args, Debug)]
 struct AttachArgs {
     /// Initial session, window, or pane target (tmux-style).
@@ -474,8 +486,16 @@ fn parse_mode(value: &str) -> Result<par_mux::mux::attach::AttachMode, String> {
 /// read.
 #[derive(clap::Subcommand, Debug)]
 enum Sub {
-    /// Start the daemon (the default action): detached, auto-attaching
-    /// this terminal unless --no-attach. Same as bare `par-mux [NAME]`.
+    /// Start the daemon (the default action): detached. Same as bare
+    /// `par-mux [NAME]`.
+    #[cfg_attr(
+        feature = "attach",
+        doc = "Auto-attaches this terminal unless --no-attach."
+    )]
+    #[cfg_attr(
+        not(feature = "attach"),
+        doc = "Auto-attach needs the `attach` feature: a tty start exits non-zero after the daemon is up unless --no-attach."
+    )]
     Start(StartArgs),
     /// Stop the daemon serving the resolved socket cleanly. Same as
     /// `--stop`.
@@ -494,6 +514,15 @@ enum Sub {
     /// feature-gated interactive client.
     #[cfg(feature = "attach")]
     Attach(AttachArgs),
+    /// This build was compiled without the `attach` feature, so the verb
+    /// exists only to refuse the invocation loudly with the rebuild
+    /// spelling (PM-005). Before the stub, an attach-less build misread
+    /// `attach` as a daemon NAME — the collision guard suggested the very
+    /// verb that was missing, `--socket S attach` reported
+    /// "auto-attach unavailable here" and exited 0, and a tty start
+    /// claimed success without attaching.
+    #[cfg(not(feature = "attach"))]
+    Attach(AttachArgs),
     /// Write the config file with the current effective settings. Same
     /// as `--gen-config` (add `--force` to overwrite).
     Config(ConfigArgs),
@@ -503,9 +532,9 @@ enum Sub {
     Observe(StreamArgs),
     /// Drive one pane (`control-pane`): stream its output to stdout like
     /// `observe`, forward stdin bytes to it until EOF (no raw mode — for
-    /// pipes and scripts; interactive use is `attach -t %N`), and report
-    /// this terminal's size (polled) or `--size` as a viewer of the
-    /// pane's window.
+    /// pipes and scripts), and report this terminal's size (polled) or
+    /// `--size` as a viewer of the pane's window.
+    #[cfg_attr(feature = "attach", doc = "Interactive use is `attach -t %N`.")]
     Control(StreamArgs),
     /// Print the shell-completion script for SHELL, herdr's spelling of
     /// `--print-completions`. Never contacts a daemon.
@@ -583,7 +612,8 @@ enum MachineCommand {
         /// The machine's label (defaults to the target's host part).
         #[arg(long)]
         label: Option<String>,
-        /// The remote session `--machine <LABEL> attach` lands on.
+        /// The remote session the machine-relayed interactive client lands on.
+        #[cfg_attr(feature = "attach", doc = "That is `--machine <LABEL> attach`.")]
         #[arg(long)]
         session: Option<String>,
     },
@@ -982,6 +1012,50 @@ fn parse_otel_enabled(value: &str) -> Result<bool, String> {
     }
 }
 
+/// IMP-008: the OTLP protocol accepts the OTel-standard spellings —
+/// `grpc`, `http`, and the standard's `http/protobuf`/`http/json` (both
+/// HTTP forms run this exporter's protobuf-over-HTTP transport). Anything
+/// else is a clap usage error naming the value, not a log-only fallback
+/// that silently exported via grpc.
+fn parse_otel_protocol(value: &str) -> Result<String, String> {
+    if par_mux::mux::metrics::OtelProtocol::parse(value).is_some() {
+        Ok(value.to_string())
+    } else {
+        Err(format!(
+            "invalid --otel-protocol {value:?}: expected grpc, http, http/protobuf, or http/json"
+        ))
+    }
+}
+
+/// IMP-008: an OTLP endpoint must parse as an http(s) URL — an explicit
+/// scheme, a host, and balanced brackets for the IPv6 literal form — so a
+/// misconfigured telemetry setup fails loudly at startup instead of
+/// exporting to nowhere for the daemon's whole life.
+fn parse_otel_endpoint(value: &str) -> Result<String, String> {
+    if value.matches('[').count() != value.matches(']').count() {
+        return Err(format!(
+            "invalid --otel-endpoint {value:?}: unbalanced IPv6 brackets"
+        ));
+    }
+    let Some((scheme, rest)) = value.split_once("://") else {
+        return Err(format!(
+            "invalid --otel-endpoint {value:?}: expected http:// or https://"
+        ));
+    };
+    if !matches!(scheme, "http" | "https") {
+        return Err(format!(
+            "invalid --otel-endpoint {value:?}: expected http:// or https://"
+        ));
+    }
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if host.is_empty() {
+        return Err(format!(
+            "invalid --otel-endpoint {value:?}: the URL names no host"
+        ));
+    }
+    Ok(value.to_string())
+}
+
 /// A daemon NAME is a label joined into `par-mux-<NAME>.sock` under the
 /// private socket directory, so a separator or dot-segment would escape it.
 /// An absolute path stays valid: `attach <name|path>` addresses a socket
@@ -1041,11 +1115,19 @@ fn usage_exit_code(args: &[&str], err: &clap::Error) -> i32 {
 }
 
 fn main() -> std::process::ExitCode {
-    let args: Vec<String> = std::env::args().collect();
-    let mut cli = match Cli::try_parse_from(&args) {
+    // PM-020: argv is bytes, not text — `std::env::args()` panics (exit
+    // 101) on a non-UTF-8 argument, and legal Unix --socket/--state-dir
+    // paths are bytes. Read OsStrings; anything that is not UTF-8 becomes
+    // a usage error at the documented exit code instead of a panic.
+    let args_os: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    let lossy: Vec<String> = args_os
+        .iter()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    let mut cli = match Cli::try_parse_from(&args_os) {
         Ok(cli) => cli,
         Err(err) => {
-            let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+            let refs: Vec<&str> = lossy.iter().map(String::as_str).collect();
             let code = usage_exit_code(&refs, &err);
             let _ = err.print();
             return std::process::ExitCode::from(u8::try_from(code).unwrap_or(2));
@@ -1612,6 +1694,44 @@ gui/501/com.paulrobello.par-mux.probe-nr-9 = {
         );
     }
 
+    /// IMP-008: `--otel-endpoint` validates the URL shape at startup and
+    /// `--otel-protocol` accepts the OTel-standard spellings — both as clap
+    /// usage errors naming the value, not silent log-only fallbacks.
+    #[test]
+    fn otel_endpoint_and_protocol_validate_as_usage_errors() {
+        for good in [
+            "http://127.0.0.1:4317",
+            "https://collector.example:443/path",
+            "http://[::1]:4317",
+        ] {
+            let cli = Cli::try_parse_from(["par-mux", "--otel-endpoint", good]).unwrap();
+            assert_eq!(cli.otel_endpoint, good, "endpoint {good:?} rides");
+        }
+        for bad in ["", "garbage", "http://[::1", "ftp://x", "http://"] {
+            let err = Cli::try_parse_from(["par-mux", "--otel-endpoint", bad])
+                .expect_err("a non-URL endpoint is a usage error");
+            assert!(
+                err.to_string().contains(bad),
+                "the usage error names the value: {err}"
+            );
+            assert_eq!(err.exit_code(), 2, "a usage error exits 2");
+        }
+        for protocol in ["grpc", "http", "http/protobuf", "http/json", "HTTP/JSON"] {
+            let cli = Cli::try_parse_from(["par-mux", "--otel-protocol", protocol]).unwrap();
+            assert_eq!(
+                cli.otel_protocol, protocol,
+                "the standard spelling {protocol:?} rides"
+            );
+        }
+        let err = Cli::try_parse_from(["par-mux", "--otel-protocol", "nonsense"])
+            .expect_err("an unknown protocol is a usage error");
+        assert!(
+            err.to_string().contains("nonsense"),
+            "the usage error names the value: {err}"
+        );
+        assert_eq!(err.exit_code(), 2);
+    }
+
     #[test]
     fn integration_status_line_keeps_the_installed_absent_token() {
         use par_mux::mux::integrations::{AssetCurrency, AssetState};
@@ -1827,6 +1947,17 @@ gui/501/com.paulrobello.par-mux.probe-nr-9 = {
         );
         assert_eq!(command_word_form("work"), None);
         assert_eq!(command_word_form("lss"), None);
+    }
+
+    /// PM-005: the attach-less refusal names the missing feature and the
+    /// rebuild spelling — every attach surface prints this one line, so
+    /// the acceptance wording ('attach' and 'feature') stays pinned.
+    #[test]
+    fn attach_unavailable_message_names_the_feature_and_the_rebuild() {
+        let msg = crate::dispatch::attach_unavailable_message();
+        assert!(msg.contains("attach"));
+        assert!(msg.contains("feature"));
+        assert!(msg.contains("--features attach"));
     }
 
     /// The tmux table stays honest: no entry repeats a word the guard
@@ -2139,6 +2270,34 @@ mod completion_tests {
                 committed == completion_script(shell),
                 "{} is stale against the clap surface — run `make completions`",
                 path.display()
+            );
+        }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod non_utf8_argv_tests {
+    use super::*;
+
+    /// PM-020: non-UTF-8 argv is a usage error at the documented exit
+    /// code, never the args() panic (exit 101). Clap reports invalid
+    /// UTF-8 for a String-typed value; OsString collection is what keeps
+    /// main alive to report it.
+    #[test]
+    fn non_utf8_argv_is_a_usage_error_not_a_panic() {
+        // A byte-honest OsString argv is refused at clap (invalid UTF-8
+        // for the String-typed values) — and main survives to report it
+        // because it collects args_os(), never args().
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStringExt as _;
+            let cmd = std::ffi::OsString::from_vec(vec![
+                b'-', b'c', b' ', b'n', b'e', b'w', b'-', b's', b'e', b's', b's', b'i', b'o', b'n',
+                b' ', 0xff,
+            ]);
+            assert!(
+                Cli::try_parse_from(["par-mux".into(), cmd]).is_err(),
+                "a raw 0xFF byte in the -c value is a usage error"
             );
         }
     }

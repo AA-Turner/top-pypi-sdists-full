@@ -301,6 +301,7 @@ def compaction_model_facts(
             context_window=facts.context_window,
             summary_budget=budget,
         ),
+        max_images=facts.max_images,
     )
 
 
@@ -474,7 +475,7 @@ def validate_permission_policy_tools(agent_config: AgentConfig, *, is_subagent: 
             tool_ids=sorted(
                 {
                     *(_tool_id(tool) for tools, _mcps in layers for tool in tools),
-                    *core_protocol.RUNTIME_BUILTIN_TOOL_NAMES,
+                    *core_protocol.ALWAYS_RESERVED_RUNTIME_BUILTIN_TOOL_NAMES,
                 }
             ),
             open_namespaces=sorted(

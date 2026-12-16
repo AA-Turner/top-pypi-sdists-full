@@ -10,6 +10,8 @@ import asyncio
 from collections.abc import Sequence
 from contextlib import AbstractContextManager
 
+from ...core import protocol as core_protocol
+from ..errors import HarnessTurnFailedError
 from ..logging import bound_log_ids
 from .actions.executor import ActionExecutor, ActionLiveOutputPublisher
 from .actions.models import ActionAbandonmentResult, ActionExecutionResult
@@ -183,6 +185,14 @@ class SessionActionScheduler:
                 result = await self._executor.execute(pending, live_output)
         except asyncio.CancelledError:
             return
+        except HarnessTurnFailedError as error:
+            failed = _failed_turn(pending, error)
+            finished = _ActionFinished(
+                sequence=self._claim_finish_sequence(),
+                action_id=action_id,
+                result=failed,
+                error=error if failed is None else None,
+            )
         except BaseException as error:
             finished = _ActionFinished(
                 sequence=self._claim_finish_sequence(),
@@ -206,6 +216,20 @@ class SessionActionScheduler:
         task.cancel()
         self._retired_tasks[task] = action_id
         task.add_done_callback(lambda completed: self._retired_tasks.pop(completed, None))
+
+
+def _failed_turn(
+    pending: PendingAction, error: HarnessTurnFailedError
+) -> ActionExecutionResult | None:
+    turn_id = pending.action.turn_id
+    if not isinstance(turn_id, str):
+        return None
+    return ActionExecutionResult(
+        action_id=pending.action.action_id,
+        command=core_protocol.FailTurnEvent(
+            expected_turn_id=turn_id, action_id=pending.action.action_id, error=error.error
+        ),
+    )
 
 
 def _action_log_ids(pending: PendingAction) -> AbstractContextManager[None]:

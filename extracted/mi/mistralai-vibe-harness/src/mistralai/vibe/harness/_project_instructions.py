@@ -28,6 +28,7 @@ __all__ = [
     "FoundFile",
     "Lookup",
     "LookupRequest",
+    "check_file_names",
     "file_text",
     "folders_to_read",
     "is_instruction_file",
@@ -155,11 +156,7 @@ class LookupRequest:
         for path in paths:
             if not posixpath.isabs(path):
                 raise ValueError(f"the lookup takes absolute folders only, not {path!r}")
-        for name in self.names:
-            # The command joins each name onto a folder: anything but a file's name in it would
-            # read another file.
-            if name in ("", ".", "..") or "/" in name or "\0" in name:
-                raise ValueError(f"the lookup takes file names only, not {name!r}")
+        check_file_names(self.names)
         # The command charges the budget for each folder it looks in, and the parser for each
         # folder once: each is looked in once, under one spelling.
         folders = tuple(dict.fromkeys(map(posixpath.normpath, self.folders)))
@@ -189,6 +186,22 @@ class LookupRequest:
         """
 
         return _parse(self, output)
+
+
+def check_file_names(names: Sequence[str]) -> None:
+    """Check that each of ``names`` is a file's name, as the lookup takes them.
+
+    A name is anything but empty, ``.`` or ``..``, with no slash and no null character. The
+    lookup's command joins each name after the folder it looks in, so a name that is a path, or
+    names a folder, would read another file than the folder's own.
+
+    Raises:
+        ValueError: One of ``names`` is not a file's name.
+    """
+
+    for name in names:
+        if name in ("", ".", "..") or "/" in name or "\0" in name:
+            raise ValueError(f"the lookup takes file names only, not {name!r}")
 
 
 def folders_to_read(

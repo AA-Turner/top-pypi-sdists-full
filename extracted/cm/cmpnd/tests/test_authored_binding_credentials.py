@@ -26,6 +26,7 @@ import pytest
 from cmpnd import authored, configuration, credentials, optimization
 from cmpnd.cli import api_client
 from cmpnd.cli.commands import top
+from cmpnd_ingest.endpoints import Endpoints
 from tests._deployment_signature_helpers import available_signature
 
 OPENAI = credentials._mint("openai", ("chat_completions",), "https://gw.lunaroute.com")
@@ -74,7 +75,11 @@ def _parse(argv: list[str]) -> argparse.Namespace:
 
 
 def _cli_client() -> Any:
-    return SimpleNamespace(_api_key="ct_test", _endpoint="https://cmpnd.test")
+    return SimpleNamespace(
+        _api_key="ct_test",
+        _endpoint="https://cmpnd.test",
+        endpoints=Endpoints("https://cmpnd.test"),
+    )
 
 
 class _Serve:

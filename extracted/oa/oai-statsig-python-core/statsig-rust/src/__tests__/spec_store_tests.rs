@@ -159,7 +159,7 @@ impl OutputLogProvider for TestLogProvider {
 struct DeltaOverrides {
     deletions: pb::RulesetsResponseDeletions,
     corrupt_checksums: bool,
-    layer_reference: Option<String>,
+    layer_map: Option<serde_json::Value>,
 }
 
 fn apply_eval_project(spec_store: &SpecStore) {
@@ -499,11 +499,11 @@ fn protobuf_delta(
     let DeltaOverrides {
         deletions,
         corrupt_checksums,
-        layer_reference,
+        layer_map,
     } = overrides;
     let mut rest = common_fields_json(values);
-    if let Some(reference) = layer_reference {
-        rest["experiment_to_layer"] = reference.into();
+    if let Some(map) = layer_map {
+        rest["experiment_to_layer"] = map;
     }
     let top_level = pb::SpecsTopLevel {
         has_updates: true,
@@ -640,13 +640,33 @@ fn check_layer_map_reuse(deltas: Option<bool>) {
         crate::hashing::lowercase_hex(&digest().unwrap())
     );
     let compact = || DeltaOverrides {
-        layer_reference: Some(reference.clone()),
+        layer_map: Some(reference.clone().into()),
         ..Default::default()
     };
     assert!(store.experiment_to_layer_sha256(&cursor).is_none());
+
+    // An exact inline repeat can still carry a meaningful metadata change.
+    let original = digest().unwrap();
+    values.default_environment = Some("inline".into());
+    send(&values, DeltaOverrides::default()).unwrap();
+    let inline = store.load_data();
+    assert_eq!(
+        inline.snapshot.default_environment,
+        values.default_environment
+    );
+    assert_eq!(
+        inline.snapshot.experiment_to_layer,
+        values.experiment_to_layer
+    );
+    assert_eq!(digest(), Some(original));
+
     values.default_environment = Some("changed".into());
     send(&values, compact()).unwrap();
     let current = store.load_data();
+    assert!(Arc::ptr_eq(
+        &updated.snapshot.experiment_to_layer,
+        &current.snapshot.experiment_to_layer,
+    ));
     assert_eq!(
         current.snapshot.experiment_to_layer,
         values.experiment_to_layer
@@ -659,21 +679,81 @@ fn check_layer_map_reuse(deltas: Option<bool>) {
         send(
             &values,
             DeltaOverrides {
-                layer_reference: Some(format!("sha256:{}", "0".repeat(64))),
+                layer_map: Some(format!("sha256:{}", "0".repeat(64)).into()),
                 ..Default::default()
             }
         ),
         Err(StatsigErr::ChecksumFailure(_))
     ));
     assert_eq!(store.load_data().lcut(), current.lcut());
+    let mut missing = compact();
+    missing.deletions.experiment_to_layer.push("absent".into());
+    let expected_digest = digest();
+    send(&values, missing).unwrap();
+    assert_eq!(digest(), expected_digest);
+    assert!(Arc::ptr_eq(
+        &current.snapshot.experiment_to_layer,
+        &store.load_data().snapshot.experiment_to_layer,
+    ));
+
     let mut removed = compact();
     removed.deletions.experiment_to_layer.push("added".into());
     send(&values, removed).unwrap();
+    assert!(current.snapshot.experiment_to_layer.contains_key("added"));
+    assert!(
+        !store
+            .load_data()
+            .snapshot
+            .experiment_to_layer
+            .contains_key("added")
+    );
     assert!(digest().is_none());
     assert!(matches!(
         send(&values, compact()),
         Err(StatsigErr::ChecksumFailure(_))
     ));
+
+    // Re-sending the original bytes must restore a deleted entry. Changing
+    // a value without changing its length must invalidate the old reference.
+    send(&values, DeltaOverrides::default()).unwrap();
+    assert_eq!(
+        store.load_data().snapshot.experiment_to_layer,
+        values.experiment_to_layer
+    );
+    assert_eq!(digest(), Some(original));
+    Arc::make_mut(&mut values.experiment_to_layer).insert("added".into(), "y".repeat(4096));
+    send(&values, DeltaOverrides::default()).unwrap();
+    assert_ne!(digest().unwrap(), original);
+    assert_eq!(
+        store.load_data().snapshot.experiment_to_layer,
+        values.experiment_to_layer
+    );
+    assert!(matches!(
+        send(&values, compact()),
+        Err(StatsigErr::ChecksumFailure(_))
+    ));
+
+    // Two absent digests do not prove equality. Small maps still need to
+    // be decoded and validated, even after the previous digest was cleared.
+    Arc::make_mut(&mut values.experiment_to_layer).clear();
+    send(&values, DeltaOverrides::default()).unwrap();
+    assert!(digest().is_none());
+    let before = store.load_data();
+    assert!(matches!(
+        send(&values, DeltaOverrides {
+            layer_map: Some(serde_json::json!({"added": 7})),
+            ..Default::default()
+        }),
+        Err(StatsigErr::ProtobufParseError(tag, _)) if tag == "proto::experiment_to_layer"
+    ));
+    assert_eq!(store.load_data().lcut(), before.lcut());
+    Arc::make_mut(&mut values.experiment_to_layer).insert("added".into(), "small".into());
+    send(&values, DeltaOverrides::default()).unwrap();
+    assert_eq!(
+        store.load_data().snapshot.experiment_to_layer,
+        values.experiment_to_layer
+    );
+    assert!(digest().is_none());
 }
 
 fn zstd_delta(mut brotli_delta: ResponseData) -> ResponseData {

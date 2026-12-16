@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt;
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use super::shared_id_list_format::IdListImage;
@@ -22,61 +23,116 @@ impl Default for Storage {
     }
 }
 
+// Retain the original bytes for borrowed iteration, but hash a fixed-width
+// key as one word. This hash is process-local and never written to an image.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct InlineKey([u8; 8]);
+
+impl InlineKey {
+    fn new(key: &str) -> Option<Self> {
+        key.as_bytes().try_into().ok().map(Self)
+    }
+
+    fn as_str(&self) -> &str {
+        std::str::from_utf8(&self.0).expect("IDs originated as UTF-8")
+    }
+}
+
+impl Hash for InlineKey {
+    #[inline]
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        state.write_u64(u64::from_ne_bytes(self.0));
+    }
+}
+
 #[derive(Clone, Default)]
-struct OwnedIds {
-    inline: HashSet<[u8; 8], ahash::RandomState>,
-    other: HashSet<String>,
+struct OwnedIds<T = String> {
+    inline: HashSet<InlineKey, ahash::RandomState>,
+    other: HashSet<T>,
 }
 impl OwnedIds {
     fn contains(&self, key: &str) -> bool {
-        match <[u8; 8]>::try_from(key.as_bytes()) {
-            Ok(k) => self.inline.contains(&k),
-            Err(_) => self.other.contains(key),
-        }
-    }
-    fn set(&mut self, key: &str, present: bool) -> bool {
-        match (<[u8; 8]>::try_from(key.as_bytes()), present) {
-            (Ok(k), true) => self.inline.insert(k),
-            (Ok(k), false) => self.inline.remove(&k),
-            (Err(_), true) => self.other.insert(key.to_owned()),
-            (Err(_), false) => self.other.remove(key),
+        match InlineKey::new(key) {
+            Some(k) => self.inline.contains(&k),
+            None => self.other.contains(key),
         }
     }
     fn iter(&self) -> impl Iterator<Item = &str> {
         self.inline
             .iter()
-            .map(|key| std::str::from_utf8(key).expect("IDs originated as UTF-8"))
+            .map(InlineKey::as_str)
             .chain(self.other.iter().map(String::as_str))
+    }
+}
+
+impl<'a, T: Eq + Hash + std::borrow::Borrow<str> + From<&'a str>> OwnedIds<T> {
+    fn set_inline(&mut self, key: InlineKey, present: bool) -> bool {
+        if present {
+            self.inline.insert(key)
+        } else {
+            self.inline.remove(&key)
+        }
+    }
+
+    fn set(&mut self, key: &'a str, present: bool) -> bool {
+        if let Some(inline) = InlineKey::new(key) {
+            self.set_inline(inline, present)
+        } else if present {
+            self.other.insert(T::from(key))
+        } else {
+            self.other.remove(key)
+        }
+    }
+
+    // Owned partitions are independent and have no compaction threshold.
+    // Fold runs of edits to the same inline key into one table operation.
+    fn replay(&mut self, edits: impl Iterator<Item = (&'a str, bool)>) {
+        let mut last = None;
+        for (key, present) in edits {
+            if let Some(next) = InlineKey::new(key) {
+                if let Some((old, op)) = last {
+                    if old != next {
+                        self.set_inline(old, op);
+                    }
+                }
+                last = Some((next, present));
+            } else {
+                self.set(key, present);
+            }
+        }
+        if let Some((key, present)) = last {
+            self.set_inline(key, present);
+        }
     }
 }
 
 #[derive(Clone, Default)]
 struct DeltaChanges {
-    inline: HashMap<[u8; 8], bool, ahash::RandomState>,
+    inline: HashMap<InlineKey, bool, ahash::RandomState>,
     other: HashMap<String, bool, ahash::RandomState>,
 }
 impl DeltaChanges {
     fn get(&self, key: &str) -> Option<bool> {
-        match <[u8; 8]>::try_from(key.as_bytes()) {
-            Ok(k) => self.inline.get(&k),
-            Err(_) => self.other.get(key),
+        match InlineKey::new(key) {
+            Some(k) => self.inline.get(&k),
+            None => self.other.get(key),
         }
         .copied()
     }
     fn set(&mut self, key: &str, operation: bool) {
-        match <[u8; 8]>::try_from(key.as_bytes()) {
-            Ok(k) => {
+        match InlineKey::new(key) {
+            Some(k) => {
                 self.inline.insert(k, operation);
             }
-            Err(_) => {
+            None => {
                 self.other.insert(key.to_owned(), operation);
             }
         }
     }
     fn remove(&mut self, key: &str) -> bool {
-        match <[u8; 8]>::try_from(key.as_bytes()) {
-            Ok(k) => self.inline.remove(&k),
-            Err(_) => self.other.remove(key),
+        match InlineKey::new(key) {
+            Some(k) => self.inline.remove(&k),
+            None => self.other.remove(key),
         }
         .is_some()
     }
@@ -86,12 +142,7 @@ impl DeltaChanges {
     fn iter(&self) -> impl Iterator<Item = (&str, bool)> {
         self.inline
             .iter()
-            .map(|(key, op)| {
-                (
-                    std::str::from_utf8(key).expect("IDs originated as UTF-8"),
-                    *op,
-                )
-            })
+            .map(|(key, op)| (key.as_str(), *op))
             .chain(self.other.iter().map(|(key, op)| (key.as_str(), *op)))
     }
 }
@@ -104,6 +155,38 @@ pub(super) struct PendingDelta {
     // Once a batch crosses the compaction threshold, reversing an edit
     // cannot cancel the full-base rebuild.
     pub(super) requires_full_base: bool,
+}
+
+impl PendingDelta {
+    // A pending edit always differs from the base. Repeating it is a
+    // no-op, and reversing it removes the override without a base read.
+    fn edit(&mut self, key: &str, present: bool) -> bool {
+        use std::collections::hash_map::Entry;
+        if let Some(inline) = InlineKey::new(key) {
+            match self.changes.inline.entry(inline) {
+                Entry::Occupied(entry) => {
+                    if *entry.get() == present {
+                        return false;
+                    }
+                    entry.remove();
+                }
+                Entry::Vacant(entry) => {
+                    if self.base.contains(key) == present {
+                        return false;
+                    }
+                    entry.insert(present);
+                }
+            }
+        } else if let Some(current) = self.changes.get(key) {
+            return current != present && self.changes.remove(key);
+        } else {
+            if self.base.contains(key) == present {
+                return false;
+            }
+            self.changes.set(key, present);
+        }
+        true
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -128,6 +211,7 @@ impl IdListIds {
     pub fn new() -> Self {
         Self::default()
     }
+    #[inline]
     pub fn contains(&self, value: &str) -> bool {
         match &self.storage {
             Storage::Owned(ids) => ids.contains(value),
@@ -140,9 +224,9 @@ impl IdListIds {
     }
     pub fn insert(&mut self, value: String) -> bool {
         if let Storage::Owned(ids) = &mut self.storage {
-            return match <[u8; 8]>::try_from(value.as_bytes()) {
-                Ok(key) => ids.inline.insert(key),
-                Err(_) => ids.other.insert(value),
+            return match InlineKey::new(&value) {
+                Some(key) => ids.inline.insert(key),
+                None => ids.other.insert(value),
             };
         }
         self.set(&value, true, CompactionPolicy::Immediate)
@@ -154,22 +238,69 @@ impl IdListIds {
         self.set(value, false, CompactionPolicy::Immediate)
     }
 
-    pub(super) fn set(&mut self, value: &str, present: bool, policy: CompactionPolicy) -> bool {
-        if let Storage::Owned(ids) = &mut self.storage {
-            return ids.set(value, present);
-        }
-        if self.contains(value) == present {
+    /// Build an initial mixed image while the raw body still owns the
+    /// variable-length keys. Release both scratch tables before encoding.
+    pub(super) fn try_initial_image<'a>(
+        self: &mut Arc<Self>,
+        name: &str,
+        edits: impl Iterator<Item = (&'a str, bool)>,
+    ) -> bool {
+        let Storage::Owned(current) = &self.storage else {
+            return false;
+        };
+        if !self.is_empty() {
             return false;
         }
-        self.make_pending();
-        let Storage::Pending(p) = &mut self.storage else {
-            unreachable!()
-        };
-        // A normalized operation differs from its base. Flipping it restores
-        // the base value without probing the immutable image again.
-        if !p.changes.remove(value) {
-            p.changes.set(value, present);
+        let mut ids = OwnedIds::<&str>::default();
+        ids.replay(edits);
+        if ids.inline.is_empty() && ids.other.is_empty() {
+            if current.inline.capacity() != 0 || current.other.capacity() != 0 {
+                *self = Arc::new(Self::new());
+            }
+            return true;
         }
+        let keys = (
+            ids.inline.into_iter().map(|key| key.0).collect(),
+            ids.other.into_iter().collect(),
+        );
+        let Ok(image) = IdListImage::build_heap(&[0; 32], name, keys) else {
+            return false;
+        };
+        *self = Arc::new(Self::from_image(image));
+        true
+    }
+
+    pub(super) fn replay<'a>(
+        &mut self,
+        edits: impl Iterator<Item = (&'a str, bool)>,
+        policy: CompactionPolicy,
+    ) {
+        if let Storage::Owned(ids) = &mut self.storage {
+            return ids.replay(edits);
+        }
+        for (key, present) in edits {
+            self.set(key, present, policy);
+        }
+    }
+
+    pub(super) fn set(&mut self, value: &str, present: bool, policy: CompactionPolicy) -> bool {
+        let p = match &mut self.storage {
+            Storage::Owned(ids) => return ids.set(value, present),
+            Storage::Image(base) => {
+                if base.contains(value) == present {
+                    return false;
+                }
+                let p = self.make_pending();
+                p.changes.set(value, present);
+                p
+            }
+            Storage::Pending(p) => {
+                if !p.edit(value, present) {
+                    return false;
+                }
+                p
+            }
+        };
         let count = if value.len() == 8 {
             &mut p.counts.0
         } else {
@@ -196,7 +327,7 @@ impl IdListIds {
         }
         true
     }
-    fn make_pending(&mut self) {
+    fn make_pending(&mut self) -> &mut PendingDelta {
         if let Storage::Image(base) = &self.storage {
             self.storage = Storage::Pending(PendingDelta {
                 base: Arc::clone(base),
@@ -205,6 +336,10 @@ impl IdListIds {
                 requires_full_base: false,
             });
         }
+        let Storage::Pending(p) = &mut self.storage else {
+            unreachable!()
+        };
+        p
     }
     fn materialize(&mut self) {
         let (inline, other) = self.partition_counts();
@@ -214,7 +349,7 @@ impl IdListIds {
         };
         self.visit_image_keys(
             |key| {
-                ids.inline.insert(key);
+                ids.inline.insert(InlineKey(key));
             },
             |key| {
                 ids.other.insert(key.to_owned());
@@ -277,20 +412,20 @@ impl IdListIds {
     ) -> bool {
         match &self.storage {
             Storage::Owned(ids) => {
-                ids.inline.iter().copied().all(inline)
+                ids.inline.iter().all(|key| inline(key.0))
                     && ids.other.iter().map(String::as_str).all(other)
             }
             Storage::Image(image) => image.all_image_keys(inline, other),
             Storage::Pending(p) => {
                 let base_matches = p.base.all_image_keys(
-                    |key| p.changes.inline.get(&key) == Some(&false) || inline(key),
+                    |key| p.changes.inline.get(&InlineKey(key)) == Some(&false) || inline(key),
                     |key| p.changes.other.get(key) == Some(&false) || other(key),
                 );
                 base_matches
                     && p.changes
                         .inline
                         .iter()
-                        .all(|(key, present)| !*present || inline(*key))
+                        .all(|(key, present)| !*present || inline(key.0))
                     && p.changes
                         .other
                         .iter()
@@ -338,7 +473,7 @@ impl IdListIds {
                 if let Some(image) = p.base.try_merge_heap(
                     name,
                     p.counts.0,
-                    p.changes.inline.iter().map(|(key, &op)| (key, op)),
+                    p.changes.inline.iter().map(|(key, &op)| (&key.0, op)),
                 ) {
                     *self = Arc::new(Self::from_image(image));
                     return;
@@ -347,7 +482,7 @@ impl IdListIds {
             _ => {}
         }
         // Keep current storage if encoding fails.
-        if let Ok(image) = IdListImage::build_heap(&[0; 32], name, self) {
+        if let Ok(image) = IdListImage::build_heap(&[0; 32], name, self.collect_image_keys()) {
             *Arc::make_mut(self) = Self::from_image(image);
         }
     }

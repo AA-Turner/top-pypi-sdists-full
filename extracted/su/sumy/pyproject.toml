@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "sumy"
-version = "0.14.0"
+version = "0.15.0"
 description = "Module for automatic summarization of text documents and HTML pages."
 readme = "README.md"
 license = { text = "Apache License, Version 2.0" }
@@ -69,7 +69,6 @@ classifiers = [
 dependencies = [
     "docopt-ng>=0.6.3",  # 0.6.1 was docopt's first release, docopt-ng's is 0.6.3
     "breadability>=0.1.21",  # 0.1.20 imports pkg_resources, which setuptools v82 deleted
-    "lxml-html-clean>=0.1.0",  # Required by breadability (lxml.html.clean was moved to separate package)
     # 2.32.4 is the release that fixes GHSA-9hjg-9r4m-mvj7, where a malicious redirect leaks
     # .netrc credentials. It is also the newest requests that still supports Python 3.8, as
     # 2.33.0 requires 3.10.
@@ -107,7 +106,6 @@ dev = [
     # pytest 4.0.x cannot be installed at all alongside a current attrs.
     "pytest>=4.6.11",
     "pytest-cov>=2.6.1",
-    "codecov>=2.1.13",
     "invoke>=2.0.0",
     # Requires Python>=3.9; only used interactively/in CI on a current interpreter (see
     # publish-to-pypi.yml), so it stays out of the resolution for the Python 3.8 environment.
@@ -134,7 +132,7 @@ include = [
 ]
 
 [tool.bumpversion]
-current_version = "0.14.0"
+current_version = "0.15.0"
 commit = true
 tag = true
 
@@ -165,48 +163,42 @@ replace = """name = "sumy"
 version = "{new_version}"
 source = {{ editable = "." }}"""
 
-[tool.isort]
-multi_line_output = 5
-
 [tool.ruff]
-target-version = "py38"
 line-length = 120
 
-# Exclude a variety of commonly ignored directories.
-exclude = [
-    ".bzr",
-    ".direnv",
-    ".eggs",
-    ".git",
-    ".hg",
-    ".mypy_cache",
-    ".nox",
-    ".pants.d",
-    ".ruff_cache",
-    ".svn",
-    ".tox",
-    ".venv",
-    "__pypackages__",
-    "_build",
-    "buck-out",
-    "build",
-    "dist",
-    "node_modules",
-    "venv",
+[tool.ruff.lint]
+extend-select = [
+    "W",  # pycodestyle warnings: trailing whitespace and missing newlines
+    "I",  # isort
+    "UP",  # pyupgrade: syntax of the oldest supported Python, which ruff reads from requires-python
+    "B",  # bugbear: likely bugs and design problems
+    "C4",  # comprehensions
+    "SIM",  # simplify
+    "RUF",  # ruff-specific rules
+    "PT",  # pytest style
+    "S",  # bandit security checks
+    # Clean already, enabled to stay that way
+    "PLE",  # pylint errors
+    "BLE",  # blind `except Exception`
+    "TRY",  # exception handling
+    "RSE",  # raise
+    "PIE",  # misc lints
+    "PGH",  # blanket `noqa` and `type: ignore`
+    "ISC",  # implicit string concatenation
+    "FLY",  # static `str.join` instead of f-string
+    "FURB",  # refurb: modern idioms
+    "YTT",  # misuses of `sys.version_info`
+    "T10",  # leftover debugger calls
+    "EXE",  # shebangs and executable bits
+]
+ignore = [
+    "E501",  # line length is left to the author
+    "TRY003",  # long messages in `raise X(...)` are fine
+    "S101",  # asserts check internal invariants, and pytest needs them
+    "RUF001", "RUF002", "RUF003",  # sumy handles Greek, Cyrillic, CJK, ... text, so the "ambiguous" letters are intended
 ]
 
-[tool.ruff.lint]
-# Never enforce `E501` (line length violations).
-ignore = ["E501"]
-
-# Ignore `E402` (import violations) in all `__init__.py` files, and in `_compat.py`.
+# Ignore `F401` (unused imports) in all `__init__.py` files.
 [tool.ruff.lint.per-file-ignores]
 "__init__.py" = ["F401"]
-"_compat.py" = ["F401"]
-
-[tool.flake8]
-ignore = ["S001", "D100"]
-max-line-length = 160
-inline-quotes = "double"
-multiline-quotes = "double"
-docstring-quotes = "double"
+"tests/**" = ["S311"]  # random test data, not cryptography

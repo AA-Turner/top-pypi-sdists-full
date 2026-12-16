@@ -8,47 +8,40 @@ import os
 import pickle
 import shutil
 from test import check_present
+from typing import Any
 
 import numpy as np
 import pytest
 
-from cmdstanpy.cmdstan_args import CmdStanArgs, OptimizeArgs
 from cmdstanpy.model import CmdStanModel
-from cmdstanpy.stanfit import CmdStanMLE, RunSet, from_csv
+from cmdstanpy.stanfit import CmdStanMLE, from_output_files
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATAFILES_PATH = os.path.join(HERE, 'data')
 
 
 def test_instantiate() -> None:
-    stan = os.path.join(DATAFILES_PATH, 'optimize', 'rosenbrock.stan')
-    model = CmdStanModel(stan_file=stan)
-    no_data = {}
-    args = OptimizeArgs(algorithm='Newton')
-    cmdstan_args = CmdStanArgs(
-        model_name=model.name,
-        model_exe=model.exe_file,
-        chain_ids=None,
-        data=no_data,
-        method_args=args,
-    )
-    runset = RunSet(args=cmdstan_args, chains=1)
-    runset._csv_files = [
-        os.path.join(DATAFILES_PATH, 'optimize', 'rosenbrock_mle.csv')
-    ]
-    mle = CmdStanMLE(runset)
-    assert 'CmdStanMLE: model=rosenbrock' in repr(mle)
-    assert 'method=optimize' in repr(mle)
-    assert mle.column_names == ('lp__', 'x', 'y')
-    np.testing.assert_almost_equal(mle.optimized_params_dict['x'], 1, decimal=3)
-    np.testing.assert_almost_equal(mle.optimized_params_dict['y'], 1, decimal=3)
-
-
-def test_instantiate_from_csvfiles() -> None:
     csvfiles_path = os.path.join(
         DATAFILES_PATH, 'optimize', 'rosenbrock_mle.csv'
     )
-    mle = from_csv(path=csvfiles_path)
+    mle = from_output_files(path=csvfiles_path)
+    assert isinstance(mle, CmdStanMLE)
+    assert 'CmdStanMLE: model=rosenbrock' in repr(mle)
+    assert 'method=optimize' in repr(mle)
+    assert mle.column_names == ('lp__', 'x', 'y')
+    # Pre-2.39 outputs have no convergence status, so retain the legacy
+    # assumption that successfully produced output converged.
+    assert mle.converged
+    np.testing.assert_almost_equal(mle.optimized_params_dict['x'], 1, decimal=3)
+    np.testing.assert_almost_equal(mle.optimized_params_dict['y'], 1, decimal=3)
+
+
+def test_instantiate_from_output_filesfiles() -> None:
+    csvfiles_path = os.path.join(
+        DATAFILES_PATH, 'optimize', 'rosenbrock_mle.csv'
+    )
+    mle = from_output_files(path=csvfiles_path)
+    assert isinstance(mle, CmdStanMLE)
     assert 'CmdStanMLE: model=rosenbrock' in repr(mle)
     assert 'method=optimize' in repr(mle)
     assert mle.column_names == ('lp__', 'x', 'y')
@@ -56,11 +49,12 @@ def test_instantiate_from_csvfiles() -> None:
     np.testing.assert_almost_equal(mle.optimized_params_dict['y'], 1, decimal=3)
 
 
-def test_instantiate_from_csvfiles_save_iterations() -> None:
+def test_instantiate_from_output_filesfiles_save_iterations() -> None:
     csvfiles_path = os.path.join(
         DATAFILES_PATH, 'optimize', 'eight_schools_mle_iters.csv'
     )
-    mle = from_csv(path=csvfiles_path)
+    mle = from_output_files(path=csvfiles_path)
+    assert isinstance(mle, CmdStanMLE)
     assert 'CmdStanMLE: model=eight_schools' in repr(mle)
     assert 'method=optimize' in repr(mle)
     assert mle.column_names == (
@@ -82,7 +76,44 @@ def test_instantiate_from_csvfiles_save_iterations() -> None:
     np.testing.assert_almost_equal(
         mle.optimized_params_dict['theta[1]'], 1.06401, decimal=3
     )
+    assert mle.optimized_iterations_np is not None
     assert mle.optimized_iterations_np.shape == (173, 11)
+
+
+@pytest.mark.parametrize(
+    ('status', 'expected'),
+    (
+        (10, True),
+        (20, True),
+        (21, True),
+        (30, True),
+        (31, True),
+        (0, False),
+        (40, False),
+        (-1, False),
+    ),
+)
+def test_convergence_status_from_csv(
+    tmp_path: Any, status: int, expected: bool
+) -> None:
+    csv_file = tmp_path / 'mle.csv'
+    csv_file.write_text(
+        'lp__,converged__,x,y\n' '-2,0,0,0\n' f'-1,{status},1,1\n'
+    )
+    config_file = tmp_path / 'mle_config.json'
+    shutil.copy(
+        os.path.join(DATAFILES_PATH, 'optimize', 'rosenbrock_mle_config.json'),
+        config_file,
+    )
+
+    # The final CSV status takes precedence over the process-status fallback.
+    mle = CmdStanMLE.from_files(csv_file, config_file, converged=not expected)
+    assert mle.converged is expected
+
+    # Reconstruction has no process status, so it must also use the column.
+    reconstructed = from_output_files(path=[csv_file, config_file])
+    assert isinstance(reconstructed, CmdStanMLE)
+    assert reconstructed.converged is expected
 
 
 def test_rosenbrock(caplog: pytest.LogCaptureFixture) -> None:
@@ -134,7 +165,7 @@ def test_rosenbrock(caplog: pytest.LogCaptureFixture) -> None:
         mle.optimized_params_pd['x'][0], 1, decimal=3
     )
     np.testing.assert_almost_equal(mle.optimized_params_dict['x'], 1, decimal=3)
-
+    assert mle.optimized_iterations_np is not None
     last_iter = mle.optimized_iterations_np.shape[0] - 1
     assert (
         mle.optimized_iterations_np[0, 1]
@@ -201,8 +232,7 @@ def test_variable_bern() -> None:
     assert 'theta' in bern_mle.metadata.stan_vars
     assert bern_mle.metadata.stan_vars['theta'].dimensions == ()
     theta = bern_mle.stan_variable(var='theta')
-    # TODO(2.0): remove before `or` clause
-    assert isinstance(theta, float) or theta.shape == ()
+    assert theta.shape == ()
     with pytest.raises(ValueError):
         bern_mle.stan_variable(var='eta')
     with pytest.raises(ValueError):
@@ -234,8 +264,7 @@ def test_variables_3d() -> None:
     var_beta = multidim_mle.stan_variable(var='beta')
     assert var_beta.shape == (2,)
     var_frac_60 = multidim_mle.stan_variable(var='frac_60')
-    # TODO(2.0): remove before `or` clause
-    assert isinstance(var_frac_60, float) or var_frac_60.shape == ()
+    assert var_frac_60.shape == ()
     vars = multidim_mle.stan_variables()
     assert len(vars) == len(multidim_mle.metadata.stan_vars)
     assert 'y_rep' in vars
@@ -243,8 +272,7 @@ def test_variables_3d() -> None:
     assert 'beta' in vars
     assert vars['beta'].shape == (2,)
     assert 'frac_60' in vars
-    # TODO(2.0): remove before `or` clause
-    assert isinstance(vars['frac_60'], float) or vars['frac_60'].shape == ()
+    assert vars['frac_60'].shape == ()
 
     multidim_mle_iters = multidim_model.optimize(
         data=jdata,
@@ -378,7 +406,7 @@ def test_parameters_are_floats() -> None:
             seed=1239812093,
             inits=jinit,
             algorithm='LBFGS',
-            tol_obj="rabbit",
+            tol_obj="rabbit",  # type: ignore
         )
 
     with pytest.raises(ValueError, match='must be of type float'):
@@ -387,7 +415,7 @@ def test_parameters_are_floats() -> None:
             seed=1239812093,
             inits=jinit,
             algorithm='LBFGS',
-            tol_rel_obj="rabbit",
+            tol_rel_obj="rabbit",  # type: ignore
         )
 
     with pytest.raises(ValueError, match='must be of type float'):
@@ -396,7 +424,7 @@ def test_parameters_are_floats() -> None:
             seed=1239812093,
             inits=jinit,
             algorithm='LBFGS',
-            tol_grad="rabbit",
+            tol_grad="rabbit",  # type: ignore
         )
 
     with pytest.raises(ValueError, match='must be of type float'):
@@ -405,7 +433,7 @@ def test_parameters_are_floats() -> None:
             seed=1239812093,
             inits=jinit,
             algorithm='LBFGS',
-            tol_rel_grad="rabbit",
+            tol_rel_grad="rabbit",  # type: ignore
         )
 
     with pytest.raises(ValueError, match='must be of type float'):
@@ -414,7 +442,7 @@ def test_parameters_are_floats() -> None:
             seed=1239812093,
             inits=jinit,
             algorithm='LBFGS',
-            tol_param="rabbit",
+            tol_param="rabbit",  # type: ignore
         )
 
     with pytest.raises(ValueError, match='must be of type int'):
@@ -423,7 +451,7 @@ def test_parameters_are_floats() -> None:
             seed=1239812093,
             inits=jinit,
             algorithm='LBFGS',
-            history_size="rabbit",
+            history_size="rabbit",  # type: ignore
         )
 
 
@@ -553,7 +581,7 @@ def test_optimize_no_data() -> None:
 def test_optimize_bad() -> None:
     stan = os.path.join(DATAFILES_PATH, 'optimize', 'exponential_boundary.stan')
     exp_bound_model = CmdStanModel(stan_file=stan)
-    no_data = {}
+    no_data: dict[str, Any] = {}
     with pytest.raises(RuntimeError, match='Error during optimization'):
         exp_bound_model.optimize(
             data=no_data, seed=1239812093, inits=None, algorithm='BFGS'
@@ -565,8 +593,7 @@ def test_single_row_csv() -> None:
     model = CmdStanModel(stan_file=stan)
     mle = model.optimize()
     theta = mle.stan_variable('theta')
-    # TODO(2.0): remove before `or` clause
-    assert isinstance(theta, float) or theta.shape == ()
+    assert theta.shape == ()
     z_as_ndarray = mle.stan_variable(var="z")
     assert z_as_ndarray.shape == (4, 3)
     for i in range(4):
@@ -627,8 +654,7 @@ def test_attrs() -> None:
 
     assert fit.a == 4.5
     assert fit.b.shape == (3,)
-    # TODO(2.0) remove before `or` clause
-    assert isinstance(fit.theta, float) or fit.theta.shape == ()
+    assert fit.theta.shape == ()
 
     assert fit.stan_variable('thin') == 3.5
 
@@ -666,14 +692,14 @@ def test_serialization() -> None:
         history_size=5,
     )
     dumped = pickle.dumps(mle1)
-    shutil.rmtree(mle1.runset._output_dir)
+    shutil.rmtree(os.path.dirname(mle1.csv_file))
     mle2: CmdStanMLE = pickle.loads(dumped)
     np.testing.assert_array_equal(
         mle1.optimized_params_np, mle2.optimized_params_np
     )
 
 
-def test_optimize_create_inits():
+def test_optimize_create_inits() -> None:
     stan = os.path.join(DATAFILES_PATH, 'bernoulli.stan')
     bern_model = CmdStanModel(stan_file=stan)
     jdata = os.path.join(DATAFILES_PATH, 'bernoulli.data.json')
@@ -686,7 +712,7 @@ def test_optimize_create_inits():
     assert len(inits) == 1
 
 
-def test_optimize_init_sampling():
+def test_optimize_init_sampling() -> None:
     stan = os.path.join(DATAFILES_PATH, 'logistic.stan')
     logistic_model = CmdStanModel(stan_file=stan)
     logistic_data = os.path.join(DATAFILES_PATH, 'logistic.data.R')

@@ -28,6 +28,7 @@ from livekit.agents.voice.run_result import (
 from livekit.protocol import agent_simulation
 
 from bitfab import subtree
+from bitfab.cache_write_tokens import cache_write_tokens
 from bitfab.client import (
     CurrentSpan,
     _active_trace_function_key,
@@ -280,6 +281,7 @@ def _usage_context(model: Any, usage: Any) -> dict[str, Any] | None:
         "inputTokens": getattr(usage, "prompt_tokens", None),
         "outputTokens": getattr(usage, "completion_tokens", None),
         "cachedInputTokens": getattr(usage, "prompt_cached_tokens", None) or None,
+        **cache_write_tokens(getattr(usage, "cache_creation_tokens", None)),
     }
     return {key: value for key, value in context.items() if value is not None}
 
@@ -767,6 +769,7 @@ class _SessionRecorder:
             finalize=lambda _value: turn.recorded_output(),
             instrumentation=INSTRUMENTATION,
             nests_as_own_trace=True,
+            waits_for_simulation_plan=False,
         )
         async def turn_root(_user_input: str) -> None:
             self._record_root(agent, turn, history)
@@ -850,7 +853,9 @@ class _SessionRecorder:
         self.live_tools = _original_span_id(assignment["server_item"]) is None
         scope_ready: asyncio.Future[contextvars.Context] = loop.create_future()
 
-        async def replayed_call(*_recorded_inputs: Any) -> dict[str, Any]:
+        async def replayed_call(
+            *_recorded_args: Any, **_recorded_kwargs: Any
+        ) -> dict[str, Any]:
             scope_ready.set_result(contextvars.copy_context())
             await call.done
             await asyncio.gather(*call.turn_tasks, return_exceptions=True)
@@ -913,6 +918,7 @@ class _SessionRecorder:
             finalize=lambda _value: call.output(),
             instrumentation=INSTRUMENTATION,
             nests_as_own_trace=True,
+            waits_for_simulation_plan=False,
         )
         async def call_root(
             _scenario: dict[str, Any] | None, _job: dict[str, Any] | None

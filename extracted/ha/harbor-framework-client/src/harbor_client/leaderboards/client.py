@@ -16,14 +16,20 @@ from ..types.leaderboards_list_bad_request_response import (
 from ..types import (
     BadGatewayEncoded,
     BadRequestEncoded,
+    CheckLeaderboardPublicationRequest,
+    CheckLeaderboardPublicationResponse,
     ConflictEncoded,
+    CreateLeaderboardPublicationRequest,
+    CreateLeaderboardPublicationResponse,
     CreateLeaderboardResponse,
     CreateLeaderboardRowInput,
+    DefaultLeaderboardLookup,
     ForbiddenEncoded,
     GatewayTimeoutEncoded,
     InternalServerErrorEncoded,
     LeaderboardDetail,
     LeaderboardPackageSelectorEncoded,
+    LeaderboardPublicationLookup,
     LeaderboardRankedRow,
     LeaderboardRowDetail,
     LeaderboardRowsPage,
@@ -82,6 +88,10 @@ class LeaderboardsClient(BaseService):
         self._list_config: SdkConfig = {}
         self._create_config: SdkConfig = {}
         self._list_trials_config: SdkConfig = {}
+        self._get_default_config: SdkConfig = {}
+        self._check_publication_config: SdkConfig = {}
+        self._publish_job_config: SdkConfig = {}
+        self._get_publication_config: SdkConfig = {}
 
     def set_get_config(self, config: SdkConfig):
         """
@@ -161,6 +171,46 @@ class LeaderboardsClient(BaseService):
         :return: The service instance for method chaining.
         """
         self._list_trials_config = config
+        return self
+
+    def set_get_default_config(self, config: SdkConfig):
+        """
+        Sets method-level configuration for get_default.
+
+        :param SdkConfig config: Configuration dictionary to override service-level defaults.
+        :return: The service instance for method chaining.
+        """
+        self._get_default_config = config
+        return self
+
+    def set_check_publication_config(self, config: SdkConfig):
+        """
+        Sets method-level configuration for check_publication.
+
+        :param SdkConfig config: Configuration dictionary to override service-level defaults.
+        :return: The service instance for method chaining.
+        """
+        self._check_publication_config = config
+        return self
+
+    def set_publish_job_config(self, config: SdkConfig):
+        """
+        Sets method-level configuration for publish_job.
+
+        :param SdkConfig config: Configuration dictionary to override service-level defaults.
+        :return: The service instance for method chaining.
+        """
+        self._publish_job_config = config
+        return self
+
+    def set_get_publication_config(self, config: SdkConfig):
+        """
+        Sets method-level configuration for get_publication.
+
+        :param SdkConfig config: Configuration dictionary to override service-level defaults.
+        :return: The service instance for method chaining.
+        """
+        self._get_publication_config = config
         return self
 
     @property
@@ -770,6 +820,242 @@ class LeaderboardsClient(BaseService):
 
         return SyncPager(_paginate(), lambda: self._last_response)
 
+    @cast_models
+    def get_default(
+        self,
+        dataset_version_id: str,
+        *,
+        request_options: Optional[RequestOptions] = None,
+    ) -> DefaultLeaderboardLookup:
+        """get_default
+
+        :param dataset_version_id: dataset_version_id
+        :type dataset_version_id: str
+        ...
+        :raises RequestError: Raised when a request fails, with optional HTTP status code and details.
+        ...
+        :return: The parsed response data.
+        :rtype: DefaultLeaderboardLookup
+        """
+
+        Validator(str).validate(dataset_version_id, "dataset_version_id")
+
+        resolved_config = self._get_resolved_config(
+            self._get_default_config, request_options
+        )
+
+        serialized_request = (
+            Serializer(
+                f"{self._resolve_base_url(resolved_config) or HarborApiClientEnvironment.DEFAULT.url}/v1/dataset-versions/{{dataset_version_id}}/default-leaderboard",
+                [self.get_access_token(resolved_config)],
+                resolved_config,
+            )
+            .add_header(
+                "Harbor-API-Version", self._global_headers.get("Harbor-API-Version")
+            )
+            .add_path("dataset_version_id", dataset_version_id)
+            .add_error(401, UnauthorizedEncoded)
+            .add_error(403, ForbiddenEncoded)
+            .add_error(404, NotFoundEncoded)
+            .add_error(429, TooManyRequestsEncoded)
+            .add_error(500, InternalServerErrorEncoded)
+            .add_error(502, BadGatewayEncoded)
+            .add_error(503, ServiceUnavailableEncoded)
+            .add_error(504, GatewayTimeoutEncoded)
+            .serialize()
+            .set_method("GET")
+        )
+
+        response, status, content = self.send_request(serialized_request)
+        return (
+            None
+            if response in (b"", "")
+            else (
+                DefaultLeaderboardLookup.model_validate(response)
+                if should_validate_response(resolved_config)
+                else construct_lenient(DefaultLeaderboardLookup, response)
+            )
+        )
+
+    @cast_models
+    def check_publication(
+        self,
+        *,
+        config: dict,
+        dataset_version_id: str = SENTINEL,
+        request_options: Optional[RequestOptions] = None,
+    ) -> CheckLeaderboardPublicationResponse:
+        """check_publication
+
+        :param request_body: The request body.
+        :type request_body: CheckLeaderboardPublicationRequest
+        ...
+        :raises RequestError: Raised when a request fails, with optional HTTP status code and details.
+        ...
+        :return: The parsed response data.
+        :rtype: CheckLeaderboardPublicationResponse
+        """
+
+        resolved_config = self._get_resolved_config(
+            self._check_publication_config, request_options
+        )
+
+        request_body = CheckLeaderboardPublicationRequest(
+            config=config,
+            **dict[str, Any](
+                {
+                    k: v
+                    for k, v in {"dataset_version_id": dataset_version_id}.items()
+                    if v is not SENTINEL
+                }
+            ),
+        )
+        Validator(CheckLeaderboardPublicationRequest).validate(
+            request_body, "request_body"
+        )
+        serialized_request = (
+            Serializer(
+                f"{self._resolve_base_url(resolved_config) or HarborApiClientEnvironment.DEFAULT.url}/v1/leaderboards/publications/check",
+                [self.get_access_token(resolved_config)],
+                resolved_config,
+            )
+            .add_header(
+                "Harbor-API-Version", self._global_headers.get("Harbor-API-Version")
+            )
+            .add_error(401, UnauthorizedEncoded)
+            .add_error(403, ForbiddenEncoded)
+            .add_error(404, NotFoundEncoded)
+            .add_error(429, TooManyRequestsEncoded)
+            .add_error(500, InternalServerErrorEncoded)
+            .add_error(502, BadGatewayEncoded)
+            .add_error(503, ServiceUnavailableEncoded)
+            .add_error(504, GatewayTimeoutEncoded)
+            .serialize()
+            .set_method("POST")
+            .set_body(request_body)
+        )
+
+        response, status, content = self.send_request(serialized_request)
+        return (
+            None
+            if response in (b"", "")
+            else (
+                CheckLeaderboardPublicationResponse.model_validate(response)
+                if should_validate_response(resolved_config)
+                else construct_lenient(CheckLeaderboardPublicationResponse, response)
+            )
+        )
+
+    @cast_models
+    def publish_job(
+        self, *, job_id: str, request_options: Optional[RequestOptions] = None
+    ) -> CreateLeaderboardPublicationResponse:
+        """publish_job
+
+        :param request_body: The request body.
+        :type request_body: CreateLeaderboardPublicationRequest
+        ...
+        :raises RequestError: Raised when a request fails, with optional HTTP status code and details.
+        ...
+        :return: The parsed response data.
+        :rtype: CreateLeaderboardPublicationResponse
+        """
+
+        resolved_config = self._get_resolved_config(
+            self._publish_job_config, request_options
+        )
+
+        request_body = CreateLeaderboardPublicationRequest(job_id=job_id)
+        Validator(CreateLeaderboardPublicationRequest).validate(
+            request_body, "request_body"
+        )
+        serialized_request = (
+            Serializer(
+                f"{self._resolve_base_url(resolved_config) or HarborApiClientEnvironment.DEFAULT.url}/v1/leaderboards/publications",
+                [self.get_access_token(resolved_config)],
+                resolved_config,
+            )
+            .add_header(
+                "Harbor-API-Version", self._global_headers.get("Harbor-API-Version")
+            )
+            .add_error(401, UnauthorizedEncoded)
+            .add_error(403, ForbiddenEncoded)
+            .add_error(404, NotFoundEncoded)
+            .add_error(429, TooManyRequestsEncoded)
+            .add_error(500, InternalServerErrorEncoded)
+            .add_error(502, BadGatewayEncoded)
+            .add_error(503, ServiceUnavailableEncoded)
+            .add_error(504, GatewayTimeoutEncoded)
+            .serialize()
+            .set_method("POST")
+            .set_body(request_body)
+        )
+
+        response, status, content = self.send_request(serialized_request)
+        return (
+            None
+            if response in (b"", "")
+            else (
+                CreateLeaderboardPublicationResponse.model_validate(response)
+                if should_validate_response(resolved_config)
+                else construct_lenient(CreateLeaderboardPublicationResponse, response)
+            )
+        )
+
+    @cast_models
+    def get_publication(
+        self, job_id: str, *, request_options: Optional[RequestOptions] = None
+    ) -> LeaderboardPublicationLookup:
+        """get_publication
+
+        :param job_id: job_id
+        :type job_id: str
+        ...
+        :raises RequestError: Raised when a request fails, with optional HTTP status code and details.
+        ...
+        :return: The parsed response data.
+        :rtype: LeaderboardPublicationLookup
+        """
+
+        Validator(str).validate(job_id, "job_id")
+
+        resolved_config = self._get_resolved_config(
+            self._get_publication_config, request_options
+        )
+
+        serialized_request = (
+            Serializer(
+                f"{self._resolve_base_url(resolved_config) or HarborApiClientEnvironment.DEFAULT.url}/v1/leaderboards/publications/{{job_id}}",
+                [self.get_access_token(resolved_config)],
+                resolved_config,
+            )
+            .add_header(
+                "Harbor-API-Version", self._global_headers.get("Harbor-API-Version")
+            )
+            .add_path("job_id", job_id)
+            .add_error(401, UnauthorizedEncoded)
+            .add_error(403, ForbiddenEncoded)
+            .add_error(404, NotFoundEncoded)
+            .add_error(429, TooManyRequestsEncoded)
+            .add_error(500, InternalServerErrorEncoded)
+            .add_error(502, BadGatewayEncoded)
+            .add_error(503, ServiceUnavailableEncoded)
+            .add_error(504, GatewayTimeoutEncoded)
+            .serialize()
+            .set_method("GET")
+        )
+
+        response, status, content = self.send_request(serialized_request)
+        return (
+            None
+            if response in (b"", "")
+            else (
+                LeaderboardPublicationLookup.model_validate(response)
+                if should_validate_response(resolved_config)
+                else construct_lenient(LeaderboardPublicationLookup, response)
+            )
+        )
+
 
 class RawLeaderboardsClient:
     """
@@ -969,6 +1255,54 @@ class RawLeaderboardsClient:
             request_options=request_options,
         )
         return HttpResponse(data=data, response_source=lambda: data.last_response)
+
+    def get_default(
+        self,
+        dataset_version_id: str,
+        *,
+        request_options: Optional[RequestOptions] = None,
+    ) -> HttpResponse[DefaultLeaderboardLookup]:
+        data = LeaderboardsClient.get_default(
+            self._client, dataset_version_id, request_options=request_options
+        )
+        return HttpResponse(data=data, response=self._client._last_response)
+
+    def check_publication(
+        self,
+        *,
+        config: dict,
+        dataset_version_id: str = SENTINEL,
+        request_options: Optional[RequestOptions] = None,
+    ) -> HttpResponse[CheckLeaderboardPublicationResponse]:
+        data = LeaderboardsClient.check_publication(
+            self._client,
+            config=config,
+            **dict[str, Any](
+                {
+                    k: v
+                    for k, v in {"dataset_version_id": dataset_version_id}.items()
+                    if v is not SENTINEL
+                }
+            ),
+            request_options=request_options,
+        )
+        return HttpResponse(data=data, response=self._client._last_response)
+
+    def publish_job(
+        self, *, job_id: str, request_options: Optional[RequestOptions] = None
+    ) -> HttpResponse[CreateLeaderboardPublicationResponse]:
+        data = LeaderboardsClient.publish_job(
+            self._client, job_id=job_id, request_options=request_options
+        )
+        return HttpResponse(data=data, response=self._client._last_response)
+
+    def get_publication(
+        self, job_id: str, *, request_options: Optional[RequestOptions] = None
+    ) -> HttpResponse[LeaderboardPublicationLookup]:
+        data = LeaderboardsClient.get_publication(
+            self._client, job_id, request_options=request_options
+        )
+        return HttpResponse(data=data, response=self._client._last_response)
 
 
 class AsyncLeaderboardsClient(LeaderboardsClient):
@@ -1184,6 +1518,49 @@ class AsyncLeaderboardsClient(LeaderboardsClient):
 
         return AsyncPager(_paginate(), lambda: sync_pager.last_response)
 
+    def get_default(
+        self,
+        dataset_version_id: str,
+        *,
+        request_options: Optional[RequestOptions] = None,
+    ) -> Awaitable[DefaultLeaderboardLookup]:  # type: ignore[override]
+        return to_async(super().get_default)(
+            dataset_version_id, request_options=request_options
+        )
+
+    def check_publication(
+        self,
+        *,
+        config: dict,
+        dataset_version_id: str = SENTINEL,
+        request_options: Optional[RequestOptions] = None,
+    ) -> Awaitable[CheckLeaderboardPublicationResponse]:  # type: ignore[override]
+        return to_async(super().check_publication)(
+            config=config,
+            **dict[str, Any](
+                {
+                    k: v
+                    for k, v in {"dataset_version_id": dataset_version_id}.items()
+                    if v is not SENTINEL
+                }
+            ),
+            request_options=request_options,
+        )
+
+    def publish_job(
+        self, *, job_id: str, request_options: Optional[RequestOptions] = None
+    ) -> Awaitable[CreateLeaderboardPublicationResponse]:  # type: ignore[override]
+        return to_async(super().publish_job)(
+            job_id=job_id, request_options=request_options
+        )
+
+    def get_publication(
+        self, job_id: str, *, request_options: Optional[RequestOptions] = None
+    ) -> Awaitable[LeaderboardPublicationLookup]:  # type: ignore[override]
+        return to_async(super().get_publication)(
+            job_id, request_options=request_options
+        )
+
 
 class AsyncRawLeaderboardsClient:
     """
@@ -1379,3 +1756,51 @@ class AsyncRawLeaderboardsClient:
             request_options=request_options,
         )
         return HttpResponse(data=data, response_source=lambda: data.last_response)
+
+    async def get_default(
+        self,
+        dataset_version_id: str,
+        *,
+        request_options: Optional[RequestOptions] = None,
+    ) -> HttpResponse[DefaultLeaderboardLookup]:
+        data = await AsyncLeaderboardsClient.get_default(
+            self._client, dataset_version_id, request_options=request_options
+        )
+        return HttpResponse(data=data, response=self._client._last_response)
+
+    async def check_publication(
+        self,
+        *,
+        config: dict,
+        dataset_version_id: str = SENTINEL,
+        request_options: Optional[RequestOptions] = None,
+    ) -> HttpResponse[CheckLeaderboardPublicationResponse]:
+        data = await AsyncLeaderboardsClient.check_publication(
+            self._client,
+            config=config,
+            **dict[str, Any](
+                {
+                    k: v
+                    for k, v in {"dataset_version_id": dataset_version_id}.items()
+                    if v is not SENTINEL
+                }
+            ),
+            request_options=request_options,
+        )
+        return HttpResponse(data=data, response=self._client._last_response)
+
+    async def publish_job(
+        self, *, job_id: str, request_options: Optional[RequestOptions] = None
+    ) -> HttpResponse[CreateLeaderboardPublicationResponse]:
+        data = await AsyncLeaderboardsClient.publish_job(
+            self._client, job_id=job_id, request_options=request_options
+        )
+        return HttpResponse(data=data, response=self._client._last_response)
+
+    async def get_publication(
+        self, job_id: str, *, request_options: Optional[RequestOptions] = None
+    ) -> HttpResponse[LeaderboardPublicationLookup]:
+        data = await AsyncLeaderboardsClient.get_publication(
+            self._client, job_id, request_options=request_options
+        )
+        return HttpResponse(data=data, response=self._client._last_response)

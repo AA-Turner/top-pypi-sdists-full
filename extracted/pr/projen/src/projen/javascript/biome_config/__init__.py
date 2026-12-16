@@ -5751,6 +5751,7 @@ class RuleDomainValue(enum.Enum):
         "biome_plugin": "biomePlugin",
         "convex": "convex",
         "drizzle": "drizzle",
+        "github": "github",
         "next": "next",
         "playwright": "playwright",
         "project": "project",
@@ -5775,6 +5776,7 @@ class RuleDomains:
         biome_plugin: typing.Optional["RuleDomainValue"] = None,
         convex: typing.Optional["RuleDomainValue"] = None,
         drizzle: typing.Optional["RuleDomainValue"] = None,
+        github: typing.Optional["RuleDomainValue"] = None,
         next: typing.Optional["RuleDomainValue"] = None,
         playwright: typing.Optional["RuleDomainValue"] = None,
         project: typing.Optional["RuleDomainValue"] = None,
@@ -5795,6 +5797,7 @@ class RuleDomains:
         :param biome_plugin: 
         :param convex: 
         :param drizzle: 
+        :param github: 
         :param next: 
         :param playwright: 
         :param project: 
@@ -5819,6 +5822,7 @@ class RuleDomains:
             check_type(argname="argument biome_plugin", value=biome_plugin, expected_type=type_hints["biome_plugin"])
             check_type(argname="argument convex", value=convex, expected_type=type_hints["convex"])
             check_type(argname="argument drizzle", value=drizzle, expected_type=type_hints["drizzle"])
+            check_type(argname="argument github", value=github, expected_type=type_hints["github"])
             check_type(argname="argument next", value=next, expected_type=type_hints["next"])
             check_type(argname="argument playwright", value=playwright, expected_type=type_hints["playwright"])
             check_type(argname="argument project", value=project, expected_type=type_hints["project"])
@@ -5842,6 +5846,8 @@ class RuleDomains:
             self._values["convex"] = convex
         if drizzle is not None:
             self._values["drizzle"] = drizzle
+        if github is not None:
+            self._values["github"] = github
         if next is not None:
             self._values["next"] = next
         if playwright is not None:
@@ -5905,6 +5911,15 @@ class RuleDomains:
         :schema: RuleDomains#drizzle
         '''
         result = self._values.get("drizzle")
+        return typing.cast(typing.Optional["RuleDomainValue"], result)
+
+    @builtins.property
+    def github(self) -> typing.Optional["RuleDomainValue"]:
+        '''
+        :stability: experimental
+        :schema: RuleDomains#github
+        '''
+        result = self._values.get("github")
         return typing.cast(typing.Optional["RuleDomainValue"], result)
 
     @builtins.property
@@ -7780,6 +7795,7 @@ def _typecheckingstub__d48381bffa9c2b0ef8e9116898fdc56e984cd30d1a51b6e379dc5c999
     biome_plugin: typing.Optional[RuleDomainValue] = None,
     convex: typing.Optional[RuleDomainValue] = None,
     drizzle: typing.Optional[RuleDomainValue] = None,
+    github: typing.Optional[RuleDomainValue] = None,
     next: typing.Optional[RuleDomainValue] = None,
     playwright: typing.Optional[RuleDomainValue] = None,
     project: typing.Optional[RuleDomainValue] = None,

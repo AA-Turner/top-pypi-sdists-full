@@ -56,10 +56,6 @@ class RegistrarDomain:
             The `seo_*` values are **bring-your-own SEO data** providers. `seo_dataforseo` serves backlinks, keyword
             research, product data and rank tracking from one key.
 
-            `streaming_gcore`, `waap_gcore` and `inference_gcore` are bring-your-own only. `inference_gcore` takes two
-            fields, `api_token` and `project_id`: read each provider's form from `/v1/connections/providers` rather than
-            assuming a single token field.
-
             This enum types the `{provider}` path segment of every operation on this surface.
         vendor (str): The driver name behind the provider, e.g. `godaddy`.
         fqdn (str): The domain name, lower-cased and without a trailing dot.

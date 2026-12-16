@@ -50,6 +50,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from cmpnd_ingest import endpoints
+
 
 class CredentialsUnreadable(OSError, RuntimeError):
     """The credentials file exists, and the CLI cannot read or parse it.
@@ -72,10 +74,8 @@ class StoredKey:
 
 
 def config_dir() -> Path:
-    override = os.environ.get("CMPND_CONFIG_DIR")
-    if override:
-        return Path(override).expanduser()
-    return Path.home() / ".config" / "cmpnd"
+    """The folder the saved logins share with the platform addresses the SDK keeps."""
+    return endpoints.config_dir()
 
 
 def credentials_path() -> Path:

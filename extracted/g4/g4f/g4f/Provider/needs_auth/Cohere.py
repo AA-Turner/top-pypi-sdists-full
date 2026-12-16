@@ -9,6 +9,8 @@ from ...providers.response import FinishReason, Usage
 from ...errors import MissingAuthError
 from ..base_provider import AsyncGeneratorProvider, ProviderModelMixin
 from ... import debug
+from ...tools.auth import AuthManager
+from typing import Any, Optional
 
 
 class Cohere(AsyncGeneratorProvider, ProviderModelMixin):
@@ -27,7 +29,7 @@ class Cohere(AsyncGeneratorProvider, ProviderModelMixin):
     default_model = "command-r-plus"
 
     @classmethod
-    def get_models(cls, api_key: str = None, **kwargs):
+    def get_models(cls, api_key: Optional[str] = None, **kwargs: Any) -> list[str]:
         if not cls.models:
             if not api_key:
                 api_key = AuthManager.load_api_key(cls)
@@ -44,9 +46,9 @@ class Cohere(AsyncGeneratorProvider, ProviderModelMixin):
                 for model in models
                 if "chat" in model.get("endpoints")
             ]
-            cls.vision_models = {
+            cls.vision_models = [
                 model.get("name") for model in models if model.get("supports_vision")
-            }
+            ]
         return cls.models
 
     @classmethod
@@ -54,18 +56,18 @@ class Cohere(AsyncGeneratorProvider, ProviderModelMixin):
         cls,
         model: str,
         messages: Messages,
-        proxy: str = None,
+        proxy: Optional[str] = None,
         timeout: int = 120,
-        api_key: str = None,
-        temperature: float = None,
-        max_tokens: int = None,
-        top_k: int = None,
-        top_p: float = None,
-        stop: list[str] = None,
+        api_key: Optional[str] = None,
+        temperature: Optional[float] = None,
+        max_tokens: Optional[int] = None,
+        top_k: Optional[int] = None,
+        top_p: Optional[float] = None,
+        stop: Optional[list[str]] = None,
         stream: bool = True,
-        headers: dict = None,
-        impersonate: str = None,
-        **kwargs,
+        headers: Optional[dict[str, Any]] = None,
+        impersonate: Optional[str] = None,
+        **kwargs: Any,
     ) -> AsyncResult:
         if api_key is None:
             raise MissingAuthError('Add a "api_key"')
@@ -137,8 +139,8 @@ class Cohere(AsyncGeneratorProvider, ProviderModelMixin):
 
     @classmethod
     def get_headers(
-        cls, stream: bool, api_key: str = None, headers: dict = None
-    ) -> dict:
+        cls, stream: bool, api_key: Optional[str] = None, headers: Optional[dict[str, Any]] = None
+    ) -> dict[str, Any]:
         return {
             "Accept": "text/event-stream" if stream else "application/json",
             "Content-Type": "application/json",
@@ -147,6 +149,6 @@ class Cohere(AsyncGeneratorProvider, ProviderModelMixin):
         }
 
     @classmethod
-    def raise_error(cls, data: dict):
+    def raise_error(cls, data: dict[str, Any]) -> None:
         if "error" in data:
             raise RuntimeError(f"Cohere API Error: {data['error']}")

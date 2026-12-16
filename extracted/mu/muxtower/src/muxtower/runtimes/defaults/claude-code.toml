@@ -18,6 +18,10 @@ account_home_env = "CLAUDE_CONFIG_DIR"
 account_default_folder = ".claude"
 auth_overrides = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"]
 login_command = "claude auth login"
+# What a Claude Code session exports to the processes it starts: dropped when the daemon was started inside one
+# (`muxtower run` or `serve` there), so its provider and gateway don't reach every session. GOOGLE_OAUTH_CLIENT_*
+# is left: an owner's terminal has it too.
+inherited_provider_env = ["ANTHROPIC_BASE_URL", "ANTHROPIC_DEFAULT_*_MODEL", "CLAUDE_CODE_OAUTH_SCOPES", "CLAUDE_CODE_USE_*"]
 login_check = "claude-code"
 plan = "claude"
 default_state = "idle"
@@ -42,6 +46,9 @@ bang_commands = true
 # Its prompt runs input that starts with "!" as a shell command, typed or pasted into an empty prompt
 # (code.claude.com/docs/en/interactive-mode, "Shell mode"): refused from anyone but the owner.
 shell_prefixes = ["!"]
+# The slash commands an agent may send its sessions (`sessions/shell_prefix.py`): only those that change nothing
+# outside the conversation. Your runtime file may add more.
+agent_slash_commands = ["clear", "compact", "context", "cost", "usage"]
 left_backgrounds = true
 option_values = [
   "--model", "--fallback-model", "--permission-mode", "--settings", "--setting-sources", "--mcp-config",

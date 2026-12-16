@@ -533,7 +533,7 @@ class DiscardsMixin:
         counts = DiscardCounts()
         if not self.ops_dir.exists():
             return counts
-        status = Journal.read_status(self.dir, include_receipts=False) or {}
+        status = Journal.read_status(self.dir, include_receipts=False, should_follow_pause=False) or {}
         refused = status.get(StatusField.REFUSED_FINGERPRINTS) or {}
         handle = self.drain_lock.open("a+")
         try:

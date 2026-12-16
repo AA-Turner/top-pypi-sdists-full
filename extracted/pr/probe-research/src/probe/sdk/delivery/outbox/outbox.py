@@ -12,7 +12,8 @@ from ....foundation.os_backend import os_backend as oscompat
 from ....foundation.durable import durable
 from probe.sdk.delivery.outbox.drainers.detached import _own_credential_queue, maybe_spawn
 from probe.sdk.delivery.outbox.kept_key import list_kept_key_queues, use_kept_key
-from probe.sdk.delivery.outbox.lease import _asked_to_stop, _drop_caps, _lease_path, _stop_path, _write_caps
+from probe.sdk.delivery.outbox.lease import (WAITING_WAKE_NAME, WAKE_NAME, _asked_to_stop, _drop_caps, _lease_path,
+                                             _stop_path, _write_caps)
 from probe.sdk.delivery.outbox.linger import LingerEnd, _linger, _work_arrived
 from probe.sdk.delivery.journal.failures.dead_letters import cap_causes, count_cause
 from probe.sdk.delivery.outbox.rescuer import rescue
@@ -109,25 +110,30 @@ def _queued_names(journal) -> set:
     return names
 
 
-def _wake_stamp(journal) -> float:
-    """When `Journal.clear_auth_block` (a sign-in, `probe outbox
-    resume`) last asked this queue's worker to look again, or 0."""
+def _wake_stamp(journal, name: str = WAKE_NAME) -> float:
+    """When `Journal.clear_auth_block` (a sign-in, `probe outbox resume`) last asked this queue's worker to look
+    again, or 0; with `WAITING_WAKE_NAME`, when a chat's project was set for its waiting runs (`lease.signal_worker`)."""
     try:
-        return (journal.dir / ".wake").stat().st_mtime
+        return (journal.dir / name).stat().st_mtime
     except OSError:
         return 0.0
+
+
+def _get_wake_stamps(journal) -> tuple:
+    """Both asks to look again (`_wake_stamp`): a sleep ends on either."""
+    return _wake_stamp(journal), _wake_stamp(journal, WAITING_WAKE_NAME)
 
 
 def _sleep_until_new_work(journal, seen: set, lanes, seconds: float, also_skip: frozenset = frozenset()) -> None:
     """Sleep up to ``seconds``, waking early when an op of a run NOT backing off (nor in
     ``also_skip``, lanes held after a stall) is queued (not in ``seen``, the names before the
-    last pass) or when a sign-in asks (`_wake_stamp`: held writes may go now)."""
+    last pass) or when a sign-in or a chat's project set asks (`_get_wake_stamps`)."""
     import json
 
     from ..ops.ops import _lane_of
 
     deadline = time.monotonic() + seconds
-    woken_at = _wake_stamp(journal)
+    woken_at = _get_wake_stamps(journal)
     while True:
         left = deadline - time.monotonic()
         if left <= 0:
@@ -135,7 +141,7 @@ def _sleep_until_new_work(journal, seen: set, lanes, seconds: float, also_skip: 
         time.sleep(min(left, _LANE_LOOK_SECONDS))
         if journal.paused or _stop_path(journal).exists():
             return
-        if _wake_stamp(journal) != woken_at:
+        if _get_wake_stamps(journal) != woken_at:
             return
         skip = lanes.skip() | also_skip
         for queue in journal.own_namespaces():
@@ -171,6 +177,31 @@ def run(directory: str | None = None) -> int:
         return _run_journal(journal)
 
 
+def _ask_again_if_woken(journal, left: dict) -> None:
+    """After the lease is let go: a worker that left its runs waiting for their chat's project asks for a drain when a
+    project was set after its last look (`probe session home set`'s own ask found the lease still held). Never
+    raises."""
+    looked = left.get("chat_wait")
+    if looked is None:
+        return
+    woken_at, report = looked
+    try:
+        if _wake_stamp(journal, WAITING_WAKE_NAME) != woken_at or is_chat_project_changed(report):
+            maybe_spawn(str(journal.dir))
+    except Exception:  # noqa: BLE001 -- best-effort, like every kick; the rescue sweep is the backstop
+        pass
+
+
+def is_chat_project_changed(report) -> bool:
+    """Did a chat a run waits for get a project, or another one, since the pass that held it (`report.chat_homes`)?
+    A project set for another Probe server or team that stayed as it was changes nothing: no pass for it."""
+    from ... import session_marker
+    from ..ops.waiting_creates import get_session_home_mark
+
+    return any(get_session_home_mark(session_marker.read_run_home(sid)) != mark
+               for sid, mark in report.chat_homes.items())
+
+
 def _run_journal(journal) -> int:
     """`run` for ``journal``, with the key it sends with in this environment."""
     own = _own_credential_queue(journal)
@@ -191,14 +222,19 @@ def _run_journal(journal) -> int:
         _promote_only(journal)
         return 0
     _write_caps(journal)
+    left: dict = {}
     try:
-        return _run_leased(journal)
+        code = _run_leased(journal, left)
     finally:
         _drop_caps(journal)
+        lease.close()
+    _ask_again_if_woken(journal, left)
+    return code
 
 
-def _run_leased(journal) -> int:
-    """`run`, while holding the lease (its handle stays open in `run`)."""
+def _run_leased(journal, left: "dict | None" = None) -> int:
+    """`run`, while holding the lease (its handle stays open in `run`). ``left``: what the episode left waiting
+    (`_WorkerEpisode.left`), for the look after the lease is let go."""
     from ... import redaction
     from .drain.drain import SenderClients, drain
 
@@ -214,6 +250,8 @@ def _run_leased(journal) -> int:
     # per credential, not one per pass.
     senders = SenderClients()
     episode = _WorkerEpisode(journal, senders=senders)
+    if left is not None:
+        episode.left = left
     try:
         return _run_episode(journal, episode, drain)
     finally:
@@ -263,6 +301,7 @@ def _run_episode(journal, episode: "_WorkerEpisode", drain) -> int:
         # finishes, then this pass sees what remains.
         before = _queued_names(journal)
         episode.restart_lanes_after_sign_in()
+        episode.waiting_woken_at = _wake_stamp(journal, WAITING_WAKE_NAME)
         episode.let_out_due_held()
         report = drain(
             journal,
@@ -330,6 +369,13 @@ class _WorkerEpisode:
         except OSError:
             self.servers_down = set()
         self.woken_at = _wake_stamp(journal)
+        #: The ask for runs waiting for their chat's project as it stood before the last pass (`WAITING_WAKE_NAME`).
+        self.waiting_woken_at = _wake_stamp(journal, WAITING_WAKE_NAME)
+        #: Each queued op's lane and run, by (folder, file name): an op's never change, so a look parses only new ones
+        #: (`count_outside_chat_lanes`).
+        self.op_runs: dict = {}
+        #: What this episode left when it exits (`_ask_again_if_woken`): `chat_wait`, the wake and pass it last saw.
+        self.left: dict = {}
         self.started = time.monotonic()
         self.delivered = self.dead_lettered = self.passes = self.waiting_passes = 0
         #: The server's answer per dead letter, keyed as `sdk.delivery.summary` keys it, and how
@@ -399,7 +445,8 @@ class _WorkerEpisode:
 
     def restart_lanes_after_sign_in(self) -> None:
         """A sign-in since the last pass: runs held for a credential are tried now, not
-        when their backoff ends (#2041 round 5: 57 s, up to 300 s)."""
+        when their backoff ends (#2041 round 5: 57 s, up to 300 s). Only a sign-in's ask (`WAKE_NAME`): a chat's
+        project set wakes the worker without forgetting any run's backoff."""
         if _wake_stamp(self.journal) != self.woken_at:
             self.woken_at = _wake_stamp(self.journal)
             self.lanes.forget_all()
@@ -487,6 +534,8 @@ class _WorkerEpisode:
             return 3
         if report.remaining == 0:
             return self.handle_empty_queue()
+        if self.is_waiting_for_chat_projects(report):
+            return self.wait_for_chat_projects(report, before)
         if self.is_waiting_for_windows(report):
             self.wait_for_windows(report, before)
             return None
@@ -527,6 +576,11 @@ class _WorkerEpisode:
         else:
             # Progress was made (e.g. dead letters moved aside); reset backoff.
             self.delays = durable.backoff_delays(None)
+            if report.chat_held:
+                # Runs waiting for their chat's project never back off (`LaneBackoff.record`), so nothing above
+                # slept: one look's floor, waking for another run's new work, or the next pass starts at once.
+                _sleep_until_new_work(self.journal, set(before), self.lanes, _LANE_LOOK_SECONDS,
+                                      also_skip=frozenset(report.chat_lanes))
         return None
 
     def handle_empty_queue(self) -> int | None:
@@ -568,6 +622,88 @@ class _WorkerEpisode:
             # promote-only child that will not deliver it.
             self.waiting_passes += 1
         return None
+
+    def is_waiting_for_chat_projects(self, report) -> bool:
+        """Everything left waits on this machine for its chat's project (`RunWaitsForChatProject`, daemon-files-runs
+        B4): nothing a pass can change, so nothing to poll for. Counted from the queue as it is now
+        (`count_outside_chat_lanes`), not `remaining`: a waiting run that logs during the pass, its upload and a
+        child's create are its chat's waits too, and counting them as other work made a worker pass again at once."""
+        return bool(
+            report.chat_held
+            and not (report.delivered or report.dead_lettered or report.in_progress or report.deferred
+                     or report.held_back or report.stopped_transient)
+            and self.count_outside_chat_lanes(report.chat_lanes) == 0
+        )
+
+    def count_outside_chat_lanes(self, chat_lanes) -> int:
+        """How many ops queued now (`ops/` and `multipart/ops/` of this worker's queues) are of no run waiting for its
+        chat's project: neither on one of ``chat_lanes`` nor of one's run. Parses only ops it has not seen (an op's
+        lane and run never change); one it can't read counts as other work."""
+        import json
+
+        from ..ops.ops import _lane_of
+
+        runs_by_op: dict = {}
+        outside = 0
+        for queue in self.journal.own_namespaces():
+            for folder in (queue.ops_dir, queue.dir / "multipart" / "ops"):
+                try:
+                    names = os.listdir(folder)
+                except OSError:
+                    continue
+                for name in names:
+                    if not name.endswith(".json"):
+                        continue
+                    key = (str(folder), name)
+                    runs = self.op_runs.get(key)
+                    if runs is None:
+                        try:
+                            op = json.loads((folder / name).read_text())
+                        except (OSError, ValueError):
+                            op = None
+                        if isinstance(op, dict):
+                            ref = op.get("run_ref")
+                            runs = (_lane_of(op), ref if isinstance(ref, str) else None)
+                    if runs is None:
+                        outside += 1
+                        continue
+                    runs_by_op[key] = runs
+                    if runs[0] not in chat_lanes and runs[1] not in chat_lanes:
+                        outside += 1
+        self.op_runs = runs_by_op
+        return outside
+
+    def is_woken_for_waiting_runs(self, report) -> bool:
+        """Since the pass began, a chat's project was set (`lease.signal_worker`'s ask, read by its stamp, or the chat's
+        project record itself changed): its runs may land in the next pass."""
+        return _wake_stamp(self.journal, WAITING_WAKE_NAME) != self.waiting_woken_at or is_chat_project_changed(report)
+
+    def wait_for_chat_projects(self, report, before: set) -> int | None:
+        """Linger as an idle worker does (`_linger_polls`), waking for another run's new work or a wake
+        (`probe session home set` writes one, `lease.signal_worker`); then exit, unless the waiting runs wrote
+        meanwhile (their loop still runs: one more pass, never a poll that outlives it) or a chat's project was set
+        or changed since the pass (one set for another Probe server or team that stays so asks for no pass).
+        `probe session home set` asks for a drain, and the rescue sweep is the backstop (daemon-files-runs D20, P24);
+        a project set as this worker lets go of its lease is asked for once it has (`_ask_again_if_woken`)."""
+        from .linger import _LINGER_POLL_SECONDS, _linger_polls
+
+        self.tracker.publish(force=True)  # a waiter sees where things stand while this sleeps
+        seen = set(before)
+        known = len(seen)
+        seconds = _linger_polls() * _LINGER_POLL_SECONDS
+        deadline = time.monotonic() + seconds
+        _sleep_until_new_work(self.journal, seen, self.lanes, seconds, also_skip=frozenset(report.chat_lanes))
+        if time.monotonic() < deadline or len(seen) > known:
+            return None  # new work, a wake, a stop or a pause (the next pass ends on those), or the runs still write
+        if self.is_woken_for_waiting_runs(report):
+            return None  # a chat's project was set during the pass or the sleep (its wake came before the sleep)
+        print(f"{report.chat_held} write(s) wait for their chat's project; leaving until it is set "
+              f"({durable.now_iso()})", flush=True)
+        self.send_report(OutboxOutcome.STALLED)  # writes still queued; `probe session home set` asks for a drain
+        # Exit-race guard, as `handle_empty_queue`'s: a project set from here on finds the lease held, so its ask is
+        # looked at again once the lease is let go (`_ask_again_if_woken`).
+        self.left["chat_wait"] = (self.waiting_woken_at, report)
+        return 0
 
     def is_waiting_for_held_lanes(self, report) -> bool:
         """Everything that could go went; the rest is in lanes held after a stall."""

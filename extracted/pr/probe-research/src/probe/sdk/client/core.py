@@ -424,7 +424,7 @@ class CoreMixin:
             # A queue left by an earlier process (pod on the same volume, laptop after sleep) drains
             # now, not at the first write (plan 1.5). One status read; only a non-empty queue is kicked.
             try:
-                waiting = Journal.read_status(self.journal.dir) or {}
+                waiting = Journal.read_status(self.journal.dir, should_follow_pause=False) or {}
                 if int(waiting.get(StatusField.PENDING) or 0) or int(waiting.get(StatusField.WAITING) or 0):
                     if is_own_sender:
                         self._drainer.wake()
@@ -438,7 +438,7 @@ class CoreMixin:
                 if root != self.journal.dir:
                     # This client queues in its credential's own queue (#2035) and may deliver it
                     # in-process; the shared queue's backlog is the shared worker's, which any process may start.
-                    shared = Journal.read_status(root, credential_queues=False) or {}
+                    shared = Journal.read_status(root, credential_queues=False, should_follow_pause=False) or {}
                     if int(shared.get(StatusField.PENDING) or 0) or int(shared.get(StatusField.WAITING) or 0):
                         from ..delivery import outbox as outbox_worker
 

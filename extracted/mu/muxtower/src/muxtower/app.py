@@ -25,7 +25,10 @@ from muxtower.approval.auto import AutoApprover
 from muxtower.approval.service import ApprovalService
 from muxtower.asr.dictionary import DictionaryStore
 from muxtower.attachments.store import AttachmentStore
+from muxtower.auth.confirm import CliConfirmations
+from muxtower.auth.latch import LATCH_FILE, PairingLatch
 from muxtower.auth.pairing import PairingService
+from muxtower.auth.routes import confirms
 from muxtower.auth.stream_cookie import StreamCookieSigner
 from muxtower.builders import (
     build_asr,
@@ -55,6 +58,7 @@ from muxtower.continuing.repository import SqliteJobStore
 from muxtower.continuing.service import Continuer
 from muxtower.diagnostics.service import DiagnosticsService
 from muxtower.errors import Conflict, Unavailable
+from muxtower.hooks.file_events import HOOK_NOTES
 from muxtower.inbox.firing import InboxWork
 from muxtower.inbox.models import NewInboxItem
 from muxtower.inbox.schedule import InboxSchedule
@@ -79,11 +83,12 @@ from muxtower.nodes.client import HubClient
 from muxtower.nodes.direct import DirectAccess, app_origins, tailscale_url, usable
 from muxtower.nodes.directory import HubDirectory
 from muxtower.nodes.hub import Nodes
+from muxtower.nodes.labels import MachineLabels
 from muxtower.nodes.processes import NodeProcesses
 from muxtower.nodes.repository import SqliteNodeRepository
 from muxtower.nodes.source import NodeSource
 from muxtower.nodes.store import HubStore
-from muxtower.nodes.update import Updater
+from muxtower.nodes.update import Updater, newer
 from muxtower.notify import notices
 from muxtower.notify.ended import EndedWatch
 from muxtower.notify.repository import SqliteShownStore, SqliteSubscriptionRepository
@@ -94,7 +99,9 @@ from muxtower.playbook.service import PlaybookStore
 from muxtower.recovery.resumable import archived_accounts
 from muxtower.recovery.service import RecoveryService
 from muxtower.runtimes.icons import RuntimeIcons
+from muxtower.runtimes.marks_client import download
 from muxtower.runtimes.spec import Runtime, load_runtimes
+from muxtower.runtimes.vendor_marks import Marks
 from muxtower.search.index import SearchIndex
 from muxtower.search.indexer import Indexer
 from muxtower.search.service import SearchService
@@ -155,6 +162,7 @@ from muxtower.usage.sampler import UsageSampler
 from muxtower.writes.tracker import WriteTracker, Writing
 
 logger = logging.getLogger("muxtower")
+LAST_SHORT_HANDOVER = "0.1.350"  # Nodes through this version reject a long handover after clearing.
 TEAM_TRUST_ASK_SECONDS = 2.0  # a node waits this long for its hub to say a session's team folders
 
 
@@ -180,7 +188,10 @@ def create_app(
     sources: list[LoopedSource] | None = None,
     login_terminal: LoginTerminal | None = None,
 ) -> FastAPI:
-    runtimes = load_runtimes(settings.config_dir / "runtimes", settings.config_dir / "marks")
+    vendor_marks = Marks(settings.config_dir / "marks", download)
+    runtimes = load_runtimes(
+        settings.config_dir / "runtimes", vendor_marks.directory, managed=vendor_marks.read().hashes
+    )
     accounts = valid_accounts(settings.accounts, runtimes, Path.home())
     db = Database(settings.db_path)
     tokens = build_token_service(settings, db)  # migrates the database first
@@ -211,6 +222,8 @@ def create_app(
         switch_on={"summaries.provider": lambda: first_usable(runtimes, summarizers)},
         hidden=concierge_rows["hidden"], label_of=concierge_rows["label_of"],
         usable={"summaries.provider": lambda: {"off", *(n for n in summarizers if is_usable(n))}},
+        notes={f"launch.args.{name}": HOOK_NOTES[hook] for name, rt in runtimes.items()
+               if (hook := rt.config.hooks) and hook in HOOK_NOTES},
         offers={"concierge.enabled": lambda service: offered(service, concierge_default)},
     )  # fmt: skip
     daemon_name = settings.name or socket.gethostname()
@@ -273,6 +286,11 @@ def create_app(
     audit = AuditLog(db)
     # Daemons joined to this one (nodes): their sessions are one more source.
     nodes = Nodes(SqliteNodeRepository(db), bus)
+    machine_labels = MachineLabels(db)  # the owner's labels for the machines, shown in place of their names
+    nodes.removed.append(machine_labels.forget)
+    if stale_labels := machine_labels.keep_only([daemon_name, *nodes.all()]):
+        logger.info("forgot the labels of machines that are no more: %s", ", ".join(stale_labels))
+    nodes.taken = lambda: {daemon_name.lower(), *(label.lower() for label in machine_labels.all().values())}
     icons = [rt.icon for rt in runtimes.values() if rt.icon]
     runtime_icons = nodes.icons = RuntimeIcons(icons)  # this daemon's runtimes' marks, and its nodes'
     node_sessions = NodeSource(nodes, lambda name: sessions.resolve_runtime(name).config.resume)
@@ -299,6 +317,7 @@ def create_app(
         sessions, settings.recovery, lambda sid: isinstance(directory.source_of(sid), NodeSource),
         node_sessions.recover, archive, processes,
     )  # fmt: skip
+    stored_finder.transcript = recovery.resumability.transcript
     recovery.node_online = node_sessions.online
     recovery.ask_node_resume = node_sessions.resume_archived
     usage = UsageSampler(
@@ -392,6 +411,16 @@ def create_app(
     token_usage = LocalTokens(db, sessions, archive, lambda: settings.inbox.zone())  # each session's tokens
     directory.token_context, directory.token_detail = token_usage.service.context, token_usage.detail
     fresh_starts = sessions.fresh_starts = FreshStarts(FreshStartRepository(db), sessions, bus.publish)
+    directory.fresh_sender = lambda sid, sender: fresh_starts.repo.remember_sender(sid, sender, fresh_starts.clock())
+    directory.older_fresh_start = lambda name: bool(
+        (node := nodes.all().get(name)) and not newer(node.record.version, LAST_SHORT_HANDOVER)
+    )
+
+    def fresh_failed(sid: str, why: str) -> None:
+        if sender := fresh_starts.repo.take_sender(sid, fresh_starts.clock()):
+            team_tasks.bounce(sender, f"Fresh start of {sid} failed: {why}")
+
+    push.fresh_failed = fresh_failed
     fresh_starts.send = lambda sid, body: directory.send_input(sid, body, fresh_start=True)
     fresh_starts.box_taken = directory.terminal.box_taken
     fresh_starts.resuming = lambda: archive.repo.holds().keys()
@@ -502,6 +531,8 @@ def create_app(
     mcp.session_tools.may_escalate = lambda: settings.launch.agents_may_escalate
     mcp.session_tools.agent_started = lambda: settings.notify.agent_started
     mcp.session_tools.audit = audit
+    mcp.session_tools.labels = machine_labels
+    directory.labels = machine_labels
     mcp.session_tools.starting = push.starting
     # Sessions that end on their own just after the owner said no, or at a trust prompt: the owner is told.
     ended = EndedWatch(bus.publish)
@@ -570,9 +601,36 @@ def create_app(
         bus.publish("inbox", None)
 
     inbox.changed = inbox_changed
+
+    def tell_owner(title: str, text: str) -> int:
+        """One Inbox item for the owner, and a push about it (settled once it is done)."""
+        item = inbox.add(NewInboxItem(text=text), "muxtower")
+        push.notify_inbox(title, text, item.id)
+        return item.id
+
+    def settle(item_id: int) -> None:
+        item = inbox.get(item_id)
+        inbox.patch(item_id, {"status": "done", "if_version": item.version}, "muxtower")
+
+    # What the muxtower command asks that a device confirms, once one was ever paired here (`auth/latch.py`).
+    pairing_latch = PairingLatch(
+        settings.state_dir / LATCH_FILE, lambda: confirms(tokens), lambda: audit.ever("paired")
+    )
+    cli_confirmations = CliConfirmations(tell_owner, settle, lambda: bus.publish("inbox", None))
     flags = FlagTools(directory, lambda: bus.publish("sessions", None))
     mcp.concierge_tools = {t.name: t for t in [*InboxTools(inbox).tools(), *flags.tools()]}
     mcp.is_node = lambda: hub_store.load() is not None
+
+    def versions_here() -> str:
+        """muxtower's version here and on each node joined here (MCP `versions`, for an agent's own token)."""
+        role = "a node" if hub_store.load() is not None else "the hub"
+        lines = [f"{daemon_name} ({role}, this machine): {__version__}"]
+        for node in nodes.infos():
+            older = f", older than this hub's {node.update}" if node.update else ""
+            lines.append(f"{node.name}: {node.version or 'unknown'} ({'online' if node.online else 'offline'}{older})")
+        return "\n".join(lines)
+
+    mcp.versions_here = versions_here
     # Team trust (`teamtrust/`): the hub keeps the team folders; the daemon that runs a session decides on its dialog.
     team_folders = TeamFolders(db)
     team_marks = TeamMarks(
@@ -673,11 +731,12 @@ def create_app(
     if (team_tools := getattr(mcp, "team_tools", None)) is not None:
         team_tools.playbook = playbook
         team_tools.machines = lambda: [
-            (daemon_name, settings.sessions.folder()),
-            *((n.name, n.default_folder) for n in nodes.infos()),
+            (machine_labels.shown(daemon_name), settings.sessions.folder()),
+            *((machine_labels.shown(n.name), n.default_folder) for n in nodes.infos()),
         ]
     state = dict(
-        settings=settings, daemon_name=daemon_name, tokens=tokens, origins=OriginPolicy(allowed_origins), bus=bus,
+        settings=settings, daemon_name=daemon_name, machine_labels=machine_labels, tokens=tokens,
+        origins=OriginPolicy(allowed_origins), bus=bus,
         sessions=sessions, monitor=monitor, directory=directory, remote_control=remote_control,
         placements=placements, archiver=archiver, launcher=launcher, nodes=nodes, hub=hub, summaries=summaries,
         concierge=concierge, teams=teams, remote_places=remote_places, team_tasks=team_tasks, usage=usage,
@@ -687,7 +746,7 @@ def create_app(
         direct=DirectAccess(nodes, node_sessions.call), feature_settings=feature_settings,
         chip_groups=chip_groups, project_order=project_order, playbook=playbook,
         team_marks=team_marks, team_trust=team_trust,
-        project_colours=project_colours, runtime_icons=runtime_icons,
+        project_colours=project_colours, runtime_icons=runtime_icons, vendor_marks=vendor_marks,
         inbox=inbox, inbox_work=inbox_work, inbox_schedule=inbox_schedule,
         slash_memory=SlashMemory(SlashCommandStore(db), SlashKey(settings.state_dir / "slash_command_key")),
         search=search, indexer=indexer, listen=listen, tts=tts,
@@ -696,6 +755,7 @@ def create_app(
         diagnostics=DiagnosticsService(settings.state_dir / "diagnostics"),
         terminal=terminal, approvals=approvals, audit=audit, push=push,
         pairing=PairingService(db, tokens, settings.pairing, daemon_name),
+        pairing_latch=pairing_latch, cli_confirmations=cli_confirmations, tell_owner=tell_owner,
         stream_cookies=StreamCookieSigner(settings.state_dir), client_address=ClientAddress(settings.trusted_proxies),
     )  # fmt: skip
     for key, value in state.items():

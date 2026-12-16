@@ -764,13 +764,21 @@ class VaspInputSet(InputGenerator, abc.ABC):
         # known before calling VASP, but a warning is raised when the KSPACING value is
         # > 0.5 (2 reciprocal Angstrom). An error handler in Custodian is available to
         # correct overly large KSPACING values (small number of kpoints) if necessary.
-        if kpoints is not None and np.prod(kpoints.kpts) < 4 and incar.get("ISMEAR", 0) == -5:
-            warnings.warn(
-                "Too few KPOINTS for tetrahedron method (ISMEAR=-5). Replacing with ISMEAR=0.",
-                BadInputSetWarning,
-                stacklevel=2,
-            )
-            incar["ISMEAR"] = 0
+        if kpoints is not None and incar.get("ISMEAR", 0) == -5:
+            if kpoints.num_kpts == 0 and kpoints.style == Kpoints.supported_modes.Reciprocal and len(kpoints.kpts) == 3:
+                # Generating vectors in units of the reciprocal lattice vectors: the
+                # resulting mesh has 1 / |det| k-points, so np.prod (usually 0) is wrong.
+                det = abs(np.linalg.det(np.array(kpoints.kpts, dtype=float)))
+                n_kpts = round(1 / det) if det > 0 else 0
+            else:
+                n_kpts = np.prod(kpoints.kpts)
+            if n_kpts < 4:
+                warnings.warn(
+                    "Too few KPOINTS for tetrahedron method (ISMEAR=-5). Replacing with ISMEAR=0.",
+                    BadInputSetWarning,
+                    stacklevel=2,
+                )
+                incar["ISMEAR"] = 0
 
         if incar.get("KSPACING", 0) > 0.5 and incar.get("ISMEAR", 0) == -5:
             warnings.warn(
@@ -1410,6 +1418,12 @@ class MP24RelaxSet(VaspInputSet):
     For discussion around this benchmarking effort, see:
     https://github.com/materialsproject/foundation/pull/26
 
+    Sites of Pr, Nd, Pm, Sm and Tb without an oxidation state start from the 4f spin moment of the
+    trivalent ion (2, 3, 4, 5 and 6 muB; MAGMOM in PBE64Base.yaml, shared with MatPESStaticSet) instead of
+    the generic 0.6 muB: the PBE_64 POTCARs of these elements keep the 4f electrons in the valence, and the
+    generic start can leave such sites in trapped low-spin states. A user MAGMOM, a site magmom property and
+    oxidation-state keys (e.g. Nd3+) still take precedence.
+
     Citation info:
     - r2SCAN:
         James W. Furness, Aaron D. Kaplan, Jinliang Ning, John P. Perdew, and Jianwei Sun.
@@ -1685,8 +1699,8 @@ class MatPESStaticSet(VaspInputSet):
     functional still applies.
 
     Sites of Pr, Nd, Pm, Sm and Tb without an oxidation state start from the 4f spin moment of the
-    trivalent ion (2, 3, 4, 5 and 6 muB; MAGMOM in MatPESStaticSet.yaml) instead of the generic 0.6 muB, which
-    leaves a sizable fraction of these sites in trapped low-spin states.
+    trivalent ion (2, 3, 4, 5 and 6 muB; MAGMOM in PBE64Base.yaml, shared with the MP24 sets) instead of the
+    generic 0.6 muB, which leaves a sizable fraction of these sites in trapped low-spin states.
 
     Args:
         structure (Structure): The Structure to create inputs for. If None, the input

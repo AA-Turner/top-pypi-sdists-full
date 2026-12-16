@@ -13,6 +13,10 @@ from teddy_executor.core.domain.models.exceptions import (
 from teddy_executor.core.ports.outbound.config_service import IConfigService
 from teddy_executor.core.ports.outbound.web_content_cache import IWebContentCache
 from teddy_executor.core.ports.outbound.web_scraper import WebScraper as IWebScraper
+from teddy_executor.core.utils.images import (
+    build_image_attachment,
+    image_reference_line,
+)
 from teddy_executor.core.utils.pdf import cap_extracted_text
 
 logger = logging.getLogger(__name__)
@@ -48,7 +52,12 @@ class WebContentService:
         session_root: Optional[str] = None,
         truncate: bool = True,
     ) -> str:
-        """Resolve one URL through the session cache.
+        """Resolve one URL through the session cache, retrying a recorded failure.
+
+        An explicit single-URL read re-attempts a URL the session recorded as
+        dead, because a failure may be transient; the fresh outcome replaces the
+        recorded one. A blank stored body is treated the same way. Assembly is a
+        different surface and never re-fetches a dead URL.
 
         Args:
             url: The absolute URL to resolve.
@@ -58,26 +67,28 @@ class WebContentService:
                 stored body is always the full fetched text.
 
         Returns:
-            The URL's body, capped when ``truncate`` is True.
+            The URL's body, capped when ``truncate`` is True, or the one-line
+            reference for a fetched image.
 
         Raises:
-            WebContentFetchError: The session recorded this URL as unfetchable.
-                The message states the recorded reason, so the caller knows why
-                without paying for another attempt.
-            The scraper's own fetch error propagates unchanged for a URL the
-                session has not seen yet, so each surface keeps its existing
-                translation either way.
+            WebContentFetchError: This attempt yielded no content, either because
+                the URL stayed dead or because the page held no extractable text.
+                The message states the reason this attempt recorded, so the caller
+                knows why.
         """
         assert url, "fetch_one requires a non-empty URL"
         entries = self._cache.load_entries(session_root)
-        if url in entries:
-            record = entries[url]
-            if record.is_failure:
-                raise WebContentFetchError(record.failure_reason, url=url)
-            body = record.body
-        else:
-            body = self._web_scraper.get_content(url)
-            self._merge_entries(session_root, {url: CachedWebContent.of_body(body)})
+        record = entries.get(url)
+        if record is None or record.is_failure or self._serves_no_content(record):
+            record = self._resolve_fresh(url)
+            self._merge_entries(session_root, {url: record})
+        if record.is_failure:
+            raise WebContentFetchError(record.failure_reason, url=url)
+        if record.is_image:
+            return image_reference_line(
+                build_image_attachment(url, record.image_payload)
+            )
+        body = record.body
         if not truncate:
             return body
         return cap_extracted_text(body, self._read_budget())
@@ -96,15 +107,18 @@ class WebContentService:
             why it could not be fetched. A cache hit is returned verbatim, because
             the cache holds outcomes rather than bodies. A fresh failure is
             recorded like a fresh body, so the session pays for a dead URL once
-            and every later assembly still states its reason. No body is capped,
-            because assembly embeds cached content verbatim.
+            and every later assembly still states its reason. A cached blank body
+            reads as a miss, because a blank block carries nothing to embed and
+            the page may extract correctly now. No body is capped, because
+            assembly embeds cached content verbatim.
         """
         entries = self._cache.load_entries(session_root)
         outcomes: dict[str, CachedWebContent] = {}
         misses: list[str] = []
         for url in dict.fromkeys(urls):
-            if url in entries:
-                outcomes[url] = entries[url]
+            record = entries.get(url)
+            if record is not None and not self._serves_no_content(record):
+                outcomes[url] = record
             else:
                 misses.append(url)
         if misses:
@@ -119,7 +133,7 @@ class WebContentService:
         workers = min(MAX_FETCH_WORKERS, len(urls))
         outcomes: dict[str, CachedWebContent] = {}
         with ThreadPoolExecutor(max_workers=workers) as pool:
-            futures = {pool.submit(self._fetch_verbatim, url): url for url in urls}
+            futures = {pool.submit(self._resolve_fresh, url): url for url in urls}
             for future in as_completed(futures):
                 outcomes[futures[future]] = future.result()
         return outcomes
@@ -150,25 +164,56 @@ class WebContentService:
                 exc,
             )
 
-    def _fetch_verbatim(self, url: str) -> CachedWebContent:
-        """Fetch one body verbatim, recording a failure as an outcome.
+    @staticmethod
+    def _serves_no_content(record: CachedWebContent) -> bool:
+        """Whether a body record holds nothing worth serving.
 
-        The scraper port documents that it raises on network and HTTP failures,
-        so that raise surface is expected rather than a defect. One unreachable
-        URL must not abort a whole payload, so the failure becomes a record the
-        payload renders as ``--- FETCH FAILED: <reason> ---``. An exception whose
-        message states nothing falls back to its type name, because a marker
-        naming no cause states nothing either.
+        A recorded failure is a served outcome, because the session already
+        learned why the URL is dead; the fetch surfaces decide separately
+        whether to retry it. A recorded image is likewise served: it carries no
+        text to strip, so it is never re-fetched. A blank body is a miss: an
+        empty block carries no information and the page may extract correctly
+        now, so the record is fetched once more.
+        """
+        if record.is_failure or record.is_image:
+            return False
+        return not record.body.strip()
 
-        The failure is recorded at DEBUG: the console runs at the default INFO
+    def _resolve_fresh(self, url: str) -> CachedWebContent:
+        """Resolve one URL, recording a blank extraction as a stated failure.
+
+        The scraper port documents that it raises on network and HTTP failures
+        and returns a body or image outcome otherwise, so that raise surface is
+        expected rather than a defect. One unreachable URL must not abort a
+        whole payload, so the failure becomes a record the payload renders as
+        ``--- FETCH FAILED: <reason> ---``. An exception whose message states
+        nothing falls back to its type name, because a marker naming no cause
+        states nothing either.
+
+        An empty extracted body is the adapter reporting that the page held no
+        extractable text. It is recorded as a failure rather than as a
+        successful body, because an empty body carries no information while a
+        stored one is embedded as an empty block for the rest of the session.
+
+        Failures are recorded at DEBUG: the console runs at the default INFO
         level, so nothing reaches the operator, while a DEBUG run still shows the
         URL and the reason. ``exc_info`` stays off, because at ``%(message)s`` the
         handler would print the trace in full and read like a crash for a failure
         the coordinator deliberately tolerates.
         """
         try:
-            return CachedWebContent.of_body(self._web_scraper.get_content(url))
+            outcome = self._web_scraper.fetch_outcome(url)
         except Exception as exc:  # Documented raise surface of the scraper port.
             reason = str(exc).strip() or type(exc).__name__
             logger.debug("Fetching %s failed; recording the reason: %s", url, reason)
             return CachedWebContent.of_failure(reason)
+        if outcome.is_image:
+            return outcome
+        body = outcome.body
+        if not body.strip():
+            reason = "the page yielded no extractable text"
+            logger.debug(
+                "Fetching %s produced no text; recording the reason: %s", url, reason
+            )
+            return CachedWebContent.of_failure(reason)
+        return CachedWebContent.of_body(body)

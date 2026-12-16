@@ -278,6 +278,8 @@ class OutputCapture(
         self.enqueued = 0
         self._logged: dict[str, dict] = {}
         self._tee = None
+        #: What `release_console` got back from the tee (log path, stats, whether it goes on), once released.
+        self._released: tuple | None = None
         self._log_path: str | None = None
         self._helper_pid: int | None = None
         #: The live stream of the log (plan item (h)): asked for, and running.
@@ -469,34 +471,50 @@ class OutputCapture(
         log_path: str | None = None,
         log_stats: dict | None = None,
         budget: float | None = None,
+        should_sweep: bool = True,
     ) -> dict | None:
         """Queue the log, then sweep and queue the outputs, within ``budget``
         seconds (default :func:`close_budget`). Idempotent per part (the log
         and the sweep each retry on a later call if they failed); never raises
-        except KeyboardInterrupt. Returns a summary, or None when already done."""
+        except KeyboardInterrupt. Returns a summary, or None when already done.
+        ``should_sweep=False`` (S6b: the output folder stopped answering) queues the log and closes the sweep
+        uncaptured, said in one warning: no later call would come, and a sweep at exit could hang on that folder."""
         if os.getpid() != self.pid or not self._lock.acquire(blocking=False):
             return None  # a forked copy, or another thread is closing this window
         try:
             if self._log_done and self._sweep_done:
                 return None
-            return self._finalize(log_path, log_stats, budget)
+            return self._finalize(log_path, log_stats, budget, should_sweep)
         finally:
             self._lock.release()
 
-    def _finalize(self, log_path: str | None, log_stats: dict | None, budget: float | None) -> dict:
-        deadline = time.monotonic() + (close_budget() if budget is None else max(0.0, budget))
+    def release_console(self) -> None:
+        """Hand back the process's console tee and this window's live slot: this machine's own work, never the
+        home's, so a close whose home stopped answering still frees them for the next run (S6b). Idempotent; a forked
+        copy leaves the parent's tee alone (its stop would mark the parent's log as cleanly stopped)."""
+        if os.getpid() != self.pid:
+            return
         with _live_lock:
             _live.discard(self)
-        summary: dict[str, Any] = {}
-        is_continuing = False
-        if self._tee is not None:
+            tee, self._tee = self._tee, None
+        if tee is not None:
             # T15: the tee goes on into a fresh file (what prints next is the next run's head,
             # or this log's next version at exit); without an answer it is stopped, as before.
             try:
-                log_path, log_stats, is_continuing = self._tee.release(self, after_run=self._send_after_finish)
+                self._released = tee.release(self, after_run=self._send_after_finish)
+                self._is_after_finish_pending = self._released[2]  # its token end waits for that send (T3b)
             except Exception:  # noqa: BLE001
-                log_path, log_stats = self._log_path, None
-            self._tee = None
+                self._released = (self._log_path, None, False)
+
+    def _finalize(
+        self, log_path: str | None, log_stats: dict | None, budget: float | None, should_sweep: bool = True
+    ) -> dict:
+        deadline = time.monotonic() + (close_budget() if budget is None else max(0.0, budget))
+        self.release_console()
+        summary: dict[str, Any] = {}
+        is_continuing = False
+        if self._released is not None:
+            log_path, log_stats, is_continuing = self._released
         elif log_path is None:
             log_path = self._log_path
         try:
@@ -530,6 +548,12 @@ class OutputCapture(
             try:
                 if not self.sweeps:
                     pass
+                elif not should_sweep:
+                    summary["skipped_unanswering_folder"] = str(self.root)
+                    _diagnostics.warn(
+                        f"probe: outputs in {self.root} were not captured for run {self.run_id}: "
+                        "the folder did not answer when the run closed"
+                    )
                 elif shared:
                     summary["skipped_shared_folder"] = shared
                     _warn_shared(self.run_id, shared, self.root)

@@ -6380,7 +6380,7 @@ def _write_har(
             )
     log: dict[str, Any] = {
         "version": "1.2",
-        "creator": {"name": "Rustwright", "version": "0.3.1"},
+        "creator": {"name": "Rustwright", "version": "0.3.2"},
         "entries": entries,
     }
     if resolved_har_mode != "minimal":
@@ -13433,7 +13433,7 @@ class Tracing(_EventEmitter):
                 "type": "context-options",
                 "origin": "library",
                 "browserName": "chromium",
-                "playwrightVersion": "rustwright-0.3.1",
+                "playwrightVersion": "rustwright-0.3.2",
                 "options": _trace_option_payload(self._context),
                 "platform": sys.platform,
                 "wallTime": self._start_wall_time_ms,
@@ -17637,9 +17637,13 @@ class Page:
                 )
             except Error as exc:
                 message = str(exc).splitlines()[0]
+                # A browser that names downloads in its navigate answer already made the
+                # core raise "Download is starting". Only for an older browser, the
+                # download event tells a download from a response with no content.
                 if (
                     download_waiter is not None
                     and message.startswith("Page.goto: net::ERR_ABORTED")
+                    and not self._core.navigate_answer_names_download()
                     and self._download_started_for_url(download_waiter, target_url, timeout=1_000.0)
                 ):
                     raise Error("Page.goto: Download is starting") from None
@@ -20871,8 +20875,57 @@ class Page:
         caret: Optional[str] = None,
         scale: Optional[str] = None,
     ) -> bytes:
+        return self._screenshot(
+            None,
+            path=path,
+            full_page=full_page,
+            clip=clip,
+            timeout=timeout,
+            type=type,
+            quality=quality,
+            omit_background=omit_background,
+            style=style,
+            mask=mask,
+            mask_color=mask_color,
+            animations=animations,
+            caret=caret,
+            scale=scale,
+        )
+
+    def _screenshot_document_cursor(self) -> Optional[int]:
+        """The position of the event log before a screenshot is prepared.
+
+        The engine sends a capture again when the browser had no frame to copy, but only
+        while the main frame has not navigated after this position. So read it before the
+        first step that depends on the document: an element clip, a mask or a style.
+        """
+        try:
+            return int(self._core.event_cursor())
+        except (Error, TypeError, ValueError):
+            return None
+
+    def _screenshot(
+        self,
+        document_cursor: Optional[int],
+        *,
+        path: Optional[str] = None,
+        full_page: bool = False,
+        clip: Optional[dict[str, float]] = None,
+        timeout: Optional[float] = None,
+        type: Optional[str] = None,
+        quality: Optional[int] = None,
+        omit_background: Optional[bool] = None,
+        style: Optional[str] = None,
+        mask: Any = None,
+        mask_color: Optional[str] = None,
+        animations: Optional[str] = None,
+        caret: Optional[str] = None,
+        scale: Optional[str] = None,
+    ) -> bytes:
         if self._closed:
             raise TargetClosedError(f"Page.screenshot: {_TARGET_CLOSED_MESSAGE}")
+        if document_cursor is None:
+            document_cursor = self._screenshot_document_cursor()
         normalized_path = _normalize_path_arg(path)
         normalized_full_page = False if full_page is None else _normalize_boolean_option(
             full_page,
@@ -20978,6 +21031,7 @@ class Page:
                 image_type,
                 normalized_quality,
                 normalized_omit_background,
+                document_cursor,
             )
         finally:
             if mask_handle is not None:
@@ -26846,6 +26900,8 @@ return true;
         mask_color: Optional[str] = None,
         style: Optional[str] = None,
     ) -> bytes:
+        # The clip below is from the layout of the current document.
+        document_cursor = self._page._screenshot_document_cursor()
         state = self._wait_for_single(
             "screenshot",
             state="visible",
@@ -26865,7 +26921,8 @@ return true;
             "height": max(float(box["height"]), 1.0),
             "scale": 1.0,
         }
-        return self._page.screenshot(
+        return self._page._screenshot(
+            document_cursor,
             timeout=timeout,
             type=type,
             path=path,

@@ -7,9 +7,9 @@ from typing import TYPE_CHECKING, overload
 import cv2
 import numpy as np
 import torch
+import torch.nn.functional as torch_f
 
 from albucore.sampling3d import (
-    _GRID_SAMPLER_3D_OUT_SUPPORTED,
     _normalize_border_value,
     _sample3d_torch_cpu,
     _sample3d_torch_cpu_batch,
@@ -24,6 +24,7 @@ if TYPE_CHECKING:
 __all__ = ["remap3d"]
 
 _PREALLOCATED_BATCH_MIN_OUTPUT_ELEMENTS = 1_000_000
+_MAX_EXACT_FLOAT32_INT = 16_777_216
 
 
 def _sampling_grid_to_tensor(sampling_grid: np.ndarray | torch.Tensor) -> torch.Tensor:
@@ -71,6 +72,33 @@ def _remap3d_numpy_batch(
     return tensor_to_numpy_channel_last(result, "NCDHW")
 
 
+def _remap3d_nearest_replicate_index_select(
+    volumes: torch.Tensor,
+    sampling_grid: torch.Tensor,
+) -> torch.Tensor | None:
+    """Sample one float32 index ramp and gather across contiguous NCDHW planes."""
+    batch_size, channels, depth, height, width = volumes.shape
+    planes = batch_size * channels
+    min_planes = 2 if _LINUX_X86_64 else (16 if volumes.dtype == torch.float16 else 4)
+    if planes < min_planes or not volumes.is_contiguous() or sampling_grid.dtype != torch.float32:
+        return None
+    dhw = depth * height * width
+    out_d, out_h, out_w = sampling_grid.shape[:3]
+    if dhw <= 0 or dhw > _MAX_EXACT_FLOAT32_INT or out_d <= 0 or out_h <= 0 or out_w <= 0:
+        return None
+    with torch.no_grad():
+        ramp = torch.arange(dhw, dtype=torch.float32).reshape(1, 1, depth, height, width)
+        indices = torch_f.grid_sample(
+            ramp,
+            sampling_grid.unsqueeze(0),
+            mode="nearest",
+            padding_mode="border",
+            align_corners=False,
+        )
+        gathered = torch.index_select(volumes.reshape(planes, dhw), 1, indices.reshape(-1).to(torch.int32))
+        return gathered.reshape(batch_size, channels, out_d, out_h, out_w)
+
+
 def _remap3d_torch_cpu_batch(
     volumes: torch.Tensor,
     sampling_grid: torch.Tensor,
@@ -79,6 +107,10 @@ def _remap3d_torch_cpu_batch(
     border_values: np.ndarray,
 ) -> torch.Tensor:
     """Sample wide prevalidated batches independently while sharing grid and fill preparation."""
+    if interpolation == cv2.INTER_NEAREST and border_mode == cv2.BORDER_REPLICATE:
+        indexed = _remap3d_nearest_replicate_index_select(volumes, sampling_grid)
+        if indexed is not None:
+            return indexed
     if volumes.shape[0] >= 4 and volumes.shape[1] > 1:
         output_elements = (
             volumes.shape[0]
@@ -89,7 +121,6 @@ def _remap3d_torch_cpu_batch(
         )
         use_preallocated_output = (
             _LINUX_X86_64
-            and _GRID_SAMPLER_3D_OUT_SUPPORTED
             and volumes.dtype == torch.float32
             and volumes.is_contiguous()
             and output_elements >= _PREALLOCATED_BATCH_MIN_OUTPUT_ELEMENTS

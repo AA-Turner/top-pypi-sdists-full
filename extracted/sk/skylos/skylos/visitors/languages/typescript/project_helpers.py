@@ -130,6 +130,7 @@ class _ModuleFacts:
     def __init__(self, path: str, source: bytes, root):
         self.path = path
         self.source = source
+        self.root = root
         self.imports: dict[str, tuple[str, str]] = {}
         self.functions: dict[str, object] = {}
         self.instances: dict[str, tuple[str, str]] = {}
@@ -505,17 +506,22 @@ _summary_cache: OrderedDict[tuple[str, int, str], frozenset[int]] = OrderedDict(
 
 
 def nearest_project_root(path: str) -> str | None:
+    """The directory of the nearest package, or else of the repository: some
+    projects keep their ``package.json`` beside the code that uses it."""
     current = os.path.dirname(os.path.realpath(path))
+    repository = None
     for _ in range(32):
         if os.path.isfile(os.path.join(current, "package.json")) or os.path.isfile(
             os.path.join(current, "tsconfig.json")
         ):
             return current
+        if repository is None and os.path.exists(os.path.join(current, ".git")):
+            repository = current
         parent = os.path.dirname(current)
         if parent == current:
-            return None
+            break
         current = parent
-    return None
+    return repository
 
 
 def _derived(source: bytes, node, name: str, depth: int = 0) -> str:

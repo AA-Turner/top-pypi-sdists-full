@@ -1,10 +1,7 @@
-
-
 from typing import ClassVar
 
 import nltk.stem.snowball as nltk_stemmers_module
 
-from ..._compat import to_unicode
 from ...utils import normalize_language
 from .czech import stem_word as czech_stemmer
 from .greek import stem_word as greek_stemmer
@@ -13,8 +10,8 @@ from .ukrainian import stem_word as ukrainian_stemmer
 
 
 def null_stemmer(object):
-    """Converts given object to unicode with lower letters."""
-    return to_unicode(object).lower()
+    """Returns the word in lower letters."""
+    return object.lower()
 
 
 class Stemmer:
@@ -25,6 +22,7 @@ class Stemmer:
         'chinese': null_stemmer,
         'japanese': null_stemmer,
         'korean': null_stemmer,
+        'thai': null_stemmer,
         'ukrainian': ukrainian_stemmer,
         'greek': greek_stemmer,
         'polish': polish_stemmer,
@@ -39,8 +37,8 @@ class Stemmer:
         stemmer_classname = language.capitalize() + 'Stemmer'
         try:
             stemmer_class = getattr(nltk_stemmers_module, stemmer_classname)
-        except AttributeError:
-            raise LookupError(f"Stemmer is not available for language {language}.")
+        except AttributeError as e:
+            raise LookupError(f"Stemmer is not available for language {language}.") from e
         self._stemmer = stemmer_class().stem
 
     def __call__(self, word):

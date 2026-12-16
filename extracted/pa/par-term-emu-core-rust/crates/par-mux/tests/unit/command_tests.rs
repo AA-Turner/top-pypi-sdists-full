@@ -318,20 +318,9 @@ fn new_session_flat_names_are_unchanged() {
             command: None,
         }
     );
-    assert_eq!(
-        parse_command("new-session -s").expect("parses"),
-        MuxCommand::NewSession {
-            restore_start_command: false,
-            name: None,
-            env: vec![],
-            workspace: None,
-            window_name: None,
-            start_dir: None,
-            cols: None,
-            rows: None,
-            command: None,
-        }
-    );
+    // PM-019: a bare value flag is a usage error, not a silent default.
+    let err = parse_command("new-session -s").unwrap_err();
+    assert!(err.contains("-s requires a value"), "{err}");
     // An unquoted value keeps the flat scan's verbatim bytes: a bare
     // backslash is part of the name, not an escape.
     assert_eq!(
@@ -2122,6 +2111,30 @@ fn parse_line_routes_hook_reports_and_control_commands() {
     );
 }
 
+/// PM-038: the echoed verb is bounded — a misfed 1 MiB line cost a 1 MiB
+/// error reply in whatever agent context captured it. The truncation keeps
+/// the head of the value and names its full byte length.
+#[test]
+fn an_unknown_command_echo_is_bounded() {
+    let meg = "[".repeat(1_000_000);
+    let Err(err) = parse_line(&meg) else {
+        panic!("an unknown command is a parse error");
+    };
+    assert!(
+        err.len() < 400,
+        "a 1 MiB line must not echo megabytes: {} bytes",
+        err.len()
+    );
+    assert!(err.contains("(1000000 bytes total)"), "{err}");
+    assert!(err.starts_with("unknown command: [[[["), "{err}");
+    // A multibyte verb truncates on a char boundary.
+    let wide = "日".repeat(100);
+    let Err(err) = parse_line(&wide) else {
+        panic!("an unknown command is a parse error");
+    };
+    assert!(err.contains("bytes total"), "{err}");
+}
+
 // --- Workspaces ---
 
 #[test]
@@ -2939,6 +2952,53 @@ fn parses_show_notification() {
         .any(|l| l == "show-notification"));
 }
 
+/// IMP-004: the cap cut sits at a grapheme-cluster boundary. The report's
+/// title (78 A's, then a ZWJ family emoji straddling the 80th code point)
+/// dropped the partial cluster whole instead of ending in a dangling
+/// U+200D every toast renders.
+#[test]
+fn show_notification_truncates_at_a_grapheme_boundary() {
+    let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{200D}\u{1F466}";
+    let MuxCommand::ShowNotification { title, .. } = parse_command(&format!(
+        "show-notification {}{family}{family}",
+        "A".repeat(78)
+    ))
+    .expect("parsed") else {
+        panic!("variant");
+    };
+    assert!(
+        title.chars().count() <= NOTIFICATION_TITLE_MAX,
+        "cap holds: {}",
+        title.chars().count()
+    );
+    assert!(
+        !title.ends_with('\u{200d}'),
+        "no dangling joiner: {title:?}"
+    );
+    assert!(title.ends_with('A'), "partial cluster dropped whole");
+
+    let MuxCommand::ShowNotification { body, .. } =
+        parse_command(&format!("show-notification -b {} t", family.repeat(50))).expect("parsed")
+    else {
+        panic!("variant");
+    };
+    assert_eq!(
+        body.chars().count(),
+        34 * family.chars().count(),
+        "whole clusters at or before the 240 cap"
+    );
+    assert!(!body.ends_with('\u{200d}'));
+
+    // One cluster longer than the cap rides whole rather than emptying
+    // the field into a spurious "requires a title".
+    let MuxCommand::ShowNotification { title, .. } =
+        parse_command(&format!("show-notification A{}", "\u{200d}".repeat(100))).expect("parsed")
+    else {
+        panic!("variant");
+    };
+    assert_eq!(title.chars().count(), 101);
+}
+
 #[test]
 fn parses_the_pane_stream_verbs() {
     assert_eq!(
@@ -3724,15 +3784,16 @@ fn flag_spelled_value_is_read_once() {
     );
 }
 
-/// `split_leading_flags` compares raw words: a quoted `'-u'` NAME is the
-/// name, not `set-environment`'s unset flag.
+/// `split_leading_flags` compares raw words: a quoted `'_u'` NAME is the
+/// name, not a flag value — and PM-031's portable grammar accepts it
+/// (underscore first).
 #[test]
 fn leading_flags_read_a_quoted_flag_word_as_the_tail() {
     assert_eq!(
-        parse_command("set-environment -t $1 '-u' v").unwrap(),
+        parse_command("set-environment -t $1 '_u' v").unwrap(),
         MuxCommand::SetEnvironment {
             session: Target::Id(SessionId(1)),
-            name: "-u".into(),
+            name: "_u".into(),
             value: Some("v".into()),
         }
     );
@@ -4180,4 +4241,149 @@ fn names_spelled_like_ids_are_refused() {
 fn worktree_create_refuses_a_valueless_base() {
     let err = parse_command("worktree-create -c /tmp/r -b nb --base").unwrap_err();
     assert!(err.contains("--base requires a value"), "{err}");
+}
+
+/// PM-034: an unterminated quote is a usage error, not a silent
+/// end-of-line close that swallows the following flags into the name.
+#[test]
+fn an_unterminated_quote_is_refused() {
+    let err = parse_command("new-session -d -s 'proj -c /tmp").unwrap_err();
+    assert!(err.contains("unterminated quote"), "{err}");
+    // The embedded-quote idiom still parses: the quotes balance.
+    assert!(parse_command("new-session -d -s 'it'\\''s'").is_ok());
+    // Double quotes balance the same way, and a backslash escapes a quote.
+    assert!(parse_command("rename-session -t s1 \"x\"").is_ok());
+    assert!(parse_command("send-keys -t %0 -H 61 62").is_ok());
+}
+
+/// The raw rest-of-line tails are data, not grammar: their quotes are
+/// literal, so an ordinary apostrophe parses. Found as a 0.100.0
+/// regression by par-term's pin bump (rename-window "it's docs" refused
+/// as "unterminated quote"); respawn-pane's shell line and
+/// show-notification's title carry the same exposure, and the
+/// quoted-grammar payloads (set-buffer's shell_split, rename-session's
+/// single quoted word) keep the gate — there a quote is escapable
+/// syntax, so an unbalanced one is a real error.
+#[test]
+fn a_raw_tail_apostrophe_is_data_not_a_quote_error() {
+    // rename-window's name is raw: the apostrophe stays literal.
+    let cmd = parse_command("rename-window -t @5 it's docs").unwrap();
+    assert!(
+        matches!(&cmd, MuxCommand::RenameWindow { name, .. } if name == "it's docs"),
+        "the name keeps its apostrophe: {cmd:?}"
+    );
+    // respawn-pane's command line is raw (flags still gated).
+    let cmd = parse_command("respawn-pane -k -t %3 echo it's done").unwrap();
+    assert!(
+        matches!(&cmd, MuxCommand::RespawnPane { command: Some(c), .. } if c == "echo it's done"),
+        "the respawn command keeps its apostrophe: {cmd:?}"
+    );
+    // show-notification's title is raw.
+    let cmd = parse_command("show-notification it's done").unwrap();
+    assert!(
+        matches!(&cmd, MuxCommand::ShowNotification { title, .. } if title == "it's done"),
+        "the title keeps its apostrophe: {cmd:?}"
+    );
+    // The gate still judges the grammar head: an unclosed quote among the
+    // flags refuses on every raw-tail command.
+    let err = parse_command("rename-window -t 'proj docs").unwrap_err();
+    assert!(err.contains("unterminated quote"), "{err}");
+    let err = parse_command("respawn-pane -c 'unclosed -t %3 echo hi").unwrap_err();
+    assert!(err.contains("unterminated quote"), "{err}");
+    let err = parse_command("show-notification -b 'body over").unwrap_err();
+    assert!(err.contains("unterminated quote"), "{err}");
+    // Quoted-grammar payloads keep the gate: a bare unbalanced apostrophe
+    // in set-buffer's positional payload is still a grammar error, while
+    // the balanced form parses.
+    let err = parse_command("set-buffer don't").unwrap_err();
+    assert!(err.contains("unterminated quote"), "{err}");
+    assert!(parse_command("set-buffer \"don't\"").is_ok());
+}
+
+/// PM-019: a value-taking flag at end of line is a usage error, not a
+/// silently-dropped flag that still creates the object.
+#[test]
+fn a_value_flag_at_end_of_line_requires_a_value() {
+    for line in [
+        "new-session -d -s",
+        "new-session -d -x",
+        "new-session -d -y",
+        "new-session -d -c",
+        "new-session -d -n",
+        "split-window -d -t %0 -p",
+        "new-window -d -t %0 -n",
+        "new-session -d -e",
+    ] {
+        let err = parse_command(line).unwrap_err();
+        let flag = line.split_whitespace().last().unwrap();
+        assert!(
+            err.contains("requires a value") && err.contains(flag),
+            "{line}: {err}"
+        );
+    }
+    // A value present still parses.
+    assert!(parse_command("new-session -d -s work").is_ok());
+    // A value flag after `--` belongs to the tail and is not a flag.
+    assert!(parse_command("new-session -d -- -s").is_ok());
+}
+
+/// PM-031: set-environment names outside the portable grammar
+/// `[A-Za-z_][A-Za-z0-9_]*` are refused — a name no shell can address is
+/// useless, and control bytes in a name reach terminals through the
+/// child's `env`.
+#[test]
+fn set_environment_names_use_the_portable_grammar() {
+    for name in [
+        "A B",
+        "1ABC",
+        "-x",
+        "a$(id)",
+        "a\x1b]0;PWN\x07b",
+        "",
+        "A=B",
+        "a\nb",
+    ] {
+        let err = parse_command(&format!("set-environment -t $0 {name:?} v"))
+            .err()
+            .unwrap_or_else(|| panic!("{name:?} must be refused"));
+        assert!(
+            err.contains("invalid environment variable name"),
+            "{name:?}: {err}"
+        );
+    }
+    // The portable grammar accepts the everyday shapes.
+    for name in ["LC_ALL", "_private", "a1", "PATH"] {
+        assert!(
+            parse_command(&format!("set-environment -t $0 {name} v")).is_ok(),
+            "{name} is a portable name"
+        );
+    }
+}
+
+/// IMP-007: a token that carries key-name grammar but names no key is an
+/// error, not literal typing — a typo'd `C-xyz`/`F99` used to be typed
+/// into the pane verbatim with rc 0. Valid key names and ordinary words
+/// are unchanged; `-l` still types anything.
+#[test]
+fn send_keys_refuses_key_name_shaped_tokens_that_name_no_key() {
+    let bad = |token: &str| {
+        let err = parse_command(&format!("send-keys -t %0 {token}"))
+            .expect_err("key-name-shaped garbage must refuse");
+        assert!(
+            err.starts_with("unknown key: "),
+            "the refusal names the token: {err}"
+        );
+    };
+    bad("C-xyz");
+    bad("C-");
+    bad("M-C-x");
+    bad("F99");
+    // `NoSuchKey` and `Entr` carry no key-name grammar: ordinary words
+    // stay literal (the card's refusal set is the C-/M-/S-/F<number>
+    // shapes only).
+    assert!(parse_command("send-keys -t %0 NoSuchKey").is_ok());
+    // Valid names, ordinary words, and literals are unchanged.
+    assert!(parse_command("send-keys -t %0 C-c").is_ok());
+    assert!(parse_command("send-keys -t %0 Entr hello").is_ok());
+    assert!(parse_command("send-keys -t %0 -l 'C-xyz F99'").is_ok());
 }

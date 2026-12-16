@@ -9,6 +9,7 @@ import shutil
 import sys
 import tempfile
 import textwrap
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import viztracer
@@ -31,6 +32,26 @@ class TestReportBuilder(BaseTmpl):
             rb.save(s)
             result2 = s.getvalue()
         self.assertEqual(result1, result2)
+
+    def test_bytes_serializer(self) -> None:
+        def dumps(data: dict) -> bytes:
+            return json.dumps(data, ensure_ascii=False).encode("utf-8")
+
+        serializer = SimpleNamespace(__name__="custom_json", dumps=dumps)
+        data = {"traceEvents": [], "label": "café </script>"}
+        with patch("viztracer.report_builder.json", serializer):
+            for minimize_memory in (False, True):
+                with self.subTest(minimize_memory=minimize_memory):
+                    rb = ReportBuilder(data, verbose=0, minimize_memory=minimize_memory)
+                    output = io.StringIO()
+                    rb.save(output)
+                    self.assertEqual(
+                        json.loads(output.getvalue())["label"], data["label"]
+                    )
+
+            html = io.StringIO()
+            ReportBuilder(data, verbose=0).generate_report(html, output_format="html")
+            self.assertIn(r"café <\/script>", html.getvalue())
 
     def test_nonexist_directory(self):
         with tempfile.TemporaryDirectory() as tmpdir:

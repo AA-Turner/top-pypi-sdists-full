@@ -1,7 +1,30 @@
+# Copyright (C) 2022 - 2026 Synopsys, Inc. and ANSYS, Inc. All rights reserved.
+# SPDX-License-Identifier: MIT
+#
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
 """Solder ball property."""
+
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Tuple
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from ansys.edb.core.typing import ValueLike
@@ -11,15 +34,15 @@ import ansys.api.edb.v1.solder_ball_property_pb2 as solder_ball_property_pb2
 from ansys.api.edb.v1.solder_ball_property_pb2_grpc import SolderBallPropertyServiceStub
 import google.protobuf.empty_pb2 as empty_pb2
 
-from ansys.edb.core.definition.padstack_def_data import SolderballPlacement, SolderballShape
+from ansys.edb.core.definition.padstack_def_data import SolderballPlacement
+from ansys.edb.core.definition.padstack_def_data import SolderballShape
 from ansys.edb.core.inner import ObjBase
-from ansys.edb.core.inner.messages import (
-    edb_obj_message,
-    string_property_message,
-    value_message,
-    value_property_message,
-)
-from ansys.edb.core.session import StubAccessor, StubType
+from ansys.edb.core.inner.messages import edb_obj_message
+from ansys.edb.core.inner.messages import string_property_message
+from ansys.edb.core.inner.messages import value_message
+from ansys.edb.core.inner.messages import value_property_message
+from ansys.edb.core.session import StubAccessor
+from ansys.edb.core.session import StubType
 from ansys.edb.core.utility.value import Value
 
 
@@ -58,7 +81,7 @@ class SolderBallProperty(ObjBase):
     def height(self, height: ValueLike):
         self.__stub.SetHeight(value_property_message(self, value_message(height)))
 
-    def get_diameter(self) -> Tuple[Value, Value]:
+    def get_diameter(self) -> tuple[Value, Value]:
         """Get the diameter parameters of the solder ball property.
 
         Returns

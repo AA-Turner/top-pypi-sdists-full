@@ -9,7 +9,8 @@ from typing import Any
 from ... import errors
 from ....foundation.durable.durable import file_lock, now_iso, write_text_atomic
 from ..journal.journal import Journal
-from ..journal.paths import default_root
+from ....foundation.outbox_root import get_shared_outbox_root
+from ..journal.paths import default_root  # noqa: F401 -- the front door's name for it
 from ..journal.spill.spill import count_spilled
 
 OFFLINE_DIRNAME = "offline"
@@ -55,7 +56,7 @@ def update_mapping(directory: str | os.PathLike, key: str, fields: dict, *, shou
 
 def search_places(root: str | os.PathLike | None = None) -> list[Path]:
     """Where :func:`find_offline_dirs` looks under ``root``, for messages."""
-    base = Path(root).expanduser() if root is not None else default_root()
+    base = Path(root).expanduser() if root is not None else get_shared_outbox_root()
     return [base / OFFLINE_DIRNAME, base / "rank-*" / OFFLINE_DIRNAME, base]
 
 
@@ -64,7 +65,7 @@ def find_offline_dirs(root: str | os.PathLike | None = None) -> list[Path]:
     (its ``offline/`` and every rank's ``rank-*/offline/``: a torchrun/SLURM rank's own
     outbox, or a queue recorded by an SDK that put offline runs there). Default: this
     machine's outbox root."""
-    base = Path(root).expanduser() if root is not None else default_root()
+    base = Path(root).expanduser() if root is not None else get_shared_outbox_root()
     if read_manifest(base) is not None:
         return [base]
     parents = [base / OFFLINE_DIRNAME, *sorted(base.glob(f"rank-*/{OFFLINE_DIRNAME}")), base]
@@ -151,6 +152,7 @@ def amend(
             if project is not None:
                 create.pop("path", None)  # re-resolved from the slugs at sync
                 create["project"] = project
+                _drop_session_home(create)
                 if experiment is None:
                     create.pop("experiment", None)
                     create.pop("question", None)
@@ -173,5 +175,74 @@ def amend(
                 journal._retry_failed_locked(op.get("op_id"), run_ref=None, waits_for_run=None, should_restart_clock=True)
             changed += 1
     return changed
+
+
+def _drop_session_home(create: dict) -> None:
+    """A project named at `probe sync --project` is the person's own (an explicit home, never recorded in metadata):
+    a chat's project `probe session home set` fixed in before (`waiting_creates.fix_session_home`) leaves no trace."""
+    from ...client import HOME_MARK_KEYS
+
+    body = create.get("body")
+    metadata = body.get("metadata") if isinstance(body, dict) else None
+    if isinstance(metadata, dict):
+        body["metadata"] = {key: value for key, value in metadata.items() if key not in HOME_MARK_KEYS}
+
+
+def bind_offline_waiting_runs(session_id: str) -> None:
+    """Fix the chat's project, if one is set now, into each of its offline waiting runs' queued creates
+    (`bind_waiting_create`) and take each bound one off the chat's waiting list: it waits for `probe sync` now, not
+    for the chat. `probe session home set` calls it, and the producer after listing a new one (a project set between
+    its queued create and its listing). Never raises."""
+    from ... import session_marker
+
+    try:
+        record = session_marker.read_run_home(session_id)
+        if record is None:
+            return
+        for entry in session_marker.read_waiting_runs(session_id):
+            if entry.get("offline") and bind_waiting_create(entry["queue"], entry["op"], record):
+                session_marker.remove_waiting_run(session_id, entry["ref"])
+    except Exception:  # noqa: BLE001 -- `probe sync` binds it at delivery instead
+        pass
+
+
+#: How long `bind_waiting_create` waits for a `probe sync` holding the queue's drain lock before leaving the run to it.
+BIND_LOCK_WAIT_S = 2.0
+
+
+def bind_waiting_create(directory: str | os.PathLike, op_name: str, record: dict) -> bool:
+    """`probe session home set` for an offline run waiting for its chat's project (daemon-files-runs B4, D19): the
+    chat's project ``record`` is fixed into its queued create (``op_name`` in ``ops/``), written and fsynced, and
+    nothing is sent: `probe sync` sends it there later, as an online run's first send binds the project set first.
+    Only a project set on the server and team the run was recorded for (its manifest), and only a create no project
+    is fixed in yet. Under the queue's drain lock (waiting up to BIND_LOCK_WAIT_S for a `probe sync`, which binds it
+    itself if it holds on longer) and the append lock `amend` rewrites under; the run's own writer only appends and
+    never rewrites its create. True when bound; never raises."""
+    from ...settings.hosted import is_same_service
+    from ..ops.waiting_creates import fix_session_home
+    from ..ops.ops import HOME_OF_SESSION_KEY, WAITING_CREATE_KIND
+
+    try:
+        manifest = read_manifest(directory) or {}
+        team = record.get("customer_id")
+        if not manifest.get("base_url") or not is_same_service(record["base_url"], manifest["base_url"]) or (
+                team and manifest.get("customer_id") not in (None, team)):
+            return False
+        journal = Journal(directory)
+        path = journal.ops_dir / os.path.basename(op_name)
+        # A `probe sync` holding the drain lock past BIND_LOCK_WAIT_S raises `AppendLockBusy`: it sends the run and
+        # binds it itself.
+        with file_lock(journal.drain_lock, timeout=BIND_LOCK_WAIT_S), file_lock(journal.append_lock):
+            op = json.loads(path.read_text())
+            create = op.get("create") if isinstance(op, dict) else None
+            if op.get("kind") != WAITING_CREATE_KIND or not isinstance(create, dict) or create.get("project") \
+                    or not create.get(HOME_OF_SESSION_KEY):
+                return False
+            fix_session_home(op, record, path)
+            return True
+    except Exception:  # noqa: BLE001 -- `probe sync` binds it at delivery instead
+        return False
+
+
 from probe.sdk.delivery.offline.offline import CREATE_KINDS, MANIFEST_LOCK_NAME, MANIFEST_NAME, MANIFEST_SCHEMA  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.failures.auto_retries import FIRST_REFUSED_KEY, KEEPS_FIRST_REFUSAL_KEY  # noqa: E402 -- pieces need each other; the front door loads this one first

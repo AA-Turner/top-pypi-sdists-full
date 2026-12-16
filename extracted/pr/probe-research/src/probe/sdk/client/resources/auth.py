@@ -200,6 +200,17 @@ class AuthMixin:
         so far stops at its next request."""
         return self.transport.post(f"/v1/runs/{run_id}/tokens/revoke", json_body={})
 
+    def end_run_token(self, run_id: str, *, session_id: str, write_epoch: int) -> dict:
+        """``POST /v1/runs/{id}/tokens/end`` (audit 12-13 T3b): the run token this client sends stops, when this
+        job (its lease ``session_id`` on ``write_epoch``) was the run's last writer. ``{"result": ...}``; sent once."""
+        from ...delivery.transport.deadlines import disable_retries
+
+        with disable_retries():
+            return self.transport.post(
+                f"/v1/runs/{run_id}/tokens/end",
+                json_body={"session_id": str(session_id), "write_epoch": int(write_epoch)},
+            ) or {}
+
     def run_token_state(self, run_id: str) -> dict:
         """``GET /v1/runs/{id}/tokens`` -- when this run's tokens expire. Never a token."""
         return self.transport.get(f"/v1/runs/{run_id}/tokens")

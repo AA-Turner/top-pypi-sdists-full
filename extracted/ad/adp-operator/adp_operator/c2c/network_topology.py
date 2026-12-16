@@ -4,7 +4,6 @@ import logging
 import threading
 import time
 import uuid
-from collections import deque
 from collections.abc import Callable
 from typing import Optional
 
@@ -488,116 +487,6 @@ class C2CNetworkTopology:
                 for instance_id, node in self.nodes.items()
                 if instance_id in allowed
             ]
-
-    def lookup_routes(
-        self, source_instance_id: str, identifier: str,
-    ) -> dict:
-        """从当前拓扑快照返回路径；不触发新的全网探测。"""
-        if not isinstance(source_instance_id, str) or not source_instance_id:
-            raise ValueError("source_instance_id 必须是非空字符串")
-        if not isinstance(identifier, str) or not identifier:
-            raise ValueError("identifier 必须是非空字符串")
-        with self.lock:
-            nodes = {
-                instance_id: dict(node)
-                for instance_id, node in self.nodes.items()
-            }
-            virtual_links = {
-                key: dict(link) for key, link in self.virtual_links.items()
-            }
-            revision = self._revision
-            complete = self._complete
-        (
-            adjacency,
-            generations,
-            edge_routes,
-            graph_complete,
-        ) = self._parent_graph(nodes, virtual_links)
-        complete = (
-            complete
-            and graph_complete
-            and source_instance_id in adjacency
-        )
-
-        previous: dict[str, str | None] = {source_instance_id: None}
-        pending = (
-            deque([source_instance_id])
-            if source_instance_id in adjacency else deque()
-        )
-        while pending:
-            current = pending.popleft()
-            for neighbor in sorted(adjacency.get(current, ())):
-                if neighbor in previous:
-                    continue
-                previous[neighbor] = current
-                pending.append(neighbor)
-
-        def parent_path_to(target: str) -> list[str] | None:
-            if target not in previous:
-                return None
-            path = []
-            current = target
-            while current is not None:
-                path.append(current)
-                current = previous[current]
-            return list(reversed(path))
-
-        def expand_parent_path(path: list[str] | None) -> list[str] | None:
-            if path is None:
-                return None
-            route = [path[0]]
-            for left, right in zip(path, path[1:]):
-                route.extend(edge_routes.get((left, right), ()))
-                route.append(right)
-            return route
-
-        routes = []
-        for member_instance_id, generation in generations.items():
-            if identifier not in {
-                generation.get("operator_name"), member_instance_id,
-            }:
-                continue
-            parent_path = parent_path_to(generation["parent_instance_id"])
-            route = expand_parent_path(parent_path)
-            if route is None:
-                continue
-            route.append(member_instance_id)
-            routes.append({
-                "node_id": generation["node_id"],
-                "operator_name": generation.get("operator_name"),
-                "instance_id": member_instance_id,
-                "weight": generation.get("weight", "medium"),
-                "connection_count": generation.get("connection_count", 0),
-                "route": route,
-            })
-        if not routes:
-            for parent_instance_id, node in nodes.items():
-                if identifier not in {
-                    parent_instance_id,
-                    node.get("node_id"),
-                }:
-                    continue
-                route = expand_parent_path(parent_path_to(parent_instance_id))
-                if route is None:
-                    continue
-                routes.append({
-                    "node_id": node.get("node_id") or parent_instance_id,
-                    "operator_name": node.get("operator_name"),
-                    "instance_id": parent_instance_id,
-                    "weight": node.get("weight", "medium"),
-                    "connection_count": node.get("connection_count", 0),
-                    "route": route,
-                })
-        routes.sort(key=lambda item: (
-            {"high": 0, "medium": 1, "low": 2}.get(item["weight"], 1),
-            len(item["route"]),
-            item["instance_id"],
-        ))
-        return {
-            "routes": routes,
-            "topology_revision": revision,
-            "complete": complete,
-        }
 
     def relabel(self, seeds: set[str]) -> None:
         with self.lock:

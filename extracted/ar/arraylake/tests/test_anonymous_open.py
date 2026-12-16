@@ -214,3 +214,47 @@ def test_public_client_get_repo_opens_anonymously_and_its_refresh_survives_pickl
     assert refresh().access_key_id == "WORKERKEY"
     assert route.call_count == 2
     assert "Authorization" not in route.calls.last.request.headers
+
+
+VCC_PREFIX = "s3://virtual-data/era5/"
+
+
+def _open_body_with_vcc(key: str, vcc_credentials: dict[str, Any] | None) -> dict[str, Any]:
+    vcc = {"credentials": vcc_credentials, "org": "my-org", "bucket_nickname": "virtual-data", "platform": "s3", "region": "us-east-1"}
+    return _open_body(key=key) | {"virtual_chunk_credentials": {VCC_PREFIX: vcc}}
+
+
+@pytest.mark.parametrize("vcc_credentials", [_credentials("s3", "VCCKEY"), None], ids=["delegated", "anonymous-bucket"])
+def test_anonymous_get_repo_registers_server_authorized_vccs(
+    server: respx.MockRouter, logged_out: Path, monkeypatch: pytest.MonkeyPatch, vcc_credentials: dict[str, Any] | None
+) -> None:
+    server.get(OPEN_URL).respond(200, json=_open_body_with_vcc("OPENKEY", vcc_credentials))
+    opened = SimpleNamespace(set_default_commit_metadata=lambda metadata: None)
+    open_kwargs: dict[str, Any] = {}
+
+    async def open_async(storage: object, **kwargs: Any) -> SimpleNamespace:
+        open_kwargs.update(kwargs)
+        return opened
+
+    monkeypatch.setattr(client_module, "_get_icechunk_storage_obj", lambda **kwargs: object())
+    monkeypatch.setattr(client_module.IcechunkRepository, "open_async", open_async)
+
+    assert Client(URL).get_repo("my-org/my-repo") is opened
+    assert set(open_kwargs["config"].virtual_chunk_containers) == {VCC_PREFIX}
+    assert open_kwargs["authorize_virtual_chunk_access"]
+
+
+def test_anonymous_vcc_refresh_goes_through_open_and_survives_pickling(server: respx.MockRouter, logged_out: Path) -> None:
+    """bucket-credentials needs a login, so a worker refreshes an anonymous repo's VCC through /open."""
+    route = server.get(OPEN_URL).respond(200, json=_open_body_with_vcc("OPENKEY", _credentials("s3", "FRESHVCCKEY")))
+    client = AsyncClient(URL, cache_credentials=False)
+    vcc = OpenRepoResponse.model_validate(_open_body_with_vcc("OPENKEY", _credentials("s3", "VCCKEY"))).virtual_chunk_credentials[
+        VCC_PREFIX
+    ]
+
+    refresh = client._maybe_get_vcc_credential_refresh_func(vcc, "my-org", "my-repo", VCC_PREFIX, anonymous=True)
+    assert refresh is not None
+
+    assert pickle.loads(pickle.dumps(refresh))().access_key_id == "FRESHVCCKEY"
+    assert route.call_count == 1
+    assert "Authorization" not in route.calls.last.request.headers

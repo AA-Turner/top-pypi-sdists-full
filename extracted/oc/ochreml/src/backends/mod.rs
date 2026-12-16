@@ -11,6 +11,8 @@ pub mod cuda_primitives;
 pub(crate) mod cuda_rnn_ptx;
 #[cfg(feature = "cuda-dynamic")]
 pub mod cudnn;
+#[cfg(feature = "cuda-dynamic")]
+pub mod nccl;
 
 #[cfg(feature = "wgpu-backend")]
 pub mod wgpu_gpu;
@@ -18,6 +20,8 @@ pub mod wgpu_gpu;
 pub mod wgpu_nn;
 #[cfg(feature = "wgpu-backend")]
 pub mod wgpu_primitives;
+#[cfg(feature = "wgpu-backend")]
+pub mod wgpu_quant;
 
 #[cfg(feature = "tpu-pjrt")]
 pub mod tpu;

@@ -4,13 +4,12 @@ use chrono::Utc;
 
 use crate::{
     DynamicReturnable, EvaluationDetails, ExperimentEvaluationOptions, LayerEvaluationOptions,
-    PersistentStorage, SpecStore, StickyValues,
+    PersistentStorage, StickyValues,
     evaluation::evaluation_types::{
         BaseEvaluation, ExperimentEvaluation, ExtraExposureInfo, LayerEvaluation,
     },
     interned_string::InternedString,
     log_d, make_sticky_value_from_experiment, make_sticky_value_from_layer,
-    observability::ops_stats::OpsStatsForInstance,
     spec_store::SpecStoreData,
     statsig_types::{Experiment, Layer},
     user::StatsigUserInternal,
@@ -31,8 +30,8 @@ impl PersistentValuesManager {
         manager: &'a Option<Arc<PersistentValuesManager>>,
         user: &'a StatsigUserInternal,
         options: &'a LayerEvaluationOptions,
-        spec_store: &Arc<SpecStore>,
-        _ops_stats: &Arc<OpsStatsForInstance>,
+        spec_store_data: &SpecStoreData,
+        allow_save: bool,
         details: EvaluationDetails,
         result: Option<EvaluatorResult>,
     ) -> (Option<EvaluatorResult>, EvaluationDetails) {
@@ -50,12 +49,11 @@ impl PersistentValuesManager {
             }
         };
 
-        let spec_store_data = spec_store.load_data();
-
         let (result, details) = manager.try_apply_sticky_value_to_raw_layer_impl(
             user,
             options,
-            &spec_store_data,
+            spec_store_data,
+            allow_save,
             details,
             result,
         );
@@ -67,6 +65,7 @@ impl PersistentValuesManager {
         manager: &'a Option<Arc<PersistentValuesManager>>,
         user: &'a StatsigUserInternal,
         options: &'a ExperimentEvaluationOptions,
+        allow_save: bool,
         details: EvaluationDetails,
         result: Option<EvaluatorResult>,
     ) -> (Option<EvaluatorResult>, EvaluationDetails) {
@@ -84,8 +83,9 @@ impl PersistentValuesManager {
             }
         };
 
-        let (result, details) =
-            manager.try_apply_sticky_value_to_raw_experiment_impl(user, options, details, result);
+        let (result, details) = manager.try_apply_sticky_value_to_raw_experiment_impl(
+            user, options, allow_save, details, result,
+        );
 
         (Some(result), details)
     }
@@ -94,6 +94,7 @@ impl PersistentValuesManager {
         &self,
         user: &'a StatsigUserInternal,
         options: &'a ExperimentEvaluationOptions,
+        allow_save: bool,
         curr_details: EvaluationDetails,
         curr_result: EvaluatorResult,
     ) -> (EvaluatorResult, EvaluationDetails) {
@@ -136,7 +137,7 @@ impl PersistentValuesManager {
             return (sticky_result, sticky_details);
         }
 
-        if curr_result.is_experiment_active && curr_result.is_experiment_group {
+        if allow_save && curr_result.is_experiment_active && curr_result.is_experiment_group {
             let new_sticky_value =
                 Self::make_sticky_value_from_evaluation_result(&curr_result, curr_details.lcut);
 
@@ -152,6 +153,7 @@ impl PersistentValuesManager {
         user: &'a StatsigUserInternal,
         options: &'a LayerEvaluationOptions,
         spec_store_data: &'a SpecStoreData,
+        allow_save: bool,
         curr_details: EvaluationDetails,
         curr_result: EvaluatorResult,
     ) -> (EvaluatorResult, EvaluationDetails) {
@@ -200,7 +202,7 @@ impl PersistentValuesManager {
             return (sticky_result, sticky_details);
         }
 
-        if curr_result.is_experiment_active && curr_result.is_experiment_group {
+        if allow_save && curr_result.is_experiment_active && curr_result.is_experiment_group {
             let new_sticky_value =
                 Self::make_sticky_value_from_evaluation_result(&curr_result, curr_details.lcut);
 
@@ -250,6 +252,7 @@ impl PersistentValuesManager {
 
             unsupported: false,
             blob_unavailable: false,
+            pending_lazy_dynamic_config: None,
             is_in_layer: false,
             rule_id_suffix: None,
             override_reason: None,
@@ -287,6 +290,7 @@ impl PersistentValuesManager {
         manager: &'a Option<Arc<PersistentValuesManager>>,
         user: &'a StatsigUserInternal,
         options: &'a ExperimentEvaluationOptions,
+        allow_save: bool,
         curr_experiment: Experiment,
     ) -> Experiment {
         let manager = match manager {
@@ -294,13 +298,19 @@ impl PersistentValuesManager {
             None => return curr_experiment,
         };
 
-        manager.try_apply_sticky_value_to_experiment_impl(user, options, curr_experiment)
+        manager.try_apply_sticky_value_to_experiment_impl(
+            user,
+            options,
+            allow_save,
+            curr_experiment,
+        )
     }
 
     fn try_apply_sticky_value_to_experiment_impl<'a>(
         &self,
         user: &'a StatsigUserInternal,
         options: &'a ExperimentEvaluationOptions,
+        allow_save: bool,
         curr_experiment: Experiment,
     ) -> Experiment {
         // 1. Check if the caller requested sticky, if not, delete and return current
@@ -345,7 +355,7 @@ impl PersistentValuesManager {
             .and_then(|e| e.is_user_in_experiment)
             .unwrap_or_default();
 
-        if is_in_experiment && is_experiment_active {
+        if allow_save && is_in_experiment && is_experiment_active {
             let new_sticky_value = match make_sticky_value_from_experiment(&curr_experiment) {
                 Some(sticky_value) => sticky_value,
                 None => return curr_experiment,
@@ -362,8 +372,8 @@ impl PersistentValuesManager {
         manager: &'a Option<Arc<PersistentValuesManager>>,
         user: &'a StatsigUserInternal,
         options: &'a LayerEvaluationOptions,
-        spec_store: &Arc<SpecStore>,
-        _ops_stats: &Arc<OpsStatsForInstance>,
+        spec_store_data: &SpecStoreData,
+        allow_save: bool,
         curr_layer: Layer,
     ) -> Layer {
         let manager = match manager {
@@ -371,9 +381,13 @@ impl PersistentValuesManager {
             None => return curr_layer,
         };
 
-        let data = spec_store.load_data();
-
-        manager.try_apply_sticky_value_to_layer_impl(user, options, &data, curr_layer)
+        manager.try_apply_sticky_value_to_layer_impl(
+            user,
+            options,
+            spec_store_data,
+            allow_save,
+            curr_layer,
+        )
     }
 
     fn try_apply_sticky_value_to_layer_impl<'a>(
@@ -381,6 +395,7 @@ impl PersistentValuesManager {
         user: &'a StatsigUserInternal,
         options: &'a LayerEvaluationOptions,
         spec_store_data: &'a SpecStoreData,
+        allow_save: bool,
         curr_layer: Layer,
     ) -> Layer {
         // Logic is similar to the experiment flow, but we need to be sure to check if the sticky experiment is still active using the spec store data
@@ -420,7 +435,7 @@ impl PersistentValuesManager {
             .and_then(|e| e.is_user_in_experiment)
             .unwrap_or_default();
 
-        if is_in_experiment && is_experiment_active {
+        if allow_save && is_in_experiment && is_experiment_active {
             let new_sticky_value = match make_sticky_value_from_layer(&curr_layer) {
                 Some(sticky_value) => sticky_value,
                 None => return curr_layer,

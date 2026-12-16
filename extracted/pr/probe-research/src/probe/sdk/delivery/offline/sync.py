@@ -135,6 +135,7 @@ def sync_dir(
     dropped_lineage = _drop_untaken_lineage(journal, client)
     started = time.monotonic()
     report = _drain_while_moving(journal, client)
+    _explain_chat_waits(report, directory)
     # A list queued after that check (a recovery elsewhere) was dropped at
     # delivery instead (`lineage_gate`): counted with the rest.
     for feature, count in _take_gated(directory).items():
@@ -181,6 +182,33 @@ def sync_dir(
         "seconds": round(time.monotonic() - started, 3),
         "clean": report.clean and state["state"] == "synced" and not dropped and not unmergeable,
     }
+
+
+def _explain_chat_waits(report: "DrainReport", directory: Path) -> None:
+    """A run recorded offline in a chat with a filer before the chat had a project (daemon-files-runs B4) stays
+    queued while it has none: the drain's hold becomes one line saying why and the fix. Its project set for another
+    Probe server or team, or a chat that is not on this machine (a folder copied off the node it ran on), can't be
+    fixed by that chat here, so the line leads with naming its project here (`--project`, `amend`); else it names
+    the fix the run's own line named (`describe_waiting_fix`), then `--project`."""
+    from ... import session_marker
+    from ..ops.awaited import get_session_home_wait
+    from ..ops.waiting_creates import describe_home_elsewhere_fix
+    from .deferred import describe_waiting_fix
+
+    name_it = f"`probe sync {directory} --project <slug>`"
+    for session_id in sorted(report.chat_homes):
+        waits = get_session_home_wait(session_id)
+        report.errors = [error for error in report.errors if waits not in error]
+        if report.chat_homes[session_id] is not None:
+            line = f"{describe_home_elsewhere_fix(session_id, name_it)}."
+        elif session_marker.session_state(session_id) is None:
+            line = (f"this run waits for the project of chat {session_id}, which is not on this machine, so nothing "
+                    f"here sets it. Name its project here: {name_it}; or `probe sync` it on the machine that chat "
+                    "runs on, once its project is set.")
+        else:
+            line = (f"this run waits for the project of chat {session_id}, which is not set yet: "
+                    f"{describe_waiting_fix(session_id)}; then `probe sync` again. Or name it here: {name_it}.")
+        report.errors.append(line)
 
 
 #: The most drain passes one `probe sync` makes: each pass after the first needs a slice moved or a write delivered,

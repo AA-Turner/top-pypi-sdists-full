@@ -9,4 +9,5 @@ mod raw_json_tests;
 mod rkyv_value_direct_tests;
 mod rkyv_value_tests;
 
+mod compiled_tests;
 mod manual_layer_output_tests;

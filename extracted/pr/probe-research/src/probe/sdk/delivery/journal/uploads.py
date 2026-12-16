@@ -77,13 +77,26 @@ def need_staged_bytes(path: str | Path) -> Path:
 _COPY_CHUNK_BYTES = 1 << 20
 
 
-def _publish_blob(staging: Path, final: Path, *, is_addressed: bool) -> None:
+def _publish_blob(
+    staging: Path, final: Path, *, is_addressed: bool, restage: Callable[[], object] | None = None
+) -> None:
     """Give a staging blob its address under the append lock: dropped when an addressed one already holds those
-    bytes, else renamed."""
+    bytes, else renamed. Safe to run again (`_append`'s retry after a folder was deleted): the staging copy gone
+    and the final one there is published already; both gone (the folder went with them), ``restage`` makes the
+    staging copy again from its source first."""
     if is_addressed and final.exists():
         staging.unlink(missing_ok=True)  # dedup: bytes already staged
     else:
-        os.replace(staging, final)
+        try:
+            os.replace(staging, final)
+        except FileNotFoundError:
+            if final.exists() and not staging.exists():
+                pass  # an earlier try published it
+            elif restage is None or staging.exists():
+                raise
+            else:
+                restage()
+                os.replace(staging, final)
     fsync_directory(final.parent)
 
 
@@ -257,7 +270,7 @@ class UploadQueueMixin:
         size_bytes: int | None = None
         if stage:
             staging = self.blobs_dir / f".staging-{op['op_id']}"
-            snapshot_file(src_path, staging, verbatim=verbatim)
+            snapped = self._retry_if_folder_gone(lambda: snapshot_file(src_path, staging, verbatim=verbatim))
             if inline_hash:
                 digest, size_bytes = fingerprint(str(staging))
             final = (
@@ -266,8 +279,15 @@ class UploadQueueMixin:
                 else self.blobs_dir / f"incoming-{op['op_id']}"
             )
 
+            def stage_again() -> None:
+                # Only when the staged copy went with a deleted folder: the op must carry the bytes first staged,
+                # hashed by the snapshot itself whether or not the op names a digest (an unhashed upload too).
+                if snapshot_file(src_path, staging, verbatim=verbatim) != snapped:
+                    staging.unlink(missing_ok=True)
+                    raise ValueError(f"{src_path} changed after it was staged, and its staged copy is gone")
+
             def publish() -> None:
-                _publish_blob(staging, final, is_addressed=digest is not None)
+                _publish_blob(staging, final, is_addressed=digest is not None, restage=stage_again)
 
             staged = True
         elif inline_hash:
@@ -286,29 +306,23 @@ class UploadQueueMixin:
         the copy fails (nothing left behind). A staging blob never published is swept by `gc_blobs`."""
         self._ensure()
         staging = self.blobs_dir / f".staging-{op_id}.{secrets.token_hex(8)}"
-        hasher, copied = hashlib.sha256(), 0
-        fd = os.open(staging, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
-        try:
-            with os.fdopen(fd, "wb") as stream:
-                for chunk in iter(lambda: source.read(_COPY_CHUNK_BYTES), b""):
-                    copied += len(chunk)
-                    if copied > size_bytes:
-                        break
-                    hasher.update(chunk)
-                    stream.write(chunk)
-                stream.flush()
-                os.fsync(stream.fileno())
-            if copied != size_bytes or hasher.hexdigest() != digest:
-                raise ValueError(f"the staged bytes are not the {size_bytes} bytes of sha256 {digest[:12]}")
-        except BaseException:
-            staging.unlink(missing_ok=True)
-            raise
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+        fd = self._retry_if_folder_gone(lambda: os.open(staging, flags, 0o600))
+        _copy_checked(source, fd, staging, digest=digest, size_bytes=size_bytes)
         return staging
 
-    def publish_blob(self, staging: Path, digest: str) -> None:
+    def _stage_file_again(self, path: str, staging: Path, *, digest: str, size_bytes: int) -> None:
+        """`stage_blob` of the file at ``path`` again, to the same ``staging`` name: its staged copy went with a
+        deleted folder before it was published (`_publish_blob`'s ``restage``)."""
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+        with open(path, "rb") as source:
+            _copy_checked(source, os.open(staging, flags, 0o600), staging, digest=digest, size_bytes=size_bytes)
+
+    def publish_blob(self, staging: Path, digest: str, *, restage: Callable[[], object] | None = None) -> None:
         """Give a `stage_blob` copy its address ``digest``: run under the append lock (`_append`'s
-        ``before_write``)."""
-        _publish_blob(staging, self.blobs_dir / digest, is_addressed=True)
+        ``before_write``). ``restage``: makes the copy again when it is gone (`_publish_blob`)."""
+        _publish_blob(staging, self.blobs_dir / digest, is_addressed=True, restage=restage)
+
 
     def blob_path(self, op: dict) -> Path | None:
         """Where ``op``'s staged bytes are, or None: unstaged, or it names a blob or op id that is not one plain name
@@ -393,6 +407,27 @@ class UploadQueueMixin:
                     path.unlink(missing_ok=True)
                     removed += 1
         return removed + children_removed
+
+
+def _copy_checked(source: BinaryIO, fd: int, staging: Path, *, digest: str, size_bytes: int) -> None:
+    """Copy ``source`` into the new file ``staging`` open at ``fd``, checked to be ``size_bytes`` bytes hashing to
+    ``digest``; ValueError when they differ, or the copy fails (nothing left behind)."""
+    hasher, copied = hashlib.sha256(), 0
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            for chunk in iter(lambda: source.read(_COPY_CHUNK_BYTES), b""):
+                copied += len(chunk)
+                if copied > size_bytes:
+                    break
+                hasher.update(chunk)
+                stream.write(chunk)
+            stream.flush()
+            os.fsync(stream.fileno())
+        if copied != size_bytes or hasher.hexdigest() != digest:
+            raise ValueError(f"the staged bytes are not the {size_bytes} bytes of sha256 {digest[:12]}")
+    except BaseException:
+        staging.unlink(missing_ok=True)
+        raise
 
 
 def get_hosted_blobs(op: object) -> set[str]:

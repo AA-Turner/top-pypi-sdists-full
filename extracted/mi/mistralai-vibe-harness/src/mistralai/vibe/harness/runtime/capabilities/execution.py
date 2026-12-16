@@ -237,10 +237,10 @@ class CapabilityActionExecutor(ActionExecutor):
         self, action: core_protocol.HookCallAction, revision: int
     ) -> ToolAnnotations | None:
         """The hints of the tool a tool-call Hook runs for, as its approvals carry them
-        (``describe_callback_tool``), from ``revision``, the one the Hook runs under: for
-        ``pre_tool_call`` that is the call's; for ``post_tool_call`` a refresh while the tool ran
-        may have changed the hints, or dropped the tool (None). None for the other Hooks, a
-        built-in, and a tool that declares no hint, ``"annotations": {}`` included."""
+        (``describe_callback_tool``), from ``revision``: the call's, or the Hook's own for a
+        ``post_tool_call`` Hook restored from saved state or carried by a continue-as-new. None
+        for the other Hooks, a built-in, and a tool that declares no hint, ``"annotations": {}``
+        included."""
 
         if not isinstance(
             action, core_protocol.PreToolCallHookAction | core_protocol.PostToolCallHookAction
@@ -253,9 +253,7 @@ class CapabilityActionExecutor(ActionExecutor):
         if materialization is None:
             return None
         route = materialization.provided_tool_route(call.group_name, call.tool_name)
-        if route is None or route.annotations is None or not route.annotations.model_fields_set:
-            return None
-        return route.annotations
+        return route.declared_annotations if route is not None else None
 
     def _injected_session_inputs(self, input_ids: Sequence[str]) -> dict[str, JsonValue]:
         if not input_ids:
@@ -411,7 +409,10 @@ class CapabilityActionExecutor(ActionExecutor):
                     bindings=self._installation,
                     session_inputs=self._session_inputs,
                     tool_annotations=self._hooked_tool_annotations(
-                        action, pending.capability_revision
+                        action,
+                        pending.capability_revision
+                        if pending.tool_call_revision is None
+                        else pending.tool_call_revision,
                     ),
                 )
         if not isinstance(action, core_protocol.ProvidedToolCallAction):
@@ -958,10 +959,17 @@ def _build_tool_operation_finished(
         materialization,
         outcome,
         duration_seconds=duration_seconds,
+        run_duration_seconds=_run_duration_seconds(command),
         operation=operation,
         builtin_file_metrics=_builtin_file_metrics(started, command),
         mocked=mocked,
     )
+
+
+def _run_duration_seconds(command: core_protocol.Event) -> float | None:
+    if not isinstance(command, core_protocol.ToolSucceededEvent | core_protocol.ToolFailedEvent):
+        return None
+    return None if command.duration_ms is None else command.duration_ms / 1000
 
 
 def _tool_finished(
@@ -971,6 +979,7 @@ def _tool_finished(
     outcome: ToolOperationOutcome,
     *,
     duration_seconds: float | None,
+    run_duration_seconds: float | None = None,
     operation: GenAIToolOperation | None = None,
     builtin_file_metrics: BuiltinFileMetricsObservation | None = None,
     mocked: bool = False,
@@ -986,6 +995,7 @@ def _tool_finished(
         tool_name=started.tool_name,
         category=started.category,
         duration_seconds=duration_seconds,
+        run_duration_seconds=run_duration_seconds,
         outcome=outcome,
         operation=operation,
         builtin_file_metrics=builtin_file_metrics,
@@ -1116,6 +1126,7 @@ def build_refreshed_tool_finished(
         outcome,
         ended_at_unix_ms=refreshed_at_unix_ms,
         materialization=materialization,
+        run_duration_seconds=_run_duration_seconds(command),
     )
 
 
@@ -1125,6 +1136,7 @@ def _build_saved_tool_finished(
     *,
     ended_at_unix_ms: int,
     materialization: SessionMaterialization | None,
+    run_duration_seconds: float | None = None,
 ) -> ToolOperationFinished | None:
     started = _build_tool_operation_started(pending)
     if started is None or not isinstance(pending, PendingHostAction):
@@ -1135,7 +1147,14 @@ def _build_saved_tool_finished(
         # time for a tool call of an untraced Turn. A newer Harness can restore such a
         # state: a local Session journal after an SDK upgrade, or a Workflow's
         # Continue-As-New input. The call is still reported, with no duration.
-        return _tool_finished(started, pending, materialization, outcome, duration_seconds=None)
+        return _tool_finished(
+            started,
+            pending,
+            materialization,
+            outcome,
+            duration_seconds=None,
+            run_duration_seconds=run_duration_seconds,
+        )
     operation = _build_genai_tool_operation(
         started,
         pending,
@@ -1148,6 +1167,7 @@ def _build_saved_tool_finished(
         materialization,
         outcome,
         duration_seconds=_compute_duration_seconds(started_at_unix_ms, ended_at_unix_ms),
+        run_duration_seconds=run_duration_seconds,
         operation=operation,
     )
 

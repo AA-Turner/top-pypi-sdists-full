@@ -89,13 +89,14 @@ def targeting_setup(httpserver, request):
     mock = MockScrapi(httpserver)
     mock.stub("/v2/download_config_specs", response=json.dumps(specs), method="GET")
     mock.stub("/v1/log_event", response='{"success":true}', method="POST")
+    mock.stub("/v1/get_id_lists", response="{}", method="POST")
     sdk = Statsig(
         "secret-test-key",
         StatsigOptions(
             specs_url=mock.url_for_endpoint("/v2/download_config_specs"),
+            id_lists_url=mock.url_for_endpoint("/v1/get_id_lists"),
             log_event_url=mock.url_for_endpoint("/v1/log_event"),
             fallback_to_statsig_api=False,
-            enable_id_lists=False,
             disable_all_logging=disable_all,
             output_log_level="none",
         ),

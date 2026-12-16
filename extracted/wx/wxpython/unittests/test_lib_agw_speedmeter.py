@@ -109,6 +109,65 @@ class lib_agw_speedmeter_Tests(wtc.WidgetTestCase):
         boxSizer.Add(spW, 1, wx.EXPAND)
         boxSizer.Layout()
 
+    def test_lib_agw_speedmeterMiddleIcon(self):
+        bmp = wx.ArtProvider.GetBitmap(wx.ART_INFORMATION, size=(32, 32))
+        for icon in (wx.Icon(bmp), bmp):
+            with self.subTest(icon=type(icon).__name__):
+                spW = SM.SpeedMeter(self.frame,
+                                    agwStyle=SM.SM_DRAW_HAND |
+                                    SM.SM_DRAW_MIDDLE_ICON,
+                                    size=(200, 200))
+                spW.SetMiddleIcon(icon)
+                dc = wx.MemoryDC(wx.Bitmap(300, 300))
+                spW.Draw(dc)
+                # Draw at a different scale than the initial size
+                spW.SetSize((300, 300))
+                spW.Draw(dc)
+                del dc
+                spW.Destroy()
+
+    def test_lib_agw_speedmeterHiDPIBuffer(self):
+        spW = SM.SpeedMeter(self.frame, size=(200, 200))
+        # As on a 200% display
+        spW.GetDPIScaleFactor = lambda: 2.0
+        spW.OnSize(wx.SizeEvent(spW.GetSize()))
+        self.assertEqual(spW._Buffer.GetScaleFactor(), 2.0)
+        self.assertEqual(spW._Buffer.GetLogicalSize(), spW.GetClientSize())
+
+    def test_lib_agw_speedmeterScaleNotFromZero(self):
+        # A scale from -5 to 35 looks the same as one from 0 to 40, for the
+        # same position of the value within it
+        def draw(offset, value, direction, agwStyle):
+            spW = SM.SpeedMeter(self.frame, agwStyle=agwStyle)
+            spW.SetClientSize((200, 200))
+            spW.SetAngleRange(-pi/2, pi/2)
+            spW.SetIntervals([offset + x for x in (0, 10, 20, 30, 40)])
+            spW.SetIntervalColours(['red', 'green', 'blue', 'yellow'])
+            spW.SetTicks([''] * 5)
+            spW.SetDirection(direction)
+            spW.SetSpeedValue(offset + value)
+            bmp = wx.Bitmap(200, 200)
+            dc = wx.MemoryDC(bmp)
+            spW.Draw(dc)
+            dc.SelectObject(wx.NullBitmap)
+            spW.Destroy()
+            return bytes(bmp.ConvertToImage().GetData())
+
+        for agwStyle in (SM.SM_DRAW_HAND | SM.SM_DRAW_SECTORS,
+                         SM.SM_DRAW_HAND | SM.SM_DRAW_PARTIAL_FILLER,
+                         SM.SM_DRAW_HAND | SM.SM_DRAW_SECTORS |
+                         SM.SM_DRAW_PARTIAL_FILLER):
+            for direction in ('Advance', 'Reverse'):
+                for value in (0, 15, 40):
+                    with self.subTest(agwStyle=agwStyle, direction=direction,
+                                      value=value):
+                        a = draw(-5, value, direction, agwStyle)
+                        b = draw(0, value, direction, agwStyle)
+                        # Allow for rounding differences
+                        differ = sum(a[i:i+3] != b[i:i+3]
+                                     for i in range(0, len(a), 3))
+                        self.assertLess(differ, 30)
+
 
     def test_lib_agw_peakmeterConstantsExist(self):
         SM.SM_BUFFERED_DC

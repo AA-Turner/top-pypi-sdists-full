@@ -284,7 +284,13 @@ def _scale_power(config: dict) -> float:
 def _category(module: str) -> str | None:
     """LoRA category of a River module path, as River's trainer classifies it."""
     parts = module.split(".")
-    if any(part == "visual" or "vision" in part for part in parts):
+    if any(part in ("visual", "mtp", "indexer") or "vision" in part for part in parts):
+        return None
+    if parts[-1] in ("shared_expert_gate", "in_proj_a", "in_proj_b"):
+        return None
+    if parts[-1] == "gate" and any(
+        part in ("mlp", "ffn", "block_sparse_moe") for part in parts
+    ):
         return None
     if any(part == "experts" or part.startswith("shared_expert") for part in parts):
         return "mlp"

@@ -11,6 +11,7 @@ import warnings
 from dataclasses import dataclass, field
 
 from cmpnd_ingest import process_local
+from cmpnd_ingest.endpoints import Endpoints
 
 from . import _account, identity
 from . import labels as trace_labels
@@ -81,7 +82,9 @@ class Config:
     """SDK configuration."""
 
     api_key: str
-    endpoint: str = "https://platform.cmpnd.ai"
+    # The platform's address. `endpoints` holds the app, API and ingest addresses
+    # built from it.
+    endpoint: str = _account.DEFAULT_ENDPOINT
     project_tags: list[str] | None = None
     # The server-issued id of the program this process runs (`p_…`), sent on
     # every trace, deployment and optimization run. None sends no id.
@@ -135,7 +138,12 @@ class Config:
     # A key under ``cmpnd.`` or ``dspy.`` is refused, because the SDK sets those.
     labels: dict[str, trace_labels.LabelValue] = field(default_factory=dict)
 
+    # The platform at `endpoint`, asked with `api_key` for its API and ingest addresses on first use.
+    endpoints: Endpoints = field(init=False, repr=False, compare=False)
+
     def __post_init__(self) -> None:
+        self.endpoints = Endpoints(self.endpoint, self.api_key)
+        self.endpoint = self.endpoints.app
         self.labels = trace_labels.validate(self.labels)
         # Checked on every construction, so a Config built directly (a client's,
         # a worker's) cannot carry an id configure() would have refused.
@@ -145,7 +153,7 @@ class Config:
             validate_program_id(self.program_id)
 
 
-# Deprecated program id input: the refusal of program_id= goes when the deprecated inputs are stripped out.
+# The extra keywords build a Config, whose program_id only a worker sets, so this refuses a caller's program_id=.
 @identity.refuses_deprecated_program_id(
     "configure(program_id=)",
     f"run a {identity.PROGRAM_NAME_FORM} through cmpnd.Client.run_program(), which gives its traces the program name.",
@@ -163,8 +171,9 @@ def configure(
     Args:
         api_key: API key for authentication. Without one, the SDK reads
             CMPND_API_KEY, then the key ``cmpnd login`` stored for the endpoint.
-        endpoint: Backend API endpoint. Defaults to https://platform.cmpnd.ai.
-            Can also be set via CMPND_ENDPOINT env var.
+        endpoint: The platform's address. Defaults to CMPND_ENDPOINT, then
+            https://platform.cmpnd.ai. The platform states its API and ingest
+            addresses.
         project_tags: Tag(s) for grouping traces in the UI. Accepts a single
             string ("rag-v1") or a list of strings (["dspy-docs",
             "haiku-ensemble"]). Each tag: max 64 chars, no control characters.
@@ -225,12 +234,12 @@ def _configure(
     neither names the program nor fails the command. A user's call goes through
     :func:`configure`, which refuses ``program_id=``.
     """
-    resolved_endpoint = _account.endpoint(endpoint)
-    resolved_api_key = _account.api_key(api_key, resolved_endpoint)
+    addresses = _account.endpoints(endpoint)
+    resolved_api_key = _account.api_key(api_key, addresses.app)
     if not resolved_api_key:
         settings_only = bool(kwargs) and all(v is None for v in (api_key, endpoint, project_tags, program_id))
         if not settings_only:
-            raise ValueError(_account.missing_key_message(resolved_endpoint))
+            raise ValueError(_account.missing_key_message(addresses.app))
         settings = _checked_settings(kwargs)
         if _config is not None:
             # No source names an account, so the settings apply to the one configured.
@@ -262,12 +271,12 @@ def _configure(
 
     config = Config(
         api_key=resolved_api_key,
-        endpoint=resolved_endpoint,
+        endpoint=addresses.app,
         project_tags=resolved_tags,
         program_id=resolved_program_id,
         **kwargs,  # pyright: ignore[reportArgumentType]
     )
-    warn_about_sending(resolved_endpoint)
+    warn_about_sending(config.endpoint)
     _settings_without_account.clear()
     return _store(config)
 

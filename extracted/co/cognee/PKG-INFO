@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: cognee
-Version: 1.6.13
+Version: 1.6.14
 Summary: Cognee - is a library for enriching LLM context with a semantic layer for better understanding and reasoning.
 Project-URL: Homepage, https://www.cognee.ai
 Project-URL: Repository, https://github.com/topoteretes/cognee
@@ -193,7 +193,7 @@ Provides-Extra: scraping
 Requires-Dist: apscheduler<=3.11.0,>=3.10.0; extra == 'scraping'
 Requires-Dist: beautifulsoup4>=4.13.1; extra == 'scraping'
 Requires-Dist: lxml<7,>=6.1.0; extra == 'scraping'
-Requires-Dist: playwright>=1.9.0; extra == 'scraping'
+Requires-Dist: playwright>=1.48.0; extra == 'scraping'
 Requires-Dist: protego>=0.1; extra == 'scraping'
 Requires-Dist: tavily-python>=0.7.12; extra == 'scraping'
 Provides-Extra: tracing

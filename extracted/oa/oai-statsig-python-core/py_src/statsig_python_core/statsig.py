@@ -13,6 +13,7 @@ from statsig_python_core import (
     ExperimentEvaluationOptions,
     FeatureGateEvaluationOptions,
     LayerEvaluationOptions,
+    MmapSpecs,
     StatsigBasePy,
     StatsigOptions,
     StatsigRandomUserID,
@@ -75,7 +76,7 @@ if hasattr(os, "register_at_fork"):
 
 
 def _setup_internal_sdk_configs_cache(instance: StatsigBasePy) -> None:
-    setattr(instance, "_internal_sdk_configs", {})
+    instance._internal_sdk_configs = {}
     instance_ref = ref(instance)
 
     def update_sdk_configs(raw: str) -> bool:
@@ -87,7 +88,7 @@ def _setup_internal_sdk_configs_cache(instance: StatsigBasePy) -> None:
             event = json.loads(raw)
             sdk_configs = event.get("data", {}).get("sdk_configs")
             if isinstance(sdk_configs, dict):
-                setattr(statsig, "_internal_sdk_configs", dict(sdk_configs))
+                statsig._internal_sdk_configs = sdk_configs
         except Exception as error:
             print(f"[Statsig] Error parsing internal SDK configs update: {error}")
 
@@ -98,15 +99,15 @@ def _setup_internal_sdk_configs_cache(instance: StatsigBasePy) -> None:
         update_sdk_configs,
     )
 
-
-def _setup_evaluation_cache(
-    instance: StatsigBasePy, cache: Optional[EvaluationCache]
-) -> None:
-    setattr(instance, "_evaluation_cache", cache)
+    raw = instance._INTERNAL_current_sdk_configs_event()
+    if raw is not None:
+        update_sdk_configs(raw)
 
 
-def _setup_typed_configs(instance: StatsigBasePy) -> None:
-    setattr(instance, "_typed_configs", _TypedConfigs(instance))
+def _setup_python_state(instance: StatsigBasePy, cache: EvaluationCache | None) -> None:
+    _setup_internal_sdk_configs_cache(instance)
+    instance._evaluation_cache = cache
+    instance._typed_configs = _TypedConfigs(instance)
 
 
 def _get_cache_for_call(
@@ -122,12 +123,23 @@ class Statsig(StatsigBasePy):
     _statsig_shared_instance = None
     _typed_configs: _TypedConfigs
 
-    def __new__(cls, sdk_key: str, options: Optional[StatsigOptions] = None):
+    def __new__(
+        cls,
+        sdk_key: str,
+        options: StatsigOptions | None = None,
+        *,
+        mmap_specs_max_age_seconds: int | None = None,
+        preloaded_mmap_specs: MmapSpecs | None = None,
+    ):
         cache = _get_evaluation_cache(options)
-        instance = super().__new__(cls, sdk_key, options)
-        _setup_internal_sdk_configs_cache(instance)
-        _setup_evaluation_cache(instance, cache)
-        _setup_typed_configs(instance)
+        instance = super().__new__(
+            cls,
+            sdk_key,
+            options,
+            mmap_specs_max_age_seconds=mmap_specs_max_age_seconds,
+            preloaded_mmap_specs=preloaded_mmap_specs,
+        )
+        _setup_python_state(instance, cache)
         ErrorBoundary.wrap(instance)
         return instance
 
@@ -146,7 +158,12 @@ class Statsig(StatsigBasePy):
 
     @classmethod
     def new_shared(
-        cls, sdk_key: str, options: Optional[StatsigOptions] = None
+        cls,
+        sdk_key: str,
+        options: StatsigOptions | None = None,
+        *,
+        mmap_specs_max_age_seconds: int | None = None,
+        preloaded_mmap_specs: MmapSpecs | None = None,
     ) -> StatsigBasePy:
         if Statsig.has_shared_instance():
             return create_statsig_error_instance(
@@ -154,11 +171,16 @@ class Statsig(StatsigBasePy):
             )
 
         cache = _get_evaluation_cache(options)
-        cls._statsig_shared_instance = super().__new__(cls, sdk_key, options)
-        _setup_internal_sdk_configs_cache(cls._statsig_shared_instance)
-        _setup_evaluation_cache(cls._statsig_shared_instance, cache)
-        _setup_typed_configs(cls._statsig_shared_instance)
-        return cls._statsig_shared_instance
+        instance = super().__new__(
+            cls,
+            sdk_key,
+            options,
+            mmap_specs_max_age_seconds=mmap_specs_max_age_seconds,
+            preloaded_mmap_specs=preloaded_mmap_specs,
+        )
+        _setup_python_state(instance, cache)
+        cls._statsig_shared_instance = instance
+        return instance
 
     @classmethod
     def remove_shared(cls) -> None:
@@ -241,6 +263,13 @@ class Statsig(StatsigBasePy):
         event_name: str,
         callback: Callable[[dict[str, Any]], None],
     ) -> str:
+        """Receive decoded SDK events except full specs.
+
+        "specs_updated" raises ValueError and "*" skips specs updates.
+        Use subscribe_signal("specs_updated", callback) for notifications.
+        Use export_specs_snapshot() for a one-time offline copy.
+        """
+
         def emit(raw: str) -> None:
             try:
                 callback(json.loads(raw))
@@ -348,7 +377,7 @@ class Statsig(StatsigBasePy):
 
         def exposure_func(param: str):
             if exposure is None:
-                return
+                return None
             return self._INTERNAL_log_layer_param_exposure(
                 exposure, param, self._get_layer_exposure_metadata(name)
             )
@@ -385,6 +414,36 @@ class Statsig(StatsigBasePy):
             context, name, user_id, custom, options
         )
         return parts[0], parts[3]
+
+    def get_dynamic_config_value_with_context(
+        self,
+        context: StatsigUserContext,
+        name: str,
+        user_id: str,
+        custom: Optional["AttributesDict"],
+        options: DynamicConfigEvaluationOptions,
+    ) -> Optional[tuple[dict, str]]:
+        """Return the config value and evaluation reason for a new evaluation.
+
+        Set python_dynamic_context_value_reason in experimental_flags to
+        skip the result object for silent, mutable reads without an evaluation
+        cache. Other calls use get_dynamic_config_with_context. The SDK error
+        boundary returns None on failure. A missing config still has a reason.
+
+        During rollout, keep control traffic on get_dynamic_config_with_context
+        and switch only opted-in callers to this method. With the flag off,
+        the extra dispatch and fallback increase CPU per read.
+        """
+        if getattr(self, "_evaluation_cache", None) is None:
+            result = super()._INTERNAL_dynamic_value_with_context(
+                context, name, user_id, custom, options
+            )
+            if result is not None:
+                return result
+        value = self.get_dynamic_config_with_context(context, name, user_id, custom, options)
+        if value is None:
+            return None
+        return value.value, value.get_evaluation_details().reason
 
     def get_dynamic_config_with_context(
         self,
@@ -423,7 +482,7 @@ class Statsig(StatsigBasePy):
 
         def exposure_func(param: str):
             if exposure is None:
-                return
+                return None
             return self._INTERNAL_log_layer_param_exposure(
                 exposure, param, self._get_layer_exposure_metadata(name)
             )
@@ -452,8 +511,7 @@ class Statsig(StatsigBasePy):
         Options, callbacks and exposures are unchanged. The SDK error boundary
         returns None if the call fails.
         """
-        parts = super()._INTERNAL_get_feature_gate_parts(user, name, options)
-        return parts[0], parts[3]
+        return super()._INTERNAL_get_feature_gate_fields(user, name, options)
 
     def get_dynamic_config(
         self,
@@ -468,6 +526,25 @@ class Statsig(StatsigBasePy):
             options,
             cache_keys,
         )
+        if cache is not None:
+            cache._consume_result(raw, cache_keys)
+        result = DynamicConfig(name, raw)
+        if options is not None and options.freeze_value:
+            result.value = _deep_freeze(result.value)
+        return result
+
+    async def get_dynamic_config_async(
+        self,
+        user: StatsigUser,
+        name: str,
+        options: Optional[DynamicConfigEvaluationOptions] = None,
+    ) -> DynamicConfig:
+        """Wait for the selected lazy config; failed loads return an unavailable result."""
+        import asyncio
+
+        cache, cache_keys = _get_cache_for_call(self)
+        future = super()._INTERNAL_get_dynamic_config_async(user, name, options, cache_keys)
+        raw = await asyncio.wrap_future(future)
         if cache is not None:
             cache._consume_result(raw, cache_keys)
         result = DynamicConfig(name, raw)
@@ -571,7 +648,7 @@ class Statsig(StatsigBasePy):
 
         def exposure_func(param: str):
             if exposure is None:
-                return
+                return None
             return self._INTERNAL_log_layer_param_exposure(
                 exposure,
                 param,

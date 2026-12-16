@@ -16,8 +16,6 @@ Not covered here:
 
 from __future__ import annotations
 
-import uuid
-
 import pytest
 
 
@@ -39,18 +37,6 @@ def test_registry_returns_paginated_shape(auth_client) -> None:
 def test_registry_404_unknown_id(auth_client) -> None:
     resp = auth_client.get("/api/v1/programs/registry/99999999")
     assert resp.status_code == 404
-
-
-@pytest.mark.parity
-def test_select_program_is_retired(auth_client) -> None:
-    """Pins are retired: the route stays mounted for published clients and
-    answers 410 with the command that replaces it."""
-    resp = auth_client.post(
-        "/api/v1/programs/12345678901234567890/select",
-        json={"optimization_run_id": str(uuid.uuid4())},
-    )
-    assert resp.status_code == 410, resp.text
-    assert "cmpnd programs tag" in resp.text
 
 
 @pytest.mark.parity

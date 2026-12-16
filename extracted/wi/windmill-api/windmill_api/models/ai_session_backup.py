@@ -31,6 +31,8 @@ class AISessionBackup:
             the rest of the session follows a pull naming that session alone with this as `resume`
         moved (Union[Unset, bool]): the backup kept changing while this page was read, so it may mix two versions; the
             browser starts the session over
+        older_cipher (Union[Unset, bool]): the head was opened with the cipher from before the instance-derived one,
+            which anyone holding the workspace key can also write; the browser keeps no arrangement (pin) it carries
     """
 
     id: str
@@ -41,6 +43,7 @@ class AISessionBackup:
     artifacts: Union[Unset, "AISessionBackupArtifacts"] = UNSET
     next_: Union[Unset, "AISessionBackupNext"] = UNSET
     moved: Union[Unset, bool] = UNSET
+    older_cipher: Union[Unset, bool] = UNSET
     additional_properties: Dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
@@ -69,6 +72,7 @@ class AISessionBackup:
             next_ = self.next_.to_dict()
 
         moved = self.moved
+        older_cipher = self.older_cipher
 
         field_dict: Dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -87,6 +91,8 @@ class AISessionBackup:
             field_dict["next"] = next_
         if moved is not UNSET:
             field_dict["moved"] = moved
+        if older_cipher is not UNSET:
+            field_dict["older_cipher"] = older_cipher
 
         return field_dict
 
@@ -135,6 +141,8 @@ class AISessionBackup:
 
         moved = d.pop("moved", UNSET)
 
+        older_cipher = d.pop("older_cipher", UNSET)
+
         ai_session_backup = cls(
             id=id,
             head=head,
@@ -144,6 +152,7 @@ class AISessionBackup:
             artifacts=artifacts,
             next_=next_,
             moved=moved,
+            older_cipher=older_cipher,
         )
 
         ai_session_backup.additional_properties = d

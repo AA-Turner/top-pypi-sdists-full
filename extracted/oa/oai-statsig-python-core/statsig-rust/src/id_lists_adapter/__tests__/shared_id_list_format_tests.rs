@@ -3,7 +3,9 @@ use std::fs;
 use std::io;
 use std::sync::Arc;
 
-use super::shared_id_list_format::{HEADER_LEN, IdListImage, digest, stable_hash, write_list};
+use super::shared_id_list_format::{
+    HEADER_LEN, IdListImage, digest, stable_hash, write_list, write_list_with_format,
+};
 use super::{IdList, IdListIds, IdListMetadata, IdListUpdate};
 
 fn mapped_ids(ids: &IdListIds) -> IdListIds {
@@ -560,6 +562,23 @@ fn mapped_delta_duplicates_noops_and_resets_match_owned_membership() {
         &HashSet::from(["newera00"].map(str::to_owned)),
     );
     assert!(current.ids.is_mapped());
+}
+
+#[test]
+fn mapped_compact_image_rejects_a_bad_first_restart() {
+    let namespace = digest(b"namespace");
+    let expected = HashSet::from(["AAAAAAAA", "AAAAAAAB", "********", "short"].map(str::to_owned));
+    let ids = expected.iter().cloned().collect();
+    let mut file = tempfile::NamedTempFile::new().unwrap();
+    write_list_with_format(file.as_file_mut(), &namespace, "members", &ids, true).unwrap();
+    let mapped = IdListImage::open(file.path(), &namespace, "members").unwrap();
+    assert!(mapped.is_compact());
+    assert_membership(&IdListIds::from_image(mapped), &expected);
+
+    // The restart directory follows the local header and the EF count.
+    let mut bytes = fs::read(file.path()).unwrap();
+    bytes[HEADER_LEN + crate::portable_id_list_ef::V1_COUNT_BYTES] = 1;
+    assert_invalid_image(&bytes, &namespace);
 }
 
 #[test]

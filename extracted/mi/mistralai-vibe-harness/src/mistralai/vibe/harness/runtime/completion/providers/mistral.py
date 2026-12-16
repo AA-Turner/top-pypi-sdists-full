@@ -13,7 +13,15 @@ from functools import partial
 from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Literal, Self
 
 from mistralai.client.errors import MistralError, ResponseValidationError
-from pydantic import BaseModel, Field, JsonValue, StringConstraints, TypeAdapter, ValidationError
+from pydantic import (
+    BaseModel,
+    Field,
+    JsonValue,
+    StringConstraints,
+    TypeAdapter,
+    ValidationError,
+    model_validator,
+)
 
 from ....core import protocol as core_protocol
 from ...http_pool import UNUSED_SYNC_HTTP_CLIENT, HttpTransportPool
@@ -160,8 +168,20 @@ class MistralCompletionConfig(RuntimeModel, ModelFactSettings):
     response_format: dict[str, object] | None = None
     retry: RetryConfig = Field(default_factory=RetryConfig)
 
+    @model_validator(mode="after")
+    def _greedy_top_p(self) -> Self:
+        # The Mistral API rejects greedy sampling with any other top_p (HTTP 400, code 3054).
+        if self.temperature == 0 and self.top_p not in (None, 1):
+            msg = f"top_p must be 1 or unset with temperature 0 (greedy sampling), got {self.top_p}"
+            raise ValueError(msg)
+        return self
+
     def configured_reasoning(self) -> str | None:
         return self.reasoning_effort
+
+    def with_reasoning(self, setting: str) -> Self:
+        """Copy with standard reasoning `setting` written; inverse of `configured_reasoning`."""
+        return self.model_copy(deep=True, update={"reasoning_effort": setting})
 
     def pinned_max_tokens(self) -> int | None:
         return self.max_tokens

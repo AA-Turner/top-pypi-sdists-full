@@ -76,12 +76,16 @@ class WidgetTestCase(unittest.TestCase):
 
     def closeDialogs(self):
         """
-        Close dialogs by calling their EndModal method
+        Close dialogs, by calling EndModal for modal ones
         """
         #self.myYield()
         for w in wx.GetTopLevelWindows():
             if isinstance(w, wx.Dialog):
-                w.EndModal(wx.ID_CANCEL)
+                if w.IsModal():
+                    w.EndModal(wx.ID_CANCEL)
+                else:
+                    # Such as the generic about box on GTK and macOS
+                    w.Close()
 
 
     def waitFor(self, milliseconds):
@@ -108,6 +112,38 @@ class WidgetTestCase(unittest.TestCase):
         samplesDir = os.path.abspath(os.path.join(os.path.dirname(__file__), '../samples'))
         self.myExecfile(os.path.join(samplesDir, name), ns.dict())
         return ns
+
+
+    def checkStaticBoxSizers(self, window):
+        """
+        Check that the windows in each wx.StaticBoxSizer used by window or
+        its children were created as children of the sizer's static box.
+        """
+        def sizerWindows(sizer):
+            for item in sizer.GetChildren():
+                if item.IsWindow():
+                    yield item.GetWindow()
+                elif item.IsSizer():
+                    yield from sizerWindows(item.GetSizer())
+
+        def checkSizer(sizer):
+            if isinstance(sizer, wx.StaticBoxSizer):
+                box = sizer.GetStaticBox()
+                for win in sizerWindows(sizer):
+                    self.assertTrue(box.IsDescendant(win),
+                                    '%r is not a child of %r' % (win, box))
+            for item in sizer.GetChildren():
+                if item.IsSizer():
+                    checkSizer(item.GetSizer())
+
+        def checkWindow(win):
+            if win.GetSizer():
+                checkSizer(win.GetSizer())
+            for child in win.GetChildren():
+                if not child.IsTopLevel():
+                    checkWindow(child)
+
+        checkWindow(window)
 
 
 

@@ -27,6 +27,18 @@ pub(super) fn effective_conditions<'a>(
     specs
         .condition_map
         .values()
+        // Lazy configs may still serve their last-good revision during refresh.
+        // Each fallback retains that config and its condition map. Include those
+        // conditions so time-dependence and ID-list dependency metadata also
+        // cover the older rules we can still evaluate.
+        .chain(
+            specs
+                .dynamic_configs
+                .iter()
+                .filter_map(|(_, pointer)| pointer.deferred())
+                .filter_map(|config| config.fallback.get())
+                .flat_map(|(_, conditions)| conditions.values()),
+        )
         .chain(retained.into_iter().flat_map(|by_config| {
             by_config
                 .values()
@@ -486,7 +498,7 @@ impl SpecStore {
                 Box::new(candidate),
                 base.field_checksums,
                 (&current.source, &current.source_api),
-                true,
+                SpecUpdateOrigin::BlobRepair,
                 base.spec_decode_stats,
                 RemoteValueState {
                     verified: proofs,

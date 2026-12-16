@@ -41,7 +41,7 @@ class TestDataRetrievalOperation(unittest.TestCase):
                 level = 'trace',
                 data = arthur_client.api_bindings.models.data_retrieval_data.DataRetrievalData(
                     content = '', 
-                    data_schema = arthur_client.api_bindings.models.data_schema.data_schema(), 
+                    data_schema = arthur_client.api_bindings.models.config.config(), 
                     total_count = 56, )
             )
         else:

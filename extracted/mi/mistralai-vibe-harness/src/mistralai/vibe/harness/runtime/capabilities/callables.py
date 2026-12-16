@@ -43,6 +43,23 @@ def current_provided_tool_invocation() -> ProvidedToolInvocation | None:
     return _provided_tool_invocation.get()
 
 
+# The Action whose Tool or Hook callable runs now. A Tool reads it from its invocation, a Hook from
+# the one it is given, so this is the one place both kinds share.
+_capability_action_id: ContextVar[str | None] = ContextVar("capability_action_id", default=None)
+
+
+def current_capability_action_id() -> str | None:
+    """Return the ID of the Action whose Tool or Hook callable runs now, or None outside one.
+
+    One provided tool call is one Action, and one Action calls every Hook bound at its point, so
+    this names the call that a side effect of the callable belongs to. Use it to key a request the
+    callable sends, so a retry of the same call sends under the same key and another call does not.
+    Unlike the Turn ID it is never empty inside a call: an app's tool call runs in no Turn.
+    """
+
+    return _capability_action_id.get()
+
+
 # The partial result reporter of that call, if its Host shows partial results.
 _provided_tool_result_reporter: ContextVar[ActionResultReporter | None] = ContextVar(
     "provided_tool_result_reporter", default=None
@@ -137,6 +154,8 @@ class DirectCapabilityCallableAdapter(CapabilityCallableAdapter):
         self,
         invocation: CapabilityInvocation,
     ) -> object:
+        # Set for a Tool and a Hook alike: what the callable sends is keyed on the call it runs in.
+        action = _capability_action_id.set(invocation.action_id)
         try:
             if not isinstance(invocation, ProvidedToolInvocation):
                 notice_sink = _passed_hook_notice_sink.get()
@@ -192,6 +211,8 @@ class DirectCapabilityCallableAdapter(CapabilityCallableAdapter):
             return _capability_execution_failure(
                 invocation, error, text=sandbox_lost_message(replaces_on_loss=False)
             )
+        finally:
+            _capability_action_id.reset(action)
 
 
 class CallableBoundCapabilityHandler(BoundCapabilityHandler):
@@ -234,6 +255,7 @@ __all__ = [
     "DirectCapabilityCallableAdapter",
     "capability_execution_error",
     "capability_subject",
+    "current_capability_action_id",
     "current_provided_tool_invocation",
     "current_provided_tool_result_reporter",
     "pass_result_reporter",

@@ -45,7 +45,7 @@ class TestDiscoverySourceTestEngineResult(unittest.TestCase):
                     outcome = 'succeeded', 
                     reachability = 'reachable', 
                     rows = [
-                        arthur_client.api_bindings.models.data_schema.data_schema()
+                        arthur_client.api_bindings.models.config.config()
                         ], 
                     truncated = True, 
                     output_column_check = arthur_client.api_bindings.models.output_column_check_result.OutputColumnCheckResult(

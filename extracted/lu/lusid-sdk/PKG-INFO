@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: lusid-sdk
-Version: 2.3.369
+Version: 2.3.376
 Summary: LUSID API
 License: MIT
 Keywords: OpenAPI,OpenAPI-Generator,LUSID API,lusid-sdk
@@ -484,6 +484,7 @@ Class | Method | HTTP request | Description
 *FundsApi* | [**query_cash_statement**](docs/FundsApi.md#query_cash_statement) | **POST** /api/funds/{scope}/{code}/valuationpoints/cashstatement/$query | [DEPRECATED] QueryCashStatement: [DEPRECATED] QueryCashStatement: Query cash statement for a Fund valuation point.
 *FundsApi* | [**query_cash_statement_local_currency**](docs/FundsApi.md#query_cash_statement_local_currency) | **POST** /api/funds/{scope}/{code}/valuationpoints/cashstatementlocalcurrency/$query | [EARLY ACCESS] QueryCashStatementLocalCurrency: [EXPERIMENTAL] QueryCashStatementLocalCurrency: Query the local-currency cash statement for a Fund valuation point.
 *FundsApi* | [**reactivate_nav_types**](docs/FundsApi.md#reactivate_nav_types) | **POST** /api/funds/{scope}/{code}/reactivateNavTypes | [EXPERIMENTAL] ReactivateNavTypes: [EXPERIMENTAL] ReactivateNavTypes: Reactivate previously deactivated NAV types on a Fund.
+*FundsApi* | [**recalculate_apportionment_factors**](docs/FundsApi.md#recalculate_apportionment_factors) | **POST** /api/funds/{scope}/{code}/valuationpoints/{valuationPointCode}/$recalculateapportionmentfactors | [EXPERIMENTAL] RecalculateApportionmentFactors: Recalculates the apportionment factors for the period after the Fund's last Final Valuation Point.
 *FundsApi* | [**reseed_facility_balance**](docs/FundsApi.md#reseed_facility_balance) | **POST** /api/funds/{scope}/{code}/facilities/{facilityCode}/$reseed | [EARLY ACCESS] ReseedFacilityBalance: [EARLY ACCESS] ReseedFacilityBalance: Re-seed a Facility's balance from its booked draws and repayments.
 *FundsApi* | [**resplit_prepaid_management_fees**](docs/FundsApi.md#resplit_prepaid_management_fees) | **POST** /api/funds/{scope}/{code}/fees/$resplit | [EARLY ACCESS] ResplitPrepaidManagementFees: [EXPERIMENTAL] ResplitPrepaidManagementFees: Re-split the Fund's prepaid management fee periods.
 *FundsApi* | [**revert_valuation_point_to_estimate**](docs/FundsApi.md#revert_valuation_point_to_estimate) | **POST** /api/funds/{scope}/{code}/valuationpoints/$reverttoestimate | [EARLY ACCESS] RevertValuationPointToEstimate: Reverts a Final Valuation Point to Estimate.
@@ -690,6 +691,7 @@ Class | Method | HTTP request | Description
 *PortfolioGroupsApi* | [**update_portfolio_group**](docs/PortfolioGroupsApi.md#update_portfolio_group) | **PUT** /api/portfoliogroups/{scope}/{code} | [EARLY ACCESS] UpdatePortfolioGroup: Update portfolio group
 *PortfolioGroupsApi* | [**upsert_group_properties**](docs/PortfolioGroupsApi.md#upsert_group_properties) | **POST** /api/portfoliogroups/{scope}/{code}/properties/$upsert | [EARLY ACCESS] UpsertGroupProperties: Upsert group properties
 *PortfolioGroupsApi* | [**upsert_portfolio_group_access_metadata**](docs/PortfolioGroupsApi.md#upsert_portfolio_group_access_metadata) | **PUT** /api/portfoliogroups/{scope}/{code}/metadata/{metadataKey} | UpsertPortfolioGroupAccessMetadata: Upsert a Portfolio Group Access Metadata entry associated with a specific metadataKey. This creates or updates the data in LUSID.
+*PortfoliosApi* | [**batch_upsert_holding_entitlements**](docs/PortfoliosApi.md#batch_upsert_holding_entitlements) | **POST** /api/portfolios/holdingentitlements/$batchUpsert | [EARLY ACCESS] BatchUpsertHoldingEntitlements: [EARLY ACCESS] Batch Upsert Holding Entitlements
 *PortfoliosApi* | [**batch_upsert_portfolio_access_metadata**](docs/PortfoliosApi.md#batch_upsert_portfolio_access_metadata) | **PUT** /api/portfolios/metadata | [EARLY ACCESS] BatchUpsertPortfolioAccessMetadata: Upsert multiple Portfolio Access Metadata Rules to multiple Portfolios
 *PortfoliosApi* | [**delete_holding_entitlement**](docs/PortfoliosApi.md#delete_holding_entitlement) | **DELETE** /api/portfolios/{scope}/{code}/holdingentitlements/{holdingEntitlementId} | [EARLY ACCESS] DeleteHoldingEntitlement: [EARLY ACCESS] Delete Holding Entitlement
 *PortfoliosApi* | [**delete_instrument_event_instruction**](docs/PortfoliosApi.md#delete_instrument_event_instruction) | **DELETE** /api/portfolios/{scope}/{code}/instrumenteventinstructions/{instrumentEventInstructionId} | [EARLY ACCESS] DeleteInstrumentEventInstruction: Delete Instrument Event Instruction
@@ -1266,6 +1268,9 @@ Class | Method | HTTP request | Description
  - [BondConversionEntry](docs/BondConversionEntry.md)
  - [BondConversionSchedule](docs/BondConversionSchedule.md)
  - [BondCouponEvent](docs/BondCouponEvent.md)
+ - [BondCurveConstituent](docs/BondCurveConstituent.md)
+ - [BondCurveData](docs/BondCurveData.md)
+ - [BondCurveOptions](docs/BondCurveOptions.md)
  - [BondDefaultEvent](docs/BondDefaultEvent.md)
  - [BondDefaultSuppressionDetails](docs/BondDefaultSuppressionDetails.md)
  - [BondForward](docs/BondForward.md)
@@ -1310,6 +1315,8 @@ Class | Method | HTTP request | Description
  - [BuildComplexMarketDataRequest](docs/BuildComplexMarketDataRequest.md)
  - [BuildComplexMarketDataResponse](docs/BuildComplexMarketDataResponse.md)
  - [BuildTransactionsForPortfoliosRequest](docs/BuildTransactionsForPortfoliosRequest.md)
+ - [BuiltCurveBondFit](docs/BuiltCurveBondFit.md)
+ - [BuiltCurveFitDiagnostics](docs/BuiltCurveFitDiagnostics.md)
  - [BuiltCurveInputDiagnostic](docs/BuiltCurveInputDiagnostic.md)
  - [BuiltCurvePoint](docs/BuiltCurvePoint.md)
  - [BuiltCurveReadOptions](docs/BuiltCurveReadOptions.md)
@@ -1353,6 +1360,7 @@ Class | Method | HTTP request | Description
  - [CashDependency](docs/CashDependency.md)
  - [CashDistributionFromNonEligibleSecuritiesSalesEvent](docs/CashDistributionFromNonEligibleSecuritiesSalesEvent.md)
  - [CashDividendEvent](docs/CashDividendEvent.md)
+ - [CashDividendInstalment](docs/CashDividendInstalment.md)
  - [CashElection](docs/CashElection.md)
  - [CashFlowDetail](docs/CashFlowDetail.md)
  - [CashFlowEvent](docs/CashFlowEvent.md)
@@ -2207,6 +2215,9 @@ Class | Method | HTTP request | Description
  - [NavTypeSelection](docs/NavTypeSelection.md)
  - [NettingRecommendation](docs/NettingRecommendation.md)
  - [NewInstrument](docs/NewInstrument.md)
+ - [NextPeriodApportionment](docs/NextPeriodApportionment.md)
+ - [NextPeriodApportionmentMember](docs/NextPeriodApportionmentMember.md)
+ - [NextPeriodApportionmentNode](docs/NextPeriodApportionmentNode.md)
  - [NextValueInSequenceResponse](docs/NextValueInSequenceResponse.md)
  - [NoticeConvention](docs/NoticeConvention.md)
  - [NumericComparisonType](docs/NumericComparisonType.md)
@@ -2468,6 +2479,7 @@ Class | Method | HTTP request | Description
  - [PortfolioGroupSearchResult](docs/PortfolioGroupSearchResult.md)
  - [PortfolioHolding](docs/PortfolioHolding.md)
  - [PortfolioHoldingDataset](docs/PortfolioHoldingDataset.md)
+ - [PortfolioHoldingEntitlementRequest](docs/PortfolioHoldingEntitlementRequest.md)
  - [PortfolioHoldingResult](docs/PortfolioHoldingResult.md)
  - [PortfolioId](docs/PortfolioId.md)
  - [PortfolioIdComplianceParameter](docs/PortfolioIdComplianceParameter.md)
@@ -2942,9 +2954,11 @@ Class | Method | HTTP request | Description
  - [SettlementInstructionWithTransaction](docs/SettlementInstructionWithTransaction.md)
  - [SettlementProblem](docs/SettlementProblem.md)
  - [SettlementSchedule](docs/SettlementSchedule.md)
+ - [SettlementToleranceOutcome](docs/SettlementToleranceOutcome.md)
  - [ShareClass](docs/ShareClass.md)
  - [ShareClassAmount](docs/ShareClassAmount.md)
  - [ShareClassBreakdown](docs/ShareClassBreakdown.md)
+ - [ShareClassClosure](docs/ShareClassClosure.md)
  - [ShareClassData](docs/ShareClassData.md)
  - [ShareClassDealingBreakdown](docs/ShareClassDealingBreakdown.md)
  - [ShareClassDefinition](docs/ShareClassDefinition.md)
@@ -2968,11 +2982,15 @@ Class | Method | HTTP request | Description
  - [SimpleRoundingConvention](docs/SimpleRoundingConvention.md)
  - [SinglePriceDealing](docs/SinglePriceDealing.md)
  - [SingleValuationPointQueryParameters](docs/SingleValuationPointQueryParameters.md)
+ - [SmithWilsonOptions](docs/SmithWilsonOptions.md)
  - [SortOrder](docs/SortOrder.md)
  - [SpecificHoldingPricingInfo](docs/SpecificHoldingPricingInfo.md)
  - [SpinOffEvent](docs/SpinOffEvent.md)
  - [SplitMapping](docs/SplitMapping.md)
  - [SplitRateRounding](docs/SplitRateRounding.md)
+ - [SpreadCurveData](docs/SpreadCurveData.md)
+ - [SpreadCurveDependency](docs/SpreadCurveDependency.md)
+ - [SpreadCurveReference](docs/SpreadCurveReference.md)
  - [StagedModification](docs/StagedModification.md)
  - [StagedModificationDecision](docs/StagedModificationDecision.md)
  - [StagedModificationDecisionRequest](docs/StagedModificationDecisionRequest.md)

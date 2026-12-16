@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import sys
 import uuid
@@ -60,9 +61,13 @@ def test_interned_store_preload(server_setup):
 
 @pytest.mark.parametrize("preload_kind", ["single", "multi"])
 @pytest.mark.parametrize("precompute", ["omitted", "false", "true"])
-def test_interned_store_mmap_preload(server_setup, preload_kind, precompute):
+def test_interned_store_mmap_preload(server_setup, preload_kind, precompute, tmp_path):
     _run_isolated(
-        "_assert_interned_store_mmap_preload", *server_setup, preload_kind, precompute
+        "_assert_interned_store_mmap_preload",
+        *server_setup,
+        preload_kind,
+        precompute,
+        str(tmp_path),
     )
 
 
@@ -81,12 +86,20 @@ def _run_isolated(function_name, *args):
             *args,
         ],
         cwd=Path(__file__).parent,
+        env={
+            **os.environ,
+            "STATSIG_ENABLE_MMAP_V3_WRITE": "0",
+            "STATSIG_DISABLE_MMAP_V2_WRITE": "0",
+        },
         check=True,
         timeout=30,
     )
 
 
-def _assert_interned_store_mmap_preload(specs_url, log_event_url, preload_kind, precompute):
+def _assert_interned_store_mmap_preload(
+    specs_url, log_event_url, preload_kind, precompute, directory
+):
+    os.environ.update(TMPDIR=directory, TMP=directory, TEMP=directory)
     sdk_key = "secret-key"
 
     fetch_complete = InternedStore.fetch_and_write_mmap(sdk_key, specs_url)
@@ -149,6 +162,19 @@ def _assert_interned_store_mmap_preload(specs_url, log_event_url, preload_kind, 
 @pytest.mark.parametrize("precompute", ["omitted", "false", "true"])
 def test_interned_store_mmap_missing_required(precompute):
     _run_isolated("_assert_mmap_missing_required", precompute)
+
+
+def test_mmap_preload_rejects_invalid_mode_and_options():
+    with pytest.raises(TypeError):
+        InternedStore.preload_mmap("key", "worker_bootstrap")
+    with pytest.raises(ValueError, match="mode must be"):
+        InternedStore.preload_mmap("key", mode="unknown")
+    with pytest.raises(ValueError, match="max_age_seconds"):
+        InternedStore.preload_mmap("key", mode="interned", max_age_seconds=60)
+    with pytest.raises(ValueError, match="precompute_returnable_stable_hashes"):
+        InternedStore.preload_mmap(
+            "key", mode="worker_bootstrap", precompute_returnable_stable_hashes=True
+        )
 
 
 def _assert_mmap_missing_required(precompute):
@@ -220,6 +246,7 @@ def _assert_optional_mmap_zero_then_partial_success(specs_url, log_event_url, ki
         InternedStore.preload_mmap(required=[key, missing], optional=key)
     assert InternedStore.mmap_reader_memory_snapshot() is None
     report = InternedStore.preload_mmap(optional=[missing, key, key])
+    assert report.optional_formats == [None, "v2", None]
     assert report.loaded == 1
     assert report.skipped_optional_indexes == [0, 2]
     # Both mapped and unmapped SDK keys must still initialize and evaluate.

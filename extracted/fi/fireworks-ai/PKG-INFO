@@ -1,6 +1,6 @@
 Metadata-Version: 2.3
 Name: fireworks-ai
-Version: 1.2.44
+Version: 1.2.45
 Summary: The official Python library for the fireworks API
 Project-URL: Homepage, https://github.com/fw-ai-external/python-sdk
 Project-URL: Repository, https://github.com/fw-ai-external/python-sdk
@@ -90,7 +90,7 @@ python -m pip install --upgrade 'fireworks-ai[training]>=1.2.11,<2'
 > Training is available in stable releases; `--pre` is not required.
 
 Training calls require a training-scoped Fireworks API key.
-See the [training setup and verification](https://github.com/fw-ai-external/python-sdk/tree/main/src/fireworks/training/README.md#install)
+See the [training setup and verification](https://github.com/fw-ai-external/python-sdk/tree/main/training/README.md#install)
 or the [Training Cookbook](https://github.com/fw-ai-external/cookbook/blob/main/training/README.md#getting-started)
 for runnable recipes.
 
@@ -120,9 +120,9 @@ Use the SDK that produced a saved linear v1 artifact to read it, or recapture
 the rollout to produce a tree artifact for current training runs.
 
 > **Note:** Training SDK sources live in
-> [`src/fireworks/training/`](https://github.com/fw-ai-external/python-sdk/tree/main/src/fireworks/training/) and
-> [`native/tito/`](https://github.com/fw-ai-external/python-sdk/tree/main/native/tito/). See
-> [`src/fireworks/training/README.md`](https://github.com/fw-ai-external/python-sdk/tree/main/src/fireworks/training/README.md) for
+> [`training/`](https://github.com/fw-ai-external/python-sdk/tree/main/training/) and
+> [`training/sdk/tito-native/`](https://github.com/fw-ai-external/python-sdk/tree/main/training/sdk/tito-native/). See
+> [`training/README.md`](https://github.com/fw-ai-external/python-sdk/tree/main/training/README.md) for
 > training-specific documentation.
 
 ## Usage
@@ -198,9 +198,10 @@ from fireworks import Fireworks
 from fireworks.lib.workload_identity import file_token_provider
 
 client = Fireworks(
+    account_id="my-account",
     workload_identity={
         "provider": file_token_provider("/var/run/secrets/tokens/fireworks"),
-        "service_account_id": "my-service-account",  # optional; must match the configured binding
+        "identity_provider_id": "accounts/my-account/workloadIdentityBindings/my-binding",
     },
 )
 ```

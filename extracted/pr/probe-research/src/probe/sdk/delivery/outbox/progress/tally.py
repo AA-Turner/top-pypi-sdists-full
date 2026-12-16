@@ -37,6 +37,9 @@ class RunCount:
     #: Refused writes that hold the run's result (``blocking`` not False) and a retry may still
     #: deliver, as the close counts them (`REFUSED`).
     failed: int = 0
+    #: Of ``failed``: writes kept unsent because their live send may already be in Probe and a second send could
+    #: write them twice (`KEY_EXPIRED_KEY`: `KeyNotKept`, `KeyExpired`). The server never refused them.
+    unsent: int = 0
     discarded: int = 0
     #: Writes that hold the run's result and the server refuses for good (`discards.is_final_letter`:
     #: a past epoch, the run in the trash), dead-lettered or in discarded/ (`SET_ASIDE`). A past
@@ -60,6 +63,7 @@ class _OpFacts:
     epoch: int | None = None
     is_final: bool = False
     is_stale_epoch: bool = False
+    is_unsent: bool = False
 
 
 class QueueTally:
@@ -110,6 +114,8 @@ class QueueTally:
                         continue
                     run = counts.setdefault(facts.run_ref, RunCount())
                     setattr(run, field_name, getattr(run, field_name) + 1)
+                    if field_name == "failed" and facts.is_unsent:
+                        run.unsent += 1
                     if field_name == "pending":
                         run.pending_bytes += facts.size
                         queued += 1
@@ -168,7 +174,7 @@ class QueueTally:
         error = str(op.get("last_error") or "")
         return _OpFacts(
             ref, _size_of(op), op.get("blocking", True) is not False, _lane_of(op), is_best_effort(op),
-            _write_epoch_of(op), is_final_letter(op, error), is_stale_epoch_letter(error),
+            _write_epoch_of(op), is_final_letter(op, error), is_stale_epoch_letter(error), bool(op.get(KEY_EXPIRED_KEY)),
         )
 
     @staticmethod
@@ -203,6 +209,6 @@ def _size_of(op: dict) -> int:
 
 
 from probe.sdk.delivery.ops.ops import _write_epoch_of  # noqa: E402 -- pieces need each other; the front door loads this one first
-from probe.sdk.delivery.ops.ops import _lane_of  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.ops.ops import KEY_EXPIRED_KEY, _lane_of  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.failures.discards import is_final_letter, is_stale_epoch_letter  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.held import held_lanes, is_best_effort  # noqa: E402 -- pieces need each other; the front door loads this one first

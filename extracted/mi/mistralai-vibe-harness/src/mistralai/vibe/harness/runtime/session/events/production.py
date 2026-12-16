@@ -97,6 +97,7 @@ from ...capabilities.annotations import (
     complete_tool_result_annotations,
     merge_tool_execution_annotations,
 )
+from ...capabilities.app_tool_calls import tool_call_response
 from ...capabilities.callbacks import describe_tool_from_revisions
 from ...content import is_runtime_meta_key, to_session_content
 from ..commands import ContextMessage
@@ -821,12 +822,14 @@ def build_app_tool_call_checkpoint_event(
     tool: str,
     call_id: str,
     arguments: Mapping[str, JsonValue],
-    is_error: bool,
+    result: core_protocol.ToolResult,
     emitted_at: int,
 ) -> HistoryEntryAddedEvent:
-    """Record that an app, not the model, called one of the Session's tools.
+    """Record that an app, not the model, called one of the Session's tools, with its result.
 
-    Display-only: the model does not see the call or its result.
+    Display-only: the model does not see the call or its result. The result is the call's
+    ``tool/call`` answer, so a client that reads the call from the Session's events, such as
+    the host of the app that made it, gets it there.
     """
 
     index = _allocate_history_index(state)
@@ -849,7 +852,10 @@ def build_app_tool_call_checkpoint_event(
                 "tool": tool,
                 "call_id": call_id,
                 "arguments": dict(arguments),
-                "is_error": is_error,
+                # The call's `tool/call` answer itself, built once for both, under this entry's
+                # snake_case keys rather than the answer model's camelCase ones: `is_error`,
+                # `content`, `structured_content` and `error_message`.
+                **tool_call_response(result).model_dump(mode="json", by_alias=False),
             },
         )
     )
@@ -937,6 +943,44 @@ def build_relocation_checkpoint_event(
                 "workdir": relocation.workdir,
                 "previousWorkdir": relocation.previous_workdir,
             },
+        )
+    )
+
+
+RESUMED_TURN_CHECKPOINT_MESSAGE = "Resumed after a restart"
+
+
+def build_resume_checkpoint_event(
+    state: RuntimeSessionState, *, turn_id: str, emitted_at: int
+) -> HistoryEntryAddedEvent:
+    p = state.event_producer
+    if p.active_turn is None or p.active_turn.turn_id != turn_id:
+        raise ValueError(f"active turn {turn_id!r} is not projected yet")
+    staged_id = state.pending_command.action_id if state.pending_command else None
+    comps = p.completion_events
+    # Place the checkpoint before an unstaged pre-crash completion that will be resent.
+    resumable = [
+        c for aid, c in comps.items() if aid != staged_id and not (c.entries or c.abandoned_entries)
+    ]
+    if resumable and len(resumable) == len(comps):
+        index = p.next_history_index
+        p.next_history_index = index + 1
+        for c in resumable:
+            c.base_index = p.next_history_index
+    else:
+        index = _allocate_history_index(state)
+    entry_id = f"history:resume:{p.counted_id_part(index)}"
+    p.active_turn.history_entry_ids.append(entry_id)
+    return HistoryEntryAddedEvent(
+        entry=CheckpointHistoryEntry(
+            id=entry_id,
+            index=index,
+            turn_id=turn_id,
+            generation_status="complete",
+            created_at=emitted_at,
+            updated_at=emitted_at,
+            checkpoint_kind="resume",
+            message=RESUMED_TURN_CHECKPOINT_MESSAGE,
         )
     )
 
@@ -1609,7 +1653,7 @@ def _cancel_turn_compaction_entries(
     return events
 
 
-_WAIT_TOOL_ID = "self.wait"
+_WAIT_TOOL_ID = core_protocol.SELF_WAIT_TOOL_NAME
 
 
 def _build_public_tool_call(
@@ -2302,6 +2346,8 @@ __all__ = [
     "append_event_batch",
     "build_model_change_checkpoint_event",
     "build_relocation_checkpoint_event",
+    "RESUMED_TURN_CHECKPOINT_MESSAGE",
+    "build_resume_checkpoint_event",
     "build_rewind_events",
     "build_public_tool_result",
     "build_session_notice_event",

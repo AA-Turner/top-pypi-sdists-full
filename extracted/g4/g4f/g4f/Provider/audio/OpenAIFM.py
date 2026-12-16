@@ -11,6 +11,7 @@ from ...providers.response import AudioResponse
 from ...requests.raise_for_status import raise_for_status
 from ...requests.aiohttp import get_connector
 from ...requests import DEFAULT_HEADERS
+from typing import Any, Optional
 
 
 class OpenAIFM(AsyncGeneratorProvider, ProviderModelMixin):
@@ -46,7 +47,7 @@ class OpenAIFM(AsyncGeneratorProvider, ProviderModelMixin):
     models = styles + voices
 
     @classmethod
-    def get_grouped_models(cls, **kwargs):
+    def get_grouped_models(cls, **kwargs: Any) -> list[dict[str, Any]]:
         return [
             {"group": "Styles", "models": cls.styles},
             {"group": "Voices", "models": cls.voices},
@@ -123,11 +124,11 @@ Emotion: Restrained enthusiasm for discoveries and findings, conveying intellect
         cls,
         model: str,
         messages: Messages,
-        proxy: str = None,
-        prompt: str = None,
-        audio: dict = {},
+        proxy: Optional[str] = None,
+        prompt: Optional[str] = None,
+        audio: dict[str, Any] = {},
         download_media: bool = True,
-        **kwargs,
+        **kwargs: Any,
     ) -> AsyncResult:
         default_instructions = get_system_prompt(messages)
         if model and hasattr(cls, model):

@@ -98,6 +98,13 @@ rusty_fork_test! {
     }
 
     #[test]
+    fn id_list_timeout_preserves_blob_failure_metric() {
+        std::env::set_var(REPORT_BLOB_FAILURE, "true");
+        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap()
+            .block_on(check_id_list_timeout_metric());
+    }
+
+    #[test]
     fn blob_metric_uses_the_final_init_result() {
         std::env::remove_var("STATSIG_ENABLE_PARTIAL_BLOB_PUBLICATION");
         tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap()
@@ -244,4 +251,36 @@ async fn check_init_fallback_metric() {
         assert_init_blob_metric(&observer, expected_count).await;
         sdk.shutdown().await.unwrap();
     }
+}
+
+async fn check_id_list_timeout_metric() {
+    let server = MockServer::start().await;
+    let blob = RemoteValue::new("corrupt");
+    mount_blob(&server, &blob, true).await;
+    let specs = full_payload(json!({"config": remote_config(&blob)}), 37);
+    mount_specs(&server, Codec::Json, &specs).await;
+    Mock::given(path("/v1/get_id_lists"))
+        .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_secs(4)))
+        .with_priority(1)
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let observer = Arc::new(MockObservabilityClient::new());
+    let sdk = Statsig::new(
+        "secret-partial-blob-id-list-timeout",
+        Some(Arc::new(StatsigOptions {
+            init_timeout_ms: Some(1500),
+            ..sdk_options(&server.uri(), &observer)
+        })),
+    );
+    let details = sdk.initialize_with_details().await.unwrap();
+    assert_eq!(
+        details.failure_details.unwrap().reason,
+        "Initialization timed out"
+    );
+    assert_eq!(sdk.specs_snapshot().time, 37);
+    assert!(!details.is_config_spec_ready);
+    assert_init_blob_metric(&observer, 1).await;
+    sdk.shutdown().await.unwrap();
 }

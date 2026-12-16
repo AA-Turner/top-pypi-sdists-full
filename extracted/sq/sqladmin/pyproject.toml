@@ -27,6 +27,9 @@ select = [
     "UP",
 ]
 
+[tool.pytest.ini_options]
+addopts = "--ignore=tests/e2e"
+
 [tool.coverage.run]
 source_pkgs = ["sqladmin"]
 
@@ -51,9 +54,17 @@ extensions = "jinja2.ext.i18n"
 method = "python"
 pattern = "sqladmin/contrib/**.py"
 
+[[tool.babel.mappings]]
+method = "python"
+pattern = "sqladmin/application.py"
+
+[[tool.babel.mappings]]
+method = "python"
+pattern = "sqladmin/forms.py"
+
 [project]
 name = "sqladmin"
-version = "0.33.0"
+version = "0.34.0"
 description = "SQLAlchemy admin for FastAPI and Starlette"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -133,10 +144,14 @@ dev = [
 ]
 lint = [
     "mypy==2.3.1",
-    "ruff==0.15.20",
+    "ruff==0.17.7",
     "types-wtforms>=3.2.1.20250809",
 ]
 docs = [
     "zensical~=0.0.42",
     "mkdocstrings[python]~=1.0.3",
+]
+e2e = [
+    "pytest-playwright>=0.10.0",
+    "uvicorn>=0.54.0",
 ]

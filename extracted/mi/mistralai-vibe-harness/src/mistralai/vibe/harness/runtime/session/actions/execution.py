@@ -5,6 +5,7 @@ from typing import Protocol
 
 from ....core import protocol as core_protocol
 from ...completion.models import CompletionExecutionFailed
+from ...errors import HarnessTurnFailedError
 from ...sandbox_loss import SandboxLostError, is_sandbox_lost_error, sandbox_lost_message
 from ...tools.execution import (
     build_missing_builtin_core_event,
@@ -106,7 +107,17 @@ async def execute_pending_action(
         if handler is None:
             command = build_missing_builtin_core_event(action)
         else:
-            result = await execute_builtin_tool(action, handler)
+            try:
+                result = await execute_builtin_tool(action, handler)
+            except HarnessTurnFailedError as error:
+                return ActionExecutionResult(
+                    action_id=action.action_id,
+                    command=core_protocol.FailTurnEvent(
+                        expected_turn_id=action.turn_id,
+                        action_id=action.action_id,
+                        error=error.error,
+                    ),
+                )
             command = tool_execution_result_to_core_event(action, result)
             annotations = result.annotations
             process_state_update = result.process_state_update
@@ -135,6 +146,12 @@ async def execute_pending_action(
                 command = core_protocol.FilesystemSucceededEvent(
                     action_id=action.action_id,
                     result=core_protocol.FilesystemWriteResult(model_path=model_path),
+                )
+            except HarnessTurnFailedError as error:
+                command = core_protocol.FailTurnEvent(
+                    expected_turn_id=action.turn_id,
+                    action_id=action.action_id,
+                    error=error.error,
                 )
             except Exception as error:  # noqa: BLE001
                 lost = is_sandbox_lost_error(error)

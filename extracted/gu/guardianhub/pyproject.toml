@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "guardianhub"
-version = "0.1.794"  # This will be overridden by Hatch's dynamic version
+version = "0.1.796"  # This will be overridden by Hatch's dynamic version
 # Note: Keep _version.py as the source of truth for version
 description = "Unified SDK for YantramOps Operating System"
 authors = [
@@ -95,6 +95,7 @@ mind = [
 muscle = [
     "temporalio>=1.5.0",
     "toposort>=1.0.0",
+    "websockets>=13.0",  # the OpenClaw gateway client (clients/gateway_interrogator_spark.py)
 
 ]
 # ALL: For local development convenience

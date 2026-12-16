@@ -66,8 +66,8 @@ enum RefreshTrigger {
 }
 
 #[derive(Default)]
-struct AdapterShutdown {
-    notify: Notify,
+struct AdapterSignals {
+    wake_poller: Notify,
     // Force shutdown waits for entered synchronous listeners, including private hash commits.
     handoff: ReentrantMutex<()>,
 }
@@ -118,7 +118,7 @@ pub struct StatsigHttpIdListsAdapter {
     sync_interval_duration: Duration,
     ops_stats: Arc<OpsStatsForInstance>,
     pub(crate) load_timings_enabled: bool,
-    shutdown: Arc<AdapterShutdown>,
+    signals: Arc<AdapterSignals>,
     file_failures: RefreshFailureTracker,
     /// Temporary per-list singleflight entries. Concurrent callers for the same
     /// name await one shared load instead of scheduling duplicate body requests.
@@ -169,7 +169,7 @@ impl StatsigHttpIdListsAdapter {
             sync_interval_duration,
             ops_stats,
             load_timings_enabled: id_list_load_timing::collection_enabled(Some(options)),
-            shutdown: Arc::default(),
+            signals: Arc::default(),
             file_failures: RefreshFailureTracker::default(),
             lazy_id_lists: (options.lazy_load_id_lists == Some(true)).then(|| LazyIdLists {
                 manifest: Default::default(),
@@ -208,13 +208,13 @@ impl StatsigHttpIdListsAdapter {
     pub fn force_shutdown(&self) {
         self.signal_shutdown();
         // The listener itself may request shutdown while holding this fence.
-        drop(self.shutdown.handoff.lock());
+        drop(self.signals.handoff.lock());
     }
 
     fn signal_shutdown(&self) {
         let _output_scope = self.output_policy.enter();
         self.transport.network.shutdown();
-        self.shutdown.notify.notify_waiters();
+        self.signals.wake_poller.notify_waiters();
     }
 
     #[cfg(test)]
@@ -261,7 +261,7 @@ impl StatsigHttpIdListsAdapter {
     }
 
     async fn while_running<T>(&self, work: impl Future<Output = T>) -> Result<T, StatsigErr> {
-        let stopped = self.shutdown.notify.notified();
+        let stopped = self.transport.network.shutdown_notified();
         self.ensure_running()?;
         tokio::select! {
             biased;
@@ -354,7 +354,7 @@ impl StatsigHttpIdListsAdapter {
                 self.while_running(resolver.prepare_runtime(manifest))
                     .await?;
             }
-            let _handoff = self.shutdown.handoff.lock();
+            let _handoff = self.signals.handoff.lock();
             self.ensure_running()?;
             // Shared eager workers used to trust revisions for the lifetime of the catalog.
             let shared_eager = self.initial_base_cache.is_some() && self.lazy_id_lists.is_none();
@@ -520,6 +520,8 @@ impl StatsigHttpIdListsAdapter {
             }
             batch.retain_failed_lists(curr_manifest, error);
         }
+        // Only initialization and lazy first loads can wake the poller.
+        batch.update_batch.poll_for_tail &= !background;
         Ok(batch.update_batch)
     }
 
@@ -765,11 +767,14 @@ impl StatsigHttpIdListsAdapter {
         let offload =
             blocking_listener || eager_downloads.is_some() || self.initial_base_cache.is_some();
         let stopped = self.transport.network.shutdown_flag();
-        let publish = move |stopped: &AtomicBool| {
+        let publish = move |stopped: &AtomicBool, signals: &AdapterSignals| {
+            // Hash commits participate in force_shutdown even when offloaded.
+            let _handoff = (!blocking_listener).then(|| signals.handoff.lock());
             id_list_load_timing::measure(Phase::ParsePublish, || {
                 if stopped.load(Ordering::SeqCst) {
                     return Err(publication_stopped());
                 }
+                let poll_for_tail = update_batch.poll_for_tail;
                 listener.publish(update_batch, eager_downloads)?;
                 if let Some(LazyManifestPublication {
                     mut guard,
@@ -778,12 +783,14 @@ impl StatsigHttpIdListsAdapter {
                 {
                     *guard = Some(next);
                 }
+                if poll_for_tail {
+                    signals.wake_poller.notify_one();
+                }
                 Ok(())
             })
         };
         if offload {
-            // An opted-in hash commit runs off-thread but still participates in force_shutdown.
-            let shutdown = (!blocking_listener).then(|| Arc::clone(&self.shutdown));
+            let signals = Arc::clone(&self.signals);
             let stopped = Arc::clone(stopped);
             let guard = refresh_guard.cloned();
             let policy = self.output_policy;
@@ -792,15 +799,13 @@ impl StatsigHttpIdListsAdapter {
                 move || {
                     let _guard = guard;
                     let _scope = policy.enter();
-                    let _handoff = shutdown.as_ref().map(|state| state.handoff.lock());
-                    publish(&stopped)
+                    publish(&stopped, &signals)
                 },
             ))
             .await
             .map_err(|error| StatsigErr::FileError(error.to_string()))??;
         } else {
-            let _handoff = self.shutdown.handoff.lock();
-            publish(stopped)?;
+            publish(stopped, &self.signals)?;
         }
         file_failure.map_or(Ok(()), Err)
     }
@@ -943,9 +948,12 @@ impl StatsigHttpIdListsAdapter {
             }
             // force_shutdown waits for an in-progress hash handoff.
             let _handoff = (!store.requires_blocking_id_list_publication())
-                .then(|| adapter.shutdown.handoff.lock());
+                .then(|| adapter.signals.handoff.lock());
             adapter.ensure_running()?;
             if store.commit_lazy_id_list(&name, base.as_ref(), list, update_batch.propagation)? {
+                if update_batch.poll_for_tail {
+                    adapter.signals.wake_poller.notify_one();
+                }
                 Ok(LazyLoadOutcome::Complete)
             } else {
                 Ok(LazyLoadOutcome::Retry)
@@ -1060,6 +1068,27 @@ impl StatsigHttpIdListsAdapter {
     }
 
     /// Concurrent callers for the same name share the download and installation.
+    /// Capture only the requested file revisions before a bounded lazy wait.
+    pub(crate) async fn lazy_id_list_revisions(
+        &self,
+        names: &[String],
+    ) -> HashMap<String, Option<[u8; 32]>> {
+        let Some(lazy) = &self.lazy_id_lists else {
+            return HashMap::new();
+        };
+        let manifest = lazy.manifest.read().await;
+        names
+            .iter()
+            .map(|name| {
+                let revision = manifest
+                    .as_ref()
+                    .and_then(|rows| rows.get(name))
+                    .and_then(|row| row.metadata.file_version().membership_revision());
+                (name.clone(), revision)
+            })
+            .collect()
+    }
+
     pub(crate) async fn process_id_list(self: &Arc<Self>, name: &str) -> Result<(), StatsigErr> {
         let Some(permits) = self
             .lazy_id_lists
@@ -1465,13 +1494,13 @@ impl IdListsAdapter for StatsigHttpIdListsAdapter {
                         .filter(|at| at.saturating_duration_since(Instant::now()) <= interval_duration)
                 });
 
-                let shutdown = self.shutdown.clone();
+                let signals = self.signals.clone();
                 let stopped = self.transport.network.shutdown_flag().clone();
                 statsig_runtime.spawn(
                     "http_id_list_bg_sync",
                     move |runtime_shutdown| async move {
                         loop {
-                            let notified = shutdown.notify.notified();
+                            let wake = signals.wake_poller.notified();
                             if weak_self.strong_count() == 0 || stopped.load(Ordering::SeqCst) {
                                 break;
                             }
@@ -1480,13 +1509,19 @@ impl IdListsAdapter for StatsigHttpIdListsAdapter {
                                 .unwrap_or(interval_duration);
                             tokio::select! {
                                 biased;
-                                () = notified => {
-                                    log_d!(TAG, "Shutting down id list background sync");
-                                    break;
-                                }
                                 () = runtime_shutdown.notified() => {
                                     log_d!(TAG, "Runtime shutdown. Shutting down id list background sync");
                                     break;
+                                }
+                                () = wake => {
+                                    if stopped.load(Ordering::SeqCst) {
+                                        log_d!(TAG, "Shutting down id list background sync");
+                                        break;
+                                    }
+                                    // Let an already scheduled throttle retry cover the tail.
+                                    if recovery_at.is_some() {
+                                        continue;
+                                    }
                                 }
                                 () = sleep(delay) => {}
                             }

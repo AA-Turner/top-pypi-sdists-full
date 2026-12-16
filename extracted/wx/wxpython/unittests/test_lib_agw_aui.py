@@ -1,4 +1,6 @@
+import gc
 import unittest
+import weakref
 from unittests import wtc
 import wx
 import os
@@ -33,6 +35,90 @@ class lib_agw_aui_Tests(wtc.WidgetTestCase):
         self._mgr.UnInit()
 
 
+class lib_agw_aui_lifetime_Tests(wtc.WidgetTestCase):
+    # https://github.com/wxWidgets/Phoenix/issues/3024
+
+    def assertCollected(self, ref):
+        self.myYield()
+        gc.collect()
+        self.assertIsNone(ref())
+
+    def test_lib_agw_aui_notebookParentDestroy(self):
+        frame = wx.Frame(self.frame)
+        nb = aui.AuiNotebook(frame)
+        nb.AddPage(wx.Panel(nb), 'page')
+        ref = weakref.ref(nb.GetAuiManager())
+        frame.Destroy()
+        del nb, frame
+        self.assertCollected(ref)
+
+    def test_lib_agw_aui_notebookDestroy(self):
+        nb = aui.AuiNotebook(self.frame)
+        nb.AddPage(wx.Panel(nb), 'page')
+        ref = weakref.ref(nb.GetAuiManager())
+        nb.Destroy()
+        del nb
+        self.assertCollected(ref)
+
+    def test_lib_agw_aui_managedFrameDestroy(self):
+        for uninit in (True, False):
+            frame = wx.Frame(self.frame)
+            mgr = aui.AuiManager(frame)
+            mgr.AddPane(wx.Panel(frame), aui.AuiPaneInfo().CenterPane())
+            mgr.Update()
+            ref = weakref.ref(mgr)
+            if uninit:
+                mgr.UnInit()
+            frame.Destroy()
+            del mgr, frame
+            self.assertCollected(ref)
+
+    def test_lib_agw_aui_managerReuse(self):
+        frame = wx.Frame(self.frame)
+        mgr = aui.AuiManager(frame)
+        frame.Destroy()
+        self.myYield()
+
+        frame = wx.Frame(self.frame)
+        child = wx.Panel(frame)
+        mgr.SetManagedWindow(frame)
+        mgr.AddPane(child, aui.AuiPaneInfo().CenterPane())
+        mgr.Update()
+        self.assertIs(aui.GetManager(child), mgr)
+        mgr.UnInit()
+
+    def test_lib_agw_aui_managerLiveResizeDefault(self):
+        frame = wx.Frame(self.frame)
+        mgr = aui.AuiManager(frame)
+        self.assertTrue(aui.AuiManager_HasLiveResize(mgr))
+        mgr.UnInit()
+        frame.Destroy()
+
+    def test_lib_agw_aui_mdiParentFrameEvents(self):
+        frame = aui.AuiMDIParentFrame(self.frame, title='MDI')
+        child = aui.AuiMDIChildFrame(frame, title='child')
+        calls = []
+        frame.Bind(wx.EVT_MENU, lambda evt: calls.append('parent'), id=wx.ID_ABOUT)
+        frame.Bind(wx.EVT_CLOSE, lambda evt: (calls.append('close'), evt.Skip()))
+
+        evt = wx.CommandEvent(wx.wxEVT_MENU, wx.ID_ABOUT)
+        self.assertTrue(frame.GetEventHandler().ProcessEvent(evt))
+        self.assertEqual(calls, ['parent'])
+
+        # The active child gets command events first
+        child.Bind(wx.EVT_MENU, lambda evt: calls.append('child'), id=wx.ID_ABOUT)
+        del calls[:]
+        frame.GetEventHandler().ProcessEvent(evt)
+        self.assertEqual(calls, ['child'])
+
+        del calls[:]
+        frame.Close()
+        self.assertEqual(calls, ['close'])
+        self.myYield()
+        self.assertFalse(frame)
+
+
+
 class lib_agw_aui_additional_Tests(wtc.WidgetTestCase):
 
     def test_lib_agw_aui_ToolbarCtor(self):
@@ -59,6 +145,60 @@ class lib_agw_aui_additional_Tests(wtc.WidgetTestCase):
         append_items.append(item)
         tb.SetCustomOverflowItems(prepend_items, append_items)
         tb.Realize()
+
+    def test_lib_agw_aui_ToolbarLongHelp(self):
+        frame = wx.Frame(self.frame)
+        statusbar = frame.CreateStatusBar()
+        statusbar.SetStatusText('idle')
+        mgr = aui.AuiManager(frame)
+        tb = aui.AuiToolBar(frame)
+        bmp = wx.ArtProvider.GetBitmap(wx.ART_QUESTION, wx.ART_OTHER, wx.Size(16, 16))
+        tb.AddTool(101, "Test", bmp, wx.NullBitmap, aui.ITEM_NORMAL, "Tooltip", "Long help")
+        tb.Realize()
+        mgr.AddPane(tb, aui.AuiPaneInfo().Name("tb").ToolbarPane().Top())
+        mgr.Update()
+        frame.Show()
+        self.myYield()
+
+        for floating in (False, True):
+            with self.subTest(floating=floating):
+                if floating:
+                    mgr.GetPane("tb").Float()
+                    mgr.Update()
+                    self.myYield()
+                tb.SetHoverItem(tb.FindTool(101))
+                self.assertEqual(statusbar.GetStatusText(), "Long help")
+                tb.SetHoverItem(None)
+                self.assertEqual(statusbar.GetStatusText(), "idle")
+
+        mgr.UnInit()
+        frame.Destroy()
+
+    def test_lib_agw_aui_FloatingToolbarSize(self):
+        frame = wx.Frame(self.frame, size=(600, 400))
+        mgr = aui.AuiManager(frame)
+        tb = aui.AuiToolBar(frame)
+        bmp = wx.ArtProvider.GetBitmap(wx.ART_QUESTION, wx.ART_OTHER, wx.Size(16, 16))
+        for i in range(4):
+            tb.AddSimpleTool(-1, "Test", bmp)
+        tb.Realize()
+        mgr.AddPane(tb, aui.AuiPaneInfo().Name("tb").ToolbarPane().Top())
+        mgr.Update()
+        frame.Show()
+        self.myYield()
+
+        mgr.GetPane("tb").Float()
+        mgr.Update()
+        for _ in range(5):
+            self.myYield()
+        floating = tb.GetTopLevelParent()
+        self.assertIsNot(floating, frame)
+        # The floating frame fits the toolbar
+        self.assertLess(floating.GetClientSize().height,
+                        2 * tb.GetBestSize().height + 30)
+
+        mgr.UnInit()
+        frame.Destroy()
 
 
     def test_lib_agw_auiEvents(self):

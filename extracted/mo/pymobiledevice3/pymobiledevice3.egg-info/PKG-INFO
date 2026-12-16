@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: pymobiledevice3
-Version: 11.77.0
+Version: 11.77.5
 Summary: Pure python3 implementation for working with iDevices (iPhone, etc...)
 Author-email: doronz88 <doron88@gmail.com>, matan <matan1008@gmail.com>
 Maintainer-email: doronz88 <doron88@gmail.com>, matan <matan1008@gmail.com>
@@ -27,7 +27,7 @@ Requires-Dist: IPython
 Requires-Dist: bpylist2>=4.0.1
 Requires-Dist: pygments
 Requires-Dist: daemonize
-Requires-Dist: pykdebugparser>=1.10.1
+Requires-Dist: pykdebugparser>=1.10.2
 Requires-Dist: rich>=13.0.0
 Requires-Dist: ansilogs>=1.2.0
 Requires-Dist: requests
@@ -64,7 +64,8 @@ Requires-Dist: ioregistry>=0.0.6; platform_system == "Darwin"
 Requires-Dist: av>=14.0.0; platform_system != "Darwin"
 Requires-Dist: pmd-pytcp>=0.3.9; python_version >= "3.9"
 Requires-Dist: pmd-net-addr
-Requires-Dist: asgiwebdav>=2.0.1; python_version >= "3.10"
+Requires-Dist: asgiwebdav>=2.0.1; python_version == "3.10"
+Requires-Dist: asgiwebdav>=2.2.0; python_version >= "3.11"
 Requires-Dist: backports.zstd; python_version >= "3.10" and python_version < "3.14"
 Provides-Extra: test
 Requires-Dist: pytest; extra == "test"

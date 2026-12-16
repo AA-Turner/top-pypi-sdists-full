@@ -1,4 +1,4 @@
-from typing import Optional
+from typing import Optional, Sequence
 
 
 class TeddyError(Exception):
@@ -11,6 +11,42 @@ class PdfExtractionError(TeddyError):
     def __init__(self, message: str, source: str):
         super().__init__(message)
         self.source = source
+
+
+class ImageFormatError(TeddyError):
+    """Raised when an image payload cannot be recognized or measured."""
+
+
+class ImageRejectionCandidateError(TeddyError):
+    """Raised when a provider may have rejected a request for carrying images.
+
+    The provider's prose is not trustworthy enough to name a capability
+    refusal, so the adapter raises this candidate signal instead: the caller
+    strips the named image digests and retries once, recording them only if the
+    retry clears the failure. ``cause`` preserves the original provider error so
+    a failed confirmation can be re-raised translated rather than raw, and
+    ``digests`` names every image present in the failed request.
+    """
+
+    def __init__(self, model: str, digests: Sequence[str], cause: Exception):
+        super().__init__(
+            f"Model '{model}' may have rejected a request carrying image input."
+        )
+        self.model = model
+        self.digests = tuple(digests)
+        self.cause = cause
+
+
+class BinaryFileError(TeddyError):
+    """Raised when a text read encounters non-UTF-8 binary content.
+
+    The error names the path so the adapter reports a task-level failure
+    instead of letting a raw ``UnicodeDecodeError`` escape the boundary.
+    """
+
+    def __init__(self, path: str):
+        super().__init__(f"Cannot read '{path}' as text: it is binary, not UTF-8 text.")
+        self.path = path
 
 
 class SearchTextNotFoundError(ValueError):
@@ -63,8 +99,8 @@ class WebContentCacheError(TeddyError):
 class WebContentFetchError(TeddyError):
     """Raised when a remote resource is known to be unfetchable.
 
-    The message states the recorded reason, so each surface's existing
-    ``Failed to fetch URL`` translation can name it.
+    The message states the recorded reason, so a caught error can surface it
+    directly instead of hiding the failure behind a success-shaped value.
     """
 
     def __init__(self, message: str, url: str):

@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import logging
-import random
 import threading
 import time
 from typing import Any
@@ -14,9 +13,12 @@ from adp_operator.c2c.socket_channel import read_json_response_line
 OBSERVE_INTERVAL = 10
 OBSERVER_LEASE = 30
 STABLE_OBSERVER_COUNT = 2
-MAX_OBSERVER_CONNECTIONS = 3
+# 两条目标边之外，换边时可能还保留两条旧边。需要先接入目标边，
+# 才能按接收方确认的裁撤协议关闭旧边，避免三条旧边占满后互相等待。
+MAX_OBSERVER_CONNECTIONS = 4
 STARTUP_GRACE = 10
 CONSECUTIVE_FAILURE_LIMIT = 3
+TRIM_RECONNECT_SUPPRESSION = 60
 
 
 class LivenessMonitor:
@@ -41,6 +43,9 @@ class LivenessMonitor:
         self._online_announced: set[str] = set()
         self._connections = {}
         self._connection_instances: dict[str, str] = {}
+        self._connection_started: dict[str, float] = {}
+        self._peer_observation: dict[str, dict[str, Any]] = {}
+        self._trimmed_until: dict[str, float] = {}
         self._ready_at = float("inf")
         self.event_bus.add_listener(self._on_event)
 
@@ -81,6 +86,9 @@ class LivenessMonitor:
                 connection.close()
             self._connections.clear()
             self._connection_instances.clear()
+            self._connection_started.clear()
+            self._peer_observation.clear()
+            self._trimmed_until.clear()
             self.registry.tcp_neighbors = ()
             self.registry.observer_instances = ()
             self.registry.observer_generation = self._generation
@@ -130,24 +138,25 @@ class LivenessMonitor:
                     sorted(relationships),
                 )
             self._promote_stable_locked(desired)
-            if (
-                previous is not None
-                and instance_id not in desired
-                and instance_id not in self._formal_observers
-            ):
-                return None
             changed = previous is None or previous.get("node_id") != node_id
+            connected_at = (
+                previous.get("connected_at", now)
+                if previous is not None and previous.get("session") is session
+                else now
+            )
             if changed:
                 self._observers[instance_id] = {
                     "node_id": node_id,
                     "last_seen": now,
                     "session": session,
+                    "connected_at": connected_at,
                 }
             else:
                 previous["last_seen"] = now
                 previous["session"] = session
+                previous["connected_at"] = connected_at
             self._promote_stable_locked(desired)
-            snapshot = self._own_snapshot_locked()
+            snapshot = self._own_snapshot_locked(desired)
         self.registry.update_instance_runtime(instance_id, {}, refresh=True)
         if changed:
             self.registry.set_observer_topology_stable(False)
@@ -173,16 +182,46 @@ class LivenessMonitor:
         if should_suspect:
             self._publish_suspect(peer)
 
-    def _select_targets(self) -> dict[str, dict[str, Any]]:
+    def close_observer_if_obsolete(self, instance_id: str, session) -> bool:
+        """接收方在确认时重新检查换边条件，避免依据过期快照裁边。"""
+        desired = self._desired_instance_ids({instance_id: ""})
+        with self._lock:
+            current = self._observers.get(instance_id)
+            if current is None or current.get("session") is not session:
+                return False
+            relationships = self._relationship_instances_locked()
+            if instance_id in desired or not desired <= relationships - {instance_id}:
+                return False
+            if len(relationships) > STABLE_OBSERVER_COUNT:
+                oldest = self._oldest_obsolete_locked(desired)
+                if oldest is None or oldest[0] != instance_id:
+                    return False
+            self._observers.pop(instance_id, None)
+            self._promote_stable_locked(desired)
+        self.registry.set_observer_topology_stable(False)
+        self._update_registry_neighbors()
+        return True
+
+    def _select_targets(
+        self, exclude_instance_ids: set[str] | None = None
+    ) -> dict[str, dict[str, Any]]:
         own_node_id, own_instance_id = self.state.identity()
         ready_before = time.time() - STARTUP_GRACE
+        direct_peers = self.registry.direct_peers()
         with self._lock:
             observation_blacklist = set(self._observation_blacklist)
+            now = time.monotonic()
+            for instance_id, until in list(self._trimmed_until.items()):
+                if until <= now:
+                    self._trimmed_until.pop(instance_id, None)
+            trimmed = set(self._trimmed_until)
         peers = {
             peer_id: peer
-            for peer_id, peer in self.registry.direct_peers().items()
+            for peer_id, peer in direct_peers.items()
             if isinstance(peer.get("instance_id"), str)
             and peer["instance_id"] not in observation_blacklist
+            and peer["instance_id"] not in trimmed
+            and peer["instance_id"] not in (exclude_instance_ids or ())
             and peer_id != own_node_id
             and peer["instance_id"] != own_instance_id
             and peer.get("port")
@@ -310,8 +349,8 @@ class LivenessMonitor:
                 relationships = self._relationship_instances_locked()
             if peer_instance_id in relationships:
                 continue
-            # 稳态已有两条边时，环上新节点仍需要先接入，随后才能安全裁掉
-            # 已不属于新环的旧边。允许短暂使用第 3 条连接完成无缝换边。
+            # 先接入缺失的目标边，再裁撤旧边；两条旧边尚未裁撤时
+            # 可能短暂需要第 4 条连接。
             if len(relationships) >= MAX_OBSERVER_CONNECTIONS:
                 continue
             self._observe(peer_id, peer)
@@ -349,72 +388,130 @@ class LivenessMonitor:
     def _close_obsolete_connections(
         self, desired: dict[str, dict[str, Any]]
     ) -> None:
-        desired_instances = {
-            peer["instance_id"] for peer in desired.values()
-        }
+        desired_instances = {peer["instance_id"] for peer in desired.values()}
+        own_instance_id = self.state.identity()[1]
         with self._lock:
             relationships = self._relationship_instances_locked()
-            remove_count = max(
-                0, len(relationships) - STABLE_OBSERVER_COUNT
-            )
-            if remove_count == 0:
-                return
-            obsolete_instances = sorted(
-                relationships - desired_instances
-            )
-            selected_instances = set(
-                obsolete_instances[:remove_count]
-            )
-            remaining_count = remove_count - len(selected_instances)
-            if remaining_count > 0:
-                candidates = sorted(
-                    relationships - selected_instances
-                )
-                selected_instances.update(random.sample(
-                    candidates,
-                    min(remaining_count, len(candidates)),
-                ))
-            outbound = [
-                (peer_id, instance_id)
-                for peer_id, instance_id
-                in self._connection_instances.items()
-                if instance_id in selected_instances
+            nominations = [
+                (instance_id, self._connection_started.get(peer_id, float("inf")))
+                for peer_id, instance_id in self._connection_instances.items()
+                if (view := self._peer_observation.get(instance_id))
+                and view["ready"]
+                and view["relationship_count"] > STABLE_OBSERVER_COUNT
+                and view["trim_candidate"] == own_instance_id
             ]
-            inbound = []
-            for instance_id in selected_instances:
-                observer = self._observers.pop(instance_id, None)
-                if observer is not None and observer.get("session") is not None:
-                    inbound.append((instance_id, observer["session"]))
-        for peer_id, _ in outbound:
-            self._drop_outbound(peer_id)
-        for _, connection in inbound:
-            connection.close()
-        self.registry.set_observer_topology_stable(False)
-        directions = {
-            instance_id: set()
-            for instance_id in selected_instances
-        }
-        for _, instance_id in outbound:
-            directions[instance_id].add("outbound")
-        for instance_id, _ in inbound:
-            directions[instance_id].add("inbound")
-        for instance_id in sorted(selected_instances):
-            logging.info(
-                "[存活] 观察关系超过 %s 条，随机关闭连接: "
-                "own=%s instance_id=%s direction=%s desired=%s "
-                "relationships=%s obsolete=%s",
-                STABLE_OBSERVER_COUNT,
-                self.state.identity()[1],
-                instance_id,
-                "+".join(sorted(directions[instance_id])) or "unknown",
-                sorted(desired_instances), sorted(relationships),
-                obsolete_instances,
+        if nominations:
+            nominated_instance = min(nominations, key=lambda item: (item[1], item[0]))[0]
+            if len(relationships - {nominated_instance}) < STABLE_OBSERVER_COUNT:
+                replacement = self._select_targets({nominated_instance})
+                self._connect_missing_neighbors(replacement)
+        with self._lock:
+            relationships = self._relationship_instances_locked()
+            requested = [
+                (instance_id, peer_id,
+                 self._connection_started.get(peer_id, float("inf")))
+                for peer_id, instance_id in self._connection_instances.items()
+                if (view := self._peer_observation.get(instance_id))
+                and view["ready"]
+                and view["relationship_count"] > STABLE_OBSERVER_COUNT
+                and view["trim_candidate"] == own_instance_id
+                # 对端的超额不能以本节点跌破两条观察边为代价。
+                and len(relationships - {instance_id}) >= STABLE_OBSERVER_COUNT
+            ]
+            remote_requested = bool(requested)
+            if remote_requested:
+                oldest = min(
+                    requested, key=lambda item: (item[2], item[0])
+                )
+            elif (
+                len(relationships) > STABLE_OBSERVER_COUNT
+                and desired_instances <= relationships
+            ):
+                oldest = self._oldest_obsolete_locked(desired_instances)
+            else:
+                return
+            if oldest is None:
+                return
+            instance_id, peer_id, _ = oldest
+            # 每条边仅由建立 TCP 的一端裁撤；入站边等待其发起方处理。
+            if peer_id is None:
+                return
+            peer_view = self._peer_observation.get(instance_id)
+            if not peer_view or not peer_view["ready"]:
+                return
+            if not remote_requested:
+                if own_instance_id in peer_view["desired"]:
+                    return
+                if (
+                    peer_view["relationship_count"] > STABLE_OBSERVER_COUNT
+                    and peer_view["trim_candidate"] != own_instance_id
+                ):
+                    return
+            connection = self._connections.get(peer_id)
+        if connection is None:
+            return
+        acknowledged = False
+        response = {}
+        try:
+            send_json(connection, {"type": "observe_end", "reason": "planned_trim"})
+            response = read_json_response_line(connection)
+            acknowledged = (
+                response.get("type") == "observe_end_ack"
+                and response.get("status") == "ok"
             )
+        except (OSError, ConnectionError, ValueError, TimeoutError):
+            logging.warning(
+                "[存活] 观察连接主动关闭未获确认: own=%s peer=%s",
+                own_instance_id, instance_id,
+            )
+        if acknowledged:
+            if remote_requested:
+                with self._lock:
+                    self._trimmed_until[instance_id] = (
+                        time.monotonic() + TRIM_RECONNECT_SUPPRESSION
+                    )
+            self._drop_outbound(peer_id)
+            logging.info(
+                "[存活] 发起方关闭观察连接: own=%s peer=%s "
+                "requested_by_peer=%s reconnect_suppression=%ss "
+                "desired=%s relationships=%s",
+                own_instance_id, instance_id,
+                remote_requested,
+                TRIM_RECONNECT_SUPPRESSION if remote_requested else 0,
+                sorted(desired_instances), sorted(relationships),
+            )
+        elif response.get("status") == "rejected":
+            logging.info(
+                "[存活] 对端拒绝裁撤观察连接: own=%s peer=%s",
+                own_instance_id, instance_id,
+            )
+        else:
+            self._drop_outbound(peer_id)
+
+    def _oldest_obsolete_locked(
+        self, desired_instances: set[str]
+    ) -> tuple[str, str | None, float] | None:
+        candidates: list[tuple[str, str | None, float]] = []
+        for instance_id, observer in self._observers.items():
+            if instance_id not in desired_instances:
+                candidates.append((
+                    instance_id, None, observer.get("connected_at", float("inf")),
+                ))
+        for peer_id, instance_id in self._connection_instances.items():
+            if instance_id not in desired_instances:
+                candidates.append((
+                    instance_id, peer_id,
+                    self._connection_started.get(peer_id, float("inf")),
+                ))
+        return min(candidates, key=lambda item: (item[2], item[0])) if candidates else None
 
     def _drop_outbound(self, peer_id: str) -> None:
         connection = self._connections.pop(peer_id, None)
         with self._lock:
-            self._connection_instances.pop(peer_id, None)
+            instance_id = self._connection_instances.pop(peer_id, None)
+            self._connection_started.pop(peer_id, None)
+            if instance_id is not None:
+                self._peer_observation.pop(instance_id, None)
         if connection is None:
             return
         self.registry.set_observer_topology_stable(False)
@@ -432,6 +529,7 @@ class LivenessMonitor:
                 self._connections[peer_id] = connection
                 with self._lock:
                     self._connection_instances[peer_id] = peer["instance_id"]
+                    self._connection_started[peer_id] = time.monotonic()
                 self.registry.set_observer_topology_stable(False)
             connection.settimeout(5)
             node_id, instance_id = self.state.identity()
@@ -457,6 +555,29 @@ class LivenessMonitor:
             if response.get("type") != "observe_ack" or response.get("status") != "ok":
                 raise ValueError("observe 响应无效")
             self._remember_snapshot(response)
+            remote_desired = response.get("desired_observers")
+            remote_ready = response.get("desired_ready")
+            relationship_count = response.get("relationship_count")
+            trim_candidate = response.get("trim_candidate")
+            if (
+                isinstance(remote_desired, list)
+                and all(isinstance(item, str) for item in remote_desired)
+                and isinstance(remote_ready, bool)
+                and isinstance(relationship_count, int)
+                and not isinstance(relationship_count, bool)
+                and relationship_count >= 0
+                and (trim_candidate is None or isinstance(trim_candidate, str))
+            ):
+                with self._lock:
+                    self._peer_observation[peer["instance_id"]] = {
+                        "desired": set(remote_desired),
+                        "ready": remote_ready,
+                        "relationship_count": relationship_count,
+                        "trim_candidate": trim_candidate,
+                    }
+            else:
+                with self._lock:
+                    self._peer_observation.pop(peer["instance_id"], None)
             # observe_ack 证明同一实例仍可达，不能继续沿用最初发现时间触发 TTL。
             self.registry.refresh_if_unchanged(peer_id, peer)
         except (ConnectionError, OSError, RuntimeError, TimeoutError, ValueError) as error:
@@ -468,14 +589,25 @@ class LivenessMonitor:
             )
             self._publish_suspect(peer)
 
-    def _own_snapshot_locked(self) -> dict[str, Any]:
+    def _own_snapshot_locked(self, desired: set[str]) -> dict[str, Any]:
         node_id, instance_id = self.state.identity()
+        relationships = self._relationship_instances_locked()
+        oldest = self._oldest_obsolete_locked(desired)
         return {
             "node_id": node_id,
             "instance_id": instance_id,
             "generation": self._generation,
             "observers": sorted(self._formal_observers),
             "tcp_neighbors": sorted(self._relationship_node_ids_locked()),
+            "desired_observers": sorted(desired),
+            "desired_ready": desired <= relationships,
+            "relationship_count": len(relationships),
+            "trim_candidate": (
+                oldest[0] if oldest is not None
+                and oldest[1] is None
+                and len(relationships) > STABLE_OBSERVER_COUNT
+                else None
+            ),
             "observed_at": time.time(),
         }
 

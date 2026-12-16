@@ -21,6 +21,7 @@ from pycarlo.features.agent_adaptor.feedback import user_feedback
 from pycarlo.features.agent_adaptor.ids import scoped_id, span_id, trace_id
 from pycarlo.features.agent_adaptor.otlp import to_resource_spans
 from pycarlo.features.agent_adaptor.trace_builder import (
+    CostInputs,
     SpanError,
     Trace,
     TraceBuilder,
@@ -28,6 +29,7 @@ from pycarlo.features.agent_adaptor.trace_builder import (
 )
 
 __all__ = [
+    "CostInputs",
     "INSTRUMENTATION_SCOPE_NAME",
     "OUTPUT_RULES_VERSION",
     "SEMCONV_VERSION",

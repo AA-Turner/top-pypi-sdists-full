@@ -10,6 +10,7 @@ from .BlackForestLabs_Flux1Dev import BlackForestLabs_Flux1Dev
 from .BlackForestLabs_Flux1KontextDev import BlackForestLabs_Flux1KontextDev
 from .CohereForAI_C4AI_Command import CohereForAI_C4AI_Command
 from .StabilityAI_SD35Large import StabilityAI_SD35Large
+from typing import Any, Optional
 
 
 class HuggingSpace(AsyncGeneratorProvider, ProviderModelMixin):
@@ -20,7 +21,7 @@ class HuggingSpace(AsyncGeneratorProvider, ProviderModelMixin):
     default_model = CohereForAI_C4AI_Command.default_model
     default_image_model = BlackForestLabs_Flux1Dev.default_model
     default_vision_model = None
-    providers = [
+    providers: list[Any] = [
         BlackForestLabs_Flux1Dev,
         BlackForestLabs_Flux1KontextDev,
         CohereForAI_C4AI_Command,
@@ -28,14 +29,14 @@ class HuggingSpace(AsyncGeneratorProvider, ProviderModelMixin):
     ]
 
     @classmethod
-    def get_parameters(cls, **kwargs) -> dict:
-        parameters = {}
+    def get_parameters(cls, **kwargs: Any) -> dict[str, Any]:
+        parameters: dict[str, Any] = {}
         for provider in cls.providers:
             parameters = {**parameters, **provider.get_parameters(**kwargs)}
         return parameters
 
     @classmethod
-    def get_models(cls, **kwargs) -> list[str]:
+    def get_models(cls, **kwargs: Any) -> list[str]:
         if not cls.models:
             models = []
             image_models = []
@@ -61,10 +62,10 @@ class HuggingSpace(AsyncGeneratorProvider, ProviderModelMixin):
 
     @classmethod
     async def create_async_generator(
-        cls, model: str, messages: Messages, media: MediaListType = None, **kwargs
+        cls, model: str, messages: Messages, media: Optional[MediaListType] = None, **kwargs: Any
     ) -> AsyncResult:
         if not model:
-            model = cls.default_vision_model if media is not None else cls.default_model
+            model = (cls.default_vision_model if media is not None else cls.default_model) or ""
         is_started = False
         random.shuffle(cls.providers)
         for provider in cls.providers:

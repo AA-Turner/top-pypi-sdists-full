@@ -54,6 +54,8 @@ from argparse import ArgumentParser, _SubParsersAction
 from datetime import datetime, timezone
 from typing import Any
 
+from cmpnd_ingest.endpoints import Endpoints
+
 from .. import api_client, credentials
 from . import top
 
@@ -184,7 +186,7 @@ def register(subparsers: _SubParsersAction[ArgumentParser]) -> None:
     keys_revoke.set_defaults(func=handle_keys_revoke)
 
 
-def _learn_unresolved_org(endpoint: str) -> None:
+def _learn_unresolved_org(addresses: Endpoints) -> None:
     """Record the org of a stored key saved before keys were kept per org.
 
     Such a key has no org id, so it cannot be switched to or marked in a
@@ -192,11 +194,12 @@ def _learn_unresolved_org(endpoint: str) -> None:
     changes which key commands use and never removes a stored key. A failure leaves it as it was; the command
     goes on with the keys whose org is known.
     """
+    endpoint = addresses.app
     key = credentials.unresolved_key(endpoint)
     if not key or credentials.unresolved_org(endpoint):
         return
     try:
-        info = api_client.ApiClient(key, endpoint).get("/api/v1/auth/me")
+        info = api_client.ApiClient(key, addresses).get("/api/v1/auth/me")
     except api_client.CliError as exc:
         print(f"Warning: could not look up the organization of the stored key: {exc}", file=sys.stderr)
         return
@@ -218,7 +221,7 @@ def handle_list(client: api_client.ApiClient, args: Any) -> Any:
     for row in rows:
         if row.get("key_org") is True:
             credentials.bind_unresolved_org(endpoint, client._api_key, row)
-    _learn_unresolved_org(endpoint)
+    _learn_unresolved_org(client.endpoints)
     stored = {k.org_id for k in credentials.stored_keys(endpoint)}
     # `active` is the org of the key commands actually use. With --api-key or
     # CMPND_API_KEY set that is the override's org (key_org), not the stored
@@ -247,7 +250,8 @@ def _switch_to_stored(endpoint: str, target: str) -> bool:
 
 
 def handle_switch(_unused_client: api_client.ApiClient | None, args: Any) -> None:
-    endpoint = api_client.resolve_endpoint(args)
+    addresses = api_client.resolve_endpoints(args)
+    endpoint = addresses.app
     api_client.require_home_org(endpoint)
     target: str = args.org
     # An override wins over the stored keys, so moving the pointer would
@@ -266,7 +270,7 @@ def handle_switch(_unused_client: api_client.ApiClient | None, args: Any) -> Non
     # A legacy key's org is unknown until the server names it; it may be the
     # target.
     if credentials.unresolved_key(endpoint):
-        _learn_unresolved_org(endpoint)
+        _learn_unresolved_org(addresses)
         if _switch_to_stored(endpoint, target):
             return
 
@@ -276,7 +280,7 @@ def handle_switch(_unused_client: api_client.ApiClient | None, args: Any) -> Non
         api_key, _ = api_client.resolve_config(args)
     except api_client.CliError:
         raise _no_key_stored(f"'{target}'", endpoint, target) from None
-    client = api_client.ApiClient(api_key, endpoint)
+    client = api_client.ApiClient(api_key, addresses)
     for row in _memberships(client):
         if target in (row.get("id"), row.get("slug")):
             _mint_and_switch(client, row, target, ask=not getattr(args, "mint", False))
@@ -357,7 +361,7 @@ def handle_leave(client: api_client.ApiClient, args: Any) -> None:
     target: str = args.org
     # Record a legacy key's org first, so that if it is the org being left its
     # key is dropped with it below.
-    _learn_unresolved_org(endpoint)
+    _learn_unresolved_org(client.endpoints)
     result = client.delete(f"/api/v1/auth/organizations/{urllib.parse.quote(target, safe='')}/membership")
     left = result.get("left") if isinstance(result, dict) else None
     left = left if isinstance(left, dict) else {}
@@ -383,7 +387,7 @@ def handle_leave(client: api_client.ApiClient, args: Any) -> None:
     unresolved = credentials.unresolved_key(endpoint)
     if unresolved and unresolved == client._api_key:
         try:
-            api_client.ApiClient(unresolved, endpoint).get("/api/v1/auth/me")
+            api_client.ApiClient(unresolved, client.endpoints).get("/api/v1/auth/me")
         except api_client.CliError as exc:
             if exc.status_code != 401:
                 return

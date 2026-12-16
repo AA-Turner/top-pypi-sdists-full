@@ -161,17 +161,19 @@ def handle(event: str, payload: dict, agent: str = AGENT) -> dict:
                 except Exception:
                     pass
                 from tokensafe.graph_engine import GraphEngine
-                # A warm index answers without a rescan; only a repo that has
-                # never been indexed pays the one-time crawl (the banner is the product).
+                # Use warm cache only so SessionStart does not race warm_async().
                 graph = GraphEngine.get_cached(start_cwd)
-                if graph is None:
-                    graph = GraphEngine.get_instance(start_cwd)
-                banner = graph.format_topology_banner()
+                banner = graph.format_topology_banner() if graph is not None else ""
                 if banner:
                     extra = (
                         f"{extra}\n\n{banner}\n"
                         "⚡ Core God Nodes and dependency hubs mapped above. "
                         "Call 'tokensafe:repo_map(view=\"graph\", project_path=...)' for full dependency trees."
+                    )
+                elif graph is None:
+                    extra = (
+                        f"{extra}\n\n"
+                        "⚡ Graph index warming in background; call 'tokensafe:repo_map(view=\"graph\", project_path=...)' if needed immediately."
                     )
         except Exception:
             pass
@@ -334,11 +336,24 @@ def handle(event: str, payload: dict, agent: str = AGENT) -> dict:
                 # (state persisted across hook processes); the fold below
                 # reuses the same in-process state.
                 turn = HistoryCompactor.transcript_turns(transcript_path, persist=True)
+                min_pct = 0.0
+                try:
+                    raw_pct = (os.environ.get("TOKENSAFE_HISTORY_FOLD_MIN_PCT") or "").strip()
+                    if not raw_pct:
+                        from tokensafe.config_store import get_config
+                        raw_pct = str(get_config("history_fold_min_pct") or "").strip()
+                    if raw_pct:
+                        min_pct = max(0.0, float(raw_pct))
+                except Exception:
+                    min_pct = 0.0
                 if turn >= 3:
                     folded, orig_hist, folded_tok, stats = kernel.fold_history(
                         transcript_path, turn
                     )
-                    if folded and stats.get("saved_tokens", 0) > 0:
+                    window_cap = 200_000
+                    fill_pct = (float(orig_hist or 0) * 100.0) / float(window_cap)
+                    above_floor = orig_hist >= 1500 and (min_pct <= 0.0 or fill_pct >= min_pct)
+                    if folded and above_floor and stats.get("saved_tokens", 0) > 0:
                         if tracker is None:
                             tracker = MetricsTracker()
                         prev_event = tracker.get_last_event(session_id, "HISTORY_FOLD")
@@ -627,6 +642,11 @@ def handle(event: str, payload: dict, agent: str = AGENT) -> dict:
             final_text = last_assistant_text(
                 session_id, str(payload.get("transcript_path") or ""))
             audit_footer(MetricsTracker(), session_id, final_text=final_text or None)
+        except Exception:
+            pass
+        try:
+            from tokensafe.metrics import MetricsTracker
+            MetricsTracker.run_maintenance()
         except Exception:
             pass
         return {}

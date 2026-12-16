@@ -1,5 +1,7 @@
+import json
 import sys
 import textwrap
+from pathlib import Path
 
 import pytest
 
@@ -23,6 +25,55 @@ def test_simple_bin_file(file_regression: FileRegressionFixture):
 def test_binary_and_text_error(file_regression: FileRegressionFixture):
     with pytest.raises(ValueError):
         file_regression.check("", encoding="UTF-8", binary=True)
+
+
+def test_tmp_path_file_does_not_replace_reference(
+    file_regression: FileRegressionFixture, tmp_path: Path
+) -> None:
+    """
+    A same-named file the test writes into `tmp_path` must not stand in for the
+    recorded reference (#214): checking that file's own contents must fail.
+    """
+    output_file = tmp_path / "collision.json"
+    output_file.write_text('{"spam":"wrong"}')
+    with pytest.raises(AssertionError, match="FILES DIFFER"):
+        file_regression.check(
+            '{"spam":"wrong"}', basename="collision", extension=".json"
+        )
+    assert output_file.read_text() == '{"spam":"wrong"}'
+
+
+def test_tmp_path_file_does_not_hide_matching_reference(
+    file_regression: FileRegressionFixture, tmp_path: Path
+) -> None:
+    """
+    Contents equal to the recorded reference pass even when a different same-named
+    file sits in `tmp_path` (#214).
+
+    The contents deliberately differ from the reference in formatting, so the check
+    goes through the full text comparison instead of the byte-exact fast path.
+    """
+    output_file = tmp_path / "collision.json"
+    output_file.write_text('{"spam":"eggs"}')
+    contents = json.dumps(json.loads(output_file.read_text()), indent=4)
+    file_regression.check(contents, basename="collision", extension=".json")
+    assert output_file.read_text() == '{"spam":"eggs"}'
+
+
+def test_obtained_filename_same_as_reference_raises(
+    file_regression: FileRegressionFixture, tmp_path: Path
+) -> None:
+    """
+    Writing the obtained file over the reference would make the check compare the
+    reference with itself and always pass.
+    """
+    reference = tmp_path / "reference.txt"
+    reference.write_text("expected\n")
+    with pytest.raises(ValueError, match="separate from the recorded reference"):
+        file_regression.check(
+            "different\n", newline="", fullpath=reference, obtained_filename=reference
+        )
+    assert reference.read_text() == "expected\n"
 
 
 def test_skips_obtained_write_on_match(
@@ -137,3 +188,57 @@ def test_file_regression_workflow(pytester, monkeypatch):
         expected_data_1="foo",
         expected_data_2="foobar",
     )
+
+
+def test_copy_regenerates_one_fixture(file_regression, tmp_path):
+    golden = tmp_path / "golden.txt"
+    golden.write_text("original")
+    regenerating = file_regression.copy(regen_all=True)
+
+    regenerating.check("regenerated", fullpath=golden)
+    assert golden.read_text() == "regenerated"
+
+    with pytest.raises(AssertionError, match="FILES DIFFER"):
+        file_regression.check("different", fullpath=golden)
+    assert golden.read_text() == "regenerated"
+
+
+def test_copy_overrides_or_inherits_session_regeneration(pytester):
+    pytester.makepyfile("""
+        import pytest
+
+        def test_override(file_regression, tmp_path):
+            golden = tmp_path / "golden.txt"
+            golden.write_text("original")
+            verifying = file_regression.copy(regen_all=False)
+
+            with pytest.raises(AssertionError, match="FILES DIFFER"):
+                verifying.check("different", fullpath=golden)
+            assert golden.read_text() == "original"
+
+            file_regression.check("regenerated", fullpath=golden)
+            assert golden.read_text() == "regenerated"
+        """)
+    pytester.runpytest_inprocess("--regen-all").assert_outcomes(passed=1)
+
+
+def test_copy_preserves_and_overrides_fixture_options(file_regression):
+    configured = file_regression.copy(
+        regen_all=True, with_test_class_names=True, force_regen=True
+    )
+    assert file_regression.regen_all is None
+    assert file_regression.with_test_class_names is False
+    assert file_regression.force_regen is False
+
+    copied = configured.copy()
+    assert copied is not configured
+    assert copied.regen_all is True
+    assert copied.with_test_class_names is True
+    assert copied.force_regen is True
+
+    overridden = configured.copy(with_test_class_names=False, force_regen=False)
+    assert overridden.regen_all is True
+    assert overridden.with_test_class_names is False
+    assert overridden.force_regen is False
+    assert configured.with_test_class_names is True
+    assert configured.force_regen is True

@@ -1,4 +1,27 @@
+# Copyright (C) 2022 - 2026 Synopsys, Inc. and ANSYS, Inc. All rights reserved.
+# SPDX-License-Identifier: MIT
+#
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
 """Padstack definition."""
+
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
@@ -12,7 +35,8 @@ import ansys.api.edb.v1.padstack_def_pb2 as pb
 from ansys.edb.core.definition.padstack_def_data import PadstackDefData
 from ansys.edb.core.edb_defs import DefinitionObjType
 from ansys.edb.core.inner import ObjBase
-from ansys.edb.core.session import StubAccessor, StubType
+from ansys.edb.core.session import StubAccessor
+from ansys.edb.core.session import StubType
 
 
 class PadstackDef(ObjBase):
@@ -54,9 +78,7 @@ class PadstackDef(ObjBase):
             Padstack definition object found. \
             If a Padstack definition isn't found, the returned padstack definition is :meth:`null <.is_null>`.
         """
-        return PadstackDef(
-            cls.__stub.FindByName(PadstackDef._padstack_def_string_message(db, name))
-        )
+        return PadstackDef(cls.__stub.FindByName(PadstackDef._padstack_def_string_message(db, name)))
 
     @property
     def definition_type(self) -> DefinitionObjType:
@@ -77,7 +99,8 @@ class PadstackDef(ObjBase):
     @property
     def data(self) -> PadstackDefData:
         """:class:`.PadstackDefData`: \
-        Object containing all the padstack specific data of a padstack definition."""
+        Object containing all the padstack specific data of a padstack definition.
+        """
         return PadstackDefData(self.__stub.GetData(self.msg))
 
     @data.setter

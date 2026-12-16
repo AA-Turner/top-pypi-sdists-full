@@ -428,7 +428,7 @@ def _seed_tracking_signal() -> None:
     """
     session_id = os.environ.get(SESSION_ID_ENV) or ""
     if not session_id:
-        return  # PreCompact carries no id; the session was seeded at its start.
+        return  # no id (an unparseable payload): nothing to seed.
     if _daemon_profile():
         _session_marker.mark_session_profile(session_id, _session_marker.RECORDER_DAEMON)
     try:
@@ -474,6 +474,19 @@ def _find_headless(session_id: str) -> "dict | None":
 #: The harness whose hooks do not get the variables it was started with: Codex
 #: applies its `shell_environment_policy` to them (issue 3620).
 HOOK_ENV_FILTERED = "codex"  # harness-literal-ok: only Codex filters its hooks' environment (issue 3620)
+
+
+#: The harnesses whose compaction fires SessionStart with source `compact` (Codex from 0.167, which Probe's AGENTS.md
+#: block already counts on: `codex.can_add_rules_by_hook`).
+STARTS_AFTER_COMPACTION = ("claude_code", "codex")  # harness-literal-ok: SessionStart(compact) is these two's alone
+
+
+def _starts_after_compaction() -> bool:
+    """Does this hook's harness fire SessionStart(compact) after its compaction? False when it can't tell."""
+    try:
+        return _hook_harness().current().id in STARTS_AFTER_COMPACTION
+    except Exception:
+        return False
 
 
 def _launch_environ() -> "dict | None":
@@ -741,58 +754,118 @@ TEAM_NOTE_STALE_CLI = (
 )
 
 
-_OUTBOX_SAFE_COMPONENT = re.compile(r"[^A-Za-z0-9._-]+")
-
-_OUTBOX_GLOBAL_RANK_VARS = ("SLURM_PROCID", "RANK", "OMPI_COMM_WORLD_RANK")
-
-
-def _outbox_safe_component(value: str) -> str:
-    return _OUTBOX_SAFE_COMPONENT.sub("_", value)[:120] or "producer"
+#: The last fallback base (`probe.foundation.outbox_root.SHM_DIR`).
+_OUTBOX_SHM_DIR = "/dev/shm"
 
 
-def _outbox_rank_suffix() -> str | None:
-    """probe.sdk.delivery.journal.paths._rank_suffix, copied -- see _outbox_dir for why."""
-    for var in _OUTBOX_GLOBAL_RANK_VARS:
-        raw = (os.environ.get(var) or "").strip()
-        if raw:
-            return f"rank-{_outbox_safe_component(raw)}"
-    local = (os.environ.get("LOCAL_RANK") or "").strip()
-    if local:
-        import socket
-
-        return f"rank-{_outbox_safe_component(socket.gethostname())}-{_outbox_safe_component(local)}"
-    return None
+def _get_home_outbox_root() -> Path:
+    """The home's outbox root, as `probe.foundation.outbox_root.get_home_outbox_root` names it."""
+    base = os.environ.get("XDG_STATE_HOME")
+    return (Path(base) if base else Path.home() / ".local" / "state") / "probe" / "outbox"
 
 
-def _outbox_dir() -> Path:
-    """The CLI's durable write outbox, resolved EXACTLY as the CLI resolves it.
+def _is_outbox_private(path: Path) -> bool:
+    """`probe.foundation.outbox_root.is_trusted_dir`, copied: a real folder of this user nobody else may
+    write. A name in a shared temp dir anyone could have made first is read only then."""
+    import stat
 
-    A copy of probe.sdk.delivery.journal.paths.default_dir (rank suffix included), not an
-    import: the system python3 this hook runs on has no probe package. Copy
-    fidelity is load-bearing -- review of the first draft found that omitting
-    the rank suffix made any session inside a SLURM/torchrun allocation (RANK
-    is exported there) count an empty parent directory and stay silent while
-    dead letters sat in rank-0/, and a training box is exactly where an outbox
-    backs up. Reads the directory rather than shelling out to `probe outbox
-    status` because a session start cannot afford an interpreter launch to
-    learn "nothing is stuck", which is the answer almost every time.
-    (PROBE_OUTBOX_DIR may point at shared storage; a hung mount there hangs
-    every probe command on the machine, not just this count.)
-    """
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return False
+    return (stat.S_ISDIR(info.st_mode) and (not hasattr(os, "getuid") or info.st_uid == os.getuid())
+            and not info.st_mode & 0o077)
+
+
+def _find_outbox_roots() -> "list[tuple[Path, bool]]":
+    """Every outbox root of this user here, each with whether it must be private first: a copy of
+    `probe.sdk.delivery.journal.paths.QueueDiscoveryMixin.discover`'s roots (the system python3 this hook
+    runs on has no probe package). Since the audit 12-13 fixes (T8, T9) a process queues where its Probe
+    service is, not always in the home: `PROBE_OUTBOX_DIR`, the home's, the private fallbacks on this
+    machine's own disk (the outbox under a network home), each job's own service folder, and the roots
+    processes noted for the machine's service (`<service dir>/outbox-roots/`)."""
+    import tempfile
+
+    roots: "list[tuple[Path, bool]]" = []
     configured = os.environ.get("PROBE_OUTBOX_DIR")
     if configured:
-        outbox = Path(configured).expanduser()
-    else:
-        base = os.environ.get("XDG_STATE_HOME")
-        root = Path(base) if base else Path.home() / ".local" / "state"
-        outbox = root / "probe" / "outbox"
-    # The rank split applies under an explicit PROBE_OUTBOX_DIR as well.
-    suffix = _outbox_rank_suffix()
-    return outbox / suffix if suffix else outbox
+        roots.append((Path(configured).expanduser(), False))
+    roots.append((_get_home_outbox_root(), False))
+    uid = os.getuid() if hasattr(os, "getuid") else "user"
+    try:
+        bases = [Path(tempfile.gettempdir())]
+    except OSError:  # no usable temp dir: the other roots still count
+        bases = []
+    runtime = os.environ.get("XDG_RUNTIME_DIR")
+    if runtime and os.path.isabs(runtime):
+        bases.append(Path(runtime))
+    fallbacks = []
+    for base in dict.fromkeys([*bases, Path(_OUTBOX_SHM_DIR)]):
+        prefix = f"probe-outbox-{uid}"
+        try:
+            with os.scandir(base) as entries:
+                names = sorted(e.name for e in entries if e.name == prefix or e.name.startswith(prefix + "-"))
+        except OSError:
+            continue
+        fallbacks += [base / name for name in names if _is_outbox_private(base / name)]
+    roots += [(root, True) for root in fallbacks]
+    # `handoff.get_job_outbox_roots`: <state>/sdk-service[/<job>]/outbox, and the same under each fallback.
+    for parent in (Path.home() / ".local" / "state" / "probe" / "sdk-service",
+                   *(root / ".probe-sdk-service" for root in fallbacks)):
+        try:
+            jobs = sorted(c for c in parent.iterdir() if c.name != "outbox" and c.is_dir() and not c.is_symlink())
+        except OSError:
+            continue
+        roots += [(own / "outbox", True) for own in (parent, *jobs) if (own / "outbox").is_dir()]
+    try:  # `handoff.get_recorded_outbox_roots`
+        notes = sorted((_hook_harness().load_sibling("_service_paths").service_dir() / "outbox-roots").iterdir())
+    except Exception:  # noqa: BLE001 - no service folder: nothing noted
+        notes = []
+    for note in notes:
+        try:
+            root = Path(note.read_text(errors="replace").strip())
+        except OSError:
+            continue
+        if root.is_absolute():
+            roots.append((root, True))
+    return roots
+
+
+def _find_outbox_dirs() -> "list[Path]":
+    """Every queue of every outbox of this user here (`_find_outbox_roots`), each root and its `rank-*` queues: a
+    distributed job's rank queues, named for their job where other jobs share the root (audit 12-13 F11), and the
+    plain `rank-N` ones an older release queued in. Reads the folders rather than shelling out to `probe outbox
+    status` (which lists the same outboxes) because a session start cannot afford an interpreter launch to learn
+    "nothing is stuck", which is the answer almost every time. (PROBE_OUTBOX_DIR may point at shared storage; a
+    hung mount there hangs every probe command on the machine, not just this count.)"""
+    found: "dict[Path, None]" = {}
+    for root, must_be_private in _find_outbox_roots():
+        candidates = [root]
+        try:
+            candidates += sorted(c for c in root.iterdir() if c.name.startswith("rank-"))
+        except OSError:
+            pass
+        for candidate in candidates:
+            if candidate in found or os.path.islink(candidate):
+                continue
+            if must_be_private and not _is_outbox_private(candidate):
+                continue
+            found[candidate] = None
+    return list(found)
+
+
+def _list_dead_letter_names(queues: "list[Path]") -> "list[str]":
+    """Each dead-lettered op file of ``queues`` (`_find_outbox_dirs`): its name in the first outbox (the record's
+    names before there were others), its full path elsewhere."""
+    names: "list[str]" = []
+    for index, queue in enumerate(queues):
+        for path in (queue / "failed").glob("*.json"):
+            names.append(path.name if index == 0 else str(path))
+    return sorted(names)
 
 
 def _outbox_dead_letters() -> int:
-    """Dead-lettered op files, 0 on any doubt.
+    """Dead-lettered op files across every outbox here, 0 on any doubt.
 
     failed/ ONLY, deliberately. Queued ops need no help from this hook: every
     CLI invocation already kicks the GUARDED background drainer for them
@@ -804,7 +877,7 @@ def _outbox_dead_letters() -> int:
     ops that may not exist.
     """
     try:
-        return sum(1 for _ in (_outbox_dir() / "failed").glob("*.json"))
+        return len(_list_dead_letter_names(_find_outbox_dirs()))
     except Exception:
         return 0
 
@@ -836,8 +909,10 @@ def _untold_dead_letters(audience: str, now: "float | None" = None) -> int:
         return 0
     now = time.time() if now is None else now
     try:
-        outbox = str(_outbox_dir())
-        names = sorted(p.name for p in (Path(outbox) / "failed").glob("*.json"))
+        # Keyed by the first outbox, as when it was the only one read: a record made then still holds.
+        queues = _find_outbox_dirs()
+        outbox = str(queues[0])
+        names = _list_dead_letter_names(queues)
         path = version_policy.state_dir() / DEAD_LETTERS_TOLD_FILE
         try:
             told = json.loads(path.read_text(encoding="utf-8"))
@@ -884,10 +959,12 @@ OUTBOX_REPAIR_CONTEXT = (
     "deliver on their own. Fix them before other work: 1. `probe outbox status --verbose` "
     "lists the stuck ops. If it says paused or auth-blocked, an operator set that on purpose: "
     "leave it and report instead. 2. Transient failure (a network blip, a cap since freed): "
-    "`probe outbox retry <op_id>` requeues one op. 3. Deterministic rejection (e.g. a note "
+    "`probe outbox retry <op_id>` requeues one op; for one `status` lists under another outbox, name that outbox: "
+    "`probe --spool-dir <that outbox> outbox retry <op_id>` (if probe refuses the path, report the op instead). 3. Deterministic rejection (e.g. a note "
     "append larger than the target's remaining characters): retrying can never work and "
     "trimming loses content. Move the payload VERBATIM to an artifact on the same target, "
-    "append a short pointer note, then `probe outbox discard <op_id>`. The payload is in the "
+    "append a short pointer note, then `probe outbox discard <op_id>` (with the "
+    "same `--spool-dir <that outbox>` for one in another outbox). The payload is in the "
     "op JSON under the outbox's failed/ directory (note text at body.notes_append). 4. If an "
     "op targets another researcher's project or run, report it rather than writing into their "
     "records. Then tell the user what was stuck and what you did."
@@ -1056,6 +1133,21 @@ def _inline_reminder() -> str | None:
     return f"{notice}\n\n{part}" if part else notice
 
 
+def _manual_reminder() -> str | None:
+    """After a compaction in a chat the researcher set on an auto machine: the researcher's state line
+    (`MANUAL_STATE_LINE`), now, and marked told (`claim_manual_line`), as the inline notice goes now: Claude Code
+    can compact mid-turn and carry on with no new prompt, and an agent without the line reads the rules block's auto
+    mode as its own switch (D27). Never at PreCompact (nobody reads it there) or a fresh start (the prompt's line)."""
+    if os.environ.get(HOOK_EVENT_ENV) == PRECOMPACT or os.environ.get(SESSION_SOURCE_ENV) != COMPACT_SOURCE:
+        return None
+    sid = os.environ.get(SESSION_ID_ENV) or ""
+    if _session_marker.get_switch_holder(sid) != _session_marker.HOLDER_RESEARCHER:
+        return None
+    if not _session_marker.claim_manual_line(sid):
+        return None
+    return _session_marker.MANUAL_STATE_LINE.format(state=_session_marker.get_auto_state_word(sid, _probe_state()))
+
+
 def _retired_config_notice() -> str | None:
     """The researcher's one line when this session starts under the retired per-folder config
     file (removed 2026-11-04): once per session, only while something records, and never
@@ -1088,14 +1180,15 @@ def _daemon_profile_notice() -> str | None:
         if not _session_marker.companion_key_held():
             reason = "unauthorized"
         elif os.environ.get(SESSION_SOURCE_ENV) == COMPACT_SOURCE:
-            status = _session_marker.daemon_status(os.environ.get(SESSION_ID_ENV) or "", state)
-            if status is not None and status[0] != _session_marker.DAEMON_LIVE:
-                reason = status[1]
+            # The one owner's answer (daemon-files-runs D24): a worker starting, or one a successor is replacing,
+            # is no outage here either.
+            reason = _session_marker.get_daemon_outage(os.environ.get(SESSION_ID_ENV) or "", state)
         if reason is not None and reason != getattr(_session_marker, "DAEMON_HANDOVER", None):
             # (A worker handing over to a new daemon process is not stopped;
             # one whose hand-over nobody took up reads `expired`.)
-            words = _session_marker.DAEMON_REASON_WORDS.get(reason or "", "not running")
-            stopped = DAEMON_STOPPED_LINE.format(reason=words)
+            # The one owner's line (daemon-files-runs D24): the fix, and this chat's waiting runs.
+            sid = os.environ.get(SESSION_ID_ENV) or ""
+            stopped = _session_marker.make_daemon_down_line(reason, _session_marker.get_waiting_names(sid))
             return f"{stopped}\nProbe: {tail}. Run `probe doctor`." if tail else stopped
     return f"Probe: {tail}. Run `probe doctor`." if tail else None
 
@@ -1118,11 +1211,6 @@ def _owed_rules(said: list) -> "str | None":
                                                inline_bridge=inline_bridge_ready)
     except Exception:  # noqa: BLE001 -- fail open: the next prompt tries again
         return None
-
-
-#: What the researcher sees when the daemon cannot record (daemon reads; the
-#: approved text is `mailbox.FAILURE_MESSAGES[DAEMON_STOPPED]`, pinned by a test).
-DAEMON_STOPPED_LINE = "Probe daemon stopped: {reason}. Recording and reads resume when it restarts."
 
 
 def _profile_items(stale_cli: bool = False) -> str:
@@ -1172,14 +1260,16 @@ def _final(obj: dict) -> NoReturn:
         if notice:
             prior = obj.get("systemMessage")
             obj["systemMessage"] = f"{prior}\n{notice}" if prior else notice
-        context = [c for c in (_inline_reminder(), *notices.agent_lines, *lowered_agent, _directive_line()) if c]
+        context = [c for c in (_inline_reminder(), _manual_reminder(), *notices.agent_lines, *lowered_agent,
+                               _directive_line()) if c]
         rules = _owed_rules(context)
         if rules:
             context.append(rules)
         if context:
             obj["hookSpecificOutput"] = {"hookEventName": "SessionStart", "additionalContext": "\n\n".join(context)}
         _emit(obj)
-    said = [c for c in (_start_context(), *notices.agent_lines, *lowered_agent, _directive_line()) if c]
+    said = [c for c in (_start_context(), _manual_reminder(), *notices.agent_lines, *lowered_agent, _directive_line())
+            if c]
     # A file keeps the Full profile's rules; the hook owes only the previews line (F7, `take_owed_rules`).
     for ctx in (*said, _owed_rules(said)):
         if not ctx:
@@ -1195,8 +1285,9 @@ MISSED_OFFER = (
     "Probe: chats went unrecorded on this computer from {since} to {until} ({why}; the agent turned it "
     f"down, and it is back now). In your next reply, offer to bring them in: run `{_session_marker.AGENT_COMMAND} "
     "import review --sessions missed --json`, say its `say` line, and ask with your question tool "
-    f"(preselect nothing). Only on a yes: show its consent lines, then run `{_session_marker.AGENT_COMMAND} import "
-    "start <id> --directed --json`. Chats the person kept out are never in it."
+    f"(preselect nothing). Only on a yes: show its consent lines, count it (`{_session_marker.AGENT_COMMAND} status "
+    f"--json --past-work-choice chats`), then run `{_session_marker.AGENT_COMMAND} import start <id> --directed "
+    "--json`. Chats the person kept out are never in it."
 )
 MISSED_WHY = {
     "default": "new chats did not record",
@@ -1758,6 +1849,13 @@ def main() -> None:
     # Before anything else: a session must know its own tracking value from its
     # first moment, or the readers that fire earliest race the seed.
     _seed_tracking_signal()
+    if os.environ.get(SESSION_SOURCE_ENV) == COMPACT_SOURCE or (
+            os.environ.get(HOOK_EVENT_ENV) == PRECOMPACT and not _starts_after_compaction()):
+        # The researcher's state line leaves the agent's context with the rest: the compacted session's start says
+        # it again (`_manual_reminder`), else the next prompt does. PreCompact only for a harness whose compaction
+        # starts no session (pi's lane, Kimi, Cursor): one that does forgets it there, and a compaction that fails
+        # fires no start, so a line forgotten at PreCompact came again into a context that still held it.
+        _session_marker.forget_manual_line(os.environ.get(SESSION_ID_ENV) or "")
     manifest, fetched_at, ok = version_policy.read_cache()
     # Reuse a good manifest for TTL; after a failure, wait BACKOFF before retrying.
     #
@@ -1770,7 +1868,10 @@ def main() -> None:
     # version_policy.fetch) rather than version_policy.refresh, so this file keeps
     # one substitutable seam for its own tests. What matters for correctness is
     # shared either way: the cache format, the TTL, and what `ok` means.
-    if not version_policy.cache_is_fresh(fetched_at, ok):
+    #
+    # Never on PreCompact: it shows no notice (below), so its fetch only refreshed the cache, and pi's
+    # `session_compact` lane waits 1 s for this hook (`forwarding.ts`): a slow fetch slipped its line to the next prompt.
+    if os.environ.get(HOOK_EVENT_ENV) != PRECOMPACT and not version_policy.cache_is_fresh(fetched_at, ok):
         # Single-flight. If a CLI invocation is already refreshing, reuse what we
         # have instead of making the identical request a second time.
         if version_policy.claim_refresh():

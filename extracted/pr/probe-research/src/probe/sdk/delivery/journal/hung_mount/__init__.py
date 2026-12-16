@@ -1,5 +1,5 @@
-"""hung_mount: an outbox that stopped answering (a dead hard NFS mount) never holds `log()` past its bound, and the
-waits that stay unbounded say so after 30 s (T2)."""
+"""hung_mount: an outbox or home that stopped answering (a dead hard NFS mount) never holds `log()` past its bound
+(the home's looks: `sink.run_on_home`), and the waits that stay unbounded say so after 30 s (T2)."""
 
 from probe.sdk.delivery.journal.hung_mount.hung_mount import (
     HAND_BACK_SECONDS,

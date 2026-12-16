@@ -32,6 +32,7 @@ def list(
     all_history: bool = False,
     limit: int = 50,
     offset: int = 0,
+    cursor: str | None = None,
     api_key: str | None = None,
     endpoint: str | None = None,
 ) -> dict[str, Any]:
@@ -51,6 +52,7 @@ def list(
         all_history=all_history,
         limit=limit,
         offset=offset,
+        cursor=cursor,
         api_key=api_key,
         endpoint=endpoint,
     )

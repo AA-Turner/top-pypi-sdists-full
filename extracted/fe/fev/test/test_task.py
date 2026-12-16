@@ -202,6 +202,108 @@ def test_when_multivariate_task_is_used_then_predictions_can_be_scored(target, r
         assert np.isfinite(summary[metric])
 
 
+def test_when_scores_per_item_called_then_returns_per_item_per_window_scores():
+    task = fev.Task(
+        dataset_path="autogluon/chronos_datasets",
+        dataset_config="monash_m1_yearly",
+        eval_metric="MASE",
+        extra_metrics=["WAPE"],
+        horizon=4,
+        num_windows=2,
+    )
+    predictions_per_window = []
+    for window in task.iter_windows():
+        past_data, _ = window.get_input_data()
+        target = window.target_columns[0]
+        predictions_per_window.append([{"predictions": [ts[target][-1]] * task.horizon} for ts in past_data])
+
+    df = task.scores_per_item(predictions_per_window)
+    assert list(df.columns[:3]) == [task.id_column, "window", "target"]
+    assert {"MASE", "WAPE"}.issubset(df.columns)
+    n_items = len(task.get_window(0).get_ground_truth())
+    assert len(df) == n_items * task.num_windows  # univariate -> one target per item
+    assert set(df["window"]) == {0, 1}
+    assert df["MASE"].notna().all()
+
+
+def test_when_scores_per_item_for_multivariate_task_then_one_row_per_target():
+    task = fev.Task(
+        dataset_path="autogluon/fev_datasets",
+        dataset_config="ETT_1H",
+        target=["OT", "LULL", "HULL"],
+        eval_metric="MASE",
+        extra_metrics=["WAPE"],
+        horizon=4,
+    )
+    predictions = naive_forecast_multivariate(task, return_dict=False)
+
+    df = task.scores_per_item(predictions)
+    assert set(df["target"]) == set(task.target)
+    n_items = len(task.get_window(0).get_ground_truth())
+    assert len(df) == n_items * len(task.target)
+
+
+def test_when_per_item_scores_averaged_then_matches_evaluation_summary_for_decomposable_metrics():
+    # For MAE, MASE and SQL the per-window aggregate is a plain mean over items, so averaging the
+    # per-item scores (per window, then over windows) must reproduce the evaluation_summary values.
+    # seasonality=1 keeps every item's seasonal error defined, avoiding NaN exclusions.
+    quantile_levels = [0.1, 0.5, 0.9]
+    task = fev.Task(
+        dataset_path="autogluon/chronos_datasets",
+        dataset_config="monash_m1_yearly",
+        eval_metric="MASE",
+        extra_metrics=["MAE", "SQL"],
+        quantile_levels=quantile_levels,
+        seasonality=1,
+        horizon=4,
+        num_windows=2,
+    )
+    predictions_per_window = []
+    for window in task.iter_windows():
+        past_data, _ = window.get_input_data()
+        target = window.target_columns[0]
+        preds = []
+        for ts in past_data:
+            forecast = [ts[target][-1]] * task.horizon
+            preds.append({"predictions": forecast, **{str(q): forecast for q in quantile_levels}})
+        predictions_per_window.append(preds)
+
+    summary = task.evaluation_summary(predictions_per_window, model_name="naive")
+    per_item = task.scores_per_item(predictions_per_window)
+
+    for metric in ["MASE", "MAE", "SQL"]:
+        # aggregate = mean over windows of the per-window mean over items
+        aggregate = per_item.groupby("window")[metric].mean().mean()
+        assert np.isclose(aggregate, summary[metric])
+
+
+def test_when_scores_per_item_with_per_quantile_scores_then_breakdown_columns_added():
+    quantile_levels = [0.1, 0.5, 0.9]
+    task = fev.Task(
+        dataset_path="autogluon/chronos_datasets",
+        dataset_config="monash_m1_yearly",
+        eval_metric="SQL",
+        quantile_levels=quantile_levels,
+        horizon=4,
+    )
+    predictions_per_window = []
+    for window in task.iter_windows():
+        past_data, _ = window.get_input_data()
+        target = window.target_columns[0]
+        preds = []
+        for ts in past_data:
+            forecast = [ts[target][-1]] * task.horizon
+            preds.append({"predictions": forecast, **{str(q): forecast for q in quantile_levels}})
+        predictions_per_window.append(preds)
+
+    df = task.scores_per_item(predictions_per_window, per_quantile_scores=True)
+    for q in quantile_levels:
+        assert f"SQL[{q}]" in df.columns
+    # overall SQL is the mean of the per-quantile-level scores
+    per_level = df[[f"SQL[{q}]" for q in quantile_levels]].mean(axis=1)
+    np.testing.assert_allclose(df["SQL"].to_numpy(), per_level.to_numpy())
+
+
 def test_if_predictions_are_not_available_for_all_columns_then_error_is_raised():
     task = fev.Task(
         dataset_path="autogluon/fev_datasets",
@@ -213,6 +315,41 @@ def test_if_predictions_are_not_available_for_all_columns_then_error_is_raised()
     predictions[0].pop("LULL")
     with pytest.raises(ValueError, match="Missing predictions for columns"):
         task.evaluation_summary(predictions, model_name="naive")
+
+
+def test_when_multivariate_targets_have_different_precisions_then_univariate_conversion_preserves_values(tmp_path):
+    ts = pd.date_range("2026-01-01", periods=5, freq="h").to_numpy()
+    df = pd.DataFrame(
+        {
+            "id": ["A", "B"],
+            "timestamp": [ts, ts],
+            "x": [np.arange(5, dtype="float32"), np.arange(5, 10, dtype="float32")],
+            "y": [np.arange(5) + 0.123456789, np.arange(5) + 0.25],
+        }
+    )
+    df.to_parquet(tmp_path / "data.parquet")
+    task = fev.Task(dataset_path=str(tmp_path / "data.parquet"), horizon=2, target=["x", "y"])
+
+    past, future = fev.convert_input_data(task.get_window(0), adapter="datasets", as_univariate=True)
+
+    assert list(past["id"]) == list(future["id"]) == ["0_A_x", "0_A_y", "1_B_x", "1_B_y"]
+    assert list(past["target"]) == [values[:3].tolist() for row in df.itertuples() for values in (row.x, row.y)]
+
+
+def test_when_converting_multivariate_task_to_univariate_then_sorting_ids_preserves_item_order(tmp_path):
+    # "A" < "A_noop", but "A_noop_x" < "A_x", so naive "{id}_{col}" IDs don't sort in the item order
+    item_ids = ["A", "A_noop", "B"]
+    ts = pd.date_range("2026-01-01", periods=20, freq="h").to_numpy()
+    df = pd.DataFrame({"id": item_ids, "timestamp": [ts] * 3, "x": [np.ones(20)] * 3, "y": [np.ones(20)] * 3})
+    df.to_parquet(tmp_path / "data.parquet")
+    task = fev.Task(dataset_path=str(tmp_path / "data.parquet"), horizon=4, target=["x", "y"])
+    window = task.get_window(0)
+
+    past, future = fev.convert_input_data(window, adapter="datasets", as_univariate=True)
+    univariate_ids = list(past["id"])
+    assert sorted(univariate_ids) == univariate_ids
+    assert list(future["id"]) == univariate_ids
+    assert [uid.split("_", 1)[1] for uid in univariate_ids] == ["A_x", "A_y", "A_noop_x", "A_noop_y", "B_x", "B_y"]
 
 
 @pytest.mark.parametrize("target", [["OT"], ["OT", "LULL", "HULL"]])
@@ -382,3 +519,48 @@ def test_when_datasets_prefix_is_set_then_config_dataset_is_loaded_from_mirror(t
 
     assert len(loaded_dataset) == 1
     assert loaded_dataset[0]["id"] == "series_0"
+
+
+def test_when_predictions_have_indices_then_evaluation_uses_selected_order(tmp_path):
+    dataset_path = tmp_path / "data.parquet"
+    timestamps = pd.date_range("2024-01-01", periods=10, freq="D")
+    datasets.Dataset.from_list(
+        [
+            {"id": "A", "timestamp": timestamps, "target": [0.0] * 10},
+            {"id": "B", "timestamp": timestamps, "target": [100.0] * 10},
+        ]
+    ).to_parquet(dataset_path)
+
+    task = fev.Task(dataset_path=str(dataset_path), horizon=2, eval_metric="MAE")
+
+    sorted_preds = datasets.Dataset.from_list(
+        [
+            {"id": "B", "predictions": [100.0, 100.0]},
+            {"id": "A", "predictions": [0.0, 0.0]},
+        ]
+    ).sort("id")
+    assert sorted_preds._indices is not None
+
+    summary = task.evaluation_summary([sorted_preds], model_name="sorted")
+    assert np.isclose(summary["MAE"], 0.0)
+
+    window = task.get_window(0)
+    direct_scores = window.compute_metrics(
+        datasets.DatasetDict({"target": sorted_preds}),
+        metrics=task.metrics,
+        seasonality=task.seasonality,
+        quantile_levels=task.quantile_levels,
+    )
+    assert np.isclose(direct_scores["MAE"], 0.0)
+
+    subset_preds = datasets.Dataset.from_list(
+        [
+            {"predictions": [0.0, 0.0]},
+            {"predictions": [float("nan"), float("nan")]},
+            {"predictions": [100.0, 100.0]},
+        ]
+    ).select([0, 2])
+    assert subset_preds._indices is not None
+
+    subset_summary = task.evaluation_summary([subset_preds], model_name="subset")
+    assert np.isclose(subset_summary["MAE"], 0.0)

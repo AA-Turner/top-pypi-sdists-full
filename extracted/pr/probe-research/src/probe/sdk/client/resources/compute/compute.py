@@ -47,10 +47,16 @@ class ComputeMixin:
         return get_items(self.transport.get(f"/v1/compute/clusters/{_quote(cluster)}/machines", params=query),
                          "machines")
 
-    def get_compute_queue(self, *, cluster: str | None = None, run: str | None = None) -> dict[str, Any]:
+    def get_compute_queue(
+        self, *, cluster: str | None = None, run: str | None = None, is_mine: bool = False
+    ) -> dict[str, Any]:
         """``GET /v1/compute/queue``: each scheduler reader (how fresh, how complete) and the jobs of runs still
-        waiting, oldest first. An empty list means empty only when its reader is current and not cut."""
+        waiting, oldest first (with ``run``, that run's jobs whatever its status). An empty list means empty only when
+        its reader is current and not cut. `is_mine`: only runs this agent session created (the server reads the
+        session header; 422 without one)."""
         query = {key: value for key, value in (("cluster", cluster), ("run", run)) if value}
+        if is_mine:
+            query["mine"] = "true"
         return _get_object(self.transport.get("/v1/compute/queue", params=query or None))
 
     def list_idle_alerts(self, *, should_include_cleared: bool = False) -> list[dict[str, Any]]:
@@ -109,6 +115,11 @@ class ComputeMixin:
         """``POST /v1/compute/clusters/machines``: one page of a connected cluster's machine list (T7)."""
         return dict(self.transport.post("/v1/compute/clusters/machines", dict(page)) or {})
 
+    def save_queue_access(self, access: Mapping[str, Any]) -> None:
+        """``PUT /v1/compute/clusters/queue-access``: where people reach a cluster's scheduler server and how they
+        sign in, as connect set it up (T7)."""
+        self.transport.put("/v1/compute/clusters/queue-access", dict(access))
+
     def create_enrollment_token(
         self,
         name: str,
@@ -118,11 +129,13 @@ class ComputeMixin:
         max_nodes: int | None = None,
         expires_in_seconds: int | None = None,
         runs_submit_key_id: str | None = None,
+        is_for_jobs: bool = False,
     ) -> dict[str, Any]:
         """``POST /v1/compute/enrollment-tokens``: the new token, its secret included this once.
         ``kind`` (required): ``"single_use"`` installs one machine within 2 h (no ``max_nodes`` above 1);
         ``"reusable"`` enrolls until it expires (a cluster, pod jobs, many hosts).
-        ``runs_submit_key_id``: a SkyPilot queue reader's server key (yours), revoked with the token's cluster."""
+        ``runs_submit_key_id``: a SkyPilot queue reader's server key (yours), revoked with the token's cluster.
+        ``is_for_jobs``: jobs a launcher starts later enroll with it, so removing one machine keeps it."""
         if not str(name or "").strip():
             raise errors.ValidationError("name the enrollment token")
         kinds = [item.value for item in EnrollmentTokenKind]
@@ -137,6 +150,8 @@ class ComputeMixin:
             body["expires_in_seconds"] = int(expires_in_seconds)
         if runs_submit_key_id:
             body["runs_submit_key_id"] = str(runs_submit_key_id)
+        if is_for_jobs:
+            body["is_for_jobs"] = True
         return dict(self.transport.post("/v1/compute/enrollment-tokens", body) or {})
 
     def list_enrollment_tokens(self) -> list[dict[str, Any]]:

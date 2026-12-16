@@ -73,6 +73,7 @@ __all__ = (
     "TelemetryTypeType",
     "ThirdPartyTelemetryEnrichmentStatusType",
     "ThirdPartyTelemetrySourceType",
+    "VPCFlowLogTagFieldResourceTypeType",
     "WAFLogTypeType",
 )
 
@@ -182,6 +183,7 @@ TelemetryStateType = Literal["Disabled", "Enabled", "NotApplicable"]
 TelemetryTypeType = Literal["Insights", "Logs", "Metrics", "Traces"]
 ThirdPartyTelemetryEnrichmentStatusType = Literal["Impaired", "Initializing", "Running", "Stopped"]
 ThirdPartyTelemetrySourceType = Literal["Azure"]
+VPCFlowLogTagFieldResourceTypeType = Literal["auto-scaling-group", "instance", "network-interface"]
 WAFLogTypeType = Literal["WAF_LOGS"]
 CloudWatchObservabilityAdminServiceServiceName = Literal["observabilityadmin"]
 ServiceName = Literal[

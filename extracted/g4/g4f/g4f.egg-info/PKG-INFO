@@ -1,13 +1,11 @@
 Metadata-Version: 2.4
 Name: g4f
-Version: 9.2.6
+Version: 9.2.8
 Summary: The official gpt4free repository | various collection of powerful language models
-Home-page: https://github.com/xtekky/gpt4free
-Author: Tekky
 Author-email: Tekky <support@g4f.ai>
 Project-URL: Source Code, https://github.com/xtekky/gpt4free
 Project-URL: Bug Tracker, https://github.com/xtekky/gpt4free/issues
-Keywords: gpt4free,gpt4free.js,g4f,g4f.dev,javascript,npm,browser,gpt,chatgpt,deepseek,openai,ai,client,sdk,free,gpt-4,gpt-4o,chat,api,text,generation,image,in-browser,frontend,alternative,library,nodejs,prompt,engineering,chatbot,integration
+Keywords: gpt4free,gpt4free.js,javascript,npm,browser,gpt,chatgpt,deepseek,openai,ai,client,sdk,free,gpt-4,gpt-4o,chat,api,text,generation,image,in-browser,frontend,alternative,library,nodejs,prompt,engineering,chatbot,integration
 Classifier: Development Status :: 2 - Pre-Alpha
 Classifier: Intended Audience :: Developers
 Classifier: Programming Language :: Python :: 3
@@ -115,8 +113,6 @@ Requires-Dist: langfuse; extra == "tracing"
 Provides-Extra: wasmtime
 Requires-Dist: wasmtime; extra == "wasmtime"
 Requires-Dist: numpy; extra == "wasmtime"
-Dynamic: author
-Dynamic: home-page
 Dynamic: license-file
 
 # GPT4Free (g4f)
@@ -355,7 +351,8 @@ Termux/Android, udocker; it does not embed the image and pulls it on demand:
 g4f-go sandbox                    # small API-only sandbox (latest-slim)
 g4f-go sandbox --desktop          # full desktop image, pulled on first use
 g4f-go sandbox --desktop install chrome
-g4f-go sandbox-cli list           # shorthand for `g4f-go sandbox --desktop cli`
+g4f-go sandbox cli list           # sandbox-cli in the desktop container
+g4f-go sandbox-cli harness list   # sandbox-cli on this machine
 g4f-go sandbox status
 g4f-go sandbox down
 ```
@@ -447,6 +444,7 @@ g4f mcp --http --host 127.0.0.1 --port 3000
 
 HTTP mode provides:
 - `POST http://localhost:8765/mcp` - JSON-RPC endpoint
+- `ws://localhost:8765/mcp` - the same JSON-RPC endpoint over WebSocket (one JSON-RPC object per frame)
 - `GET http://localhost:8765/health` - Health check
 
 **Configuring with Claude Desktop:**
@@ -609,7 +607,7 @@ be installed with `sandbox-cli install nodejs`.
 - Four APIs, any model: Anthropic Messages (`/v1/messages`), OpenAI Chat Completions (`/v1/chat/completions`), OpenAI Responses (`/v1/responses`) and Gemini (`/v1beta/models/{model}:generateContent`).
 ```bash
 g4f harness list
-g4f harness claude-code --opus GeminiCLI:gemini-2.5-pro --haiku Ollama:qwen3 --run
+g4f harness claude --opus GeminiCLI:gemini-2.5-pro --haiku Ollama:qwen3 --run
 g4f harness codex --model Pollinations:openai --print
 ```
 - Guide incl. "Use The API Directly": [docs/harnesses.md](docs/harnesses.md)

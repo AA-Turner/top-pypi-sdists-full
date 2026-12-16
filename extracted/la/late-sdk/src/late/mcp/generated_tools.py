@@ -10040,7 +10040,7 @@ def register_generated_tools(mcp, _get_client):
                 countries: AppLovin and Apple Ads only (400 elsewhere), where the campaign carries the targeting: the countries it serves, at least one.
                 regions: AppLovin only (400 elsewhere). US state codes (`CA` or `US-CA`), with `US` in countries. Never together with metros. Each item is an object with keys: key (string, required)
                 metros: AppLovin only (400 elsewhere). AppLovin metro names, with `US` in countries. Never together with regions. Each item is an object with keys: key (string, required)
-                platform_specific_data: Amazon Ads, AppLovin and Apple Ads only, 400 elsewhere. - Amazon Ads (required): the ad product and its campaign settings. - AppLovin: the campaign type, app or website, goal, bidding and tracking; its creative set fields do not apply here. - Apple Ads (required): `appId`, the App Store id of the app (`AppleAdsCampaignPlatformData`); the ad group fields do not apply here. Object with keys: adProduct (one of: SPONSORED_PRODUCTS; required); targetingType (one of: MANUAL, AUTO) - Required for a new campaign. MANUAL targets keywords and productTargets; AUTO lets Amazon match searches and products (tune them with autoTargeting). Immutable.; biddingStrategy (one of: LEGACY_FOR_SALES, AUTO_FOR_SALES, MANUAL) - Dynamic bidding: LEGACY_FOR_SALES lowers bids when a sale is unlikely, AUTO_FOR_SALES raises and lowers them (up to +100%), MANUAL keeps them fixed.; placementBidding (list of objects with keys placement, percentage) - Bid increase per placement, added on top of the bid (50 on a 1.00 bid gives 1.50 at the top of search).; portfolioId (string)
+                platform_specific_data: Amazon Ads, AppLovin and Apple Ads only, 400 elsewhere. - Amazon Ads (required): the ad product and its campaign settings. - AppLovin: the campaign type, app or website, goal, bidding and tracking; its creative set fields do not apply here. - Apple Ads (required): `appId`, the App Store id of the app, plus the optional Sapin Law answer `frenchBusiness` and invoice contacts `invoiceDetail` (`AppleAdsCampaignPlatformData`); the ad group fields do not apply here. Object with keys: adProduct (one of: SPONSORED_PRODUCTS; required); targetingType (one of: MANUAL, AUTO) - Required for a new campaign. MANUAL targets keywords and productTargets; AUTO lets Amazon match searches and products (tune them with autoTargeting). Immutable.; biddingStrategy (one of: LEGACY_FOR_SALES, AUTO_FOR_SALES, MANUAL) - Dynamic bidding: LEGACY_FOR_SALES lowers bids when a sale is unlikely, AUTO_FOR_SALES raises and lowers them (up to +100%), MANUAL keeps them fixed.; placementBidding (list of objects with keys placement, percentage) - Bid increase per placement, added on top of the bid (50 on a 1.00 bid gives 1.50 at the top of search).; portfolioId (string)
                 location_targeting_type: Google only (400 elsewhere). Written on the new campaign.
                 bid_strategy: Campaign bid strategy.
 
@@ -11587,7 +11587,7 @@ def register_generated_tools(mcp, _get_client):
         rule set and must be sent WITHOUT `valueRuleSetId`; the combination returns
         400. `true` is optional when attaching, since attachment is driven by
         `valueRuleSetId`, and requires it to be present.
-                platform_specific_data: Platform-specific post-launch delivery settings. The platform is implied by the `platform` body param. Meta, TikTok (`placements` only) and Apple Ads (`searchMatch` and `devices` only); other platforms return 400. Unknown keys are rejected. Object with keys: searchMatch (boolean) - Apple Ads only. Turns Search Match on or off: Apple then also matches the ad group to searches from the app's metadata.; devices (list of string) - Apple Ads only. The devices the ad group shows on.; placements (list of string) - TikTok only. Changes the ad group's placements with TikTok's `/adgroup/update/`. - **A list:** the ad group delivers only on those apps (`placement_type: ...; optimizationGoal (string) - Meta ad-set optimization_goal (e.g. OFFSITE_CONVERSIONS, LANDING_PAGE_VIEWS). Meta fixes an ad set's attribution window (`attribution_spec`) at creation. A ...; billingEvent (string) - Meta ad-set billing_event (e.g. IMPRESSIONS, LINK_CLICKS, THRUPLAY).; startDate (string) - Ad set start_time (ISO 8601). A value without an offset (`YYYY-MM-DD`, `YYYY-MM-DD HH:MM:SS` or `YYYY-MM-DDTHH:MM:SS`) is read in the ad account timezone.; endDate (string) - Ad set end_time (ISO 8601). A value without an offset (`YYYY-MM-DD`, `YYYY-MM-DD HH:MM:SS` or `YYYY-MM-DDTHH:MM:SS`) is read in the ad account timezone. ...; dailyMinSpendTarget (number) - Meta `daily_min_spend_target`: the least this ad set should spend per day, in whole currency units of the ad account. It reserves a share of a CAMPAIGN budget ...; lifetimeMinSpendTarget (number) - Meta `lifetime_min_spend_target`: the lifetime-budget flavour of `dailyMinSpendTarget`, in whole currency units. Send this one when the campaign budget is a ...; customerLifecycle (object with keys strategy, existingCustomerAudienceIds, engagedAudienceIds); adSchedule (list of objects with keys dayOfWeek, startHour, endHour, timezoneType) - Replaces the ad set's dayparting (Meta `adset_schedule`, `pacing_type: [\"day_parting\"]`). An empty array removes the schedule (`pacing_type: [\"standard\"]`). ...; promotedObject (object with keys pixelId, customEventType, customEventStr, pageId, applicationId, objectStoreUrl, customConversionId, productCatalogId, productSetId, offlineConversionDataSetId, whatsappPhoneNumber) - Meta ad-set promoted_object (same shape as /v1/ads/create). Meta makes promoted_object immutable once the ad set exists, so only `pixelId`, `customEventType`, ...
+                platform_specific_data: Platform-specific post-launch delivery settings. The platform is implied by the `platform` body param. Meta, TikTok (`placements` only) and Apple Ads (`searchMatch`, `devices` and `customerType` only); other platforms return 400. Unknown keys are rejected. Object with keys: searchMatch (boolean) - Apple Ads only. Turns Search Match on or off: Apple then also matches the ad group to searches from the app's metadata.; devices (list of string) - Apple Ads only. The devices the ad group shows on.; customerType (one of: all, new, returning) - Apple Ads only. Who the ad group reaches: `all`, `new` (people who never downloaded the campaign's app) or `returning` (people who already did).; placements (list of string) - TikTok only. Changes the ad group's placements with TikTok's `/adgroup/update/`. - **A list:** the ad group delivers only on those apps (`placement_type: ...; optimizationGoal (string) - Meta ad-set optimization_goal (e.g. OFFSITE_CONVERSIONS, LANDING_PAGE_VIEWS). Meta fixes an ad set's attribution window (`attribution_spec`) at creation. A ...; billingEvent (string) - Meta ad-set billing_event (e.g. IMPRESSIONS, LINK_CLICKS, THRUPLAY).; startDate (string) - Ad set start_time (ISO 8601). A value without an offset (`YYYY-MM-DD`, `YYYY-MM-DD HH:MM:SS` or `YYYY-MM-DDTHH:MM:SS`) is read in the ad account timezone.; endDate (string) - Ad set end_time (ISO 8601). A value without an offset (`YYYY-MM-DD`, `YYYY-MM-DD HH:MM:SS` or `YYYY-MM-DDTHH:MM:SS`) is read in the ad account timezone. ...; dailyMinSpendTarget (number) - Meta `daily_min_spend_target`: the least this ad set should spend per day, in whole currency units of the ad account. It reserves a share of a CAMPAIGN budget ...; lifetimeMinSpendTarget (number) - Meta `lifetime_min_spend_target`: the lifetime-budget flavour of `dailyMinSpendTarget`, in whole currency units. Send this one when the campaign budget is a ...; customerLifecycle (object with keys strategy, existingCustomerAudienceIds, engagedAudienceIds); adSchedule (list of objects with keys dayOfWeek, startHour, endHour, timezoneType) - Replaces the ad set's dayparting (Meta `adset_schedule`, `pacing_type: [\"day_parting\"]`). An empty array removes the schedule (`pacing_type: [\"standard\"]`). ...; promotedObject (object with keys pixelId, customEventType, customEventStr, pageId, applicationId, objectStoreUrl, customConversionId, productCatalogId, productSetId, offlineConversionDataSetId, whatsappPhoneNumber) - Meta ad-set promoted_object (same shape as /v1/ads/create). Meta makes promoted_object immutable once the ad set exists, so only `pixelId`, `customEventType`, ...
                 idempotency_key: Optional key you choose (e.g. a UUID), one per logical action, up to 255 characters. Sent as the Idempotency-Key header. If this call times out or the chat stops, retry with the same key: within 24 hours you get the original result instead of a second copy, or 409 while the first call is still processing (retry shortly). Use a new key for a new action."""
         client = _get_client()
         try:
@@ -18058,7 +18058,7 @@ def register_generated_tools(mcp, _get_client):
             - `behavior`: Meta, TikTok and LinkedIn, matched by name; ids feed `TargetingSpec.behaviors` (details below)
             - `interestKeyword`: TikTok only. The \"Additional interests\" of TikTok Ads Manager (e.g. `folk` returns `Folk Music`), from TikTok's keyword recommendations for the seed `q` ...
 
-            Platforms: meta, google, tiktok, linkedin, pinterest, reddit, snapchat
+            Platforms: meta, google, tiktok, linkedin, pinterest, reddit, snapchat, apple
 
             Args:
                 account_id: Account ID (a connected account on the target ad platform). (required)
@@ -18075,7 +18075,7 @@ def register_generated_tools(mcp, _get_client):
         - `industry`/`jobFunction`/`jobTitle`/`seniority`/`companySize`/`skill`: resolve LinkedIn B2B facets (LinkedIn only). `jobTitle` returns `urn:li:title:*` URNs for `targeting.jobTitles`.
                 geo_type: Only used when `dimension=geo`. The kind of location to resolve. `all` searches every type in one relevance-ranked call. Defaults to `city`.
                 country_code: ISO 3166-1 alpha-2 country code (e.g. NL) to scope a geo search.
-                ad_account_id: TikTok only: the advertiser to search as, when the connection holds several. Each TikTok advertiser has its own targetable regions and catalogs. Defaults to the connection's first advertiser; an advertiser the connection does not hold returns 400.
+                ad_account_id: TikTok: the advertiser to search as, when the connection holds several, each with its own regions and catalogs; defaults to the first, and one the connection does not hold returns 400. Apple Ads: required, the Apple ad account id as `platformAdAccountId` shows it.
                 locale: Meta only (ignored on other platforms). The language Meta matches `q` against and names results and `path` in, as language_TERRITORY (e.g. `pl_PL`, `en_US`).
 
         Applies to `geo`, `interest`, `interestSuggestion`, `behavior`, `workPosition`, `workEmployer` and `workIndustry`.
@@ -20903,6 +20903,7 @@ def register_generated_tools(mcp, _get_client):
         expires_in: int | None = None,
         scope: Literal["full", "profiles"] = "full",
         profile_ids: list[str] | None = None,
+        can_create_profiles: bool = False,
         permission: Literal["read-write", "read"] = "read-write",
         disabled_resource_groups: list[
             Literal[
@@ -20934,6 +20935,7 @@ def register_generated_tools(mcp, _get_client):
                 expires_in: Days until expiry
                 scope: 'full' grants access to all profiles (default), 'profiles' restricts to specific profiles
                 profile_ids: Profile IDs this key can access. Required when scope is 'profiles'.
+                can_create_profiles: Allow a profile-scoped write key with the accounts group to create profiles and access the profiles it creates.
                 permission: 'read-write' allows all operations (default), 'read' restricts to GET requests only
                 disabled_resource_groups: Resource groups to DISABLE on this key (opt-out denylist). Omit for a legacy full-access key.
 
@@ -20953,6 +20955,7 @@ def register_generated_tools(mcp, _get_client):
                 expires_in=expires_in,
                 scope=scope,
                 profile_ids=profile_ids,
+                can_create_profiles=can_create_profiles,
                 permission=permission,
                 disabled_resource_groups=disabled_resource_groups,
             )
@@ -38001,7 +38004,9 @@ def register_generated_tools(mcp, _get_client):
     ) -> str:
         """Turn on server-side tracking for a website
 
-        Creates a tracking site. With `storeAccountId`, Zernio installs its tag on the connected Shopify, WordPress (WooCommerce), Wix or Webflow store. With only `url`, paste the returned `install.snippet` into the site. Adding a `url` the profile already tracks returns that site and its snippet instead of creating a second one.
+        Creates a tracking site. With `storeAccountId`, Zernio installs its tag on the connected Shopify, WordPress, Wix or Webflow site. A WordPress site needs no WooCommerce.
+
+        With only `url`, paste the returned `install.snippet` into the site. Adding a `url` the profile already tracks returns that site and its snippet instead of creating a second one.
 
         Without `adAccounts`, the ad accounts you picked for each connection get a forwarding rule, so website conversions reach them at once. With `adAccounts`, the site sends its conversions to those ad accounts only:
 
@@ -46481,6 +46486,10 @@ def register_generated_tools(mcp, _get_client):
         `platformSpecificData.audioConfiguration.audioId` when creating a Reel
         to publish it with that track.
 
+        The catalog is narrower than the Instagram app's: Meta's API only
+        offers tracks licensed for third-party apps, for every account type.
+        A song you can pick in the app may be missing from the results.
+
         Requires an Instagram account connected via **Facebook Login**. Meta
         hosts this catalog on graph.facebook.com only, so accounts connected
         with classic Instagram Login receive a 400
@@ -46514,6 +46523,10 @@ def register_generated_tools(mcp, _get_client):
         Fetch one audio asset's metadata by ID. Use it to re-validate a stored
         `audioId` before a scheduled Reel publishes, or to refresh the preview
         `downloadUrl` (Meta expires preview URLs after roughly 1.5 days).
+
+        Only tracks Meta licenses for third-party apps resolve. The id of a
+        song picked in the Instagram app that is not in that catalog returns
+        a 400 naming `audioId`, as a removed track does.
 
         Same connection requirement as the search endpoint: Facebook-Login
         Instagram accounts only.
@@ -48248,7 +48261,7 @@ def register_generated_tools(mcp, _get_client):
             Args:
                 profile_id: Filter by profile ID
                 platform: Filter by platform
-                updated_since: ISO 8601 date-time with a timezone (e.g. `2026-11-19T10:00:00Z`). Turns the list into a change feed: only conversations written at or after this instant, ordered by `updatedAt` ascending. Feed `sync.nextUpdatedSince` from the last page back here. See Incremental sync above.
+                updated_since: ISO 8601 date-time with a timezone (e.g. `2026-11-19T10:00:00Z`). Does not filter the list on this operation, and `sync` is not returned, but it cannot be combined with `unread=true` or `folder=requests` (400). `GET /v2/conversations` filters by it. See Staying in sync above.
                 status: Filter by conversation status
                 folder: `requests` lists Facebook Page Message Requests (threads from people the account has not accepted) live from Meta, each item with `folder: requests`.
 
@@ -53326,17 +53339,7 @@ def register_generated_tools(mcp, _get_client):
         updated_since: str | None = None,
         external_id: str | None = None,
         source: Literal["zernio", "external"] = "zernio",
-        status: Literal[
-            "draft",
-            "pending_approval",
-            "scheduled",
-            "publishing",
-            "published",
-            "partial",
-            "failed",
-            "cancelled",
-        ]
-        | None = None,
+        status: str | None = None,
         platform: str | None = None,
         profile_id: str | None = None,
         created_by: str | None = None,
@@ -53398,9 +53401,9 @@ def register_generated_tools(mcp, _get_client):
 
         Values stored in `metadata` cannot be filtered: set `externalId` on create or update to look a post up by your own id.
                 source: Which collection to read. `zernio` (default) returns posts authored through Zernio. `external` returns posts synced from the platform (existing/historical posts that were published outside Zernio). Combine with `accountId` and paginate via `page`/`limit` to walk the full synced history (we keep up to the last ~12 months per account).
-                status
+                status: Filter posts to those in one of these statuses. Send one status or a comma-separated list of `draft`, `pending_approval`, `scheduled`, `publishing`, `published`, `partial`, `failed` and `cancelled`.
                 platform: Filter posts to those with at least one destination on one of these platforms. Send one platform or a comma-separated list. Unknown platform names are ignored; when none is known the list is empty.
-                profile_id: Filter posts to a specific profile (24-char hex ObjectId), including drafts filed under it without platforms. Omit it, or send `all` or an empty value, to list posts across every profile.
+                profile_id: Filter posts to these profiles, drafts filed under them included. Send one profile id (24-char hex ObjectId) or up to 100 comma-separated. A profile you cannot access returns 403. Omit it, or send `all` or an empty value, for every profile.
                 created_by: Filter posts to those created by a specific team user (24-char hex ObjectId).
                 from_date: Zero-padded YYYY-MM-DD, or a full ISO 8601 datetime. An empty value means no date filter; any other malformed value returns 400. The same name the other date-window filters use (ads, analytics).
                 to_date: Zero-padded YYYY-MM-DD, or a full ISO 8601 datetime. An empty value means no date filter; any other malformed value returns 400. The same name the other date-window filters use (ads, analytics).
@@ -53814,7 +53817,7 @@ def register_generated_tools(mcp, _get_client):
 
         Args:
             post_ids: The posts to delete. Ignored when `filters` is sent.
-            filters: Delete the posts that match, as `GET /v1/posts` filters them. Object with keys: status (string) - A post status, such as `draft`, `scheduled` or `failed`.; platform (string); profileId (string); createdBy (string) - The user ID that created the posts.; dateFrom (string) - Scheduled on or after this date (`YYYY-MM-DD` or ISO 8601).; dateTo (string) - Scheduled on or before this date (`YYYY-MM-DD` or ISO 8601).; timezone (string) - IANA timezone for `dateFrom` and `dateTo`."""
+            filters: Delete the posts that match, as `GET /v1/posts` filters them. Object with keys: status (string) - A post status, such as `draft`, `scheduled` or `failed`, or a comma-separated list of them.; platform (string); profileId (string) - A profile id, or a comma-separated list of them.; createdBy (string) - The user ID that created the posts.; dateFrom (string) - Scheduled on or after this date (`YYYY-MM-DD` or ISO 8601).; dateTo (string) - Scheduled on or before this date (`YYYY-MM-DD` or ISO 8601).; timezone (string) - IANA timezone for `dateFrom` and `dateTo`."""
         client = _get_client()
         try:
             response = client.posts.bulk_delete_posts(
@@ -55183,16 +55186,14 @@ def register_generated_tools(mcp, _get_client):
 
         Creates a new profile with a name, optional description, and color.
 
+        A key limited to selected profiles needs write access and the Accounts permission group. During the [transition](https://docs.zernio.com/changelog/profile-creation-permission), a request can succeed with `canCreateProfiles: false`. A successful create returns 201, sets `canCreateProfiles` to `true` and grants access to the new profile.
+
+        After the transition, a key limited to selected profiles must have `canCreateProfiles: true` or the API returns 403 `insufficient_permissions`, even if the workspace owner issued the key. See [Profile creation permissions](https://docs.zernio.com/guides/profiles#create-a-profile).
+
         ### Uniqueness
 
         - Names are unique per team: a duplicate returns a 409 whose details.existingProfileId carries the id of the existing profile.
-        - Set externalId to your own tenant or client id to find the profile later without storing its Zernio id. A duplicate externalId returns the same kind of 409, with code profile_external_id_conflict.
-
-        ### Idempotency
-
-        Send an Idempotency-Key header to make retries safe. A retried create with the same key and body replays the original 201 (same _id) instead of conflicting.
-
-        While the first request is still running, a retry gets 409 with code idempotency_conflict and a Retry-After header, with no existingProfileId. Wait and retry.
+        - Set externalId to your own tenant or client id to find the profile later without storing its Zernio id. A duplicate externalId returns the same kind of 409, with ...
 
         Args:
             name: (required)
@@ -64909,7 +64910,7 @@ def register_generated_tools(mcp, _get_client):
             account_id: WhatsApp account ID (required)
             name: Flow display name (required)
             categories: Flow categories (required)
-            clone_flow_id: Optional: ID of an existing flow to clone the Flow JSON from
+            clone_flow_id: Optional: ID of an existing flow to clone the Flow JSON from. The flow must be in the same WhatsApp Business Account as accountId.
             as_version: When cloning, true keeps the clone in cloneFlowId's version lineage (auto-numbered next version); false/absent creates an independent flow. Ignored without cloneFlowId.
             endpoint_uri: HTTPS-only data exchange endpoint for the flow. Settable only while the flow is in DRAFT, and the flow's uploaded Flow JSON must declare data_api_version "3.0" for the endpoint to be used."""
         client = _get_client()
@@ -64944,7 +64945,7 @@ def register_generated_tools(mcp, _get_client):
         Args:
             flow_id: Flow ID (required)
             account_id: WhatsApp account ID (required)
-            fields: Comma-separated fields to return (default: id,name,status,categories,validation_errors,json_version,preview,data_api_version,endpoint_uri)"""
+            fields: Comma-separated fields of the flow to return (default: id,name,status,categories,validation_errors,json_version,preview,data_api_version,endpoint_uri). Subfields can be one level deep, such as preview{preview_url}; deeper nesting answers 400."""
         client = _get_client()
         try:
             response = client.whatsapp_flows.get_whats_app_flow(

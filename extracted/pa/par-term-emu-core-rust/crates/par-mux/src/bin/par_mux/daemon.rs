@@ -17,25 +17,95 @@ const STOP_DEADLINE: std::time::Duration = std::time::Duration::from_secs(30);
 #[cfg(unix)]
 const READY_DEADLINE: std::time::Duration = std::time::Duration::from_secs(10);
 
+/// PM-037: a daemon start whose state directory cannot be prepared used
+/// to die with a bare `Permission denied (os error 13)` — indistinguishable
+/// from a socket, config, or log failure. Name the directory, the state
+/// file it would hold, and the flag that fixes it.
+fn state_prepare_error(state_path: &std::path::Path, err: std::io::Error) -> std::io::Error {
+    let dir = state_path
+        .parent()
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|| state_path.display().to_string());
+    std::io::Error::other(format!(
+        "cannot prepare the state directory {dir} (the state file would be {}): {err} — \
+         pass a writable --state-dir",
+        state_path.display()
+    ))
+}
+
 /// Ask the daemon on `path` to shut down (`kill-server`), then wait until
-/// the socket stops accepting. `Ok(false)` means nothing was running.
-fn stop_daemon(path: &std::path::Path) -> std::io::Result<bool> {
+/// the socket stops accepting. `Ok(false)` means nothing was running. The
+/// reply-read bound and the exit poll share one budget in tests; the
+/// at-capacity fallback (PM-029) signals the registry pid when the stop's
+/// reply names the reader limit.
+fn stop_daemon_within(
+    path: &std::path::Path,
+    deadline_in: std::time::Duration,
+    at_capacity: &dyn Fn() -> Option<u32>,
+) -> std::io::Result<bool> {
+    use interprocess::local_socket::traits::Stream as _;
     use std::io::{BufRead, BufReader, Write};
+    let deadline = std::time::Instant::now() + deadline_in;
     let stream = match par_mux::mux::connect_local_stream(path) {
         Ok(stream) => stream,
         Err(_) => return Ok(false),
     };
     let mut writer = interprocess::TryClone::try_clone(&stream)?;
-    writeln!(writer, "kill-server")?;
-    writer.flush()?;
-    // Read through the reply block so a refusal surfaces as an error
-    // instead of a silent wait for a daemon that will never exit.
+    // PM-029: a daemon at the reader limit writes its refusal AT ACCEPT,
+    // before any command — so read FIRST, before kill-server goes out. A
+    // healthy daemon sends nothing until asked, which shows up here as a
+    // read timeout after 250 ms; writing first raced the refusal's close
+    // (the RST that follows a write to a closed peer can discard the
+    // buffered line entirely). The read bound (PM-003) is installed before
+    // any I/O on the fresh connection, where it cannot fail.
+    stream.set_recv_timeout(Some(std::time::Duration::from_millis(250)))?;
     let mut reader = BufReader::new(stream);
     let mut line = String::new();
+    match reader.read_line(&mut line) {
+        Ok(_) if line.contains("max-active-readers") => {
+            return stop_by_signal(path, deadline, deadline_in, at_capacity);
+        }
+        Ok(_) => {}
+        Err(err)
+            if err.kind() == std::io::ErrorKind::WouldBlock
+                || err.kind() == std::io::ErrorKind::TimedOut =>
+        {
+            // Silence: a live daemon waiting for its command.
+        }
+        Err(err) => return Err(err),
+    }
+    line.clear();
+    // Read through the reply block so a refusal surfaces as an error
+    // instead of a silent wait for a daemon that will never exit. The
+    // read stays bounded by the shared deadline (PM-003).
+    writeln!(writer, "kill-server")?;
+    writer.flush()?;
     loop {
         line.clear();
-        if reader.read_line(&mut line)? == 0 {
-            break;
+        match reader.read_line(&mut line) {
+            Ok(0) => break,
+            Ok(_) if line.contains("max-active-readers") => {
+                return stop_by_signal(path, deadline, deadline_in, at_capacity);
+            }
+            Ok(_) => {}
+            Err(err)
+                if err.kind() == std::io::ErrorKind::WouldBlock
+                    || err.kind() == std::io::ErrorKind::TimedOut =>
+            {
+                if std::time::Instant::now() >= deadline {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::TimedOut,
+                        format!(
+                            "the daemon on {} did not exit within {}s (no reply to \
+                             kill-server)",
+                            path.display(),
+                            deadline_in.as_secs()
+                        ),
+                    ));
+                }
+                continue;
+            }
+            Err(err) => return Err(err),
         }
         if line.starts_with("%error") {
             return Err(std::io::Error::other("the daemon refused kill-server"));
@@ -46,7 +116,8 @@ fn stop_daemon(path: &std::path::Path) -> std::io::Result<bool> {
     }
     drop(reader);
     drop(writer);
-    let deadline = std::time::Instant::now() + STOP_DEADLINE;
+    // The exit poll shares the deadline (PM-003): expiry here names the
+    // connect, expiry above names the reply read.
     while par_mux::mux::connect_local_stream(path).is_ok() {
         if std::time::Instant::now() >= deadline {
             return Err(std::io::Error::new(
@@ -54,13 +125,97 @@ fn stop_daemon(path: &std::path::Path) -> std::io::Result<bool> {
                 format!(
                     "the daemon on {} did not exit within {}s",
                     path.display(),
-                    STOP_DEADLINE.as_secs()
+                    deadline_in.as_secs()
                 ),
             ));
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
+    // PM-018: the daemon's final save may have failed after its reply
+    // was already sent; a marker next to the socket carries the reason.
+    if let Some(reason) = final_save_failure(path) {
+        return Err(std::io::Error::other(format!(
+            "the daemon on {} stopped, but its final state save failed: {}",
+            path.display(),
+            reason
+        )));
+    }
     Ok(true)
+}
+
+/// PM-029: `--stop` against a daemon at the reader limit — kill-server
+/// cannot be served, so signal the registry pid instead. SIGTERM reaches
+/// the daemon's clean-shutdown handler (final save, registry out), and the
+/// exit poll shares the stop deadline like the served stop's does.
+#[cfg(unix)]
+fn stop_by_signal(
+    path: &std::path::Path,
+    deadline: std::time::Instant,
+    deadline_in: std::time::Duration,
+    at_capacity: &dyn Fn() -> Option<u32>,
+) -> std::io::Result<bool> {
+    let Some(pid) = at_capacity() else {
+        return Err(std::io::Error::other(format!(
+            "the daemon on {} is at max-active-readers; kill-server cannot be served \
+             and no registry pid is available to signal",
+            path.display()
+        )));
+    };
+    eprintln!(
+        "par-mux: the daemon on {} is at max-active-readers; stopping it by signal \
+         (pid {pid})",
+        path.display()
+    );
+    // SAFETY: kill(2) with a positive registered daemon pid.
+    if unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    while par_mux::mux::connect_local_stream(path).is_ok() {
+        if std::time::Instant::now() >= deadline {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                format!(
+                    "the daemon on {} did not exit within {}s",
+                    path.display(),
+                    deadline_in.as_secs()
+                ),
+            ));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    // The signal shutdown's final save can fail like any other (PM-018).
+    if let Some(reason) = final_save_failure(path) {
+        return Err(std::io::Error::other(format!(
+            "the daemon on {} stopped, but its final state save failed: {}",
+            path.display(),
+            reason
+        )));
+    }
+    Ok(true)
+}
+
+/// The unix-gated signal fallback's Windows shape: kill-server cannot be
+/// served and there is no portable signal, so the stop fails naming both.
+#[cfg(not(unix))]
+fn stop_by_signal(
+    path: &std::path::Path,
+    deadline: std::time::Instant,
+    deadline_in: std::time::Duration,
+    at_capacity: &dyn Fn() -> Option<u32>,
+) -> std::io::Result<bool> {
+    let _ = (path, deadline, deadline_in, at_capacity);
+    Err(std::io::Error::other(
+        "the daemon is at max-active-readers; the signal fallback is unix-only",
+    ))
+}
+
+/// PM-018: the save-failed marker the daemon wrote next to its socket,
+/// if present (read and consumed).
+fn final_save_failure(path: &std::path::Path) -> Option<String> {
+    let marker = par_mux::mux::server::save_failed_marker(path);
+    let reason = std::fs::read_to_string(&marker).ok()?;
+    let _ = std::fs::remove_file(&marker);
+    Some(reason.trim().to_string())
 }
 
 /// The inside-a-pane stop guard (card 01a18000): `par-mux --stop` typed
@@ -247,7 +402,8 @@ pub(super) fn run_daemon(
             lock.record_current_pid()?;
             Ok(lock)
         }
-        None => par_mux::mux::persist::acquire_state_lock(&launch.state_path),
+        None => par_mux::mux::persist::acquire_state_lock(&launch.state_path)
+            .map_err(|err| state_prepare_error(&launch.state_path, err)),
     };
     let _state_lock = match state_lock {
         Ok(lock) => lock,
@@ -327,7 +483,15 @@ impl DaemonLaunch {
                 return Err(std::io::Error::other(reason));
             }
         }
-        if stop_daemon(&self.path)? {
+        // PM-029: the fallback pid source for a stop refused at the reader
+        // limit — the registry entry this daemon keeps beside its state.
+        let registry_base = match self.eff.state_dir.as_str() {
+            "" => par_mux::mux::discovery::default_registry_base(),
+            dir => std::path::PathBuf::from(dir),
+        };
+        let socket = self.path.clone();
+        let at_capacity = || par_mux::mux::discovery::registered_pid(&registry_base, &socket);
+        if stop_daemon_within(&self.path, STOP_DEADLINE, &at_capacity)? {
             eprintln!("par-mux: stopped the daemon on {}", self.path.display());
         } else {
             eprintln!("par-mux: no daemon running on {}", self.path.display());
@@ -613,14 +777,11 @@ impl DaemonLaunch {
         // the stub's None and nothing changes. The guard rides Serving so
         // the final export window is shut down explicitly after the serve
         // loop returns — the drop path can lose it.
+        // The CLI's value parser already rejected anything OtelProtocol
+        // cannot spell (IMP-008); the fallback covers direct struct
+        // construction in tests only.
         let otel_protocol = par_mux::mux::metrics::OtelProtocol::parse(&cli.otel_protocol)
-            .unwrap_or_else(|| {
-                eprintln!(
-                    "par-mux: invalid --otel-protocol '{}' (expected grpc|http); using grpc",
-                    cli.otel_protocol
-                );
-                par_mux::mux::metrics::OtelProtocol::Grpc
-            });
+            .unwrap_or(par_mux::mux::metrics::OtelProtocol::Grpc);
         let otel_guard = par_mux::mux::metrics::init(
             cli.otel_enabled,
             otel_protocol,
@@ -685,8 +846,33 @@ impl DaemonLaunch {
                 ) {
                     Ok(tree) => Some(tree),
                     Err(err) => {
-                        log::warn!("par-mux: state restore failed ({err}); starting fresh");
-                        None
+                        log::warn!(
+                            "par-mux: state restore failed ({err}); quarantining and taking \
+                             the recovery tiers"
+                        );
+                        match par_mux::mux::persist::quarantine_and_recover(
+                            &state_path,
+                            err.to_string(),
+                        ) {
+                            par_mux::mux::persist::Loaded::State(recovered) => {
+                                match par_mux::mux::tree::MuxTree::from_persist_state_with_policy(
+                                    &recovered,
+                                    Box::new(factory()),
+                                    par_mux::mux::config::daemon_remain_on_exit(),
+                                    &par_mux::mux::config::daemon_agent_append(),
+                                    &par_mux::mux::config::daemon_agent_resume_prompt(),
+                                ) {
+                                    Ok(tree) => Some(tree),
+                                    Err(retry_err) => {
+                                        log::warn!(
+                                            "par-mux: recovery-tier restore failed                                              ({retry_err}); starting fresh"
+                                        );
+                                        None
+                                    }
+                                }
+                            }
+                            _ => None,
+                        }
                     }
                 }
             }
@@ -806,6 +992,13 @@ impl Serving {
 
         update_cli::start_auto_update(&path);
         server.run_persisting(state_path);
+        // PM-041: a clean stop leaves no endpoint sockets behind — a
+        // connected endpoint client can hold a PaneEndpoint clone past the
+        // tree's drop window, skipping its Drop's unlink before process
+        // exit. After kill-server served, every endpoint-named file beside
+        // the control socket is this daemon's remnant; with none bound the
+        // sweep is a no-op.
+        par_mux::mux::server::sweep_pane_endpoints_at_shutdown(&path);
         // Registry entry out only AFTER the serve loop returns (the final save
         // has landed): a list-servers racing the shutdown must not see the
         // entry vanish while the socket can still answer. Best-effort — a
@@ -1161,7 +1354,9 @@ fn claim_for_detached_start(
     loop {
         match par_mux::mux::persist::try_acquire_state_lock(state_path) {
             Ok(lock) => return Ok(Some(lock)),
-            Err(err) if err.kind() != std::io::ErrorKind::WouldBlock => return Err(err),
+            Err(err) if err.kind() != std::io::ErrorKind::WouldBlock => {
+                return Err(state_prepare_error(state_path, err));
+            }
             Err(_) if socket_is_live() => return Ok(None),
             Err(_) if std::time::Instant::now() >= deadline => {
                 return Err(par_mux::mux::persist::state_lock_refusal(state_path));
@@ -1236,7 +1431,12 @@ fn attach_to_ready_daemon(
             .exec();
         Err(err)
     }
-    #[cfg(not(all(unix, feature = "attach")))]
+    #[cfg(all(unix, not(feature = "attach")))]
+    {
+        eprintln!("par-mux: {}", crate::dispatch::attach_unavailable_message());
+        Ok(std::process::ExitCode::from(2))
+    }
+    #[cfg(not(unix))]
     {
         eprintln!(
             "par-mux: daemon running on {} (auto-attach unavailable here)",
@@ -1506,6 +1706,23 @@ mod signal_tests {
 #[cfg(all(test, unix))]
 mod log_dir_tests {
     use super::create_log_dir;
+
+    /// PM-037: the state-prepare failure names the directory, the state
+    /// file, and the flag — never a bare OS error.
+    #[test]
+    fn a_state_prepare_failure_names_the_directory_and_the_flag() {
+        use super::state_prepare_error;
+        let base = tempfile::tempdir().unwrap();
+        let state = base.path().join("ro").join("st").join("par-mux.state.json");
+        let err = state_prepare_error(&state, std::io::Error::from_raw_os_error(13));
+        let text = err.to_string();
+        assert!(
+            text.contains(base.path().join("ro").join("st").to_str().unwrap()),
+            "{text}"
+        );
+        assert!(text.contains("--state-dir"), "{text}");
+        assert!(text.contains("the state file would be"), "{text}");
+    }
     use std::os::unix::fs::PermissionsExt;
 
     /// PM-018: the first creator of the state tree makes every new
@@ -1520,5 +1737,100 @@ mod log_dir_tests {
             let mode = std::fs::metadata(&level).unwrap().permissions().mode() & 0o777;
             assert_eq!(mode, 0o700, "{}", level.display());
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod stop_daemon_tests {
+    use super::{final_save_failure, stop_daemon_within};
+
+    /// PM-003: a daemon that accepts the connection but never replies
+    /// (SIGSTOPped, wedged) must not wedge `--stop`/`--restart` — the
+    /// reply read shares the STOP_DEADLINE budget and expires with the
+    /// canonical message instead of blocking forever.
+    #[test]
+    fn a_daemon_that_never_answers_does_not_wedge_the_stop() {
+        use interprocess::local_socket::traits::Listener as _;
+        let base = tempfile::tempdir().unwrap();
+        let path = base.path().join("wedged.sock");
+        let listener = par_mux::mux::bind_local_listener(&path).unwrap();
+        // Hold the connection open (never reply) for the duration.
+        let held = std::thread::spawn(move || {
+            let _conn = listener.accept().unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(2500));
+        });
+        let started = std::time::Instant::now();
+        let err = stop_daemon_within(&path, std::time::Duration::from_millis(700), &|| None)
+            .expect_err("a wedged daemon must time out");
+        assert_eq!(err.kind(), std::io::ErrorKind::TimedOut);
+        assert!(err.to_string().contains("did not exit within"));
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(2),
+            "expiry took {:?}, the deadline is not shared with the reply read",
+            started.elapsed()
+        );
+        held.join().unwrap();
+    }
+
+    /// PM-018: a failed final save is carried to the stopper through the
+    /// marker next to the socket; the stopper consumes it and the daemon's
+    /// next bind clears a stale one.
+    #[test]
+    fn a_save_failed_marker_reaches_the_stopper() {
+        let base = tempfile::tempdir().unwrap();
+        let path = base.path().join("d.sock");
+        let marker = par_mux::mux::server::save_failed_marker(&path);
+        std::fs::write(
+            &marker,
+            "state file I/O failed: Permission denied (os error 13)\n",
+        )
+        .unwrap();
+        let reason = final_save_failure(&path).expect("the marker names the save error");
+        assert!(reason.contains("Permission denied"), "{reason}");
+        assert!(!marker.exists(), "the marker is consumed once read");
+        assert!(final_save_failure(&path).is_none(), "gone is gone");
+    }
+
+    /// PM-029: a stop whose kill-server is answered with the reader-limit
+    /// refusal falls back to SIGTERM of the supplied pid, then reports the
+    /// daemon stopped once the socket releases.
+    #[test]
+    fn a_stop_refused_at_capacity_falls_back_to_the_signal() {
+        use interprocess::local_socket::traits::Listener as _;
+        use std::io::Write as _;
+        use std::process::Stdio;
+        let base = tempfile::tempdir().unwrap();
+        let path = base.path().join("cap.sock");
+        let listener = par_mux::mux::bind_local_listener(&path).unwrap();
+        let holder = std::thread::spawn(move || {
+            let mut stream = listener.accept().unwrap();
+            writeln!(
+                stream,
+                "{{\"error\":\"daemon at max-active-readers (2); connection closed\"}}"
+            )
+            .unwrap();
+            drop(stream);
+            // The stand-in daemon releases its socket a beat later, so the
+            // post-signal exit poll observes the release inside the window.
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            drop(listener);
+        });
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn the stand-in daemon pid");
+        let pid = child.id();
+        let stopped = stop_daemon_within(&path, std::time::Duration::from_secs(6), &|| Some(pid))
+            .expect("the stop reaches the signal fallback and succeeds");
+        assert!(stopped);
+        let status = child.wait().expect("reap the stand-in");
+        assert!(
+            !status.success() && status.code().is_none(),
+            "SIGTERM killed the stand-in ({status})"
+        );
+        holder.join().unwrap();
     }
 }

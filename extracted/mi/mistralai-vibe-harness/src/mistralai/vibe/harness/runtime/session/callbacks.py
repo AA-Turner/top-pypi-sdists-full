@@ -2,7 +2,7 @@
 
 import asyncio
 from collections.abc import Callable
-from typing import Annotated
+from typing import Annotated, assert_never
 from uuid import NAMESPACE_URL, uuid5
 
 from pydantic import (
@@ -19,6 +19,7 @@ from ...app_server.session.models.callbacks import (
     ApprovalCallback,
     AuthCallback,
     AuthRequest,
+    CallbackKind,
     CallbackOutcome,
     CallbackResult,
     CancelledCallbackOutcome,
@@ -39,6 +40,7 @@ from ..capabilities.callbacks import (
     ApprovalCallbackInvocation,
     ApprovalDecision,
     ApprovalDenial,
+    CallbackInvocation,
     CallbackTool,
     CapabilityCallbackClosedError,
     CapabilityCallbackOpenRequest,
@@ -56,6 +58,11 @@ from ..capabilities.models import (
     CapabilityInvocationFailed,
     CapabilityInvocationResult,
     HookInvocationBase,
+    PostAgentTurnHookInvocation,
+    PostLlmCallHookInvocation,
+    PostToolCallHookInvocation,
+    PreAgentTurnHookInvocation,
+    PreLlmCallHookInvocation,
     PreToolCallHookContinue,
     PreToolCallHookInvocation,
     PreToolCallHookSkip,
@@ -64,6 +71,11 @@ from ..capabilities.models import (
     ProvidedToolInvocationSucceeded,
 )
 from ..content import to_core_content, to_model_json_text, tool_returned_error
+from ..observability import (
+    CallbackWaitFinished,
+    ObservabilitySink,
+    guarded_sink,
+)
 from .events.publisher import SessionEventPublisher
 from .events.state import SessionEventBatch
 
@@ -151,6 +163,48 @@ def _answer_outcome(result: CapabilityCallbackResult) -> CallbackOutcome:
             return AnsweredCallbackOutcome()
 
 
+def callback_kind(invocation: CallbackInvocation) -> CallbackKind:
+    """The kind of the public callback `build_session_callback` maps `invocation` to."""
+    match invocation:
+        case ApprovalCallbackInvocation() | PreToolCallHookInvocation():
+            return "approval"
+        case SignInCallbackInvocation():
+            return "auth"
+        case ProvidedToolInvocation():
+            return "client_tool"
+        case (
+            PreAgentTurnHookInvocation()
+            | PreLlmCallHookInvocation()
+            | PostLlmCallHookInvocation()
+            | PostAgentTurnHookInvocation()
+            | PostToolCallHookInvocation()
+        ):
+            return "client_hook"
+        case _:
+            assert_never(invocation)
+
+
+def _callback_call_id(invocation: CallbackInvocation) -> str | None:
+    """The tool call a callback is about, as `build_session_callback` reports it."""
+    match invocation:
+        case ApprovalCallbackInvocation() | SignInCallbackInvocation():
+            return invocation.tool_call_id
+        case PreToolCallHookInvocation():
+            return invocation.tool_call.call_id
+        case ProvidedToolInvocation():
+            return invocation.call_id
+        case (
+            PreAgentTurnHookInvocation()
+            | PreLlmCallHookInvocation()
+            | PostLlmCallHookInvocation()
+            | PostAgentTurnHookInvocation()
+            | PostToolCallHookInvocation()
+        ):
+            return None
+        case _:
+            assert_never(invocation)
+
+
 class SessionEventCapabilityCallbackPort(CapabilityCallbackPort):
     """Publish the canonical callback lifecycle while delegating Host storage."""
 
@@ -162,9 +216,11 @@ class SessionEventCapabilityCallbackPort(CapabilityCallbackPort):
         event_publisher: SessionEventPublisher,
         time_unix_ms: Callable[[], int],
         public_callback_id: PublicCallbackIdMapper | None = None,
+        sink: ObservabilitySink | None = None,
     ) -> None:
         self._delegate = delegate
         self._session_id = session_id
+        self._sink = guarded_sink(sink)
         self._event_publisher = event_publisher
         self._time_unix_ms = time_unix_ms
         # The identity a client answers on, when a Host mints its own. Must be a pure
@@ -243,10 +299,7 @@ class SessionEventCapabilityCallbackPort(CapabilityCallbackPort):
     ) -> CapabilityCallbackResult:
         turn_id = self._turn_of(callback_id)
         try:
-            result = await self._delegate.wait_for_result(
-                callback_id,
-                deadline_unix_ms=deadline_unix_ms,
-            )
+            result = await self._wait_reported(callback_id, deadline_unix_ms=deadline_unix_ms)
         except CapabilityCallbackTimedOutError:
             await self._close(callback_id, outcome=_TIMED_OUT_OUTCOME, turn_id=turn_id)
             raise
@@ -255,6 +308,32 @@ class SessionEventCapabilityCallbackPort(CapabilityCallbackPort):
             raise
         await self._publish_resolved(callback_id, outcome=_answer_outcome(result), turn_id=turn_id)
         return result
+
+    async def _wait_reported(
+        self, callback_id: str, *, deadline_unix_ms: int
+    ) -> CapabilityCallbackResult:
+        # The wait ends when the delegate returns: closing the callback is the platform's time.
+        started_at_unix_ms = self._time_unix_ms()
+        try:
+            return await self._delegate.wait_for_result(
+                callback_id, deadline_unix_ms=deadline_unix_ms
+            )
+        finally:
+            self._report_wait(callback_id, started_at_unix_ms)
+
+    def _report_wait(self, callback_id: str, started_at_unix_ms: int) -> None:
+        request = self._delegate.get_request(callback_id)
+        if self._sink is None or request is None:
+            return
+        self._sink.emit(
+            CallbackWaitFinished(
+                turn_id=request.invocation.turn_id,
+                callback_id=callback_id,
+                kind=callback_kind(request.invocation),
+                call_id=_callback_call_id(request.invocation),
+                duration_seconds=max(self._time_unix_ms() - started_at_unix_ms, 0) / 1000,
+            )
+        )
 
     async def close(
         self, callback_id: str, *, outcome: CallbackOutcome = _CANCELLED_OUTCOME
@@ -640,5 +719,6 @@ __all__ = [
     "SessionEventCapabilityCallbackPort",
     "build_capability_callback_result",
     "build_session_callback",
+    "callback_kind",
     "public_callback_id",
 ]

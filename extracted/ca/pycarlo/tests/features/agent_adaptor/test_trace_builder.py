@@ -278,7 +278,14 @@ class SpanTypeTests(TestCase):
     def test_llm_rejects_bad_tokens_and_operation(self) -> None:
         b = builder()
         b.root(sid("root"), start=BASE, end=BASE)
-        for kwargs in [{"input_tokens": -1}, {"output_tokens": True}, {"operation": "embed"}]:
+        cases: List[Dict[str, Any]] = [
+            {"input_tokens": -1},
+            {"output_tokens": True},
+            {"cache_creation_input_tokens": -1},
+            {"cache_read_input_tokens": True},
+            {"operation": "embed"},
+        ]
+        for kwargs in cases:
             with self.assertRaises(TraceOutputError):
                 b.llm_call(sid("llm"), model="m", start=BASE, end=BASE, **kwargs)
         with self.assertRaises(TraceOutputError):
@@ -660,7 +667,7 @@ class ReadPathRuleTests(TestCase):
             "session.id",
             "montecarlo.association_properties.thread_id",
             "montecarlo.turn.user_input",
-            "montecarlo.workflow",
+            "montecarlo.task",
             "snow.ai.observability.agent.thread_id",
             "snow.ai.observability.agent.planning.model",
             "snow.ai.observability.agent.planning.token_count.input",

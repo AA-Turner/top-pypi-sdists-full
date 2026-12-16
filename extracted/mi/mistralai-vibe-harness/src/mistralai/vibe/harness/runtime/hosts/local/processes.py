@@ -1,6 +1,8 @@
 """Local background-process adapter."""
 
 import asyncio
+import math
+from dataclasses import dataclass
 from pathlib import Path
 
 from ....sandbox_helpers import processes as process_helpers
@@ -17,9 +19,32 @@ _MUTATING_OPERATIONS = frozenset(
 )
 
 
+@dataclass(frozen=True, slots=True)
+class LocalProcessServerPolicy:
+    """Operator-owned lifecycle policy for local background process servers."""
+
+    idle_timeout_seconds: float | None = 60.0
+
+    def __post_init__(self) -> None:
+        timeout = self.idle_timeout_seconds
+        if timeout is not None and (
+            isinstance(timeout, bool) or not math.isfinite(timeout) or timeout <= 0
+        ):
+            raise ValueError("idle_timeout_seconds must be positive and finite")
+
+
+DEFAULT_LOCAL_PROCESS_SERVER_POLICY = LocalProcessServerPolicy()
+
+
 class LocalBackgroundProcessTransport(BackgroundProcessTransport):
-    def __init__(self, state_root: str | Path | None = None) -> None:
+    def __init__(
+        self,
+        state_root: str | Path | None = None,
+        *,
+        policy: LocalProcessServerPolicy | None = None,
+    ) -> None:
         self._state_root = str(state_root) if state_root is not None else None
+        self._policy = DEFAULT_LOCAL_PROCESS_SERVER_POLICY if policy is None else policy
         self._mutation_lock = asyncio.Lock()
 
     async def execute(
@@ -30,6 +55,8 @@ class LocalBackgroundProcessTransport(BackgroundProcessTransport):
         payload = dict(request)
         if self._state_root is not None:
             payload["state_root"] = self._state_root
+        if operation != "process_dispose" and self._policy.idle_timeout_seconds is not None:
+            payload["idle_timeout_seconds"] = self._policy.idle_timeout_seconds
         try:
             if operation in _MUTATING_OPERATIONS:
                 async with self._mutation_lock:
@@ -57,4 +84,9 @@ class LocalBackgroundProcessTransport(BackgroundProcessTransport):
         return result
 
 
-__all__ = ["LOCAL_PROCESS_WAIT_SLICE_MS", "LocalBackgroundProcessTransport"]
+__all__ = [
+    "DEFAULT_LOCAL_PROCESS_SERVER_POLICY",
+    "LOCAL_PROCESS_WAIT_SLICE_MS",
+    "LocalBackgroundProcessTransport",
+    "LocalProcessServerPolicy",
+]

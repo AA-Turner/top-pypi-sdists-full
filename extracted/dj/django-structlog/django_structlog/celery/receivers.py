@@ -108,7 +108,7 @@ class CeleryReceiver(BaseTaskReceiver):
         **kwargs: Any,
     ) -> None:
         logger.log(
-            app_settings.CELERY_TASK_NOTICE_LOG_LEVEL, "task_retrying", reason=reason
+            app_settings.CELERY_TASK_RETRY_LOG_LEVEL, "task_retrying", reason=reason
         )
 
     def receiver_task_success(
@@ -174,7 +174,7 @@ class CeleryReceiver(BaseTaskReceiver):
         metadata["task"] = request.task
 
         logger.log(
-            app_settings.CELERY_TASK_NOTICE_LOG_LEVEL,
+            app_settings.CELERY_TASK_REVOKED_LOG_LEVEL,
             "task_revoked",
             terminated=terminated,
             signum=signum.value if signum is not None else None,
@@ -210,8 +210,6 @@ class CeleryReceiver(BaseTaskReceiver):
         after_task_publish.connect(self.receiver_after_task_publish)
 
     def connect_worker_signals(self) -> None:
-        before_task_publish.connect(self.receiver_before_task_publish)
-        after_task_publish.connect(self.receiver_after_task_publish)
         task_prerun.connect(self.receiver_task_prerun)
         task_retry.connect(self.receiver_task_retry)
         task_success.connect(self.receiver_task_success)

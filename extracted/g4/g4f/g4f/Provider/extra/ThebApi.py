@@ -1,8 +1,9 @@
 from __future__ import annotations
 
-from ...typing import CreateResult, Messages
+from ...typing import AsyncResult, CreateResult, Messages
 from ..helper import filter_none
 from ..template import OpenaiTemplate
+from typing import Any, Optional
 
 models = {
     "theb-ai": "TheB.AI",
@@ -37,12 +38,12 @@ class ThebApi(OpenaiTemplate):
         cls,
         model: str,
         messages: Messages,
-        temperature: float = None,
-        top_p: float = None,
-        **kwargs,
-    ) -> CreateResult:
+        temperature: Optional[float] = None,
+        top_p: Optional[float] = None,
+        **kwargs: Any,
+    ) -> AsyncResult:
         system_message = "\n".join(
-            [message["content"] for message in messages if message["role"] == "system"]
+            [str(message["content"]) for message in messages if message["role"] == "system"]
         )
         messages = [message for message in messages if message["role"] != "system"]
         data = {

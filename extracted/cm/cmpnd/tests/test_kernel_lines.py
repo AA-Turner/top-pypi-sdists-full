@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import signal
+import sys
 import threading
 import time
 import warnings
@@ -139,6 +140,16 @@ class TestDeprecationHeader:
         message = str(caught[0].message)
         assert "retires on 2027-03-01" in message
         assert "cmpnd deployments redeploy <version> --dspy 3.5" in message
+
+    def test_the_warning_names_the_callers_line(self, fresh_warnings):
+        def answer(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(200, json={}, headers={kernel_lines.HEADER_DEPRECATED: self.HEADER})
+
+        with _http.new_client(transport=httpx.MockTransport(answer)) as client:
+            with pytest.warns(kernel_lines.KernelLineDeprecatedWarning) as caught:
+                call_line = sys._getframe().f_lineno + 1
+                client.get("http://localhost:3000/api/v1/deployments/d_1")
+        assert (caught[0].filename, caught[0].lineno) == (__file__, call_line)
 
     def test_the_switch_silences_it(self, fresh_warnings, monkeypatch):
         monkeypatch.setenv(kernel_lines.SILENCE_ENV, "1")

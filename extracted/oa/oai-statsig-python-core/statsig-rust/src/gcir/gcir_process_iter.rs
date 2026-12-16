@@ -93,7 +93,7 @@ pub(crate) fn gcir_process_iter<T: GCIRHashable>(
         let eval = evaluation_factory(entity.as_str(), &hashed_name, context);
 
         if options.previous_response_hash.is_some() {
-            hashes.push(eval.create_hash(&name));
+            hashes.push(eval.create_hash(&name, options.omit_gate_versions_from_checksum));
         }
         results.insert(hashed_name, eval);
     }
@@ -246,7 +246,10 @@ fn gcir_process_plan_impl<T: GCIRHashable, const WITH_CHECKSUM: bool, const WITH
         });
 
         if WITH_CHECKSUM {
-            let hash = gcir_time!("plan.create_hash", eval.create_hash(&planned.name));
+            let hash = gcir_time!(
+                "plan.create_hash",
+                eval.create_hash(&planned.name, options.omit_gate_versions_from_checksum)
+            );
             hashes.push(hash);
         }
 

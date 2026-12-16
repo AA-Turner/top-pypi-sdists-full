@@ -188,7 +188,7 @@ class FlatNotebookDemo(wx.Frame):
         self.Bind(wx.EVT_MENU, self.OnRibbonStyle, item)
         styleMenu.Append(item)
 
-        self._visualMenu.Append(wx.ID_ANY, "Tabs Style", styleMenu)
+        self._visualMenu.AppendSubMenu(styleMenu, "Tabs Style")
 
         item = wx.MenuItem(self._visualMenu, MENU_SELECT_GRADIENT_COLOUR_FROM, "Select fancy tab style 'from' colour",
                            "Select fancy tab style 'from' colour")
@@ -204,8 +204,11 @@ class FlatNotebookDemo(wx.Frame):
 
         self._editMenu.AppendSeparator()
 
-        self.Bind(wx.EVT_MENU_RANGE, self.OnSelectColour, id=MENU_SELECT_GRADIENT_COLOUR_FROM,
-                  id2=MENU_SELECT_GRADIENT_COLOUR_BORDER)
+        # IDs from wx.NewIdRef() are not guaranteed to be in ascending order,
+        # so they can't be bound as a range.
+        for menuId in (MENU_SELECT_GRADIENT_COLOUR_FROM, MENU_SELECT_GRADIENT_COLOUR_TO,
+                       MENU_SELECT_GRADIENT_COLOUR_BORDER):
+            self.Bind(wx.EVT_MENU, self.OnSelectColour, id=menuId)
 
         item = wx.MenuItem(self._editMenu, MENU_HIDE_ON_SINGLE_TAB, "Hide Page Container when only one Tab",
                            "Hide Page Container when only one Tab", wx.ITEM_CHECK)
@@ -283,7 +286,9 @@ class FlatNotebookDemo(wx.Frame):
                            wx.ITEM_CHECK)
         self._editMenu.Append(item)
 
-        self.Bind(wx.EVT_MENU_RANGE, self.OnStyle, id=MENU_HIDE_X, id2=MENU_USE_BOTTOM_TABS)
+        for menuId in (MENU_HIDE_X, MENU_HIDE_NAV_BUTTONS, MENU_USE_MOUSE_MIDDLE_BTN,
+                       MENU_DRAW_BORDER, MENU_USE_BOTTOM_TABS):
+            self.Bind(wx.EVT_MENU, self.OnStyle, id=menuId)
 
         item = wx.MenuItem(self._editMenu, MENU_ENABLE_TAB, "Enable Tab", "Enable Tab")
         self.Bind(wx.EVT_MENU, self.OnEnableTab, item)
@@ -652,34 +657,34 @@ class FlatNotebookDemo(wx.Frame):
         self.book.DeletePage(self.book.GetSelection())
 
 
+    def GetTabNumber(self, message, caption):
+
+        count = self.book.GetPageCount()
+        if count == 0:
+            return -1
+
+        return wx.GetNumberFromUser(message, "Tab:", caption, 0, 0, count - 1, self)
+
+
     def OnSetSelection(self, event):
 
-        dlg = wx.TextEntryDialog(self, "Enter Tab Number to select:", "Set Selection")
-
-        if dlg.ShowModal() == wx.ID_OK:
-
-            val = dlg.GetValue()
-            self.book.SetSelection(int(val))
+        val = self.GetTabNumber("Enter Tab Number to select:", "Set Selection")
+        if val != -1:
+            self.book.SetSelection(val)
 
 
     def OnEnableTab(self, event):
 
-        dlg = wx.TextEntryDialog(self, "Enter Tab Number to enable:", "Enable Tab")
-
-        if dlg.ShowModal() == wx.ID_OK:
-
-            val = dlg.GetValue()
-            self.book.EnableTab(int(val))
+        val = self.GetTabNumber("Enter Tab Number to enable:", "Enable Tab")
+        if val != -1:
+            self.book.EnableTab(val)
 
 
     def OnDisableTab(self, event):
 
-        dlg = wx.TextEntryDialog(self, "Enter Tab Number to disable:", "Disable Tab")
-
-        if dlg.ShowModal() == wx.ID_OK:
-
-            val = dlg.GetValue()
-            self.book.EnableTab(int(val), False)
+        val = self.GetTabNumber("Enter Tab Number to disable:", "Disable Tab")
+        if val != -1:
+            self.book.EnableTab(val, False)
 
 
     def OnEnableDrag(self, event):
@@ -715,19 +720,22 @@ class FlatNotebookDemo(wx.Frame):
     def OnSetAllPagesShapeAngle(self, event):
 
 
-        dlg = wx.TextEntryDialog(self, "Enter an inclination of header borders (0-15):", "Set Angle")
-        if dlg.ShowModal() == wx.ID_OK:
-
-            val = dlg.GetValue()
-            self.book.SetAllPagesShapeAngle(int(val))
+        val = wx.GetNumberFromUser("Enter an inclination of header borders:", "Angle:",
+                                   "Set Angle", 0, 0, 15, self)
+        if val != -1:
+            self.book.SetAllPagesShapeAngle(val)
 
 
     def OnSetPageImage(self, event):
 
-        dlg = wx.TextEntryDialog(self, "Enter an image index (0-%i):"%(self.book.GetImageList().GetImageCount()-1), "Set Image Index")
-        if dlg.ShowModal() == wx.ID_OK:
-            val = dlg.GetValue()
-            self.book.SetPageImage(self.book.GetSelection(), int(val))
+        if self.book.GetSelection() == -1:
+            return
+
+        count = self.book.GetImageList().GetImageCount()
+        val = wx.GetNumberFromUser("Enter an image index:", "Image:", "Set Image Index",
+                                   0, 0, count - 1, self)
+        if val != -1:
+            self.book.SetPageImage(self.book.GetSelection(), val)
 
 
     def OnAdvanceSelectionFwd(self, event):

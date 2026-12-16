@@ -1,10 +1,14 @@
+import struct
 import uuid
+
+import pytest
 
 from pypsrp.complex_objects import HostMethodIdentifier, ObjectMeta
 from pypsrp.messages import (
     ErrorRecordMessage,
     Message,
     MessageType,
+    PipelineInput,
     PublicKeyRequest,
     RunspacePoolHostCall,
     RunspacePoolHostResponse,
@@ -14,8 +18,40 @@ from pypsrp.messages import (
 from pypsrp.serializer import Serializer
 
 
-class TestPublicKeyRequest(object):
-    def test_create_public_key_request(self):
+class TestMessage:
+    def test_ids_as_str_or_uuid(self) -> None:
+        serializer = Serializer()
+        rpid = uuid.UUID("11111111-2222-3333-4444-555555555555")
+        pid = uuid.UUID("66666666-7777-8888-9999-000000000000")
+
+        from_str = Message(0x2, str(rpid), str(pid), PublicKeyRequest(), serializer)
+        from_uuid = Message(0x2, rpid, pid, PublicKeyRequest(), serializer)
+        empty = Message(0x2, None, None, PublicKeyRequest(), serializer)
+
+        assert from_str.rpid == from_uuid.rpid == rpid
+        assert from_str.pid == from_uuid.pid == pid
+        assert empty.rpid == empty.pid == uuid.UUID(int=0)
+        assert from_str.pack() == from_uuid.pack()
+
+        actual = Message.unpack(from_uuid.pack(), serializer)
+        assert actual.rpid == rpid
+        assert actual.pid == pid
+        assert actual.message_type == MessageType.PUBLIC_KEY_REQUEST
+
+
+class TestPipelineInput:
+    @pytest.mark.parametrize("value, expected", [(1, b"<I32>1</I32>"), ("", b"<S />"), (None, b"")])
+    def test_pack_pipeline_input(self, value: object, expected: bytes) -> None:
+        # PowerShell sends a null input object as an empty message, the server
+        # rejects <Nil />.
+        msg = Message(0x2, None, None, PipelineInput(data=value), Serializer())
+        actual = msg.pack()
+        assert struct.unpack("<I", actual[4:8])[0] == MessageType.PIPELINE_INPUT
+        assert actual[40:] == expected
+
+
+class TestPublicKeyRequest:
+    def test_create_public_key_request(self) -> None:
         pub_key_req = PublicKeyRequest()
         empty_uuid = "00000000-0000-0000-0000-000000000000"
         serializer = Serializer()
@@ -24,15 +60,17 @@ class TestPublicKeyRequest(object):
         msg = Message(0x2, empty_uuid, empty_uuid, pub_key_req, serializer)
         actual = msg.pack()
         assert (
-            actual == b"\x02\x00\x00\x00"
-            b"\x07\x00\x01\x00"
-            b"\x00\x00\x00\x00\x00\x00\x00\x00"
-            b"\x00\x00\x00\x00\x00\x00\x00\x00"
-            b"\x00\x00\x00\x00\x00\x00\x00\x00"
-            b"\x00\x00\x00\x00\x00\x00\x00\x00" + expected
+            actual
+            == b"\x02\x00\x00\x00"
+            + b"\x07\x00\x01\x00"
+            + b"\x00\x00\x00\x00\x00\x00\x00\x00"
+            + b"\x00\x00\x00\x00\x00\x00\x00\x00"
+            + b"\x00\x00\x00\x00\x00\x00\x00\x00"
+            + b"\x00\x00\x00\x00\x00\x00\x00\x00"
+            + expected
         )
 
-    def test_parse_public_key_request(self):
+    def test_parse_public_key_request(self) -> None:
         data = (
             b"\x02\x00\x00\x00"
             b"\x07\x00\x01\x00"
@@ -47,8 +85,8 @@ class TestPublicKeyRequest(object):
         assert isinstance(actual.data, PublicKeyRequest)
 
 
-class TestUserEvent(object):
-    def test_parse_msg(self):
+class TestUserEvent:
+    def test_parse_msg(self) -> None:
         xml = """<Obj RefId="0">
             <MS>
                 <I32 N="PSEventArgs.EventIdentifier">1</I32>
@@ -115,8 +153,8 @@ class TestUserEvent(object):
         assert actual.time == "2009-06-17T10:57:23.1578277-07:00"
 
 
-class TestRunspacePoolHostCall(object):
-    def test_parse_message(self):
+class TestRunspacePoolHostCall:
+    def test_parse_message(self) -> None:
         xml = """<Obj RefId="0">
             <MS>
                 <I64 N="ci">1</I64>
@@ -149,8 +187,8 @@ class TestRunspacePoolHostCall(object):
         assert actual.mp == []
 
 
-class TestRunspacePoolHostResponse(object):
-    def test_parse_message(self):
+class TestRunspacePoolHostResponse:
+    def test_parse_message(self) -> None:
         xml = """<Obj RefId="11">
             <MS>
                 <S N="mr">Line read from the host</S>
@@ -178,8 +216,8 @@ class TestRunspacePoolHostResponse(object):
         assert actual.mr == "Line read from the host"
 
 
-class TestErrorRecord(object):
-    def test_parse_error(self):
+class TestErrorRecord:
+    def test_parse_error(self) -> None:
         xml = """<Obj RefId="0">
             <TN RefId="0">
                 <T>System.Management.Automation.ErrorRecord</T>
@@ -378,8 +416,8 @@ class TestErrorRecord(object):
         assert actual.pipeline_iteration_info == [0, 0]
 
 
-class TestWarningRecord(object):
-    def test_parse_warning(self):
+class TestWarningRecord:
+    def test_parse_warning(self) -> None:
         xml = """<Obj RefId="0">
             <TN RefId="0">
                 <T>System.Management.Automation.WarningRecord</T>

@@ -1,10 +1,10 @@
 [project]
 name = "kerykeion"
-version = "6.1.1"
+version = "6.1.2"
 authors = [
     { name = "Giacomo Battaglia", email = "kerykeion.astrology@gmail.com" }
 ]
-description = "A Python library for astrological calculations, including natal charts, houses, planetary aspects, and SVG chart generation."
+description = "Astrological calculations and SVG charts using independent LibEphemeris and NASA/JPL ephemerides."
 license = { text = "AGPL-3.0" }
 readme = "README.md"
 keywords = [
@@ -49,7 +49,7 @@ dependencies = [
     # source/coverage contracts are verified against this release;
     # the dependency pin gives PyPI installs the same backend as the lockfile.
     # A backend upgrade requires rechecking the extended suite and fixtures.
-    "libephemeris==4.1.0",
+    "libephemeris==4.2.0",
     "pydantic>=2.5",
     "svg-polish>=1.0.1",
     "requests-cache>=1.2.1",

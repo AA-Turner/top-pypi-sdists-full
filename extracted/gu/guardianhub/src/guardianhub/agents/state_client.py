@@ -30,7 +30,8 @@ async def fetch_live_agent_state(
     sutram_url = settings.endpoints.get("SUTRAM_BASE_URL",
                                         "http://sutram-ai-host-service.yantram-core.svc.cluster.local:8001")
     url = f"{sutram_url}/api/v1/mission/{session_id}/state"
-    headers = {"X-Tenant-ID": tenant_id}
+    from guardianhub.agents.auth import caller_auth_headers
+    headers = {"X-Tenant-ID": tenant_id, **caller_auth_headers()}
 
 
     timeout_config = httpx.Timeout(timeout_sec, connect=5.0)

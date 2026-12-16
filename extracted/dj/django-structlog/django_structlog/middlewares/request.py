@@ -21,7 +21,7 @@ from asgiref import sync
 from django.core.exceptions import PermissionDenied
 from django.core.signals import got_request_exception
 from django.http import Http404, StreamingHttpResponse
-from django.utils.functional import SimpleLazyObject
+from django.utils.functional import SimpleLazyObject, empty
 
 from .. import signals
 from ..app_settings import app_settings
@@ -57,7 +57,7 @@ def sync_streaming_content_wrapper(
     streaming_content: Iterator[bytes], context: Any
 ) -> Generator[bytes, None, None]:
     with structlog.contextvars.bound_contextvars(**context):
-        logger.log(app_settings.STATUS_START_LOG_LEVEL, "streaming_started")
+        logger.log(app_settings.REQUEST_STARTED_LOG_LEVEL, "streaming_started")
         try:
             yield from streaming_content
         except Exception:
@@ -71,7 +71,7 @@ async def async_streaming_content_wrapper(
     streaming_content: AsyncIterator[bytes], context: Any
 ) -> AsyncGenerator[bytes, Any]:
     with structlog.contextvars.bound_contextvars(**context):
-        logger.log(app_settings.STATUS_START_LOG_LEVEL, "streaming_started")
+        logger.log(app_settings.REQUEST_STARTED_LOG_LEVEL, "streaming_started")
         try:
             async for chunk in streaming_content:
                 yield chunk
@@ -216,7 +216,7 @@ class RequestMiddleware:
         signals.bind_extra_request_metadata.send(
             sender=self.__class__, request=request, logger=logger, log_kwargs=log_kwargs
         )
-        level = app_settings.STATUS_START_LOG_LEVEL
+        level = app_settings.REQUEST_STARTED_LOG_LEVEL
         logger.log(level, "request_started", **log_kwargs)
 
     @classmethod
@@ -254,6 +254,10 @@ class RequestMiddleware:
 
             def get_user() -> Any:
                 request.session.accessed = True
+                # Read the user again rather than returning the one resolved above, so that clearing
+                # Django's per-request user cache (``request._cached_user``) still takes effect.
+                if isinstance(user, SimpleLazyObject):
+                    user._wrapped = empty
                 return user
 
             request.user = cast("AbstractBaseUser", SimpleLazyObject(get_user))

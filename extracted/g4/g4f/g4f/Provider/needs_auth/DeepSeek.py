@@ -51,7 +51,7 @@ try:
 except ImportError:
     has_curl_cffi = False
 
-def _solve_pow_challenge(challenge: dict) -> str:
+def _solve_pow_challenge(challenge: dict[str, Any]) -> str:
     """Create the WASM solver and solve entirely outside the event loop."""
     return DeepSeekPOW().solve_challenge(challenge)
 
@@ -121,7 +121,7 @@ CHAT_HEADER_PASSTHROUGH = {
 }
 
 
-def _normalized_headers(headers: Optional[dict]) -> dict:
+def _normalized_headers(headers: Optional[dict[str, Any]]) -> dict[str, Any]:
     return {
         str(key).lower(): value
         for key, value in (headers or {}).items()
@@ -138,7 +138,7 @@ def _extract_chat_session_id(session_data: Any) -> Optional[str]:
 
     chat_session = biz_data.get("chat_session")
     if isinstance(chat_session, dict) and chat_session.get("id"):
-        return chat_session["id"]
+        return str(chat_session["id"])
     return biz_data.get("id")
 
 
@@ -169,7 +169,7 @@ def _unwrap_biz_response(
     return code, biz_data, message
 
 
-def _build_chat_headers(source_headers: Optional[dict], authorization: str) -> dict:
+def _build_chat_headers(source_headers: Optional[dict[str, Any]], authorization: str) -> dict[str, Any]:
     """Build JSON request headers while retaining current browser-bound values."""
     normalized = _normalized_headers(source_headers)
     headers = dict(CHAT_HEADER_DEFAULTS)
@@ -190,7 +190,7 @@ def _build_chat_headers(source_headers: Optional[dict], authorization: str) -> d
     return headers
 
 
-def _build_upload_session_headers(headers: dict) -> dict:
+def _build_upload_session_headers(headers: dict[str, Any]) -> dict[str, Any]:
     """Copy shared headers without values that would corrupt a multipart upload."""
     excluded_headers = {"content-type", "x-ds-pow-response"}
     return {
@@ -224,7 +224,7 @@ def _build_completion_payload(
         ref_file_ids: list[str],
         thinking_enabled: bool,
         search_enabled: bool,
-) -> dict:
+) -> dict[str, Any]:
     """Build the current DeepSeek web completion request contract."""
     chat_session_id = getattr(conversation, "chat_session_id", None)
     if not chat_session_id:
@@ -268,7 +268,7 @@ class DeepSeek(AsyncAuthedProvider, ProviderModelMixin):
     model_aliases = {"deepseek-v3": "deepseek-chat"}
 
     @classmethod
-    async def on_auth_async(cls, proxy: str = None, **kwargs) -> AsyncResult:
+    async def on_auth_async(cls, proxy: Optional[str] = None, **kwargs: Any) -> AsyncResult:
         """
         Authenticate with a CDP-driven browser session.
 
@@ -290,7 +290,7 @@ class DeepSeek(AsyncAuthedProvider, ProviderModelMixin):
         try:
             yield RequestLogin(cls.__name__, os.environ.get("G4F_LOGIN_URL") or cls.url)
             # Watch outgoing requests to capture the live authorization header
-            request_queue = asyncio.Queue()
+            request_queue: asyncio.Queue[Any] = asyncio.Queue()
             session.add_event_handler("Network.requestWillBeSent", request_queue)
             await session.navigate(cls.url)
 
@@ -385,10 +385,10 @@ class DeepSeek(AsyncAuthedProvider, ProviderModelMixin):
             cls,
             session: StreamSession,
             file: bytes,
-            filename: str = None,
+            filename: Optional[str] = None,
             thinking_enabled: bool = False,
             model_type: str = "default",
-    ) -> dict:
+    ) -> dict[str, Any]:
         """
         Upload a file to DeepSeek.
 
@@ -451,7 +451,7 @@ class DeepSeek(AsyncAuthedProvider, ProviderModelMixin):
     async def upload_files(
             cls,
             session: StreamSession,
-            media: list,
+            media: list[Any],
             *,
             thinking_enabled: bool = False,
             model_type: str = "default",
@@ -517,7 +517,7 @@ class DeepSeek(AsyncAuthedProvider, ProviderModelMixin):
 
     @classmethod
     async def delete_chat_session(
-            cls, session: StreamSession, chat_session_id: str, headers: dict
+            cls, session: StreamSession, chat_session_id: str, headers: dict[str, Any]
     ) -> bool:
         """Delete one session with the observed POST contract."""
         try:
@@ -537,7 +537,7 @@ class DeepSeek(AsyncAuthedProvider, ProviderModelMixin):
         return True
 
     @classmethod
-    async def get_quota(cls, api_key: Optional[str] = None, **kwargs):
+    async def get_quota(cls, api_key: Optional[str] = None, **kwargs: Any) -> dict[str, Any]:
         auth_result = cls.get_auth_result()
         headers = _normalized_headers(getattr(auth_result, "headers", None) or {})
         if headers.get("authorization"):
@@ -549,8 +549,8 @@ class DeepSeek(AsyncAuthedProvider, ProviderModelMixin):
             cls,
             session: StreamSession,
             conversation: JsonConversation,
-            initial_payload: dict,
-            initial_headers: Optional[dict] = None,
+            initial_payload: dict[str, Any],
+            initial_headers: Optional[dict[str, Any]] = None,
             auto_continue: bool = True,
             max_continue_attempts: Optional[int] = 20,
             max_resume_attempts: Optional[int] = 5,
@@ -609,7 +609,7 @@ class DeepSeek(AsyncAuthedProvider, ProviderModelMixin):
                             raise ResponseError(
                                 "DeepSeek finished without a response"
                             )
-                        finish_reason = DEEPSEEK_FINISH_REASONS.get(state.status)
+                        finish_reason = DEEPSEEK_FINISH_REASONS.get(state.status or "")
                         if finish_reason is not None:
                             yield FinishReason(finish_reason)
                         return
@@ -713,7 +713,7 @@ class DeepSeek(AsyncAuthedProvider, ProviderModelMixin):
                         "DeepSeek finished without a response"
                     )
                 if not should_continue:
-                    finish_reason = DEEPSEEK_FINISH_REASONS.get(state.status)
+                    finish_reason = DEEPSEEK_FINISH_REASONS.get(state.status or "")
                     if state.status == "INCOMPLETE":
                         stop_reason = "auto_continue_disabled"
                     elif state.status is None:
@@ -831,11 +831,11 @@ class DeepSeek(AsyncAuthedProvider, ProviderModelMixin):
             model: str,
             messages: Messages,
             auth_result: AuthResult,
-            headers: dict = None,
-            proxy: str = None,
-            conversation: JsonConversation = None,
+            headers: Optional[dict[str, Any]] = None,
+            proxy: Optional[str] = None,
+            conversation: Optional[JsonConversation] = None,
             web_search: bool = False,
-            media: list = None,
+            media: Optional[list[Any]] = None,
             reasoning_effort: Optional[
                 Literal["none", "low", "medium", "high", "xhigh"]
             ] = None,
@@ -843,7 +843,7 @@ class DeepSeek(AsyncAuthedProvider, ProviderModelMixin):
             auto_continue: bool = True,
             max_continue_attempts: Optional[int] = 20,
             max_resume_attempts: Optional[int] = 5,
-            **kwargs,
+            **kwargs: Any,
     ) -> AsyncResult:
         """
         Create async generator for DeepSeek requests using cached browser auth.

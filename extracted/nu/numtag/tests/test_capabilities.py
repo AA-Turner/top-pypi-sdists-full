@@ -2,18 +2,31 @@
 import pytest
 
 import numtag
-from numtag import NoWriterError, UnsupportedFormError, capabilities, languages, spell, writer_languages
+from numtag import (NoWriterError, UnsupportedFormError, UnsupportedLanguageError, capabilities, languages, spell,
+                    tag_numbers, writer_languages)
+
+# The writer-only lexicons: CLDR RBNF writers with no reader (scripts/writer_rbnf.py).
+WRITER_ONLY = {"af", "am", "fil", "hy", "ka", "kk", "km", "lo", "my", "th"}
 
 
 def test_the_language_lists():
     assert "pt-PT" in languages() and "mt" in languages()
     assert "pt-PT" in writer_languages() and "mt" not in writer_languages()
-    assert set(writer_languages()) < set(languages())
+    assert set(writer_languages()) - set(languages()) == WRITER_ONLY
     assert list(languages()) == sorted(languages())
 
 
+def test_a_writer_only_language_writes_and_reads_nothing():
+    for lang in sorted(WRITER_ONLY):
+        table = capabilities(lang)
+        assert (table["lang"], table["reader"], table["writer"]) == (lang, False, True)
+        with pytest.raises(UnsupportedLanguageError, match=f"no reader for language '{lang}'"):
+            tag_numbers("1", lang)
+    assert capabilities("pt-PT")["reader"] is True
+
+
 def test_a_language_with_no_writer():
-    assert capabilities("mt") == {"lang": "mt", "writer": False, "negative": False}
+    assert capabilities("mt") == {"lang": "mt", "reader": True, "writer": False, "negative": False}
     with pytest.raises(NoWriterError):
         spell("1", "mt")
 
@@ -24,8 +37,8 @@ def test_a_tag_resolves_to_its_lexicon():
 
 
 def test_a_language_with_no_lexicon_has_the_empty_answer():
-    assert capabilities("xx") == {"lang": "xx", "writer": False, "forms": {}, "fraction": False, "scientific": False,
-                                  "scales": (), "decimals": (), "negative": False}
+    assert capabilities("xx") == {"lang": "xx", "reader": False, "writer": False, "forms": {}, "fraction": False,
+                                  "scientific": False, "scales": (), "decimals": (), "negative": False}
 
 
 def test_hand_typed_rows():
@@ -35,7 +48,7 @@ def test_hand_typed_rows():
     assert it["decimals"] == ("digits", "number")
     ar = capabilities("ar")
     assert set(ar["forms"]["cardinal"]["cases"]) == {"nominative", "genitive", "accusative"}
-    assert ar["forms"]["cardinal"]["names"] == ("alif", "fuel", "joined")
+    assert ar["forms"]["cardinal"]["names"] == ("alif", "fuel", "joined", "yaa")
     assert ar["fraction"] is True
     eu = capabilities("eu")["forms"]["cardinal"]["cases"]
     assert "inessive-plural" in eu and eu["inessive-plural"] == (None,)

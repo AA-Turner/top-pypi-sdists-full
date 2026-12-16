@@ -148,17 +148,7 @@ pub trait Shell {
     /// macOS versions fall back to newline-separated records because their
     /// `/usr/bin/env` does not support `-0`.
     fn print_env(&self, f: &mut impl Write) -> std::fmt::Result {
-        #[cfg(target_os = "macos")]
-        {
-            writeln!(
-                f,
-                r#"/bin/sh -c '/usr/bin/env -0 2>/dev/null || /usr/bin/env'"#
-            )
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            writeln!(f, "/usr/bin/env -0")
-        }
+        default_print_env(f)
     }
 
     /// Write the script to the writer and do some post-processing for
@@ -211,6 +201,20 @@ pub trait Shell {
         // Default implementation that just unsets both variables
         self.unset_env_var(f, backup_key)?;
         self.unset_env_var(f, key)
+    }
+}
+
+fn default_print_env(f: &mut impl Write) -> std::fmt::Result {
+    #[cfg(target_os = "macos")]
+    {
+        writeln!(
+            f,
+            r#"/bin/sh -c '/usr/bin/env -0 2>/dev/null || /usr/bin/env'"#
+        )
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        writeln!(f, "/usr/bin/env -0")
     }
 }
 
@@ -316,6 +320,29 @@ pub struct Bash {
 }
 
 impl Shell for Bash {
+    fn print_env(&self, f: &mut impl Write) -> std::fmt::Result {
+        match self.flavor {
+            // Use shell builtins rather than `/usr/bin/env`: on macOS, SIP
+            // strips `DYLD_*` variables from the environment of protected
+            // binaries such as `/usr/bin/env`. Reading names line by line
+            // keeps the dump independent of an `IFS` left changed by an
+            // activation script, and `builtin` bypasses functions that shadow
+            // `compgen` or `printf`.
+            BashFlavor::Bash => writeln!(
+                f,
+                r#"builtin compgen -e | while IFS= read -r __rattler_v; do builtin printf '%s=%s\0' "$__rattler_v" "${{!__rattler_v}}"; done"#
+            ),
+            // Brush aborts the builtin dump on inherited variable names that
+            // are not shell identifiers, and the other sh-family shells have
+            // no portable builtin to list exported variables.
+            BashFlavor::Brush
+            | BashFlavor::Sh
+            | BashFlavor::Dash
+            | BashFlavor::Ksh
+            | BashFlavor::BusyBox => default_print_env(f),
+        }
+    }
+
     fn set_env_var(&self, f: &mut impl Write, env_var: &str, value: &str) -> ShellResult {
         validate_env_var_name(env_var)?;
 
@@ -500,6 +527,14 @@ impl Shell for Bash {
 pub struct Zsh;
 
 impl Shell for Zsh {
+    // See `Bash::print_env`.
+    fn print_env(&self, f: &mut impl Write) -> std::fmt::Result {
+        writeln!(
+            f,
+            r#"for __rattler_v in ${{(k)parameters[(R)*export*]}}; do builtin printf '%s=%s\0' "$__rattler_v" "${{(P)__rattler_v}}"; done"#
+        )
+    }
+
     fn set_env_var(&self, f: &mut impl Write, env_var: &str, value: &str) -> ShellResult {
         validate_env_var_name(env_var)?;
         let value = escape_double_quoted(value);
@@ -613,11 +648,11 @@ impl Shell for Xonsh {
         validate_env_var_name(backup_key)?;
         Ok(writeln!(
             f,
-            r#"if {backup_key} in $env:
-                $env[{key}] = $env[{backup_key}]
-                del $env[{backup_key}]
-            else:
-                del $env[{key}]"#
+            r#"if "{backup_key}" in ${{...}}:
+    ${{...}}["{key}"] = ${{...}}["{backup_key}"]
+    del ${{...}}["{backup_key}"]
+elif "{key}" in ${{...}}:
+    del ${{...}}["{key}"]"#
         )?)
     }
 }
@@ -822,6 +857,15 @@ impl Shell for PowerShell {
 pub struct Fish;
 
 impl Shell for Fish {
+    // See `Bash::print_env`. Quoted expansion joins list variables the way
+    // fish exports them: with `:` for path variables, with spaces otherwise.
+    fn print_env(&self, f: &mut impl Write) -> std::fmt::Result {
+        writeln!(
+            f,
+            r#"for __rattler_v in (set -nx); builtin printf '%s=%s\0' $__rattler_v "$$__rattler_v"; end"#
+        )
+    }
+
     fn set_env_var(&self, f: &mut impl Write, env_var: &str, value: &str) -> ShellResult {
         validate_env_var_name(env_var)?;
         let value = escape_double_quoted(value);
@@ -937,7 +981,7 @@ fn quote_if_required(s: &str) -> Cow<'_, str> {
     }
 }
 
-/// A [`Shell`] implementation for the Bash shell.
+/// A [`Shell`] implementation for the `NuShell` shell.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct NuShell;
 
@@ -1010,14 +1054,16 @@ impl Shell for NuShell {
     fn restore_env_var(&self, f: &mut impl Write, key: &str, backup_key: &str) -> ShellResult {
         validate_env_var_name(key)?;
         validate_env_var_name(backup_key)?;
+        let key_quoted = quote_if_required(key);
+        let backup_key_quoted = quote_if_required(backup_key);
         Ok(writeln!(
             f,
-            r#"if ($env | get {backup_key}?) {{
-                $env.{key} = $env.{backup_key}
-                $env = $env | reject {backup_key}
-            }} else {{
-                $env = $env | reject {key}
-            }}"#
+            r#"if "{backup_key}" in $env {{
+    $env.{key_quoted} = $env.{backup_key_quoted}
+    hide-env {backup_key_quoted}
+}} else if "{key}" in $env {{
+    hide-env {key_quoted}
+}}"#
         )?)
     }
 }
@@ -1666,6 +1712,54 @@ mod tests {
         assert_eq!(
             parsed_env,
             HashMap::from([("VAR1", "value1"), ("VAR2", "value2")])
+        );
+    }
+
+    #[test]
+    fn test_restore_env_var() {
+        let mut out = String::new();
+        Xonsh
+            .restore_env_var(&mut out, "CONDA_PREFIX", "CONDA_ENV_SHLVL_1_CONDA_PREFIX")
+            .unwrap();
+        assert_eq!(
+            out.trim(),
+            r#"if "CONDA_ENV_SHLVL_1_CONDA_PREFIX" in ${...}:
+    ${...}["CONDA_PREFIX"] = ${...}["CONDA_ENV_SHLVL_1_CONDA_PREFIX"]
+    del ${...}["CONDA_ENV_SHLVL_1_CONDA_PREFIX"]
+elif "CONDA_PREFIX" in ${...}:
+    del ${...}["CONDA_PREFIX"]"#
+        );
+
+        let mut out = String::new();
+        NuShell
+            .restore_env_var(&mut out, "CONDA_PREFIX", "CONDA_ENV_SHLVL_1_CONDA_PREFIX")
+            .unwrap();
+        assert_eq!(
+            out.trim(),
+            r#"if "CONDA_ENV_SHLVL_1_CONDA_PREFIX" in $env {
+    $env.CONDA_PREFIX = $env.CONDA_ENV_SHLVL_1_CONDA_PREFIX
+    hide-env CONDA_ENV_SHLVL_1_CONDA_PREFIX
+} else if "CONDA_PREFIX" in $env {
+    hide-env CONDA_PREFIX
+}"#
+        );
+
+        let mut out = String::new();
+        NuShell
+            .restore_env_var(
+                &mut out,
+                "ProgramFiles(x86)",
+                "CONDA_ENV_SHLVL_1_ProgramFiles(x86)",
+            )
+            .unwrap();
+        assert_eq!(
+            out.trim(),
+            r#"if "CONDA_ENV_SHLVL_1_ProgramFiles(x86)" in $env {
+    $env."ProgramFiles(x86)" = $env."CONDA_ENV_SHLVL_1_ProgramFiles(x86)"
+    hide-env "CONDA_ENV_SHLVL_1_ProgramFiles(x86)"
+} else if "ProgramFiles(x86)" in $env {
+    hide-env "ProgramFiles(x86)"
+}"#
         );
     }
 }

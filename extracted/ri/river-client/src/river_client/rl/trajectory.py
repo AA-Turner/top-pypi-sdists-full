@@ -755,17 +755,35 @@ def take_unloaded(trajectory, other):
         for key, value in dict(vars(other)).items()
         if key not in ("_spans", "messages")
     }
-    with loader.guard:
-        with _LAZY_LOCK:
-            _LOADED.pop(trajectory, None)
-            _LAZY[trajectory] = loader
-        trajectory.__dict__.pop("_spans", None)
-        trajectory.__dict__.pop("messages", None)
-        trajectory.__dict__.update(fields)
+    unload(trajectory, loader, fields)
     return True
 
 
-def unload(trajectory, loader):
+def read_unloaded(loader):
+    """Read an unloaded trajectory's spans and messages without installing them
+    on the trajectory (leaving it unloaded)."""
+    while True:
+        materialize = getattr(loader, "materialize", None)
+        if materialize is not None:
+            materialize()
+        with loader.guard:
+            holders = loader.holders
+        state = loader.load(holders)
+        spans = [s if isinstance(s, Span) else Span(**s) for s in state["spans"]]
+        messages = state["messages"]
+        with loader.guard:
+            if loader.holders is not holders:
+                continue
+            if loader.tail is not None:
+                span_start, tail_spans, message_start, tail_messages = loader.tail
+                if span_start > len(spans) or message_start > len(messages):
+                    raise RuntimeError("a restored rollout's additions skip content")
+                spans = [*spans[:span_start], *tail_spans]
+                messages = [*messages[:message_start], *tail_messages]
+            return spans, messages
+
+
+def unload(trajectory, loader, fields=None):
     """Drop a loaded trajectory's spans and messages, which ``loader``'s
     records hold: they load again on first use, as a restored trajectory's
     do (see ``checkpoint.StateStore.unload``)."""
@@ -777,6 +795,8 @@ def unload(trajectory, loader):
             _LAZY[trajectory] = loader
         trajectory.__dict__.pop("_spans", None)
         trajectory.__dict__.pop("messages", None)
+        if fields is not None:
+            trajectory.__dict__.update(fields)
 
 
 # Whether the chunk limit of a datum was already logged (``datum_routing``).

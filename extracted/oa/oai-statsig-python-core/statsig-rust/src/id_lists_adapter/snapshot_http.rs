@@ -1,8 +1,8 @@
 use super::*;
+use crate::id_list_snapshot::{MAX_IMAGE_BYTES, MEDIA_TYPE, RECORD_BYTES};
 use crate::id_lists_adapter::IdListIds;
 use crate::id_lists_adapter::shared_id_list_format::{IdListImage, digest, hex, invalid};
 use crate::networking::{Response, ResponseData};
-use crate::portable_id_list_ef::{MAX_IMAGE_BYTES, MEDIA_TYPE, RECORD_BYTES};
 use std::io::{self, Read};
 
 pub(super) fn supports_snapshots(endpoint: &url::Url) -> bool {
@@ -38,6 +38,10 @@ fn media_type_without_parameters(value: &str) -> &str {
 }
 
 fn read_verified_snapshot(body: &mut ResponseData, expected_digest: &str) -> io::Result<Vec<u8>> {
+    #[cfg(not(feature = "custom_network_provider"))]
+    if let Some(bytes) = body.take_verified_snapshot(|hash| verify_digest(hash, expected_digest)) {
+        return bytes;
+    }
     let encoding = {
         let mut values = body.header_values("content-encoding");
         let first = values.next().unwrap_or("identity").trim();
@@ -72,10 +76,15 @@ fn read_verified_snapshot(body: &mut ResponseData, expected_digest: &str) -> io:
     if bytes.len() > MAX_IMAGE_BYTES {
         return Err(invalid("snapshot exceeds maximum image size"));
     }
-    if hex(&digest(&bytes)) != expected_digest {
+    verify_digest(digest(&bytes), expected_digest)?;
+    Ok(bytes)
+}
+
+fn verify_digest(computed: [u8; 32], expected_digest: &str) -> io::Result<()> {
+    if hex(&computed) != expected_digest {
         return Err(invalid("snapshot digest mismatch"));
     }
-    Ok(bytes)
+    Ok(())
 }
 
 impl IdListHttpTransport {

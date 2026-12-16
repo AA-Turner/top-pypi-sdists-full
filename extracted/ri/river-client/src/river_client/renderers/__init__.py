@@ -59,6 +59,12 @@ from river_client.renderers.deepseek import (
 )
 from river_client.renderers.ergo import ErgoRenderer, parse_ergo_content_blocks
 from river_client.renderers.glm52 import Glm52Renderer
+from river_client.renderers.harmony_v1 import (
+    HARMONY_V1_TOKENS,
+    HarmonyV1Renderer,
+    HarmonyV1StreamParser,
+    is_harmony_v1_tokenizer,
+)
 from river_client.renderers.glm53_text import Glm53Renderer
 from river_client.renderers.nemotron import Nemotron35Renderer, NemotronSuperVLRenderer
 from river_client.renderers.glm53 import Glm53FlashRenderer, parse_glm53_content_blocks
@@ -165,6 +171,16 @@ def _has_joined_segments(name_lower: str, target: str) -> bool:
     )
 
 
+def _is_harmony_template(template: object) -> bool:
+    """Whether a checkpoint's chat template writes harmony-v1 messages.
+
+    The same rule River's serving stack applies.
+    """
+    return isinstance(template, str) and all(
+        marker in template for marker in ("<|start|>", "<|channel|>", "<|message|>")
+    )
+
+
 def _is_glm53_flash(name_lower: str) -> bool:
     """Detect GLM-5.3 Flash deployment aliases by normalized name segments."""
     return _has_joined_segments(name_lower, "glm53flash")
@@ -200,6 +216,35 @@ def _is_deepseek_v41(name_lower: str) -> bool:
     prompts the model was never trained on.
     """
     return "deepseek-v4.1" in name_lower
+
+
+_DSV41_1214 = "deepseek-ai/deepseek-v4.1-flash-1214"
+
+
+def _is_deepseek_v41_1214(name_lower: str) -> bool:
+    """Detect ``deepseek-ai/DeepSeek-V4.1-Flash-1214`` by its exact name.
+
+    1214 renders V4.1's text but tokenizes only template-written control
+    tokens as control tokens. It takes no deployment aliases and is never
+    selected for 1017 or the base V4.1-Flash.
+    """
+    return name_lower == _DSV41_1214
+
+
+def _reject_deepseek_v41_1214_variant(model_name: str) -> None:
+    """Refuse any other name that names 1214.
+
+    Such a name would otherwise fall back to the V4.1 text renderer, which
+    reads control-token spellings that a 1214 reply quotes as structure.
+    """
+    name_lower = model_name.lower()
+    if _DSV41_1214.rsplit("/", 1)[-1] in name_lower and not _is_deepseek_v41_1214(
+        name_lower
+    ):
+        raise ValueError(
+            f"Unsupported model: {model_name}. DeepSeek-V4.1-Flash-1214 is "
+            "selected only by its exact name, deepseek-ai/DeepSeek-V4.1-Flash-1214."
+        )
 
 
 def _is_muse_spark(name_lower: str) -> bool:
@@ -265,6 +310,7 @@ def get_renderer(
         ValueError: If the model family is not supported, or if
             ``reasoning_effort`` is set for a family that does not have it.
     """
+    _reject_deepseek_v41_1214_variant(model_name)
     if tokenizer is None:
         # Route through the River tokenizer loader so hyphen-suffixed
         # deployment aliases (e.g. ``nvidia/Kimi-K2.6-NVFP4-131K``)
@@ -277,6 +323,19 @@ def get_renderer(
         )
 
     name_lower = model_name.lower()
+    # harmony-v1 is a format, not a model family. Its markers share the
+    # tokenizer's special block with other formats' markers, so the pinned
+    # vocabulary selects it only with a harmony-v1 chat template or name.
+    if is_harmony_v1_tokenizer(tokenizer) and (
+        _is_harmony_template(getattr(tokenizer, "chat_template", None))
+        or _has_joined_segments(name_lower, "harmonyv1")
+    ):
+        return HarmonyV1Renderer(
+            tokenizer,
+            thinking=True if thinking is None else thinking,
+            reasoning_effort=reasoning_effort,
+            strip_thinking_from_history=bool(strip_thinking_from_history),
+        )
     is_qwen38 = _is_qwen38_template(name_lower)
     is_k3 = _is_kimi_k3(name_lower)
     is_dsv41 = _is_deepseek_v41(name_lower)
@@ -434,6 +493,7 @@ def get_renderer(
             ),
             thinking=True if thinking is None else thinking,
             v41=is_dsv41,
+            v41_1214=_is_deepseek_v41_1214(name_lower),
             reasoning_effort=reasoning_effort if is_dsv41 else None,
         )
 
@@ -478,6 +538,10 @@ __all__ = [
     "Glm53FlashRenderer",
     "Glm52Renderer",
     "Glm53Renderer",
+    "HARMONY_V1_TOKENS",
+    "HarmonyV1Renderer",
+    "HarmonyV1StreamParser",
+    "is_harmony_v1_tokenizer",
     "Nemotron35Renderer",
     "NemotronSuperVLRenderer",
     "KimiRenderer",

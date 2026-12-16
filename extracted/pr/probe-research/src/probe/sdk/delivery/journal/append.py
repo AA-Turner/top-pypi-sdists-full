@@ -87,10 +87,11 @@ def get_anchor_run(upload: dict) -> str | None:
     return upload.get("anchor_id") if upload.get("anchor") == Anchor.RUN.value else None
 
 
-def _refuse_after_removal() -> None:
+def _refuse_after_removal(*, watched: Path | None = None) -> None:
     """Probe was uninstalled under this process (`foundation.durable.removal`): nothing is queued
-    again, so its state folder stays gone. An OSError, as a broken queue's: callers drop and count it."""
-    if removal.was_removed():
+    again, so its state folder stays gone. An OSError, as a broken queue's: callers drop and count it.
+    ``watched``: also look at it afresh (`removal.is_removed`), not only at what was seen before."""
+    if removal.was_removed() or (watched is not None and removal.is_removed(watched)):
         raise OSError(errno.ENOENT, "Probe was uninstalled from this computer; nothing more is queued")
 
 
@@ -113,6 +114,24 @@ def _prepare_http_body(method: str, path: str, body: dict | None) -> tuple[dict 
     return body, None
 
 
+def _save_new_file(path: Path, data: bytes) -> None:
+    """``data`` at ``path`` (0600), synced, by a temp file renamed into place: no reader sees it half written.
+    Its folder (one level, never the queue's own) is made when missing."""
+    path.parent.mkdir(exist_ok=True, mode=0o700)
+    temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+    descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+    except BaseException:
+        Path(temporary).unlink(missing_ok=True)
+        raise
+    fsync_directory(path.parent)
+
+
 class AppendMixin:
     """Part of Journal: its methods run with `self` the Journal; fold_parts() copies them into Journal."""
 
@@ -130,7 +149,8 @@ class AppendMixin:
             timeout = min(timeout, left)  # the work before the lock spent part of the one bound (T2)
         with ExitStack() as stack:
             try:
-                stack.enter_context(file_lock(self.append_lock, timeout=timeout))
+                # A deleted queue is `_ensure_again`'s to make, never the lock's (it checks for an uninstall).
+                stack.enter_context(file_lock(self.append_lock, timeout=timeout, should_make_parent=False))
             except AppendLockBusy:
                 self._append_lock_busy_until = time.monotonic() + APPEND_LOCK_BUSY_WINDOW_SECONDS
                 raise
@@ -195,7 +215,7 @@ class AppendMixin:
         # producer_id shared across processes (the CLI's per-host one) must never mint the same
         # sequence twice (parity F4).
         record = self._read_producer_locked(self._producer_id)
-        sequence = int(record.get("last_sequence") or 0) + 1
+        sequence = self._take_next_sequence_locked(record)
         op["producer_id"] = self._producer_id
         op["producer_sequence"] = sequence
         # `sync`: the `log()` path does not fsync this (plan 1.3). A power loss can regress
@@ -318,7 +338,7 @@ class AppendMixin:
         # (or was handed one `Client.write` had just scrubbed). Scrubbing the whole op again was a
         # second full pass over every metric point of every `log()` (plan 1.3).
         # scanning disabled: op.update(scrub_envelope(op))
-        if op.get("kind") in ("create_run", CHILD_CREATE_KIND) and isinstance(op.get("create"), dict):
+        if op.get("kind") in RUN_CREATE_KINDS and isinstance(op.get("create"), dict):
             # A deferred run's create naming a project or experiment whose create is queued here waits for it and
             # is filed in what it made, never in whoever holds the slug at drain (T9.13, review of #6849 A).
             from probe.sdk.delivery.ops.awaited import stamp_awaited
@@ -356,11 +376,11 @@ class AppendMixin:
                 f"filesystem such as NFS, set PROBE_OUTBOX_DIR to a local disk)",
             ) from exc
         except OSError:
-            # The layout may have gone (a tmpdir reaped, a mount that came back empty). Re-assert
-            # it once and retry before giving up, so the cached-`_ensure` fast path cannot turn a
-            # recoverable state into a dropped write.
-            self._layout_ready = False
-            self._ensure_layout()
+            # Any OSError, not only a missing folder (a transient EIO too): the layout may have gone
+            # (a tmpdir reaped, a mount that came back empty), so it is made again (`_ensure_again`,
+            # never after an uninstall) and the append retried once. A blob `before_write` already
+            # published stays published (`_publish_blob`).
+            self._ensure_again()
             return self._append_locked(
                 op,
                 before_write=before_write,
@@ -416,7 +436,8 @@ class AppendMixin:
             raise refused
         if op.get("queue_filename") and not is_plain_name(op["queue_filename"]):
             raise ValueError("an op's queue file is not one plain name")  # never written outside `ops/` (N1)
-        with self._lock_append_bounded() if should_bound_lock else file_lock(self.append_lock):
+        with (self._lock_append_bounded() if should_bound_lock
+              else file_lock(self.append_lock, should_make_parent=False)):
             claim_write()  # a `log()` whose caller already dropped it writes nothing from here (T2)
             # A waiting upload was stamped when it was QUEUED, by the producer that queued it; its
             # promoter is someone else.
@@ -784,19 +805,8 @@ class AppendMixin:
         if lane:
             op["lane"] = lane
         path = self.catalog_manifest_path(op["op_id"])
-        path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
-        descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        try:
-            with os.fdopen(descriptor, "wb") as handle:
-                handle.write(bytes(gz))
-                handle.flush()
-                os.fsync(handle.fileno())
-            os.replace(temporary, path)
-        except BaseException:
-            Path(temporary).unlink(missing_ok=True)
-            raise
-        fsync_directory(path.parent)
+        self._ensure()
+        self._retry_if_folder_gone(lambda: _save_new_file(path, bytes(gz)))
         try:
             from .. import outbox as outbox_worker
 
@@ -820,7 +830,8 @@ class AppendMixin:
         self._ensure()  # the outbox's folders exist 0700 before the copies land in `blobs/`
         total = sum(int(f["size_bytes"]) for f in files)
         try:
-            room = shutil.disk_usage(self.blobs_dir).free - total - self._free_floor()
+            free = self._retry_if_folder_gone(lambda: shutil.disk_usage(self.blobs_dir).free)
+            room = free - total - self._free_floor()
         except OSError:
             room = 0  # unmeasurable is no breach (`_staging_headroom`)
         if room < 0:
@@ -839,8 +850,12 @@ class AppendMixin:
                                                    size_bytes=int(f["size_bytes"])), f["blob"]))
 
             def publish() -> None:
-                for staging, digest in staged:
-                    self.publish_blob(staging, get_host_blob_name(digest))
+                for (staging, digest), copied in zip(staged, files):
+                    def stage_again(staging: Path = staging, copied: dict = copied) -> None:
+                        self._stage_file_again(copied["path"], staging, digest=copied["blob"],
+                                               size_bytes=int(copied["size_bytes"]))
+
+                    self.publish_blob(staging, get_host_blob_name(digest), restage=stage_again)
 
             self._ask_worker_for(CATALOG_HOST)
             return self._append(lead, before_write=publish, headroom_checked=True)
@@ -857,29 +872,29 @@ class AppendMixin:
         digest = str(slot.get("sha256") or "")
         if not re.fullmatch(r"[0-9a-f]{64}", digest):
             raise errors.ValidationError(f"not a debug log digest: {digest!r}", status=422)
+        self._ensure()  # the outbox's folders exist 0700 before a copy of the debug log lands in `blobs/`
         refusal = self._staging_headroom(str(zip_path))
         if refusal is not None:
             raise OutboxFull(refusal)
         from probe.sdk.delivery.journal.uploads import snapshot_file
 
-        self._ensure()  # the outbox's folders exist 0700 before a copy of the debug log lands in `blobs/`
         op = self._base_op(DIAGNOSTIC_BUNDLE, None)
         op["bundle"] = {"slot": dict(slot), **({BUNDLE_UPLOADED_KEY: stored_id} if stored_id else {})}
         op["upload"] = {"staged": True, "blob": digest, "size_bytes": int(slot.get("bytes") or 0)}
         staging, final = self.blobs_dir / f".staging-{op['op_id']}", self.blobs_dir / digest
-        try:
-            if snapshot_file(str(zip_path), staging) != digest:  # 0600, O_EXCL, fsynced
-                raise errors.ValidationError("the debug log changed after it was hashed", status=422)
-        except BaseException:
-            staging.unlink(missing_ok=True)
-            raise
+
+        def copy_bundle() -> None:
+            try:
+                if snapshot_file(str(zip_path), staging) != digest:  # 0600, O_EXCL, fsynced
+                    raise errors.ValidationError("the debug log changed after it was hashed", status=422)
+            except BaseException:
+                staging.unlink(missing_ok=True)
+                raise
+
+        self._retry_if_folder_gone(copy_bundle)
 
         def publish() -> None:
-            if final.exists():
-                staging.unlink(missing_ok=True)  # the same bytes are already staged
-            else:
-                os.replace(staging, final)
-            fsync_directory(self.blobs_dir)
+            _publish_blob(staging, final, is_addressed=True, restage=copy_bundle)
 
         self._ask_worker_for(DIAGNOSTIC_BUNDLE)
         try:
@@ -960,8 +975,9 @@ class AppendMixin:
             spool.file.unlink(missing_ok=True)
             spool.inflight_file.unlink(missing_ok=True)
         return imported
-from probe.sdk.delivery.ops.ops import AFTER_KEY, BUNDLE_UPLOADED_KEY, CATALOG_HOST, CATALOG_MANIFEST, CHILD_CREATE_KIND, DIAGNOSTIC_BUNDLE, FIRST_SENT_KEY, HOST_KEY, KEYED_HTTP, NOTE_CHANGE, PAGE_CHECKOUT_KEY, REGISTRATIONS_PATH, SUB_NOTE_CHANGE, TAG_CHANGE, SentWrite, get_host_blob_name  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.ops.ops import AFTER_KEY, BUNDLE_UPLOADED_KEY, CATALOG_HOST, CATALOG_MANIFEST, DIAGNOSTIC_BUNDLE, FIRST_SENT_KEY, HOST_KEY, KEYED_HTTP, NOTE_CHANGE, PAGE_CHECKOUT_KEY, REGISTRATIONS_PATH, SUB_NOTE_CHANGE, TAG_CHANGE, RUN_CREATE_KINDS, SentWrite, get_host_blob_name  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.headroom import OutboxFull  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.journal.uploads import _publish_blob  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.ops import SCHEMA  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk import routes  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.flusher import get_backlog, get_lock_wait_seconds, report_drop  # noqa: E402 -- pieces need each other; the front door loads this one first

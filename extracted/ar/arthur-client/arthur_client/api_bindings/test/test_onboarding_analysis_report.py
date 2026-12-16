@@ -57,13 +57,31 @@ class TestOnboardingAnalysisReport(unittest.TestCase):
                             hour_utc = 0.0, 
                             traces = 0.0, )
                         ], 
-                    quietest_hour_utc = 0.0, ),
+                    quietest_hour_utc = 0.0, 
+                    partial = True, ),
                 sample = arthur_client.api_bindings.models.onboarding_analysis_sample_summary.OnboardingAnalysisSampleSummary(
                     basis = 'window', 
                     traces = 0.0, ),
                 calls_validate = True,
                 span_names = [
                     ''
+                    ],
+                spans = [
+                    arthur_client.api_bindings.models.onboarding_analysis_span.OnboardingAnalysisSpan(
+                        name = '', 
+                        kind = '', 
+                        position = 0.0, 
+                        traces = 0.0, 
+                        reaches_outside = True, 
+                        reference = True, 
+                        model_call = True, 
+                        tool_call = True, 
+                        paths = [
+                            arthur_client.api_bindings.models.onboarding_analysis_span_path.OnboardingAnalysisSpanPath(
+                                path = '', 
+                                present = 0.0, 
+                                total = 0.0, )
+                            ], )
                     ],
                 findings = [
                     arthur_client.api_bindings.models.onboarding_analysis_finding.OnboardingAnalysisFinding(
@@ -86,7 +104,13 @@ class TestOnboardingAnalysisReport(unittest.TestCase):
                             'key' : 1.337
                             }
                         }
-                    }
+                    },
+                lookup_tools = [
+                    arthur_client.api_bindings.models.onboarding_lookup_tool.OnboardingLookupTool(
+                        name = '', 
+                        span_name = '', 
+                        description = '', )
+                    ]
             )
         else:
             return OnboardingAnalysisReport(
@@ -112,7 +136,8 @@ class TestOnboardingAnalysisReport(unittest.TestCase):
                             hour_utc = 0.0, 
                             traces = 0.0, )
                         ], 
-                    quietest_hour_utc = 0.0, ),
+                    quietest_hour_utc = 0.0, 
+                    partial = True, ),
         )
         """
 

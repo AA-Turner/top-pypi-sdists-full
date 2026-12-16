@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
-from contextlib import AsyncExitStack, suppress
+from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from typing import TYPE_CHECKING, Any, Literal, TypeVar, cast
 
+import anyio
 from mcp.client import CacheConfig, CacheMode, Client, Transport
 from mcp.shared.exceptions import MCPError
 from mcp.shared.inbound import MCP_NAME_HEADER, encode_header_value, find_invalid_x_mcp_header
@@ -16,6 +18,7 @@ from mcp_types import (
     ContentBlock,
     DiscoverResult,
     GetPromptResult,
+    InputRequiredResult,
     ListPromptsResult,
     ListResourcesResult,
     ListResourceTemplatesResult,
@@ -31,6 +34,7 @@ from mcp_types.version import LATEST_MODERN_VERSION, MODERN_PROTOCOL_VERSIONS
 
 from fast_agent.core.exceptions import ServerSessionTerminatedError
 from fast_agent.core.logging.logger import get_logger
+from fast_agent.mcp.definition_tags import META_STALE_KEY, is_stale_result
 from fast_agent.mcp.events_extension import (
     EventDescriptor,
     ListEventsRequest,
@@ -95,11 +99,12 @@ from fast_agent.mcp.url_elicitation_required import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable, Mapping, Sequence
+    from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
     from types import TracebackType
 
     from mcp.client.session import ClientSession
     from mcp.shared.dispatcher import CallOptions, ProgressFnT
+    from mcp.shared.message import SessionMessage
     from mcp_types import ClientRequest, Request, RequestId
     from pydantic import BaseModel, TypeAdapter
 
@@ -117,6 +122,59 @@ def sdk_connect_mode(protocol_mode: Literal["auto", "modern", "legacy"]) -> str:
     return LATEST_MODERN_VERSION if protocol_mode == "modern" else protocol_mode
 
 
+class _EndOfStreamSignal:
+    """Read stream proxy that records when the transport stops delivering messages."""
+
+    def __init__(self, inner: Any, closed: asyncio.Event) -> None:
+        self._inner = inner
+        self._closed = closed
+
+    def __getattr__(self, name: str) -> Any:
+        # Pass through duck-typed extras such as ``last_context``.
+        return getattr(self._inner, name)
+
+    async def receive(self) -> SessionMessage | Exception:
+        try:
+            return await self._inner.receive()
+        except (anyio.EndOfStream, anyio.ClosedResourceError):
+            self._closed.set()
+            raise
+
+    async def aclose(self) -> None:
+        await self._inner.aclose()
+
+    def __aiter__(self) -> _EndOfStreamSignal:
+        return self
+
+    async def __anext__(self) -> SessionMessage | Exception:
+        try:
+            return await self._inner.__anext__()
+        except (StopAsyncIteration, anyio.ClosedResourceError):
+            self._closed.set()
+            raise
+
+    async def __aenter__(self) -> _EndOfStreamSignal:
+        await self._inner.__aenter__()
+        return self
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
+    ) -> bool | None:
+        return await self._inner.__aexit__(exc_type, exc_val, exc_tb)
+
+
+def _signal_end_of_stream(transport: Transport, closed: asyncio.Event) -> Transport:
+    @asynccontextmanager
+    async def watched() -> AsyncGenerator[tuple[_EndOfStreamSignal, Any]]:
+        async with transport as (read_stream, write_stream):
+            yield _EndOfStreamSignal(read_stream, closed), write_stream
+
+    return watched()
+
+
 class _FastAgentMcpClient(Client):
     """SDK Client subclass that wires wire-order MCP Events & Tasks notification interception."""
 
@@ -130,6 +188,30 @@ class _FastAgentMcpClient(Client):
         self._event_streams = event_streams
         self._tasks_extension = tasks_extension
         super().__init__(*args, **kwargs)
+
+    async def _drive_input_required(
+        self,
+        first: T | InputRequiredResult,
+        retry: Callable[[InputResponses | None, str | None], Awaitable[T | InputRequiredResult]],
+    ) -> T:
+        """Carry a stale marker through the SDK's input loop without restarting the call."""
+        if not isinstance(first, InputRequiredResult):
+            return first
+        stale = is_stale_result(first.meta)
+
+        async def resume(
+            responses: InputResponses | None, state: str | None
+        ) -> T | InputRequiredResult:
+            nonlocal stale
+            step = await retry(responses, state)
+            if isinstance(step, InputRequiredResult) and is_stale_result(step.meta):
+                stale = True
+            return step
+
+        result = await super()._drive_input_required(first, resume)
+        if stale and isinstance(result, CallToolResult):
+            result.meta = {**(result.meta or {}), META_STALE_KEY: True}
+        return result
 
     async def _build_session(self, exit_stack: AsyncExitStack) -> ClientSession:
         session = await super()._build_session(exit_stack)
@@ -188,14 +270,17 @@ class MCPClientConnection:
         cache: bool = True,
         protocol_mode: Literal["auto", "modern", "legacy"] = "auto",
     ) -> None:
+        # Identify this negotiated client, not the underlying HTTP socket.
+        self.connection_token = object()
         self.callbacks = callbacks
         self._event_streams = EventStreamRouter(
             on_notification=callbacks.transport_notification_handler,
         )
         self._tasks_extension = TasksClientExtension(callbacks)
+        self._transport_closed = asyncio.Event()
         client_type = _ForcedModernClient if protocol_mode == "modern" else _FastAgentMcpClient
         self.client: Client = client_type(
-            transport,
+            _signal_end_of_stream(transport, self._transport_closed),
             mode=sdk_connect_mode(protocol_mode),
             read_timeout_seconds=read_timeout_seconds,
             sampling_callback=callbacks.sampling_callback,
@@ -221,6 +306,14 @@ class MCPClientConnection:
         exc_tb: TracebackType | None,
     ) -> None:
         await self.client.__aexit__(exc_type, exc_val, exc_tb)
+
+    async def wait_for_transport_closed(self) -> None:
+        """Wait until the transport stops delivering server messages.
+
+        Once this returns, every request on this connection fails with
+        "Connection closed"; the runtime must be replaced to talk to the server again.
+        """
+        await self._transport_closed.wait()
 
     @property
     def session(self):

@@ -126,54 +126,30 @@ pub fn make_layer(
     event_logger_ptr: Option<Weak<EventLogger>>,
     disable_exposure: bool,
 ) -> Layer {
-    let (
-        value,
-        rule_id,
-        group_name,
-        allocated_experiment_name,
-        id_type,
-        is_experiment_active,
-        parameter_rule_ids,
-    ) = match &evaluation {
-        Some(e) => (
-            e.value.clone(),
-            e.base.rule_id.clone(),
-            e.group_name.as_ref().map(|g| g.unperformant_to_string()),
-            e.allocated_experiment_name
-                .as_ref()
-                .map(|g| g.unperformant_to_string()),
-            match e.id_type {
-                Some(ref id_type) => id_type.unperformant_to_string(),
-                None => "".into(),
-            },
-            e.is_experiment_active.unwrap_or(false),
-            e.parameter_rule_ids.clone(),
-        ),
-        None => (
-            DynamicReturnable::empty(),
-            InternedString::default_rule_id(),
-            None,
-            None,
-            "".into(),
-            false,
-            None,
-        ),
-    };
-
-    let exposure_info = evaluation
-        .as_ref()
-        .and_then(|e| e.base.exposure_info.clone());
+    let eval = evaluation.as_ref();
+    let exposure_info = eval.and_then(|e| e.base.exposure_info.clone());
     let version = exposure_info.as_ref().and_then(|info| info.version);
 
     Layer {
         name: name.to_string(),
-        rule_id: rule_id.unperformant_to_string(),
-        id_type,
-        details: details.clone(),
-        group_name,
-        allocated_experiment_name,
-        is_experiment_active,
-        __value: value.get_json().unwrap_or_default(),
+        rule_id: eval
+            .map(|e| &e.base.rule_id)
+            .unwrap_or_else(|| InternedString::default_rule_id_ref())
+            .unperformant_to_string(),
+        id_type: eval
+            .and_then(|e| e.id_type.as_ref())
+            .map(InternedString::unperformant_to_string)
+            .unwrap_or_default(),
+        details,
+        group_name: eval
+            .and_then(|e| e.group_name.as_ref())
+            .map(InternedString::unperformant_to_string),
+        allocated_experiment_name: eval
+            .and_then(|e| e.allocated_experiment_name.as_ref())
+            .map(InternedString::unperformant_to_string),
+        is_experiment_active: eval.and_then(|e| e.is_experiment_active).unwrap_or(false),
+        __value: eval.and_then(|e| e.value.get_json()).unwrap_or_default(),
+        __parameter_rule_ids: eval.and_then(|e| e.parameter_rule_ids.clone()),
         __evaluation: evaluation,
         __user: user,
         __event_logger_ptr: event_logger_ptr,
@@ -181,6 +157,5 @@ pub fn make_layer(
         __shared_control_exposures: Vec::new(),
         __version: version,
         __exposure_info: exposure_info,
-        __parameter_rule_ids: parameter_rule_ids,
     }
 }

@@ -190,6 +190,15 @@ impl PyHarnessSession {
             .map_err(PyValueError::new_err)
     }
 
+    /// Whether the model's tool list offers `search_tool_functions` under the
+    /// Session's current tools. A Runtime records it on the Turn's end.
+    fn offers_tool_discovery(&self, py: Python<'_>) -> PyResult<bool> {
+        let engine = Arc::clone(&self.engine);
+        let handle = self.required_handle()?;
+        py.detach(move || engine.offers_tool_discovery(handle))
+            .map_err(PyValueError::new_err)
+    }
+
     /// The key of the tool each of `names` reaches as a top-level model call in
     /// this Session, as JSON, in order, or `None` for a name no top-level tool
     /// has. A Runtime uses it to name every tool a model call offers.
@@ -266,6 +275,12 @@ pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(validate_permission_pattern, module)?)?;
     module.add_function(wrap_pyfunction!(permission_tool_pattern_namespace, module)?)?;
     module.add_function(wrap_pyfunction!(provided_tool_permission_decision, module)?)?;
+    module.add_function(wrap_pyfunction!(skipped_tool_result, module)?)?;
+    module.add_function(wrap_pyfunction!(hook_failure_tool_result, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        provided_tool_hook_arguments_rejection,
+        module
+    )?)?;
     module.add_function(wrap_pyfunction!(normalize_image, module)?)
 }
 
@@ -346,6 +361,58 @@ fn provided_tool_permission_decision(
     let encoded: serde_json::Value =
         serde_json::to_value(decision).map_err(|error| PyValueError::new_err(error.to_string()))?;
     Ok(encoded.as_str().unwrap_or_default().to_owned())
+}
+
+/// The result Core gives a tool call that a `pre_tool_call` Hook skipped, so a
+/// Runtime answers a call it runs outside the Turns as Core answers the
+/// model's; see `skipped_tool_result` in Core's hooks. `reason_json` holds the
+/// Hook's reason, the content blocks it skipped the call with. Refuses a reason
+/// with no block, as Core refuses the command that carries one.
+#[pyfunction]
+fn skipped_tool_result(reason_json: &str) -> PyResult<String> {
+    let reason = decode_json(reason_json, "hook skip reason").map_err(PyValueError::new_err)?;
+    let result = crate::core::skipped_tool_result(reason)
+        .map_err(|error| PyValueError::new_err(error.to_string()))?;
+    encode_json(&result).map_err(PyValueError::new_err)
+}
+
+/// The result Core gives a tool call whose Hook failed, so a Runtime answers a
+/// call it runs outside the Turns as Core answers the model's; see
+/// `hook_failure_tool_result` in Core's hooks. `error_json` holds the error the
+/// Hook failed with, which the result carries and whose message is its content.
+#[pyfunction]
+fn hook_failure_tool_result(error_json: &str) -> PyResult<String> {
+    let error = decode_json(error_json, "hook error").map_err(PyValueError::new_err)?;
+    encode_json(&crate::core::hook_failure_tool_result(error)).map_err(PyValueError::new_err)
+}
+
+/// The error code and the sentence for the arguments a `pre_tool_call` Hook
+/// left when they do not fit the provided tool `tool` that declares
+/// `input_schema_json`, as the call reads them in a Turn, or `None` when they
+/// fit; see `provided_tool_hook_arguments_rejection`. A Runtime puts both in the
+/// failure it builds, so it names the failure by Core's code in place of writing
+/// that code itself. `model_arguments_json` holds the arguments the call carried
+/// before its Hooks, and `arguments_json` the ones the Hooks left.
+#[pyfunction]
+#[pyo3(signature = (tool, input_schema_json, *, model_arguments_json, arguments_json))]
+fn provided_tool_hook_arguments_rejection(
+    tool: &str,
+    input_schema_json: &str,
+    model_arguments_json: &str,
+    arguments_json: &str,
+) -> PyResult<Option<(&'static str, String)>> {
+    let input_schema: serde_json::Value =
+        decode_json(input_schema_json, "tool input schema").map_err(PyValueError::new_err)?;
+    let model_arguments: serde_json::Value =
+        decode_json(model_arguments_json, "tool arguments").map_err(PyValueError::new_err)?;
+    let arguments: serde_json::Value =
+        decode_json(arguments_json, "tool arguments").map_err(PyValueError::new_err)?;
+    Ok(crate::core::provided_tool_hook_arguments_rejection(
+        tool,
+        &input_schema,
+        &model_arguments,
+        &arguments,
+    ))
 }
 
 /// A bash call a restored Session saved, held to the Host's current timeouts

@@ -8,8 +8,11 @@ import logging
 import os
 from pathlib import Path
 import re
-from typing import TYPE_CHECKING, Any, Callable, ContextManager
+import threading
+from collections import Counter
+from typing import TYPE_CHECKING, Any, Callable, ContextManager, TypeVar
 
+from ....foundation.durable import removal
 from ....foundation.os_backend import os_backend as oscompat
 from ....foundation.compose.compose import fold_parts
 # scanning disabled: from .redaction import default_scrub, scrub_string, scrub_text
@@ -17,6 +20,34 @@ from ....foundation.compose.compose import fold_parts
 
 
 log = logging.getLogger(__name__)
+
+_T = TypeVar("_T")
+
+#: Queue folders this process made again after a write found them gone (`Journal._ensure_again`), by
+#: `QueueKind`, not yet reported (`take_folder_rebuilds`).
+_folder_rebuilds: Counter[str] = Counter()
+_folder_rebuilds_lock = threading.Lock()
+
+
+def take_folder_rebuilds() -> dict[str, int]:
+    """The rebuilds counted since the last take, cleared: each goes on one `sdk.delivery.summary`
+    (`queue_folder_remade_by_kind`), whichever of the process's clients reports first."""
+    with _folder_rebuilds_lock:
+        taken = dict(_folder_rebuilds)
+        _folder_rebuilds.clear()
+    return taken
+
+
+def _reset_folder_rebuilds_after_fork() -> None:
+    """A forked child's own lock and counts: a lock another thread held at the fork is never released in the
+    child (its final summary would wait on it forever), and the parent's rebuilds are the parent's to report."""
+    global _folder_rebuilds_lock
+    _folder_rebuilds_lock = threading.Lock()
+    _folder_rebuilds.clear()
+
+
+if hasattr(os, "register_at_fork"):  # POSIX only
+    os.register_at_fork(after_in_child=_reset_folder_rebuilds_after_fork)
 
 #: Whether this process warned that its outbox sits on a network filesystem (once per process).
 _has_warned_network_drive = False
@@ -157,6 +188,13 @@ class Journal(_JournalParts):
         #: sequence (see `_op_filename`); None until then, and again once applied.
         self._seq_floor: int | None = None
         self._seq_recovered = False
+        #: (highest sequence, how many ops, estimated) this producer still had queued when its record was found
+        #: gone (`_ensure_again`); its next sequence goes above them (`_take_next_sequence_locked`).
+        self._sequence_floor: tuple[int, int, bool] | None = None
+        #: The highest producer sequence this Journal took (`_take_next_sequence_locked`), in memory: a floor that
+        #: costs no read when the scan for one runs out of time (`_find_sequence_floor`).
+        #: A number given back (`_unstamp_producer_locked`) stays counted: at most one skipped, never one reused.
+        self._sequence_taken = 0
         #: The sibling namespace's pending count, re-read with the free-space
         #: sample rather than on every append (plan 1.3); `None` = not yet read.
         self._sibling_pending: int | None = None
@@ -223,14 +261,54 @@ class Journal(_JournalParts):
     def _ensure(self) -> None:
         # Once per Journal, not per append: this ran 4 mkdir + 4 chmod on EVERY write; chmod is a
         # SETATTR write RPC on NFS, not a cached stat, so on a shared $HOME it was eight round
-        # trips per metric point. `_ensure_again` clears the flag whenever a write actually fails,
-        # so a directory deleted underneath us is still recreated.
-        if getattr(self, "_layout_ready", False):
+        # trips per metric point. A folder deleted underneath us (a tmp reaper, our own
+        # `prune_credential_queues`) fails the write that needs it; that write calls `_ensure_again`
+        # and retries once (`_retry_if_folder_gone`, `_append`'s retry).
+        if getattr(self, "_is_layout_ready", False):
             return
         self._ensure_layout()
 
+    def _get_layout(self) -> tuple[Path, ...]:
+        """The folders every queue has, made by `_ensure_layout`."""
+        return (self.dir, self.ops_dir, self.failed_dir, self.blobs_dir, self.waiting_dir, self.producers_dir)
+
+    def _ensure_again(self) -> None:
+        """Make this queue's folders again after a write failed on one gone: the single owner of "the queue
+        folders exist" once `_ensure` cached it. Never after `probe uninstall`: a fresh look at the watched
+        folder (`was_removed` alone is a cache, blind to an uninstall mid-write) raises what
+        `_refuse_after_removal` raises. A producer whose record went with the folder keeps its line above
+        the ops it still has queued. A folder made again is counted (`take_folder_rebuilds`)."""
+        _refuse_after_removal(watched=removal.get_watched_folder())
+        missing = [folder for folder in self._get_layout() if not folder.is_dir()]
+        self._is_layout_ready = False
+        self._ensure_layout()
+        if missing:
+            with _folder_rebuilds_lock:
+                _folder_rebuilds[str(get_queue_kind(self.dir))] += 1
+        producer_id = self._producer_id
+        if producer_id is not None and not self._producer_file(producer_id).exists():
+            self._sequence_floor = self._find_sequence_floor(producer_id)
+
+    def _is_inside(self, filename: object) -> bool:
+        """``filename`` (an OSError's) lies inside this queue: never a missing source file elsewhere."""
+        if not isinstance(filename, (str, bytes, os.PathLike)):
+            return False
+        path = os.path.abspath(os.fsdecode(filename))
+        return path.startswith(os.path.abspath(self.dir) + os.sep)
+
+    def _retry_if_folder_gone(self, step: Callable[[], _T]) -> _T:
+        """``step()``, run once more after `_ensure_again` when it failed on a path inside this queue
+        that is gone: every queue writer's one retry, at its failing step."""
+        try:
+            return step()
+        except FileNotFoundError as exc:
+            if not self._is_inside(exc.filename):
+                raise
+            self._ensure_again()
+        return step()
+
     def _ensure_layout(self) -> None:
-        for directory in (self.dir, self.ops_dir, self.failed_dir, self.blobs_dir, self.waiting_dir):
+        for directory in self._get_layout():
             directory.mkdir(parents=True, exist_ok=True, mode=0o700)
             # mkdir mode is masked by umask; queue contents are research data, so re-assert (codex
             # finding: primitives default to umask).
@@ -238,7 +316,7 @@ class Journal(_JournalParts):
                 os.chmod(directory, 0o700)
             except OSError:
                 pass
-        self._layout_ready = True
+        self._is_layout_ready = True
         if not getattr(self, "_spool_checked", False):
             # One-time fold of a surviving pre-journal spool (T1-C). Two stats when there is
             # nothing to import. ONLY the default journal auto-imports: a custom/temporary journal
@@ -310,7 +388,9 @@ from probe.sdk.delivery.journal.headroom import (  # noqa: E402 -- pieces need e
 from probe.sdk.delivery.journal.paths import (  # noqa: E402 -- pieces need each other; the front door loads this one first
     _credential_queue_dirs,
     default_dir,
+    get_queue_kind,
 )
+from probe.sdk.delivery.journal.append import _refuse_after_removal  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.ops import (  # noqa: E402 -- pieces need each other; the front door loads this one first
     CREDENTIAL_NAMESPACE,
     DELIVERY_NAMESPACE,

@@ -34,7 +34,8 @@ pub(crate) const DOWNLOAD_CONCURRENCY: usize = 8;
 const DOWNLOAD_RETRIES: u32 = 2;
 const DOWNLOAD_TIMEOUT_MS: u64 = 3_000;
 
-static GLOBAL_DOWNLOAD_SLOTS: Semaphore = Semaphore::const_new(DOWNLOAD_CONCURRENCY);
+pub(super) const MAX_DOWNLOAD_CONCURRENCY: usize = 2 * DOWNLOAD_CONCURRENCY;
+static GLOBAL_DOWNLOAD_SLOTS: Semaphore = Semaphore::const_new(MAX_DOWNLOAD_CONCURRENCY);
 static GLOBAL_DOWNLOAD_BYTES: Semaphore = Semaphore::const_new(MAX_IN_FLIGHT_HYDRATION_BYTES);
 pub(super) static GLOBAL_RESPONSE_HYDRATION_BUDGET: OnceLock<Arc<ResponseHydrationBudget>> =
     OnceLock::new();
@@ -227,7 +228,7 @@ impl RemoteConfigValueHydrator {
             let value = self.download_one(&reference, None).await?;
             Ok::<_, StatsigErr>((sha256, value))
         }))
-        .buffer_unordered(DOWNLOAD_CONCURRENCY)
+        .buffer_unordered(self.download_concurrency)
         .try_collect::<HashMap<_, _>>()
         .await;
         self.log_phase_latency(started_at.elapsed(), HydrationPhase::DownloadWait);
@@ -264,7 +265,7 @@ impl RemoteConfigValueHydrator {
                     });
             (sha256, result)
         }))
-        .buffer_unordered(DOWNLOAD_CONCURRENCY);
+        .buffer_unordered(self.download_concurrency);
         let mut bodies = HashMap::new();
         let mut failures = HashMap::new();
         while let Some((sha256, result)) = downloads.next().await {
@@ -339,7 +340,14 @@ impl RemoteConfigValueHydrator {
                 )
             })?;
         let queued_at = Instant::now();
-        let slot = GLOBAL_DOWNLOAD_SLOTS.acquire().await;
+        // One FIFO queue. Two permits per ordinary download preserve the global
+        // limit of eight. Only larger windows opt into one permit per download.
+        let permits = if self.download_concurrency > DOWNLOAD_CONCURRENCY {
+            1
+        } else {
+            2
+        };
+        let slot = GLOBAL_DOWNLOAD_SLOTS.acquire_many(permits).await;
         self.log_phase_latency(queued_at.elapsed(), HydrationPhase::DownloadSlotPermit);
         let _download_slot = slot.map_err(|_| {
             hydration_error(
@@ -358,7 +366,7 @@ impl RemoteConfigValueHydrator {
         })?;
         let retry = self.network.retry_executor(RetryPolicy {
             attempts: DOWNLOAD_RETRIES + 1,
-            jitter: false,
+            jitter: self.retry_jitter,
         });
         retry
             .run(

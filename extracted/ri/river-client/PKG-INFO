@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: river-client
-Version: 0.25.0
+Version: 0.26.0
 Classifier: Development Status :: 4 - Beta
 Classifier: Intended Audience :: Developers
 Classifier: Programming Language :: Python :: 3
@@ -84,6 +84,28 @@ with client.session() as session:
     # Sample from the current weights
     sample_groups = model.sample("Continue:", max_tokens=100)
 ```
+
+### Endpoint and proxy from the environment
+
+Two optional variables redirect the client without code changes. With neither
+set (or set to an empty string), nothing changes.
+
+- `RIVER_GRPC_URL` sets the API endpoint when `river.Client(...)` is given
+  none of `endpoint`, `port` and `use_ssl`; passing any of them ignores the
+  variable. `host:port`, `https://host[:port]` and `grpcs://host[:port]` use
+  TLS (default port 443); `http://host[:port]` and `grpc://host[:port]` are
+  plaintext (default 80). REST calls use the same endpoint. A malformed value
+  raises `ValueError` when the client is created.
+- `RIVER_PROXY_URL` (`http://[user:password@]host:port`) sends river-client's
+  own HTTP calls to River (the REST API and River Console metrics) through an
+  HTTP proxy, tunnelling HTTPS with CONNECT. It does not apply to gRPC (which
+  keeps honouring `grpc_proxy` / `https_proxy`), signed storage uploads, or
+  third-party calls such as Hugging Face, and leaves `HTTPS_PROXY` /
+  `NO_PROXY` untouched for everything else. Give the OpenAI client you point
+  at a `deployment.base_url` the proxy yourself, for example
+  `OpenAI(..., http_client=httpx.Client(proxy=os.environ["RIVER_PROXY_URL"]))`.
+
+The client logs active overrides once at INFO, with credentials redacted.
 
 ## Reinforcement learning
 

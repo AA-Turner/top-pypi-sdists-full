@@ -22,6 +22,8 @@ from urllib.error import HTTPError
 from urllib.parse import quote, urlsplit
 import urllib.request
 
+from river_client import _env_overrides
+
 _logger = logging.getLogger(__name__)
 
 DEFAULT_BASE_URL = "https://console.river.ai"
@@ -141,7 +143,8 @@ def post_batch(url: str, api_key: str, user_agent: str, body: bytes) -> int | No
         method="POST",
     )
     try:
-        with _opener.open(request, timeout=HTTP_TIMEOUT_S) as response:
+        opener = _env_overrides.river_proxy_opener(_RejectRedirects) or _opener
+        with opener.open(request, timeout=HTTP_TIMEOUT_S) as response:
             return response.getcode()
     except HTTPError as error:
         try:

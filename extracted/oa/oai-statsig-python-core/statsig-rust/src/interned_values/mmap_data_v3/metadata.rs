@@ -3,10 +3,13 @@ use std::collections::HashMap;
 use super::spec::*;
 use crate::{
     StatsigErr,
-    specs_response::{cmab_types::CMABConfig, param_store_types::*},
+    specs_response::{
+        cmab_types::{CMABConfig, CMABGroup},
+        param_store_types::*,
+    },
 };
 use rkyv::{Archive, Serialize};
-use serde::Serialize as SerdeSerialize;
+use serde::{Serialize as SerdeSerialize, de::DeserializeOwned};
 use serde_json::Value;
 
 // serde_json numbers can carry more precision than f64. Keep the complete
@@ -38,9 +41,30 @@ impl From<Value> for DirectJson {
 
 impl DirectJson {
     pub(super) fn capture(v: &impl SerdeSerialize) -> Result<Self, StatsigErr> {
-        serde_json::to_value(v)
-            .map(Into::into)
-            .map_err(|error| StatsigErr::SerializationError(error.to_string()))
+        serde_json::to_value(v).map(Into::into).map_err(invalid)
+    }
+}
+fn invalid(error: impl std::fmt::Display) -> StatsigErr {
+    StatsigErr::SerializationError(error.to_string())
+}
+
+impl ArchivedDirectJson {
+    pub(super) fn value(&self) -> Result<Value, StatsigErr> {
+        Ok(match self {
+            Self::Null => Value::Null,
+            Self::Bool(v) => Value::Bool(*v),
+            Self::Number(v) => Value::Number(v.as_str().parse().map_err(invalid)?),
+            Self::String(v) => Value::String(v.to_string()),
+            Self::Array(v) => Value::Array(v.iter().map(Self::value).collect::<Result<_, _>>()?),
+            Self::Object(v) => Value::Object(
+                v.iter()
+                    .map(|e| Ok((e.0.to_string(), e.1.value()?)))
+                    .collect::<Result<_, StatsigErr>>()?,
+            ),
+        })
+    }
+    pub(super) fn restore<T: DeserializeOwned>(&self) -> Result<T, StatsigErr> {
+        serde_json::from_value(self.value()?).map_err(invalid)
     }
 }
 
@@ -67,6 +91,23 @@ impl DirectParameterStore {
             version: store.version,
             checksum: store.checksum.as_ref().map(Into::into),
         }
+    }
+}
+impl ArchivedDirectParameterStore {
+    pub(super) fn restore(&'static self) -> Result<ParameterStore, StatsigErr> {
+        Ok(ParameterStore {
+            parameters: self
+                .parameters
+                .iter()
+                .map(|(k, v)| Ok((k.to_string(), v.restore()?)))
+                .collect::<Result<_, StatsigErr>>()?,
+            target_app_ids: self.target_app_ids.as_ref().map(intern_strings),
+            version: self.version.as_ref().map(|v| v.to_native()),
+            checksum: self
+                .checksum
+                .as_ref()
+                .map(ArchivedDirectString::to_interned),
+        })
     }
 }
 
@@ -111,6 +152,38 @@ impl DirectCMAB {
                 .collect::<Result<_, StatsigErr>>()?,
             config: v.config.as_ref().map(DirectJson::capture).transpose()?,
             targeting_gate_name: v.targeting_gate_name.as_ref().map(Into::into),
+        })
+    }
+}
+impl ArchivedDirectCMAB {
+    pub(super) fn restore(&'static self) -> Result<CMABConfig, StatsigErr> {
+        Ok(CMABConfig {
+            salt: self.salt.to_string(),
+            target_app_ids: self.target_app_ids.as_ref().map(intern_strings),
+            default_value: self.default_value.to_returnable(),
+            id_type: self.id_type.to_dynamic(),
+            enabled: self.enabled,
+            version: self.version.to_native(),
+            sample_rate: self.sample_rate.to_native(),
+            higher_is_better: self.higher_is_better,
+            groups: self
+                .groups
+                .iter()
+                .map(|g| CMABGroup {
+                    name: g.0.to_string(),
+                    parameter_values: g.1.to_returnable(),
+                    id: g.2.to_interned(),
+                })
+                .collect(),
+            config: self
+                .config
+                .as_ref()
+                .map(ArchivedDirectJson::restore)
+                .transpose()?,
+            targeting_gate_name: self
+                .targeting_gate_name
+                .as_ref()
+                .map(ArchivedDirectString::to_interned),
         })
     }
 }
@@ -192,5 +265,76 @@ impl DirectParameter {
                 param_name: p.param_name.clone(),
             },
         }
+    }
+}
+impl ArchivedDirectParameter {
+    fn restore(&self) -> Result<Parameter, StatsigErr> {
+        Ok(match self {
+            Self::StaticValue {
+                name,
+                ref_type,
+                param_type,
+                value,
+            } => Parameter::StaticValue(StaticValueParameter {
+                name: name.as_ref().map(ToString::to_string),
+                ref_type: ref_type.to_string(),
+                param_type: param_type.to_string(),
+                value: value.value()?,
+            }),
+            Self::Gate {
+                name,
+                ref_type,
+                param_type,
+                gate_name,
+                pass_value,
+                fail_value,
+            } => Parameter::Gate(GateParameter {
+                name: name.as_ref().map(ToString::to_string),
+                ref_type: ref_type.to_string(),
+                param_type: param_type.to_string(),
+                gate_name: gate_name.to_string(),
+                pass_value: pass_value.value()?,
+                fail_value: fail_value.value()?,
+            }),
+            Self::DynamicConfig {
+                name,
+                ref_type,
+                param_type,
+                config_name,
+                param_name,
+            } => Parameter::DynamicConfig(DynamicConfigParameter {
+                name: name.as_ref().map(ToString::to_string),
+                ref_type: ref_type.to_string(),
+                param_type: param_type.to_string(),
+                config_name: config_name.to_string(),
+                param_name: param_name.to_string(),
+            }),
+            Self::Experiment {
+                name,
+                ref_type,
+                param_type,
+                experiment_name,
+                param_name,
+            } => Parameter::Experiment(ExperimentParameter {
+                name: name.as_ref().map(ToString::to_string),
+                ref_type: ref_type.to_string(),
+                param_type: param_type.to_string(),
+                experiment_name: experiment_name.to_string(),
+                param_name: param_name.to_string(),
+            }),
+            Self::Layer {
+                name,
+                ref_type,
+                param_type,
+                layer_name,
+                param_name,
+            } => Parameter::Layer(LayerParameter {
+                name: name.as_ref().map(ToString::to_string),
+                ref_type: ref_type.to_string(),
+                param_type: param_type.to_string(),
+                layer_name: layer_name.to_string(),
+                param_name: param_name.to_string(),
+            }),
+        })
     }
 }

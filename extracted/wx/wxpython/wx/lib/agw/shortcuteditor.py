@@ -339,7 +339,7 @@ KEYMAP = {
     wx.WXK_ESCAPE : 'Esc',
     wx.WXK_SPACE : 'Space',
     wx.WXK_DELETE : 'Delete',
-    wx.WXK_START : 'Start',
+#    wx.WXK_START : 'Start',
     wx.WXK_CANCEL : 'Cancel',
     wx.WXK_CLEAR : 'Clear',
     wx.WXK_MENU : 'Menu',
@@ -398,8 +398,8 @@ KEYMAP = {
     wx.WXK_F22 : 'F22',
     wx.WXK_F23 : 'F23',
     wx.WXK_F24 : 'F24',
-    wx.WXK_NUMLOCK : 'NumLock',
-    wx.WXK_SCROLL : 'Scroll',
+    wx.WXK_NUMLOCK : 'Num Lock',
+    wx.WXK_SCROLL : 'Scroll Lock',
     wx.WXK_PAGEUP : 'PgUp',
     wx.WXK_PAGEDOWN : 'PgDn',
 #    wx.WXK_NUMPAD_SPACE : 'WXK_NUMPAD_SPACE',
@@ -964,7 +964,7 @@ class HTMLHelpWindow(wx.Frame):
         xvideo = wx.SystemSettings.GetMetric(wx.SYS_SCREEN_X)
         yvideo = wx.SystemSettings.GetMetric(wx.SYS_SCREEN_Y)
 
-        self.SetSize((xvideo/2, yvideo/2))
+        self.SetSize((xvideo // 2, yvideo // 2))
 
         self.html.LoadFile(self.htmlFile)
         self.Show()
@@ -981,25 +981,25 @@ class HTMLHelpWindow(wx.Frame):
         w, h = _html_reload.GetBitmap().GetWidth(), _html_reload.GetBitmap().GetHeight()
         toolbar.SetToolBitmapSize((w, h))
 
-        toolbar.AddTool(wx.ID_BACKWARD, _('Back'), _html_back.GetBitmap(), wx.NullBitmap, shortHelpString=_('Back'),
-                        longHelpString=_('Go to the previous page'))
+        toolbar.AddTool(wx.ID_BACKWARD, _('Back'), _html_back.GetBitmap(), wx.NullBitmap,
+                        shortHelp=_('Back'), longHelp=_('Go to the previous page'))
 
-        toolbar.AddTool(wx.ID_FORWARD, _('Forward'), _html_forward.GetBitmap(), wx.NullBitmap, shortHelpString=_('Forward'),
-                        longHelpString=_('Go to the next page'))
+        toolbar.AddTool(wx.ID_FORWARD, _('Forward'), _html_forward.GetBitmap(), wx.NullBitmap,
+                        shortHelp=_('Forward'), longHelp=_('Go to the next page'))
 
         toolbar.AddSeparator()
 
-        toolbar.AddTool(wx.ID_HOME, _('Home'), _html_home.GetBitmap(), wx.NullBitmap, shortHelpString=_('Home Page'),
-                        longHelpString=_('Go to the home page'))
+        toolbar.AddTool(wx.ID_HOME, _('Home'), _html_home.GetBitmap(), wx.NullBitmap,
+                        shortHelp=_('Home Page'), longHelp=_('Go to the home page'))
 
-        toolbar.AddTool(wx.ID_REFRESH, _('Refresh'), _html_reload.GetBitmap(), wx.NullBitmap, shortHelpString=_('Refresh'),
-                        longHelpString=_('Refresh the current page'))
+        toolbar.AddTool(wx.ID_REFRESH, _('Refresh'), _html_reload.GetBitmap(), wx.NullBitmap,
+                        shortHelp=_('Refresh'), longHelp=_('Refresh the current page'))
 
         toolbar.AddSeparator()
         toolbar.AddStretchableSpace()
 
-        toolbar.AddTool(wx.ID_PRINT, _('Print'), _html_print.GetBitmap(), wx.NullBitmap, shortHelpString=_('Print'),
-                        longHelpString=_('Print the current page'))
+        toolbar.AddTool(wx.ID_PRINT, _('Print'), _html_print.GetBitmap(), wx.NullBitmap,
+                        shortHelp=_('Print'), longHelp=_('Print the current page'))
 
         toolbar.Realize()
 
@@ -1608,10 +1608,11 @@ class Shortcut(object):
         :param `table`: a list of tuples, with the above specifications.
         """
 
-        if self._id is not None or not self.changed:
+        # The whole table is rebuilt, so unchanged accelerators must be kept too.
+        if self._id is not None or self.GetId() is None:
             return
 
-        if self.GetId() is None:
+        if self.accelerator == DISABLED_STRING:
             return
 
         accelerator = self.accelerator
@@ -2492,7 +2493,7 @@ class ShortcutEditor(wx.Dialog):
             total_width += width
 
         self.listShortcut.GetMainWindow()._lineHeight += 5
-        dialogHeight = wx.SystemSettings.GetMetric(wx.SYS_SCREEN_Y)/2
+        dialogHeight = wx.SystemSettings.GetMetric(wx.SYS_SCREEN_Y) // 2
 
         self.SetSize((total_width+60, dialogHeight))
 

@@ -17,7 +17,7 @@ import pprint
 import re  # noqa: F401
 import json
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from typing import Any, ClassVar, Dict, List, Optional, Union
 from typing_extensions import Annotated
 from arthur_client.api_bindings.models.onboarding_analysis_basis import OnboardingAnalysisBasis
@@ -41,7 +41,8 @@ class OnboardingAnalysisTotals(BaseModel):
     traces_per_day: Optional[Annotated[List[OnboardingAnalysisDayCount], Field(max_length=400)]] = None
     traces_per_hour_avg: Optional[Annotated[List[OnboardingAnalysisHourCount], Field(max_length=24)]] = None
     quietest_hour_utc: Optional[Annotated[int, Field(le=23, strict=True, ge=0)]] = None
-    __properties: ClassVar[List[str]] = ["basis", "traces", "sessions", "end_users", "error_rate", "p95_latency_ms", "token_cost", "currency", "traces_per_day", "traces_per_hour_avg", "quietest_hour_utc"]
+    partial: Optional[StrictBool] = Field(default=False, description="The engine's trace list stopped at its cap: every figure but traces and error_rate covers the newest traces read only.")
+    __properties: ClassVar[List[str]] = ["basis", "traces", "sessions", "end_users", "error_rate", "p95_latency_ms", "token_cost", "currency", "traces_per_day", "traces_per_hour_avg", "quietest_hour_utc", "partial"]
 
     model_config = ConfigDict(
         populate_by_name=True,
@@ -153,7 +154,8 @@ class OnboardingAnalysisTotals(BaseModel):
             "currency": obj.get("currency"),
             "traces_per_day": [OnboardingAnalysisDayCount.from_dict(_item) for _item in obj["traces_per_day"]] if obj.get("traces_per_day") is not None else None,
             "traces_per_hour_avg": [OnboardingAnalysisHourCount.from_dict(_item) for _item in obj["traces_per_hour_avg"]] if obj.get("traces_per_hour_avg") is not None else None,
-            "quietest_hour_utc": obj.get("quietest_hour_utc")
+            "quietest_hour_utc": obj.get("quietest_hour_utc"),
+            "partial": obj.get("partial") if obj.get("partial") is not None else False
         })
         return _obj
 

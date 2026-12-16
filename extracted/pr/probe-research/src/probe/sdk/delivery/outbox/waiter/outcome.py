@@ -22,6 +22,9 @@ class WaitOutcome(StrEnum):
     #: newer attempt owns it: dead letters (until the rescuer moves them) or set aside in
     #: discarded/, nothing to retry.
     SET_ASIDE = "set_aside"
+    #: The rest landed; some were kept unsent, never refused: their live send may already be in Probe, and a
+    #: second send could write them twice (`KeyNotKept`, `KeyExpired`). A person checks, then retries.
+    UNSENT = "unsent"
     #: The server refused the credential, or the outbox is paused: nothing moves until a person acts.
     LOGIN_REFUSED = "login_refused"
     PAUSED = "paused"
@@ -67,6 +70,8 @@ class WaitResult:
     pending_bytes: int = 0
     held: int = 0
     failed: int = 0
+    #: Of ``failed``: kept unsent because they may already be in Probe (`UNSENT`), never refused.
+    unsent: int = 0
     discarded: int = 0
     #: Of ``discarded``, the run's writes the server refused for good (`SET_ASIDE`).
     set_aside: int = 0

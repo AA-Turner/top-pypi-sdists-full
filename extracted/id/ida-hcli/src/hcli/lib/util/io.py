@@ -8,7 +8,7 @@ import shlex
 import shutil
 import subprocess
 import sys
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 
 class NoSpaceError(Exception):
@@ -27,6 +27,86 @@ class NoSpaceError(Exception):
         if required_bytes and available_bytes:
             message += f" (Required: {required_bytes}, Available: {available_bytes})"
         super().__init__(message)
+
+
+# A server-supplied name that cannot be reduced to one safe component is saved under this.
+SAFE_DOWNLOAD_FILENAME: str = "download"
+
+# Characters Windows rejects in a file name. They are not path separators, but
+# CreateFile fails on them, so a download would error instead of saving.
+_WINDOWS_ILLEGAL_FILENAME_CHARS = str.maketrans({ord(char): "_" for char in '<>:"|?*'})
+
+# Device names that Windows opens instead of a file, also with any extension (`nul.txt`).
+WINDOWS_RESERVED_NAMES = frozenset(
+    {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$", "CLOCK$"}
+    | {f"COM{i}" for i in range(10)}
+    | {f"LPT{i}" for i in range(10)}
+)
+
+
+def is_windows_reserved_name(component: str) -> bool:
+    """Whether Windows treats this path component as a device, such as `CON` or `nul.txt`."""
+    return component.split(".", maxsplit=1)[0].rstrip(" ").upper() in WINDOWS_RESERVED_NAMES
+
+
+def safe_download_filename(filename: str, *, fallback: str = SAFE_DOWNLOAD_FILENAME) -> str:
+    """Reduce an untrusted file name to a single path component.
+
+    Portal metadata, URL paths, and release asset names are not local paths.
+    The same string is interpreted with both POSIX and Windows rules: slash
+    and backslash are separators, and drive letters, UNC prefixes, and
+    extended-length paths are absolute. Only the final component is kept.
+
+    Empty names, ``.``, ``..`` (including forms Windows normalizes into those
+    by stripping trailing dots and spaces), and control characters become
+    ``fallback``. Characters Windows forbids in a file name (``*``, ``?``,
+    ``:``, and quotes or brackets) are replaced with ``_``, and a Windows device
+    name such as ``CON`` or ``nul.txt`` gets a ``_`` prefix, so the result can
+    be created on both platforms. A normal name, including spaces and a leading
+    dot, is returned unchanged.
+    """
+    if not filename:
+        return fallback
+
+    # NUL truncates a path on some platforms and makes pathlib raise.
+    cleaned = filename.replace("\x00", "").replace("\\", "/")
+    # Trailing dots and spaces are not part of a Windows path, so ``.. `` is ``..``.
+    leaf = PureWindowsPath(cleaned).name.rstrip(" .")
+    if leaf in ("", ".", ".."):
+        return fallback
+    if any(ord(char) < 32 or ord(char) == 127 for char in leaf):
+        return fallback
+    if any(separator in leaf for separator in ("/", "\\")):
+        return fallback
+    # ``:`` would be an NTFS alternate data stream; ``*`` and the rest cannot
+    # be created on Windows at all.
+    leaf = leaf.translate(_WINDOWS_ILLEGAL_FILENAME_CHARS)
+    if leaf in ("", ".", ".."):
+        return fallback
+    if is_windows_reserved_name(leaf):
+        return f"_{leaf}"
+    return leaf
+
+
+def ensure_within_directory(directory: Path, candidate: Path) -> Path:
+    """Resolve ``candidate`` and return it when it is strictly inside ``directory``.
+
+    ``directory / "/abs"`` and ``directory / ".."`` collapse here. A path that
+    resolves to the directory itself, or to anything outside it, is refused
+    before a file is created. Symlinks are followed, so a link that points
+    outside ``directory`` is refused as well.
+
+    Raises:
+        ValueError: ``candidate`` is not a file path inside ``directory``.
+    """
+    root = directory.expanduser().resolve()
+    try:
+        resolved = candidate.expanduser().resolve()
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"Refusing to save a file outside {root}") from exc
+    if resolved == root or not resolved.is_relative_to(root):
+        raise ValueError(f"Refusing to save a file outside {root}")
+    return resolved
 
 
 def check_free_space(path: str | Path, required_bytes: int) -> None:

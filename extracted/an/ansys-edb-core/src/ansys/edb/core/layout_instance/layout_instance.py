@@ -1,27 +1,52 @@
+# Copyright (C) 2022 - 2026 Synopsys, Inc. and ANSYS, Inc. All rights reserved.
+# SPDX-License-Identifier: MIT
+#
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
 """Layout instance."""
+
 from __future__ import annotations
 
-from platform import system
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from ansys.edb.core.typing import LayerLike, NetLike
+    from ansys.edb.core.typing import LayerLike
+    from ansys.edb.core.typing import NetLike
 
 import ansys.api.edb.v1.layout_instance_pb2 as layout_instance_pb2
 
 from ansys.edb.core.geometry.point_data import PointData
 from ansys.edb.core.geometry.polygon_data import PolygonData
-from ansys.edb.core.inner import LOGGER, ObjBase, utils
-from ansys.edb.core.inner.messages import (
-    layer_ref_message,
-    net_ref_message,
-    point_message,
-    polygon_data_message,
-    strings_message,
-)
+from ansys.edb.core.inner import ObjBase
+from ansys.edb.core.inner import utils
+from ansys.edb.core.inner.messages import layer_ref_message
+from ansys.edb.core.inner.messages import net_ref_message
+from ansys.edb.core.inner.messages import point_message
+from ansys.edb.core.inner.messages import polygon_data_message
+from ansys.edb.core.inner.messages import strings_message
 from ansys.edb.core.inner.utils import client_stream_iterator
 from ansys.edb.core.layout_instance import layout_obj_instance
-from ansys.edb.core.session import LayoutInstanceServiceStub, StubAccessor, StubType, is_in_memory
+from ansys.edb.core.session import LayoutInstanceServiceStub
+from ansys.edb.core.session import StubAccessor
+from ansys.edb.core.session import StubType
+from ansys.edb.core.session import is_in_memory
 
 
 class LayoutInstance(ObjBase):
@@ -76,16 +101,6 @@ class LayoutInstance(ObjBase):
                 return None
             return utils.map_list(utils.ensure_is_list(client_filter), ref_msg_type)
 
-        def spatial_filter_payload(_spatial_filter):
-            is_point_filter = isinstance(_spatial_filter, PointData)
-            spatial_filter_field = "point_filter" if is_point_filter else "region_filter"
-            spatial_filter_msg = (
-                point_message(_spatial_filter)
-                if is_point_filter
-                else polygon_data_message(_spatial_filter)
-            )
-            return {spatial_filter_field: spatial_filter_msg}
-
         def get_spatial_filter_msg_params(_spatial_filter):
             if isinstance(_spatial_filter, PointData):
                 return "point_filter", point_message(_spatial_filter)
@@ -102,7 +117,31 @@ class LayoutInstance(ObjBase):
             return layout_instance_pb2.LayoutObjInstancesQueryMessage(
                 **{spatial_filter_msg_params[0]: spatial_filter_msg_params[1]}
             )
-    
+
+        # Create queries
+        lyt_inst_net_filter_lyr_filter_params = {
+            "layout_inst": self.msg,
+            "layer_filter": to_msg_filter_list(layer_filter, layer_ref_message),
+            "net_filter": to_msg_filter_list(net_filter, net_ref_message),
+        }
+        requests = [layout_instance_pb2.LayoutObjInstancesQueryMessage(**lyt_inst_net_filter_lyr_filter_params)]
+        if spatial_filter is not None:
+            for sf in utils.ensure_is_list(spatial_filter):
+                requests.append(spatial_filter_to_msg(sf))
+
+        # Run queries and gather hits
+        all_hits = []
+        if is_in_memory():
+            queries_msg = layout_instance_pb2.LayoutObjInstancesQueriesMessage(
+                queries=requests,
+            )
+            for hit in self.__stub.BatchQueryLayoutObjInstances(queries_msg).query_results:
+                all_hits.append(hit)
+        else:
+            for hits_chunk in self.__stub.StreamLayoutObjInstancesQuery(self._query_request_iterator(requests)):
+                for hit in hits_chunk.query_results:
+                    all_hits.append(hit)
+
         def process_hits(_spatial_filter, hits_iter):
             full_hits = []
             partial_hits = []
@@ -114,71 +153,16 @@ class LayoutInstance(ObjBase):
                     partial_hits.append(lyt_obj_inst)
                 else:
                     full_hits.append(lyt_obj_inst)
-            return (
-                (full_hits, partial_hits) if isinstance(_spatial_filter, PolygonData) else full_hits
-            )
-
-        # Create queries
-        lyt_inst_net_filter_lyr_filter_params = {
-            "layout_inst": self.msg,
-            "layer_filter": to_msg_filter_list(layer_filter, layer_ref_message),
-            "net_filter": to_msg_filter_list(net_filter, net_ref_message),
-        }
-        requests = [
-            layout_instance_pb2.LayoutObjInstancesQueryMessage(
-                **lyt_inst_net_filter_lyr_filter_params
-            )
-        ]
-
-        spatial_filters = [] if spatial_filter is None else utils.ensure_is_list(spatial_filter)
-
-        # Run queries and gather hits
-        all_hits = []
-        if is_in_memory():
-            for sf in spatial_filters:
-                requests.append(spatial_filter_to_msg(sf))
-
-            queries_msg = layout_instance_pb2.LayoutObjInstancesQueriesMessage(
-                queries=requests,
-            )
-            for hit in self.__stub.BatchQueryLayoutObjInstances(queries_msg).query_results:
-                all_hits.append(hit)
-        else:
-            if system() == "Windows":
-                for sf in spatial_filters:
-                    requests.append(
-                        layout_instance_pb2.LayoutObjInstancesQueryMessage(**spatial_filter_payload(sf))
-                    )
-
-                for hits_chunk in self.__stub.StreamLayoutObjInstancesQuery(
-                    self._query_request_iterator(requests)
-                ):
-                    all_hits.extend(hits_chunk.query_results)
-            else:
-                # Temporary workaround for Linux until the streaming gRPC implementation is fixed on server side for Linux.
-                # On Linux, instead of supporting multiple filters in a single query, only the first spatial filter is used.
-                msg_params = lyt_inst_net_filter_lyr_filter_params.copy()
-                if len(spatial_filters) > 0:
-                    # Drop all spatial filters except the first one if multiple spatial filters are provided.
-                    spatial_filters = spatial_filters[:1]
-                    LOGGER.warn(
-                        "Warning: Multiple spatial filters provided."
-                        " Only the first spatial filter will be applied in the query on Linux."
-                    )
-                    msg_params.update(spatial_filter_payload(spatial_filters[0]))
-                all_hits.extend(
-                    self.__stub.QueryLayoutObjInstances(
-                        layout_instance_pb2.LayoutObjInstancesQueryMessage(**msg_params)
-                    ).query_results
-                )
+            return (full_hits, partial_hits) if isinstance(_spatial_filter, PolygonData) else full_hits
 
         # Process hits and return results
         all_hits_iter = iter(all_hits)
-        if not spatial_filters:
-            return process_hits(None, all_hits_iter)
-        if len(spatial_filters) == 1:
-            return process_hits(spatial_filters[0], all_hits_iter)
-        return [process_hits(sf, all_hits_iter) for sf in spatial_filters]
+
+        if not isinstance(spatial_filter, list):
+            return process_hits(spatial_filter, all_hits_iter)
+
+        # spatial_filter is a list
+        return [process_hits(sf, all_hits_iter) for sf in spatial_filter]
 
     def get_layout_obj_instance_in_context(self, layout_obj, context):
         """Get the layout object instance of the given :term:`connectable <Connectable>` in the provided context.

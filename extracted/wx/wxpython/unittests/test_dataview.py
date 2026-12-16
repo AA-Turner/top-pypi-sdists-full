@@ -36,6 +36,22 @@ class dataview_Tests(wtc.WidgetTestCase):
         self.assertFalse(dv.NullDataViewItem)
 
 
+    def test_dataviewItemArraySlice(self):
+        items = dv.DataViewItemArray()
+        for i in (1, 2, 3):
+            items.append(dv.DataViewItem(i))
+        self.assertEqual([int(i.GetID()) for i in items[1:]], [2, 3])
+        self.assertEqual([int(i.GetID()) for i in items[::-1]], [3, 2, 1])
+
+    def test_dataviewRendererSetMode(self):
+        dvtc = dv.DataViewTreeCtrl(self.frame)
+        renderer = dvtc.GetColumn(0).GetRenderer()
+        self.assertEqual(renderer.GetMode(), dv.DATAVIEW_CELL_EDITABLE)
+        renderer.SetMode(dv.DATAVIEW_CELL_INERT)
+        self.assertEqual(renderer.GetMode(), dv.DATAVIEW_CELL_INERT)
+        renderer.Mode = dv.DATAVIEW_CELL_ACTIVATABLE
+        self.assertEqual(renderer.Mode, dv.DATAVIEW_CELL_ACTIVATABLE)
+
     def test_dataviewItem6(self):
         dvi1 = dv.DataViewItem(111)
         dvi2 = dv.DataViewItem(222)
@@ -238,6 +254,18 @@ class dataview_Tests(wtc.WidgetTestCase):
         with self.assertRaises(TypeError):
             m = dv.DataViewIndexListModel()
 
+    def test_dataviewListStoreBitmapBundle(self):
+        # The bundle must be stored as a wxBitmapBundle variant, which the
+        # bitmap renderers accept, not as a PyObject one.
+        bundle = wx.BitmapBundle(wx.Bitmap(pngFile))
+        store = dv.DataViewListStore()
+        store.AppendColumn('wxBitmapBundle')
+        store.AppendItem([bundle])
+        value = store.GetValueByRow(0, 0)
+        self.assertIsInstance(value, wx.BitmapBundle)
+        self.assertIsNot(value, bundle)
+        self.assertEqual(value.GetDefaultSize(), bundle.GetDefaultSize())
+
     def test_dataviewIndexListModel2(self):
         class MyModel(dv.DataViewIndexListModel):
             def GetCount(self): return 0
@@ -318,6 +346,21 @@ class dataview_Tests(wtc.WidgetTestCase):
         dvc.Refresh()
         self.myYield()
 
+
+
+    def test_dataviewCtrlSelectionsList(self):
+        dlc = dv.DataViewListCtrl(self.frame, style=dv.DV_MULTIPLE)
+        dlc.AppendTextColumn('one')
+        for n in range(5):
+            dlc.AppendItem([str(n)])
+        for row in (1, 2, 3):
+            dlc.SelectRow(row)
+        expected = sorted(int(dlc.RowToItem(row).GetID()) for row in (1, 2, 3))
+
+        # The temporary array is gone before the items are used
+        items = list(dlc.GetSelections())
+        junk = [bytearray(64) for _ in range(100)]
+        self.assertEqual(sorted(int(item.GetID()) for item in items), expected)
 
 
     #-------------------------------------------------------

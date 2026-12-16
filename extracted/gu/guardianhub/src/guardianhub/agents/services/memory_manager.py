@@ -66,7 +66,8 @@ class MemoryManager:
         safety_constraints = dna.safety_constraints if dna else ["Read-Only by default"]
 
         session_id = intent.get("session_id")
-        tenant_id = intent.get("tenant_id") or (dna.tenant_id if dna else "testing3")
+        from guardianhub.tenancy import current_tenant
+        tenant_id = current_tenant(intent.get("tenant_id"), dna.tenant_id if dna else None)
 
         logger.info(
             f"🧠 [DNA MEMORY REASONING] Template: [{template_id}] | Lineage: [{lineage_key}] | "

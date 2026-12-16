@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: jupyterhub
-Version: 6.2.0
+Version: 6.3.0
 Summary: JupyterHub: A multi-user server for Jupyter notebooks
 Author-email: Jupyter Development Team <jupyter@googlegroups.com>
 License-Expression: BSD-3-Clause
@@ -28,12 +28,13 @@ Requires-Dist: certipy>=0.1.2
 Requires-Dist: idna
 Requires-Dist: jinja2>=2.11.0
 Requires-Dist: jupyter_events>=0.11.0
-Requires-Dist: oauthlib>=3.0
+Requires-Dist: oauthlib>=3.2.2
 Requires-Dist: packaging
 Requires-Dist: pamela>=1.1.0; sys_platform != "win32"
 Requires-Dist: prometheus_client>=0.5.0
 Requires-Dist: psutil>=5.6.5; sys_platform == "win32"
 Requires-Dist: pydantic>=2
+Requires-Dist: pyjwt>=2
 Requires-Dist: python-dateutil
 Requires-Dist: requests
 Requires-Dist: SQLAlchemy>=1.4.1

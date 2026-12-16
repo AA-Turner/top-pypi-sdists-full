@@ -16,6 +16,7 @@ from ..output.table import (
     summarize,
 )
 
+from ..model_helpers.patch import NO_CHANGE, diff_model
 from ..files import upload
 from ..users import get_user, list_user_resource_access_info
 
@@ -91,6 +92,7 @@ def replace_file_template(
     kwargs = strip_none(kwargs)
     org_id = get_org_from_input_or_ctx(ctx, **kwargs)
     existing = apiclient.files_api.get_file_template(file_template_id, org_id=org_id)
+    before = existing.to_dict()
     spec = existing.spec
     if content_type:
         spec.template_content_type = content_type
@@ -116,8 +118,16 @@ def replace_file_template(
         )
     update_attrs_if_not_none(spec, kwargs)
 
-    return apiclient.files_api.replace_file_template(
-        file_template_id, file_template=existing
+    patch = diff_model(before, existing.to_dict())
+    if patch is NO_CHANGE:
+        return before
+    effective_org_id = (
+        org_id
+        if org_id is not None
+        else getattr(getattr(existing, "spec", None), "org_id", None)
+    )
+    return apiclient.files_api.patch_file_template_merge(
+        file_template_id, effective_org_id, patch
     ).to_dict()
 
 

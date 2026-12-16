@@ -1,5 +1,3 @@
-
-
 import math
 from collections import defaultdict
 from itertools import combinations
@@ -9,16 +7,6 @@ from ._summarizer import AbstractSummarizer
 
 class ReductionSummarizer(AbstractSummarizer):
     """Source: https://github.com/adamfabish/Reduction"""
-
-    _stop_words = frozenset()
-
-    @property
-    def stop_words(self):
-        return self._stop_words
-
-    @stop_words.setter
-    def stop_words(self, words):
-        self._stop_words = frozenset(map(self.normalize_word, words))
 
     def __call__(self, document, sentences_count):
         ratings = self.rate_sentences(document)
@@ -48,6 +36,7 @@ class ReductionSummarizer(AbstractSummarizer):
         if rank == 0:
             return 0.0
 
-        assert len(words1) > 0 and len(words2) > 0
+        assert len(words1) > 0
+        assert len(words2) > 0
         norm = math.log(len(words1)) + math.log(len(words2))
         return 0.0 if norm == 0.0 else rank / norm

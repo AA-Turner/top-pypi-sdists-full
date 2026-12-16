@@ -1,6 +1,10 @@
 """Portable classification and model wording for confirmed managed-Sandbox loss."""
 
 SANDBOX_LOST_ERROR_TYPE = "WorkflowSandboxLostError"
+SANDBOX_CANNOT_START_COMMANDS_DETAIL = "sandbox_cannot_start_commands"
+"""In the details of a loss's activity failure: the Sandbox still exists, but no command can start
+in it, so its owner deletes it. The failure keeps the loss's type, so a build that does not read the
+detail still handles it as a loss."""
 _SANDBOX_LOST_CONTEXT = (
     "The sandbox workspace no longer exists. Its files and running processes are gone. "
     "If this call reached the sandbox before it was lost, effects outside the sandbox may have "
@@ -84,11 +88,35 @@ def is_sandbox_lost_error(error: BaseException) -> bool:
     return False
 
 
+def is_sandbox_cannot_start_commands_error(error: BaseException) -> bool:
+    """Whether a Sandbox loss says the Sandbox still exists but can start no command.
+
+    In process, the loss carries ``cannot_start_commands``; from an activity, its failure keeps the
+    loss's type and carries ``SANDBOX_CANNOT_START_COMMANDS_DETAIL`` in its details.
+    """
+
+    current: BaseException | None = error
+    seen: set[int] = set()
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if getattr(current, "cannot_start_commands", False) is True:
+            return True
+        if getattr(current, "type", None) == SANDBOX_LOST_ERROR_TYPE:
+            details = getattr(current, "details", ())
+            return isinstance(details, tuple | list) and (
+                SANDBOX_CANNOT_START_COMMANDS_DETAIL in details
+            )
+        current = current.__cause__
+    return False
+
+
 __all__ = [
+    "SANDBOX_CANNOT_START_COMMANDS_DETAIL",
     "SANDBOX_LOST_ERROR_TYPE",
     "SANDBOX_LOST_MESSAGE",
     "SANDBOX_REPLACEMENT_PENDING_MESSAGE",
     "SandboxLostError",
+    "is_sandbox_cannot_start_commands_error",
     "is_sandbox_lost_error",
     "sandbox_lost_message",
 ]

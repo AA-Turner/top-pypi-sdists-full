@@ -178,6 +178,7 @@ bool SNLSVConstructorImpl::buildCombinationalAssignBits(
       }
       return false;
     };
+    const auto failureMark = functionFailures_.size();
     if (!resolveCompoundRhs(*compoundRhsExpr)) {
       const auto* strippedCompoundRhs = stripConversions(*action.rhs);
       if (action.lhs &&
@@ -270,6 +271,8 @@ bool SNLSVConstructorImpl::buildCombinationalAssignBits(
       return false;
     }
 
+    // Discard failed probes of Slang's synthetic LValueReference.
+    functionFailures_.resize(failureMark);
     auto sourceRange = getSourceRange(*compoundRhsExpr);
     if (usedCompoundUnknownLiteralFallback) {
       reportWarning( // LCOV_EXCL_LINE: Legacy fallback warning; four-state RHS values resolve directly.
@@ -307,6 +310,10 @@ bool SNLSVConstructorImpl::buildCombinationalAssignBits(
     auto gateType = gateTypeFromBinary(*action.compoundOp);
     if (!gateType) {
       std::ostringstream reason;
+      if (!activeCallSites_.empty()) {
+        noteFunctionFailure(action.rhs->sourceRange, "compound assignment operator '" +
+          std::string(slang::ast::OpInfo::getText(*action.compoundOp)) + "='");
+      }
       reason << "unsupported compound assignment operator in always_comb: "
              << slang::ast::OpInfo::getText(*action.compoundOp);
       failureReason = reason.str();
@@ -849,14 +856,14 @@ bool SNLSVConstructorImpl::tryApplyOutputFunctionCallForLhs(
     activeFunctionArgumentNets_.pop_back();
   });
 
-  std::string lowerFailureReason;
-  if (!lowerCombinationalProceduralBlock(
-        design,
-        subroutine->getBody(),
-        getSourceRange(stmt),
-        lowerFailureReason)) {
-    failureReason = lowerFailureReason;
-    return false;
+  // Copy-out selectors belong to the caller, outside the inlined body.
+  {
+    activeCallSites_.push_back(callExpr);
+    const auto callGuard = slang::ScopeGuard([&]() { activeCallSites_.pop_back(); });
+    if (!lowerCombinationalProceduralBlock(
+          design, subroutine->getBody(), getSourceRange(stmt), failureReason)) {
+      return false;
+    }
   }
 
   for (const auto& outputActual : outputActuals) {
@@ -989,7 +996,8 @@ bool SNLSVConstructorImpl::applyCombinationalStatementForLhs(
   if (current->kind == slang::ast::StatementKind::ForLoop ||
       current->kind == slang::ast::StatementKind::ForeachLoop) {
     const auto& forStmt = *current;
-    return unrollStaticLoopStatement(
+    const auto mark = functionFailures_.size();
+    const bool unrolled = unrollStaticLoopStatement(
       forStmt,
       [&]() {
         return applyCombinationalStatementForLhs(
@@ -1013,6 +1021,10 @@ bool SNLSVConstructorImpl::applyCombinationalStatementForLhs(
           loopValue,
           replaySymbols);
       });
+    if (!unrolled && functionFailures_.size() == mark && !activeCallSites_.empty()) {
+      noteFunctionFailure(forStmt.sourceRange, "loop (" + failureReason + ")");
+    }
+    return unrolled;
   }
 
   if (current->kind == slang::ast::StatementKind::Conditional) {
@@ -1023,7 +1035,10 @@ bool SNLSVConstructorImpl::applyCombinationalStatementForLhs(
       const auto* savedActiveProceduralReplayLHS = activeProceduralReplayLHS_;
       const auto* savedActiveProceduralReplayBits = activeProceduralReplayBits_;
       activeProceduralReplayLHS_ = &lhsExpr;
-      activeProceduralReplayBits_ = &dataBits;
+      // With preserved scheduling a condition reads the active value, not
+      // the non-blocking writes scheduled so far in dataBits.
+      activeProceduralReplayBits_ = preserveAssignmentScheduling
+        ? &getActiveProceduralReplayValue(lhsExpr, lhsBits) : &dataBits;
       const auto activeProceduralReplayGuard = slang::ScopeGuard([&]() {
         activeProceduralReplayLHS_ = savedActiveProceduralReplayLHS;
         activeProceduralReplayBits_ = savedActiveProceduralReplayBits;
@@ -1376,7 +1391,8 @@ bool SNLSVConstructorImpl::applyCombinationalStatementForLhs(
         const auto* savedActiveProceduralReplayLHS = activeProceduralReplayLHS_;
         const auto* savedActiveProceduralReplayBits = activeProceduralReplayBits_;
         activeProceduralReplayLHS_ = &lhsExpr;
-        activeProceduralReplayBits_ = &dataBits;
+        activeProceduralReplayBits_ = preserveAssignmentScheduling
+          ? &getActiveProceduralReplayValue(lhsExpr, lhsBits) : &dataBits;
         const auto activeProceduralReplayGuard = slang::ScopeGuard([&]() {
           activeProceduralReplayLHS_ = savedActiveProceduralReplayLHS;
           activeProceduralReplayBits_ = savedActiveProceduralReplayBits;
@@ -1454,6 +1470,7 @@ bool SNLSVConstructorImpl::applyCombinationalStatementForLhs(
       std::vector<SNLBitNet*> initial;
       if (!width || !resolveUnpackedConstantBits(
             design, type.getDefaultValue(), type, *width, initial)) {
+        noteFunctionFailure(current->sourceRange, "default initialization of this automatic array");
         failureReason = "unable to initialize automatic function array storage";
         return false;
       }
@@ -1682,12 +1699,17 @@ bool SNLSVConstructorImpl::applyCombinationalStatementForLhs(
       return true;
     }
     std::vector<SNLBitNet*> assignedBits;
+    // A non-blocking right side reads the active value, not the writes
+    // scheduled so far in dataBits.
+    const auto* currentBits =
+      preserveAssignmentScheduling && !assignmentUpdatesActiveProceduralValue(action)
+        ? &getActiveProceduralReplayValue(lhsExpr, lhsBits) : &dataBits;
     if (!buildCombinationalAssignBits(
           design,
           action,
           lhsBits.size(),
           assignedBits,
-          &dataBits,
+          currentBits,
           failureReason)) {
       return false;
     }
@@ -1702,6 +1724,11 @@ bool SNLSVConstructorImpl::applyCombinationalStatementForLhs(
   }
 
   std::ostringstream reason;
+  if (!activeCallSites_.empty()) {
+    noteFunctionFailure(current->sourceRange,
+      current->kind == slang::ast::StatementKind::WhileLoop ?
+        "while loop" : std::string(toString(current->kind)));
+  }
   reason << "unsupported statement kind while lowering always_comb block"
          << " (kind=" << current->kind << ")";
   failureReason = reason.str();
@@ -2177,13 +2204,13 @@ bool SNLSVConstructorImpl::isPureProceduralValue(const Expression& expression) {
           const auto name = call.getSubroutineName();
           // Queries in a proven constant function can refer to formals or
           // locals whose values have not been replayed by this purity walk.
-          const bool sizingQuery = name == "$clog2" || name == "$bits" || name == "$size" ||
+          const bool sizingQuery = name == "$bits" || name == "$size" ||
             name == "$dimensions" || name == "$unpacked_dimensions" ||
             name == "$left" || name == "$right" || name == "$low" ||
             name == "$high" || name == "$increment";
           const bool valueOnly = name == "$signed" || name == "signed" ||
             name == "$unsigned" || name == "unsigned" || name == "$countones" ||
-            (constantFunctionContext && sizingQuery);
+            name == "$clog2" || (constantFunctionContext && sizingQuery);
           int64_t constant = 0;
           if (system->kind != slang::ast::SubroutineKind::Function || system->hasOutputArgs ||
               system->neverReturns || (!valueOnly &&

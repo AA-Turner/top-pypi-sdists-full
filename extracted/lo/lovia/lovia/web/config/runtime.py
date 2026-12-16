@@ -12,6 +12,8 @@ class.
 from __future__ import annotations
 
 import os
+from collections.abc import Sequence
+from contextvars import ContextVar
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -23,8 +25,9 @@ from ...run_context import RunContext
 from ...tools import HumanChannel, Tool
 from ...workspace import LocalWorkspace
 from ..transcribe import TranscribeFn, openai_transcriber
-from .models import ModelRuntime, chat_model, default_model
+from .models import ModelRuntime, ProviderFactory, chat_model, default_model
 from .schema import ModelProfile, WebConfig
+from .skills import ExtensionSkills
 from .storage import LoadedConfig
 
 if TYPE_CHECKING:
@@ -35,6 +38,13 @@ if TYPE_CHECKING:
 
 # The switch every client reads (lovia.http_config.resolve_trust_env).
 _TRUST_ENV = "LOVIA_HTTP_TRUST_ENV"
+
+# What every model of a runtime built while it is set comes from, whichever
+# profile and role: lovia.web.testing's scripted one. Read once, so a save in
+# Settings, a chat's own model, vision and aux all keep to it.
+models_from: ContextVar[ProviderFactory | None] = ContextVar(
+    "lovia_web_models_from", default=None
+)
 
 
 class ConfigRuntime:
@@ -58,10 +68,15 @@ class ConfigRuntime:
         store: "ChatStore",
         question_channel: HumanChannel | None = None,
         customize: "Customize | None" = None,
+        extension_skills: Sequence[ExtensionSkills] = (),
     ) -> None:
         from ..builder import Deployment
 
         self.deployment = deployment if deployment is not None else Deployment()
+        self._make = models_from.get()
+        # The skill directories extensions ship, read after every other:
+        # what this process loaded, for every build, chat and Settings scan.
+        self.extension_skills = tuple(extension_skills)
         self.models = ModelRuntime(
             loaded,
             build=self.build,
@@ -179,7 +194,7 @@ class ConfigRuntime:
         from ..builder import build_agent, resolve_aux_model, resolve_memory
 
         config = config if config is not None else self.config
-        _profile, provider = default_model(config)
+        _profile, provider = default_model(config, self._make)
         memory = None
         if config.assistant.memory:
             if self._memory is None:
@@ -196,8 +211,10 @@ class ConfigRuntime:
             project_mcp=self.project_mcp,
             customize=self.customize,
             originals=self.originals,
+            make_provider=self._make,
+            extension_skills=self.extension_skills,
         )
-        return {agent.name: agent}, resolve_aux_model(config.aux_profile())
+        return {agent.name: agent}, resolve_aux_model(config.aux_profile(), self._make)
 
     def max_turns(self) -> int:
         """The turn limit — ``create_app(max_turns=)`` — for every agent this
@@ -221,10 +238,10 @@ class ConfigRuntime:
     def agent_for(self, agent: Agent[Any], root: Path) -> Agent[Any]:
         """``WorkspaceSwitch.agent_for`` for the CLI: the directory's
         ``AGENTS.md`` and skills, by the current settings."""
-        from ..builder import instructions_policy, project_agent
+        from ..builder import project_agent
 
         return project_agent(
-            agent, root, self.config, instructions_policy(self.deployment)
+            agent, root, self.config, self.deployment, self.extension_skills
         )
 
     def agent_for_remote(self, agent: Agent[Any], ref: Any) -> Agent[Any]:
@@ -232,7 +249,9 @@ class ConfigRuntime:
         agent without the launch directory's ``AGENTS.md`` and skills."""
         from ..builder import remote_agent
 
-        return remote_agent(agent, self.config)
+        return remote_agent(
+            agent, self.config, self.deployment.home, self.extension_skills
+        )
 
     def _chat_model(self, profile: ModelProfile) -> tuple[Provider, Tool | None]:
         """``ModelRuntime``'s ``chat_model``: the provider and vision tool
@@ -240,7 +259,10 @@ class ConfigRuntime:
         from ..builder import resolve_workspace
 
         return chat_model(
-            profile, resolve_workspace(self.deployment), self.config.vision_profile()
+            profile,
+            resolve_workspace(self.deployment),
+            self.config.vision_profile(),
+            self._make,
         )
 
     def transcriber(self) -> TranscribeFn | None:

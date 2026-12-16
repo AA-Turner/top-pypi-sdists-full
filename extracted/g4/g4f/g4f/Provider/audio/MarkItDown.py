@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import os
 import asyncio
+import inspect
+from typing import Any, Optional
 
 try:
     from ...integration.markitdown import MarkItDown as MaItDo, StreamInfo
@@ -20,7 +22,7 @@ class MarkItDown(AsyncGeneratorProvider, ProviderModelMixin):
 
     @classmethod
     async def create_async_generator(
-        cls, model: str, messages: Messages, media: MediaListType = None, **kwargs
+        cls, model: str, messages: Messages, media: Optional[MediaListType] = None, **kwargs: Any
     ) -> AsyncResult:
         if media is None:
             raise ValueError("MarkItDown requires media to be provided.")
@@ -39,7 +41,7 @@ class MarkItDown(AsyncGeneratorProvider, ProviderModelMixin):
                         file,
                         stream_info=StreamInfo(filename=filename) if filename else None,
                     )
-                if asyncio.iscoroutine(result.text_content):
+                if inspect.iscoroutine(result.text_content):
                     text = await result.text_content
                 else:
                     text = result.text_content
@@ -47,7 +49,7 @@ class MarkItDown(AsyncGeneratorProvider, ProviderModelMixin):
                 copyfile = get_tempfile(file, filename)
                 try:
                     result = md.convert(copyfile)
-                    if asyncio.iscoroutine(result.text_content):
+                    if inspect.iscoroutine(result.text_content):
                         text = await result.text_content
                     else:
                         text = result.text_content

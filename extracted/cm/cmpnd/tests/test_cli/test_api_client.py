@@ -11,6 +11,8 @@ import httpx
 import pytest
 
 from cmpnd.cli.api_client import ApiClient, CliError, resolve_config
+from cmpnd_ingest import endpoints
+from tests.conftest import REAL_DISCOVER
 
 
 class TestResolveConfig:
@@ -175,6 +177,124 @@ class TestApiClient:
             "httpx.Client",
             lambda **kwargs: real(**kwargs, transport=httpx.MockTransport(handle)),
         )
+
+    def test_each_call_goes_to_the_address_that_answers_its_route(self, monkeypatch):
+        """On the hosted platform, deploy's program resolve and trace labels go to ingest, the rest to the API."""
+        client = ApiClient(api_key="test-key", endpoint="https://platform.cmpnd.ai")
+        sent, response = self._over_the_wire(httpx.Response(200, json={}))
+        with response:
+            client.put("/api/v1/programs/by-name/my-program", json={})
+            client.patch("/api/v1/traces/t1/labels", json={})
+            client.get("/api/v1/programs/by-name/my-program")
+            client.get("/api/v1/datasets/check/abc")
+            client.post("/api/v1/traces/search", json={})
+        assert [str(r.url) for r in sent] == [
+            "https://ingest.cmpnd.ai/api/v1/programs/by-name/my-program",
+            "https://ingest.cmpnd.ai/api/v1/traces/t1/labels",
+            "https://api.cmpnd.ai/api/v1/programs/by-name/my-program",
+            "https://api.cmpnd.ai/api/v1/datasets/check/abc",
+            "https://api.cmpnd.ai/api/v1/traces/search",
+        ]
+        assert client._endpoint == "https://platform.cmpnd.ai"
+
+    _OLD = endpoints.Addresses(app="http://cmpnd.test", api="http://api.test", ingest="http://ingest.test")
+    _NEW = endpoints.Addresses(app="http://cmpnd.test", api="http://api2.test", ingest="http://ingest2.test")
+
+    def _platform(self, monkeypatch, *answers):
+        """The platform at http://cmpnd.test, stating ``answers`` in turn when asked for its addresses."""
+        asked = []
+
+        def discover(app, api_key):
+            asked.append(app)
+            answer = answers[min(len(asked), len(answers)) - 1]
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        monkeypatch.setattr(endpoints, "_discover", discover)
+        return asked
+
+    def _serving(self, handle):
+        real = httpx.Client
+        return mock.patch("httpx.Client", lambda **kwargs: real(**kwargs, transport=httpx.MockTransport(handle)))
+
+    def test_a_self_hosted_platform_routes_by_the_addresses_it_states(self, monkeypatch):
+        asked = self._platform(monkeypatch, self._OLD)
+        sent = []
+
+        def handle(request):
+            sent.append(str(request.url))
+            return httpx.Response(200, json={})
+
+        client = ApiClient(api_key="test-key", endpoint="http://cmpnd.test")
+        with self._serving(handle):
+            client.put("/api/v1/programs/by-name/p", json={})
+            client.get("/api/v1/programs")
+        assert sent == ["http://ingest.test/api/v1/programs/by-name/p", "http://api.test/api/v1/programs"]
+        assert asked == ["http://cmpnd.test"]
+
+    def test_a_kept_address_that_does_not_connect_is_asked_again(self, monkeypatch):
+        asked = self._platform(monkeypatch, self._OLD, self._NEW)
+        sent = []
+
+        def handle(request):
+            sent.append(str(request.url))
+            if request.url.host == "api.test":
+                raise httpx.ConnectError("refused", request=request)
+            return httpx.Response(200, json={"ok": True})
+
+        with self._serving(handle):
+            assert ApiClient(api_key="test-key", endpoint="http://cmpnd.test").get("/api/v1/programs") == {"ok": True}
+        assert sent == ["http://api.test/api/v1/programs", "http://api2.test/api/v1/programs"]
+        assert len(asked) == 2
+
+    @pytest.mark.parametrize(
+        "missing_route",
+        [
+            pytest.param(httpx.Response(404, text="404 page not found\n"), id="a load balancer's 404"),
+            pytest.param(
+                httpx.Response(404, json={"error": "no route", "error_code": "route_not_found"}), id="serve's 404"
+            ),
+        ],
+    )
+    def test_a_missing_route_asks_again_and_a_missing_record_does_not(self, monkeypatch, missing_route):
+        asked = self._platform(monkeypatch, self._OLD, self._NEW)
+
+        def handle(request):
+            if request.url.host == "api.test":
+                return missing_route
+            return httpx.Response(404, json={"error": "deployment not found", "error_code": "deployment_not_found"})
+
+        with self._serving(handle):
+            with pytest.raises(CliError, match="deployment not found"):
+                ApiClient(api_key="test-key", endpoint="http://cmpnd.test").get("/api/v1/deployments/d_1")
+        # Asked once for the addresses and once again after the missing route, not after the missing record.
+        assert len(asked) == 2
+
+    def test_a_platform_that_does_not_connect_after_asking_again_names_the_address(self, monkeypatch):
+        self._platform(monkeypatch, self._OLD)
+
+        def refuse(request):
+            raise httpx.ConnectError("refused", request=request)
+
+        with self._serving(refuse):
+            with pytest.raises(CliError, match=r"Could not connect to http://api\.test\. Check CMPND_ENDPOINT"):
+                ApiClient(api_key="test-key", endpoint="http://cmpnd.test").get("/api/v1/programs")
+
+    def test_a_server_older_than_the_route_gets_every_call_on_its_address(self, monkeypatch):
+        """Over the real lookup: the old server 404s the addresses route, and the call goes to it."""
+        monkeypatch.setattr(endpoints, "_discover", REAL_DISCOVER)
+        seen: list[str] = []
+
+        def old_server(request: httpx.Request) -> httpx.Response:
+            seen.append(str(request.url))
+            if request.url.path == endpoints.ADDRESSES_PATH:
+                return httpx.Response(404, text="404 page not found\n")
+            return httpx.Response(200, json={"programs": []})
+
+        with self._serving(old_server):
+            ApiClient(api_key="test-key", endpoint="http://cmpnd.test").get("/api/v1/programs")
+        assert seen == ["http://cmpnd.test/api/v1/platform/addresses", "http://cmpnd.test/api/v1/programs"]
 
     def test_get_sets_auth_header(self):
         mock_response = httpx.Response(200, json={})

@@ -3,12 +3,74 @@ import sys
 from collections.abc import Callable
 from functools import wraps
 
+import questionary
 import rich_click as click
 
+from hcli.commands.common import login_with_prompts, safe_ask_async
 from hcli.lib.auth import get_auth_service
 from hcli.lib.console import console
 from hcli.lib.constants.auth import CredentialType
 from hcli.lib.util.io import get_hcli_display_command
+
+
+def _can_prompt() -> bool:
+    """Whether a person can answer a prompt: a terminal on both ends and no JSON output."""
+    ctx = click.get_current_context(silent=True)
+    params = ctx.params if ctx else {}
+    if params.get("as_json") or params.get("json_output"):
+        return False
+    return sys.stdin.isatty() and sys.stdout.isatty()
+
+
+async def ensure_login() -> None:
+    """Exit with status 1 unless the user is logged in.
+
+    When the stored login has expired and a person is at the terminal, offer to log in
+    again; the command then continues with the new login.
+    """
+    auth_service = get_auth_service()
+    if auth_service.is_logged_in():
+        return
+
+    server_error = auth_service.get_login_server_error()
+    if server_error:
+        console.print(f"[red]Cannot reach the Hex-Rays login server: {server_error}. Try again later.[/red]")
+        sys.exit(1)
+
+    if not auth_service.has_expired_session():
+        console.print(f"[red]You are not logged in. Use '{get_hcli_display_command()} login'.[/red]")
+        sys.exit(1)
+
+    current_source = auth_service.get_current_credentials()
+    email = current_source.email if current_source else "unknown"
+    expired_message = f"[red]Your session {email} has expired, use '{get_hcli_display_command()} login'.[/red]"
+    if not _can_prompt() or not auth_service.can_store_credentials():
+        console.print(expired_message)
+        sys.exit(1)
+
+    console.print(f"[yellow]Your session {email} has expired.[/yellow]")
+    try:
+        if not await safe_ask_async(questionary.confirm("Log in now?", default=True)):
+            console.print(expired_message)
+            sys.exit(1)
+
+        # a login makes its credentials the default, but this command must keep the credentials it started with
+        default_name = auth_service.get_default_credentials_name()
+        try:
+            source = await login_with_prompts(auth_service)
+        finally:
+            if default_name and auth_service.get_default_credentials_name() != default_name:
+                auth_service.set_default_credentials(default_name)
+    except SystemExit as e:
+        # the prompts exit with status 0 on Ctrl-C, but the command did not run
+        if e.code == 0:
+            sys.exit(1)
+        raise
+    if auth_service.is_logged_in():
+        return
+    if source and source.email != email:
+        console.print(f"[red]You logged in as {source.email}, but this command uses the credentials of {email}.[/red]")
+    sys.exit(1)
 
 
 def require_auth(f: Callable) -> Callable:
@@ -16,19 +78,8 @@ def require_auth(f: Callable) -> Callable:
 
     @wraps(f)
     def wrapper(*args, **kwargs):
-        auth_service = get_auth_service()
-        auth_service.init()
-
-        # Check if user is logged in
-        if not auth_service.is_logged_in():
-            if auth_service.has_expired_session():
-                current_source = auth_service.get_current_credentials()
-                email = current_source.email if current_source else "unknown"
-                console.print(f"[red]Your session {email} has expired, use '{get_hcli_display_command()} login'.[/red]")
-            else:
-                console.print(f"[red]You are not logged in. Use '{get_hcli_display_command()} login'.[/red]")
-            sys.exit(1)
-
+        get_auth_service().init()
+        asyncio.run(ensure_login())
         return f(*args, **kwargs)
 
     return wrapper
@@ -51,22 +102,6 @@ def async_command(f: Callable) -> Callable:
             return asyncio.run(f(*args, **kwargs))  # standalone CLI entrypoint
 
     return wrapper
-
-
-def enforce_login() -> bool:
-    """Check if user is logged in, exit if not."""
-    auth_service = get_auth_service()
-
-    if not auth_service.is_logged_in():
-        if auth_service.has_expired_session():
-            current_source = auth_service.get_current_credentials()
-            email = current_source.email if current_source else "unknown"
-            console.print(f"[red]Your session {email} has expired, use '{get_hcli_display_command()} login'.[/red]")
-        else:
-            console.print(f"[red]You are not logged in. Use '{get_hcli_display_command()} login'.[/red]")
-        sys.exit(1)
-
-    return True
 
 
 class PassthroughCommand(click.RichCommand):
@@ -148,16 +183,6 @@ class AuthCommand(BaseCommand):
             )
             sys.exit(1)
 
-        # Check if user is logged in
-        if not auth_service.is_logged_in():
-            if auth_service.has_expired_session():
-                current_source = auth_service.get_current_credentials()
-                email = current_source.email if current_source else "unknown"
-                console.print(f"[red]Your session {email} has expired, use '{get_hcli_display_command()} login'.[/red]")
-            else:
-                console.print(f"[red]You are not logged in. Use '{get_hcli_display_command()} login'.[/red]")
-            sys.exit(1)
-
         # Validate forced credentials exists
         if forced_credentials:
             current_source = auth_service.get_current_credentials()
@@ -171,6 +196,8 @@ class AuthCommand(BaseCommand):
                         f"No credentials available. Use '{get_hcli_display_command()} login' or '{get_hcli_display_command()} auth key install'."
                     )
                 sys.exit(1)
+
+        asyncio.run(ensure_login())
 
         # If auth type is forced, validate current auth matches
         if forced_auth_type:

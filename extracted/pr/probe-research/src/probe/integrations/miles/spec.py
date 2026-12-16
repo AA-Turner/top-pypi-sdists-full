@@ -68,9 +68,11 @@ def build_run_spec(args, external_id: str) -> dict[str, Any]:
     links.update(_parse_links(getattr(args, "probe_links", None)))
     # No default experiment: one holds only runs that answer one shared question, so an unnamed
     # run is project-direct. The question rides only with a named one (it creates it if new).
+    # No default project either: naming none means `probe.FROM_ENV` (B1), so `PROBE_PROJECT`, this chat's
+    # project or `probe project use` decides, as for a bare `probe.init()` (`_rl_owner.open_run` fills it in).
     experiment = getattr(args, "probe_experiment", None) or os.environ.get("PROBE_EXPERIMENT")
     spec = {
-        "project": getattr(args, "probe_project", None) or os.environ.get("PROBE_PROJECT") or "miles",
+        "project": getattr(args, "probe_project", None),
         "experiment": experiment,
         "question": getattr(
             args,

@@ -11,7 +11,6 @@ class ConnectionProvider(StrEnum):
     CDN_CLOUDFLARE = "cdn_cloudflare"
     CDN_CLOUDFRONT = "cdn_cloudfront"
     CDN_FASTLY = "cdn_fastly"
-    CDN_GCORE = "cdn_gcore"
     CDN_KEYCDN = "cdn_keycdn"
     CLOUDFLARE = "cloudflare"
     COMPUTE_DIGITALOCEAN = "compute_digitalocean"
@@ -21,13 +20,11 @@ class ConnectionProvider(StrEnum):
     DNS_CLOUDNS = "dns_cloudns"
     DNS_DESEC = "dns_desec"
     DNS_DIGITALOCEAN = "dns_digitalocean"
-    DNS_GCORE = "dns_gcore"
     DNS_HETZNER = "dns_hetzner"
     DNS_ROUTE53 = "dns_route53"
     DNS_VULTR = "dns_vultr"
     GITHUB = "github"
     GITLAB = "gitlab"
-    INFERENCE_GCORE = "inference_gcore"
     NETLIFY = "netlify"
     REGISTRAR_GANDI = "registrar_gandi"
     REGISTRAR_GODADDY = "registrar_godaddy"
@@ -43,9 +40,7 @@ class ConnectionProvider(StrEnum):
     SEO_DATAFORSEO = "seo_dataforseo"
     SEO_MAJESTIC = "seo_majestic"
     SEO_MOZ = "seo_moz"
-    STREAMING_GCORE = "streaming_gcore"
     VERCEL = "vercel"
-    WAAP_GCORE = "waap_gcore"
 
     def __str__(self) -> str:
         return str(self.value)

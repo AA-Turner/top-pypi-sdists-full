@@ -1,11 +1,9 @@
-
-
 from string import punctuation
 
 from breadability.readable import Article
 
 from ..models.dom import ObjectDocumentModel, Paragraph, Sentence
-from ..utils import cached_property, fetch_url
+from ..utils import _FETCH_TIMEOUT, cached_property, fetch_url
 from .parser import DocumentParser
 
 
@@ -30,7 +28,7 @@ class HtmlParser(DocumentParser):
             return cls(file.read(), tokenizer, url)
 
     @classmethod
-    def from_url(cls, url, tokenizer, timeout=None):
+    def from_url(cls, url, tokenizer, timeout=_FETCH_TIMEOUT):
         """
         Fetches the URL as given, following redirects, and parses it.
         Validating untrusted URLs is up to the caller. To use your own
@@ -51,10 +49,7 @@ class HtmlParser(DocumentParser):
                 if self._contains_any(annotations, *self.SIGNIFICANT_TAGS):
                     words.extend(self.tokenize_words(text))
 
-        if words:
-            return tuple(words)
-        else:
-            return self.SIGNIFICANT_WORDS
+        return tuple(words)
 
     @cached_property
     def stigma_words(self):
@@ -64,20 +59,13 @@ class HtmlParser(DocumentParser):
                 if self._contains_any(annotations, "a", "strike", "s"):
                     words.extend(self.tokenize_words(text))
 
-        if words:
-            return tuple(words)
-        else:
-            return self.STIGMA_WORDS
+        return tuple(words)
 
     def _contains_any(self, sequence, *args):
         if sequence is None:
             return False
 
-        for item in args:
-            if item in sequence:
-                return True
-
-        return False
+        return any(item in sequence for item in args)
 
     @cached_property
     def document(self):

@@ -99,6 +99,7 @@ __all__: list[str] = [
         "dataset_binding": "Dataset Binding",
         "default_permissions_new_project": "Default Permissions New Project",
         "definition_trigger_set": "Definition Trigger Set",
+        "diff_line_comment": "Diff Line Comment",
         "document": "Document",
         "document_mapping": "Document Mapping",
         "document_mapping_input": "Document Mapping Input",
@@ -607,6 +608,7 @@ class EntityType(StrEnum):
     DATASET_BINDING = "dataset_binding"
     DEFAULT_PERMISSIONS_NEW_PROJECT = "default_permissions_new_project"
     DEFINITION_TRIGGER_SET = "definition_trigger_set"
+    DIFF_LINE_COMMENT = "diff_line_comment"
     DOCUMENT = "document"
     DOCUMENT_MAPPING = "document_mapping"
     DOCUMENT_MAPPING_INPUT = "document_mapping_input"

@@ -2339,6 +2339,10 @@ class CollectionReminder(TypedDict):
     """El WhatsApp al que se manda a mano (reason whatsapp); si no, null."""
     amount_due: float
     """Lo que debe de las facturas que lista."""
+    amounts_by_currency: NotRequired[dict[str, float]]
+    """Saldo pendiente separado por moneda de las facturas que lista."""
+    missing_fx: NotRequired[int]
+    """Cuántas facturas en moneda extranjera no tienen tipo de cambio."""
     due_date: str | None
     """El vencimiento más antiguo de las que lista."""
     days_late: int | None
@@ -2347,8 +2351,8 @@ class CollectionReminder(TypedDict):
     """Cuántas facturas lista."""
     invoices: list[CollectionReminderInvoicesItem]
     """Las facturas que lista (vacía en not_sent)."""
-    reason: Literal["off", "paused", "no_email", "no_whatsapp", "below_minimum", "recently", "whatsapp", "no_mail", "failed"] | None
-    """Por qué no sale (o no salió): off no se le recuerda, paused en pausa, no_email sin correo, no_whatsapp sin WhatsApp (Solo WhatsApp), below_minimum debe menos del mínimo, recently se le escribió hace poco, whatsapp se le manda a mano por WhatsApp, no_mail el correo no estaba configurado, failed el envío falló. null: sale."""
+    reason: Literal["off", "paused", "no_email", "no_whatsapp", "below_minimum", "missing_fx", "recently", "whatsapp", "no_mail", "failed"] | None
+    """Por qué no sale (o no salió): off no se le recuerda, paused en pausa, no_email sin correo, no_whatsapp sin WhatsApp (Solo WhatsApp), below_minimum debe menos del mínimo, missing_fx faltó tipo de cambio para validar el mínimo, recently se le escribió hace poco, whatsapp se le manda a mano por WhatsApp, no_mail el correo no estaba configurado, failed el envío falló. null: sale."""
     paused_until: str | None
     """En pausa hasta este día, o null."""
 
@@ -3818,12 +3822,12 @@ class StockCountLine(TypedDict):
     """El producto (prd_…)."""
     lot: str | None
     """El lote o número de serie, o null."""
-    expected: float
-    """Lo que el sistema esperaba al empezar el conteo."""
+    expected: float | None
+    """Lo que el sistema esperaba al empezar el conteo, o null en conteos ciegos."""
     counted: float | None
     """Lo que se contó, o null si falta contarlo."""
     difference: float | None
-    """counted − expected, o null si falta contarlo."""
+    """counted − expected, o null si falta contarlo o en conteos ciegos."""
     counted_at: str | None
     """Cuándo se contó, o null."""
 
@@ -9269,6 +9273,8 @@ class SatDeclaration(TypedDict):
     """normal o complementary (complementaria)."""
     complementary_type: str | None
     """En una complementaria, su tipo como lo dice el SAT («Modificación de Obligaciones», «Obligación no presentada», «Dejar sin efecto obligación»). Se liga con la que corrige por source, year, month y period."""
+    form: Literal["provisional", "other_concepts", "income_accumulation", "border_region"] | None
+    """En las de dyp, la forma del servicio anterior en que el SAT la lista: provisional (provisional o definitiva de impuestos federales), other_concepts (otros conceptos), income_accumulation (opción de acumulación de ingresos de personas morales) o border_region (región fronteriza). null en monthly y annual."""
     operation_number: str
     """El número de operación que le dio el SAT."""
     payment_line: str | None
@@ -9284,7 +9290,7 @@ class SatDeclaration(TypedDict):
     total_due: float | None
     """El total a pagar, según el acuse."""
     sections: list[SatDeclarationSectionsItem]
-    """Las cifras de la declaración por impuesto (tax), cada una con su texto como lo imprime el SAT (label) y su valor. Vacío en las de Declaraciones y pagos (su PDF trae dos columnas que no se leen con certeza) o si el PDF aún no llega."""
+    """Las cifras de la declaración por impuesto (tax), cada una con su texto como lo imprime el SAT (label) y su valor. Vacío si el PDF aún no llega, o en una de Declaraciones y pagos con un formato de dos columnas que todavía no se lee con certeza."""
     receipt: SatDeclarationReceipt | None
     """Lo que dice el acuse: cada concepto con su cantidad a cargo y a pagar, el total, la línea de captura y su vigencia. null si el acuse aún no llega."""
     summary: SatDeclarationSummary
@@ -10484,7 +10490,7 @@ class StockLevel(TypedDict):
     """Lo apartado por cotizaciones aceptadas que no se han facturado."""
     available: float
     """on_hand menos reserved: lo que se puede vender."""
-    value: float
+    value: float | None
     """Lo que valen esas existencias a su costo, en pesos sin IVA."""
     average_cost: float | None
     """value / on_hand: el costo por unidad, o null sin existencias."""
@@ -10516,9 +10522,9 @@ class StockMovement(TypedDict):
     """sale (una factura), purchase (una compra), customer_return, supplier_return, adjustment, count (conteo físico), transfer_out, transfer_in, production_consumption (un componente que salió a producción), production_output (lo producido), initial, cost (un ajuste de costo) o reversal (deshace otro, como una factura cancelada)."""
     quantity: float
     """Cuánto entró (positivo) o salió (negativo)."""
-    unit_cost: float
+    unit_cost: float | None
     """El costo por unidad con que entró o salió, en pesos sin IVA."""
-    value: float
+    value: float | None
     """quantity × unit_cost: lo que cambió el valor del inventario."""
     lot: str | None
     """El lote o número de serie, o null."""
@@ -10565,7 +10571,7 @@ class StockAdjustment(TypedDict):
     """Su nota, o null."""
     status: Literal["applied", "pending", "rejected", "reversed"]
     """applied (ya movió existencias), pending (espera aprobación en la app), rejected o reversed (se deshizo)."""
-    value: float
+    value: float | None
     """Lo que vale lo que movió, en pesos sin IVA."""
     lines: list[StockAdjustmentLinesItem]
     """Lo que entró o salió de cada producto."""
@@ -16987,6 +16993,8 @@ class IepsCustomersQuartersItem(TypedDict):
     """Los clientes, el de más IEPS primero."""
     total: float
     """El IEPS de todos, en pesos."""
+    missing_fx: int
+    """Facturas en moneda extranjera sin tipo de cambio que no se sumaron; revise su XML antes de presentar la relación."""
 
 
 class IepsCustomers(TypedDict):

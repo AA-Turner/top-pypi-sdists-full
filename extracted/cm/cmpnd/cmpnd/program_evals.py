@@ -252,7 +252,6 @@ def push(
     lms: dict[str, Any] | None,
     *,
     api_key: str,
-    endpoint: str,
 ) -> ProgramEval:
     """Check ``evaluate``, create the eval on serve and upload its bundle."""
     checked = check_evaluate(evaluate)
@@ -268,7 +267,6 @@ def push(
         judges=judges,
         failure_score=checked.failure_score,
         api_key=api_key,
-        endpoint=endpoint,
     )
 
 
@@ -284,7 +282,6 @@ def publish(
     judges: dict[str, dict[str, Any]],
     failure_score: float,
     api_key: str,
-    endpoint: str,
 ) -> ProgramEval:
     """Create the eval on serve, upload its bundle and print each recorded judge."""
     created = api.post(
@@ -301,7 +298,7 @@ def publish(
     upload_url = created.get("upload_url")
     if not upload_url:
         raise _http.ApiError("serve did not return an upload_url for the eval bundle")
-    headers = {"Content-Type": "application/zip", **_http.upload_auth_headers(upload_url, endpoint, api_key)}
+    headers = {"Content-Type": "application/zip", **_http.upload_auth_headers(upload_url, api.endpoints, api_key)}
     with _http.new_client(timeout=api.configured_timeout()) as client:
         response = client.put(upload_url, content=bundle, headers=headers)
     if not response.is_success:

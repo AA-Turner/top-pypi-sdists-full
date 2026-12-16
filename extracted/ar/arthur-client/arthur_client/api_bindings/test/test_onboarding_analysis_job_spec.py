@@ -58,6 +58,9 @@ class TestOnboardingAnalysisJobSpec(unittest.TestCase):
                                 metric_name = '', 
                                 measures = '', )
                             ], )
+                    ],
+                eval_paths = [
+                    ''
                     ]
             )
         else:

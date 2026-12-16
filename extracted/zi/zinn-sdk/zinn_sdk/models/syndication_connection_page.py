@@ -23,7 +23,9 @@ class SyndicationConnectionPage:
         items (list[SyndicationConnection]):
         total (int):
         plan (SyndicationConnectionPagePlan | Unset): The org's Zinn® Social plan. source is plan, free, hosting (a
-            hosting customer on Free, 25% off paid plans), staff or none. channels_limit -1 is unlimited.
+            hosting customer on Free, 25% off paid plans), staff or none. channels_limit -1 is unlimited. workspaces_limit
+            is how many client workspaces (client orgs) the org's OWN plan sells: -1 unlimited, 0 none (Free, Creator and
+            Pro sell only the customer's own workspace); workspaces_used is how many are open.
     """
 
     items: list[SyndicationConnection]

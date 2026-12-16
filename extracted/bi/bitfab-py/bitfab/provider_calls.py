@@ -24,6 +24,11 @@ from typing import Any
 from urllib.parse import urlparse
 
 from bitfab import finalizers, subtree
+from bitfab.cache_write_tokens import (
+    anthropic_cache_write_tokens,
+    bedrock_cache_write_tokens,
+    openai_cache_write_tokens,
+)
 from bitfab.client_patching import (
     NODE_OMITS_CALL,
     NODE_RECORDS_CALL,
@@ -32,6 +37,7 @@ from bitfab.client_patching import (
     renamed,
     take_node_ownership,
 )
+from bitfab.shared_span_content import SharedSpanContent
 
 CREATE = "create"
 PARSE = "parse"
@@ -43,6 +49,16 @@ PATCHED_MARKER = "_bitfab_provider_call_patched"
 CALL_MARKER = "_bitfab_provider_call"
 OPENROUTER_HOSTNAME = "openrouter.ai"
 ANTHROPIC_HOSTNAME = "anthropic.com"
+OPENAI_HOSTNAME = "openai.com"
+AZURE_HOSTNAMES = (
+    "openai.azure.com",
+    "services.ai.azure.com",
+    "cognitiveservices.azure.com",
+)
+FIRST_AZURE_API_WITH_STREAM_USAGE = "2024-09-01-preview"
+AZURE_UNDATED_API = "v1"
+RAW_RESPONSE_HEADER = "x-stainless-raw-response"
+RAW_LINES_RESPONSE = "stream"
 RESPONSE_DONE_EVENTS = frozenset(
     {"response.completed", "response.incomplete", "response.failed"}
 )
@@ -75,6 +91,7 @@ class ProviderCall:
     stream_summary: Callable[[list[Any]], Any] | None = None
     always_streams: bool = False
     observe: Callable[[Any, StreamRecording], Any] | None = None
+    stream_request: Callable[[Any, Mapping[str, Any]], Mapping[str, Any]] | None = None
 
 
 @dataclass
@@ -109,13 +126,22 @@ class StreamRecording:
     spans: tuple[StreamSpan, ...]
     started_monotonic: float
     events: list[Any] = field(default_factory=list)
+    holds_usage_chunk: bool = False
     finished: bool = False
     outcome: StreamOutcome | None = None
     listeners: list[Callable[[StreamOutcome], None]] = field(default_factory=list)
     lock: threading.Lock = field(default_factory=threading.Lock)
 
-    def item(self, event: Any) -> None:
+    def item(self, event: Any) -> bool:
         self.events.append(event)
+        return not (self.holds_usage_chunk and _is_usage_only_chunk(event))
+
+    def requested(self, resource: Any) -> Mapping[str, Any]:
+        if self.call.stream_request is None:
+            return self.request
+        sent = self.call.stream_request(resource, self.request)
+        self.holds_usage_chunk = sent is not self.request
+        return sent
 
     def finish(self, error: BaseException | None) -> None:
         with self.lock:
@@ -270,8 +296,57 @@ def _is_openrouter_resource(resource: Any) -> bool:
     return _host_is(getattr(base_url, "host", None), OPENROUTER_HOSTNAME)
 
 
+def _azure_api_version(client: Any, base_url: Any) -> str:
+    version = getattr(client, "_api_version", None)
+    if isinstance(version, str) and version:
+        return version
+    return AZURE_UNDATED_API if "/openai/v1" in str(base_url) else ""
+
+
+def _asks_for_data_sources(request: Mapping[str, Any]) -> bool:
+    extra_body = request.get("extra_body")
+    return isinstance(extra_body, Mapping) and "data_sources" in extra_body
+
+
+def _sends_usage_on_request(resource: Any, request: Mapping[str, Any]) -> bool:
+    client = getattr(resource, "_client", None)
+    base_url = getattr(client, "base_url", None)
+    host = getattr(base_url, "host", None)
+    if _host_is(host, OPENAI_HOSTNAME):
+        return True
+    return (
+        any(_host_is(host, hostname) for hostname in AZURE_HOSTNAMES)
+        and _azure_api_version(client, base_url) >= FIRST_AZURE_API_WITH_STREAM_USAGE
+        and not _asks_for_data_sources(request)
+    )
+
+
 def _any_resource(_resource: Any) -> bool:
     return True
+
+
+def _reads_raw_lines(request: Mapping[str, Any]) -> bool:
+    headers = request.get("extra_headers")
+    return isinstance(headers, Mapping) and any(
+        str(name).lower() == RAW_RESPONSE_HEADER and value == RAW_LINES_RESPONSE
+        for name, value in headers.items()
+    )
+
+
+def _with_stream_usage(resource: Any, request: Mapping[str, Any]) -> Mapping[str, Any]:
+    options = request.get("stream_options")
+    given = options if isinstance(options, Mapping) else {}
+    if (
+        "include_usage" in given
+        or not _sends_usage_on_request(resource, request)
+        or _reads_raw_lines(request)
+    ):
+        return request
+    return {**request, "stream_options": {**given, "include_usage": True}}
+
+
+def _is_usage_only_chunk(chunk: Any) -> bool:
+    return _field(chunk, "choices") == [] and _field(chunk, "usage") is not None
 
 
 def _is_chat_completion(response: Any) -> bool:
@@ -293,6 +368,7 @@ def _chat_completion_usage(request: Mapping[str, Any], response: Any) -> dict[st
             "cachedInputTokens": _number(
                 _field(_field(usage, "prompt_tokens_details"), "cached_tokens")
             ),
+            **openai_cache_write_tokens(usage),
             "reasoningTokens": _number(
                 _field(_field(usage, "completion_tokens_details"), "reasoning_tokens")
             ),
@@ -406,11 +482,38 @@ def _anthropic_usage(request: Mapping[str, Any], response: Any) -> dict[str, Any
             "inputTokens": _sum_tokens(uncached, cache_read, cache_creation),
             "outputTokens": _number(_field(usage, "output_tokens")),
             "cachedInputTokens": cache_read,
+            **anthropic_cache_write_tokens(usage),
         }
     )
 
 
-def _anthropic_stream_summary(events: list[Any]) -> Any:
+def bedrock_token_usage(response: Any) -> dict[str, Any] | None:
+    usage = _field(response, "usage")
+    uncached = _number(_field(usage, "inputTokens"))
+    if uncached is None:
+        return None
+    cache_read = _number(_field(usage, "cacheReadInputTokens"))
+    return _present(
+        {
+            "inputTokens": _sum_tokens(
+                uncached, cache_read, _number(_field(usage, "cacheWriteInputTokens"))
+            ),
+            "outputTokens": _number(_field(usage, "outputTokens")),
+            "cachedInputTokens": cache_read,
+            **bedrock_cache_write_tokens(usage),
+        }
+    )
+
+
+def openai_stream_usage(events: list[Any]) -> dict[str, Any] | None:
+    for event in reversed(events):
+        usage = _field(event, "usage") or _field(_field(event, "response"), "usage")
+        if usage is not None:
+            return {"usage": usage}
+    return None
+
+
+def anthropic_stream_summary(events: list[Any]) -> Any:
     start = next(
         (event for event in events if _field(event, "type") == "message_start"), None
     )
@@ -458,6 +561,7 @@ def _openai_responses_usage(
             "cachedInputTokens": _number(
                 _field(_field(usage, "input_tokens_details"), "cached_tokens")
             ),
+            **openai_cache_write_tokens(usage),
             "reasoningTokens": _number(
                 _field(_field(usage, "output_tokens_details"), "reasoning_tokens")
             ),
@@ -532,6 +636,17 @@ def _snake_or_camel_field(value: Any, name: str) -> Any:
     return found if found is not None else _field(value, _camel_case(name))
 
 
+def anthropic_token_usage(response: Any) -> dict[str, Any] | None:
+    usage = _field(response, "usage")
+    if not isinstance(usage, Mapping) or _number(usage.get("input_tokens")) is None:
+        return None
+    if not {"cache_read_input_tokens", "cache_creation_input_tokens"} & usage.keys():
+        return None
+    tokens = _anthropic_usage({}, response)
+    tokens.pop("model", None)
+    return tokens
+
+
 def gemini_token_usage(response: Any) -> dict[str, Any] | None:
     usage = _snake_or_camel_field(response, "usage_metadata")
     if usage is None:
@@ -583,6 +698,10 @@ def _gemini_embedding_usage(
     input_tokens = _sum_tokens(
         *(_gemini_embedding_token_count(embedding) for embedding in embeddings)
     )
+    if input_tokens is None:
+        input_tokens = _number(
+            _field(_field(response, "usage_metadata"), "prompt_token_count")
+        )
     return _present(
         {
             "model": _gemini_model(request, response),
@@ -614,8 +733,8 @@ def _observed_iterator(iterator: Any, recording: StreamRecording) -> Iterator[An
     error: BaseException | None = None
     try:
         for item in iterator:
-            recording.item(item)
-            yield item
+            if recording.item(item):
+                yield item
     except GeneratorExit:
         raise
     except BaseException as raised:
@@ -631,8 +750,8 @@ async def _observed_async_iterator(
     error: BaseException | None = None
     try:
         async for item in iterator:
-            recording.item(item)
-            yield item
+            if recording.item(item):
+                yield item
     except GeneratorExit:
         raise
     except BaseException as raised:
@@ -748,6 +867,7 @@ def _stream_outcome(
 
 
 def _emit_stream(recording: StreamRecording, outcome: StreamOutcome) -> None:
+    shared_content = SharedSpanContent() if len(recording.spans) > 1 else None
     for span in recording.spans:
         try:
             span.session.emit(
@@ -762,6 +882,7 @@ def _emit_stream(recording: StreamRecording, outcome: StreamOutcome) -> None:
                 span_type="llm",
                 contexts=outcome.contexts,
                 prompt=outcome.prompt,
+                shared_content=shared_content,
             )
         finally:
             _trace_completion(span.session).end(span.session.trace_id, span.span_id)
@@ -838,7 +959,9 @@ def _streamed_call(
         async def async_run(resource: Any, *args: Any, **kwargs: Any) -> Any:
             recording = _start_recording(call, span_name, kwargs, node_owned)
             try:
-                returned = await original(resource, *args, **kwargs)
+                returned = await original(
+                    resource, *args, **recording.requested(resource)
+                )
             except BaseException as error:
                 recording.finish(error)
                 raise
@@ -850,7 +973,7 @@ def _streamed_call(
     def run(resource: Any, *args: Any, **kwargs: Any) -> Any:
         recording = _start_recording(call, span_name, kwargs, node_owned)
         try:
-            returned = original(resource, *args, **kwargs)
+            returned = original(resource, *args, **recording.requested(resource))
         except BaseException as error:
             recording.finish(error)
             raise
@@ -871,7 +994,12 @@ OPENROUTER = ProviderCall(
     stream_summary=_chat_stream_summary,
 )
 
-OPENAI_CHAT = dataclasses.replace(OPENROUTER, provider="openai", handles=_any_resource)
+OPENAI_CHAT = dataclasses.replace(
+    OPENROUTER,
+    provider="openai",
+    handles=_any_resource,
+    stream_request=_with_stream_usage,
+)
 
 OPENROUTER_EMBEDDINGS = ProviderCall(
     provider="openrouter",
@@ -906,7 +1034,7 @@ ANTHROPIC = ProviderCall(
     is_response=_is_anthropic_message,
     prompt=_anthropic_prompt,
     usage=_anthropic_usage,
-    stream_summary=_anthropic_stream_summary,
+    stream_summary=anthropic_stream_summary,
 )
 
 OPENAI_RESPONSES = ProviderCall(

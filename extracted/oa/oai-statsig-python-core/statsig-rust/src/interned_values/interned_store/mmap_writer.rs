@@ -9,8 +9,6 @@ use std::{
 
 use ahash::AHashSet;
 use rkyv::ser::{Positional, allocator::Arena, writer::IoWriter};
-#[cfg(unix)]
-use std::os::unix::fs::PermissionsExt;
 use tokio::sync::Mutex;
 
 use crate::{
@@ -30,6 +28,7 @@ use crate::{
         SpecsBody, SpecsInfo, SpecsSyncTrigger, StatsigHttpSpecsAdapter,
         remote_config_value_hydrator::{
             MmapRemoteValueProof, StoreHydrationOptions, VerifiedRemoteValue,
+            full_response_may_have_remote_values,
         },
     },
     specs_response::{
@@ -49,7 +48,7 @@ use super::{
     IMMORTAL_DATA, MmapProjectId, MutableData, TAG, mmap_lock_path_for_sdk_key,
     mmap_manifest::{
         direct::{self, StagedArchive},
-        retire_v2_files, stage_mmap_manifest,
+        finish_mmap_temp_file, new_mmap_temp_file, retire_v2_files, stage_mmap_manifest,
     },
     mmap_manifest_path_for_sdk_key, mmap_v2_path_for_sdk_key, take_mutable_data,
 };
@@ -117,7 +116,7 @@ pub(super) async fn fetch_and_write_mmap(
             specs_info.lcut = Some(previous.lcut);
             specs_info.checksum = previous.checksum.clone();
         }
-        let response = adapter
+        let mut response = adapter
             .fetch_specs(specs_info, SpecsSyncTrigger::Manual, SpecsBody::Optional)
             .await
             .map_err(StatsigErr::NetworkError)?;
@@ -134,12 +133,24 @@ pub(super) async fn fetch_and_write_mmap(
         // V2 graph construction consumes the intern tables. V3-only writes
         // must discard their weak entries too, including on error or cancellation.
         let _clear = direct.then(|| ClearWriterInterns);
+        let archive = if direct
+            && plan.previous_v3.is_some()
+            && full_response_may_have_remote_values(&mut response.data)?
+        {
+            direct::WriterArchive::open(sdk_key).unwrap_or_else(|err| {
+                log_d!(TAG, "Cannot open previous V3 snapshot: {}", err);
+                None
+            })
+        } else {
+            None
+        };
         match hydrate_and_resolve_mmap_response(
             adapter,
             response.data,
             &response.request_url,
             project,
             plan.cursor.as_ref(),
+            archive,
             direct,
         )
         .await?
@@ -198,13 +209,14 @@ impl Drop for ClearWriterInterns {
     }
 }
 
-// Own the source response and adapter so both are dropped before archive construction.
+// Drop the source response, adapter and previous mappings before staging the new archive.
 async fn hydrate_and_resolve_mmap_response(
     adapter: StatsigHttpSpecsAdapter,
     mut data: ResponseData,
     source_url: &str,
     project: MmapProjectId,
     previous: Option<&MmapSyncCursor>,
+    archive: Option<direct::WriterArchive>,
     direct: bool,
 ) -> Result<Option<(MmapResolvedUpdate, VerifiedRemoteConfigValues)>, StatsigErr> {
     let parse_options = if direct {
@@ -212,9 +224,18 @@ async fn hydrate_and_resolve_mmap_response(
     } else {
         SpecsResponseParseOptions::preserving_session_update_mode()
     };
-    let hydration_options = StoreHydrationOptions::new(source_url, project)
+    let mut hydration_options = StoreHydrationOptions::new(source_url, project)
         .with_sync_trigger(Some(SpecsSyncTrigger::Manual))
         .with_parse_options(parse_options);
+    let published_values = archive.as_ref().and_then(|archive| {
+        archive
+            .index()
+            .inspect_err(|err| {
+                log_d!(TAG, "Cannot reuse published remote values: {}", err);
+            })
+            .ok()
+    });
+    hydration_options.published_values = published_values.as_ref();
     let (specs, verified) = if is_compressed_protobuf_response(&data) {
         hydrate_protobuf_mmap_response(&adapter, &mut data, hydration_options).await?
     } else {
@@ -375,23 +396,8 @@ fn serialize_mmap_to_temp_file(
 ) -> Result<(tempfile::NamedTempFile, usize), StatsigErr> {
     let mut file = new_mmap_temp_file(path)?;
     let bytes_written = serialize(&mmap_data, file.as_file_mut())?;
-    #[cfg(unix)]
-    file.as_file()
-        .set_permissions(std::fs::Permissions::from_mode(0o644))
-        .map_err(|error| StatsigErr::FileError(error.to_string()))?;
-    file.as_file()
-        .sync_all()
-        .map_err(|error| StatsigErr::FileError(error.to_string()))?;
+    finish_mmap_temp_file(&file)?;
     Ok((file, bytes_written))
-}
-
-fn new_mmap_temp_file(path: &Path) -> Result<tempfile::NamedTempFile, StatsigErr> {
-    let parent = path
-        .parent()
-        .ok_or_else(|| StatsigErr::FileError("Mmap path has no parent".to_string()))?;
-    create_dir_all(parent).map_err(|error| StatsigErr::FileError(error.to_string()))?;
-    tempfile::NamedTempFile::new_in(parent)
-        .map_err(|error| StatsigErr::FileError(error.to_string()))
 }
 
 fn commit_mmap_temp_file(file: tempfile::NamedTempFile, path: &Path) -> Result<File, StatsigErr> {

@@ -29,7 +29,7 @@ if TYPE_CHECKING:
 
 from river_client.renderers import Message
 
-from .config import _integer
+from .config import Budget, _integer
 
 
 def _schema(annotation):
@@ -278,6 +278,17 @@ class Env:
     async def reset(self, row) -> list[Message]:
         """Return the initial conversation messages for a dataset row."""
         raise NotImplementedError
+
+    def budget_for(self, row) -> Budget | None:
+        """Return a per-row ``Budget`` override, or ``None`` for the engine's budget.
+
+        Overrides may tighten limits for a specific row (for example, shorter
+        turn or generation budgets in a mixed multi-environment workload).
+        ``max_context_tokens``, ``max_generated_tokens``, and ``segment_tokens``
+        must not exceed the engine's ``Budget`` ceilings, and ``max_images``
+        cannot relax an engine ceiling.
+        """
+        return None
 
     async def reward(self, traj, row) -> float:
         """Return the final reward for a completed trajectory."""

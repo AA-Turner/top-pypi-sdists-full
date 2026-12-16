@@ -78,6 +78,8 @@ class WorkflowActionExecutor(ActionExecutor, PendingLLMActionExecutor, Completio
     purpose in Workflow code just before each model call is scheduled, after the
     checks that can refuse it, also while Workflow code replays, so a listener that
     keeps state rebuilds it; one that raises is logged and never changes the call.
+    ``on_model_call_returned`` is called the same way when the call's activity returns
+    a result, with the Turn id and how long its last attempt ran in the activity.
     """
 
     def __init__(
@@ -102,9 +104,11 @@ class WorkflowActionExecutor(ActionExecutor, PendingLLMActionExecutor, Completio
         completion_policy: CompletionRequestPolicy = DEFAULT_COMPLETION_REQUEST_POLICY,
         compaction: CompactionRoute | None = None,
         on_model_call_scheduled: Callable[[str | None, CompletionPurpose], None] | None = None,
+        on_model_call_returned: Callable[[str | None, float], None] | None = None,
     ) -> None:
         self._completion = completion
         self._on_model_call_scheduled = on_model_call_scheduled
+        self._on_model_call_returned = on_model_call_returned
         self._compaction = compaction
         self._completion_http_headers = (
             dict(completion_http_headers) if completion_http_headers is not None else None
@@ -354,6 +358,7 @@ class WorkflowActionExecutor(ActionExecutor, PendingLLMActionExecutor, Completio
                         }
                     )
             started = activity_result.started_history_tasks
+            self._model_call_returned(pending.action.turn_id, activity_result.duration_seconds)
         except StreamStalledError as error:
             # Outside Temporal, the activity wrapper re-raises the last attempt's error.
             return _stream_timeout_result(pending, str(error), completion_events)
@@ -393,6 +398,16 @@ class WorkflowActionExecutor(ActionExecutor, PendingLLMActionExecutor, Completio
             completion_history=completion_history,
             completion_history_mode=activity_result.completion_history_mode,
         )
+
+    def _model_call_returned(self, turn_id: str | None, duration_seconds: float | None) -> None:
+        if self._on_model_call_returned is None or duration_seconds is None:
+            return
+        try:
+            self._on_model_call_returned(turn_id, duration_seconds)
+        except Exception as error:
+            logger.warning(
+                "Model call listener failed", turn_id=turn_id, error_type=type(error).__name__
+            )
 
     def _model_call_scheduled(self, turn_id: str | None, purpose: CompletionPurpose) -> None:
         if self._on_model_call_scheduled is None:

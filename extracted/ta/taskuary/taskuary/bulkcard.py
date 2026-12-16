@@ -50,7 +50,7 @@ def _push(store, st: dict) -> None:
 def pressed(r: dict) -> list:
     "What a press on this row does - the act, its words, where they go and what rides with them: what his press covers (run)."
     from . import verdicts
-    return [r.get('Kind'), r.get('TaskId'), r.get('MessageId'), r.get('DraftText'), verdicts.content_envelope(r)]
+    return [r.get('Kind'), r.get('TaskId'), r.get('MessageId'), r.get('AnswersMid'), r.get('DraftText'), verdicts.content_envelope(r)]
 
 
 def _went(out: dict) -> str:
@@ -91,7 +91,8 @@ def run(store, key: str, skip=(), actor: str = 'owner', wait: bool = False, draw
         # could rewrite who a row not yet sent goes to, or what it says, after the press. A row that differs then is not done
         shown = {r['ReviewId']: pressed(r) for r in todo}
         # ...and HIS PRESS IS FOR THE ROWS AS HIS CARD DREW THEM (red team round 7): one changed between the draw and the press is not his
-        stale = {r['ReviewId'] for r in todo if unlike_drawn(store, r, (drawn or {}).get(str(r['ReviewId'])))}
+        stale = {r['ReviewId'] for r in todo if (drawn and str(r['ReviewId']) not in drawn)
+                 or unlike_drawn(store, r, (drawn or {}).get(str(r['ReviewId'])))}
         # ...the run is its card's row's from here (cardrow.run_set) - a card not yet in his chat is put there first, as any read would put it
         mine = tid and cardrow.run_set(store, tid, first, cardrow.RUNNING)
         if tid and not mine:
@@ -229,8 +230,11 @@ def answer(store, rids) -> dict | None:
     for r in rs:
         v = card.view(store, r); said = cut(f"{name(r)}: {v['words']}", 400)
         if fs := card.facts(store, r['ReviewId']): said += f" Taskuary changed: {'; '.join(fs)}"      # ...whole, beside the cut (agenttools.came's)
-        if v['state'] == 'done' and v['verb'] != 'no': res.append({'done': said}); continue
-        bad.append(name(r)); res.append({'not_done': said, 'next': WAITS if v['state'] in ('pending', 'pressed') else HIS_NO if v['state'] == 'done' else AGAIN})
+        state = card.result_state(r)
+        if state == 'done': res.append({'done': said}); continue
+        next_ = {'pending': WAITS, 'declined': HIS_NO, 'unconfirmed': card.CHECK_OUTCOME,
+                 'pressed': 'execution in progress', 'handed': 'approved, awaiting execution'}.get(state, AGAIN)
+        bad.append(name(r)); res.append({'not_done': said, 'next': next_})
     n, k = len(rs), len(rs) - len(bad)
     return {**({'done': f'{k} of {n} done'} if k else {}),
             **({'not_done': cut(f"{len(bad)} of {n} not done: {'; '.join(bad)}", 400), 'next': 'each one\'s own result says why, and its way on'} if bad else {}),

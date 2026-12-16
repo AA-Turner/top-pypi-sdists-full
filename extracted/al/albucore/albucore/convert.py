@@ -24,6 +24,8 @@ _MIN_IMAGE_NDIM = 3
 _FLOAT16_MAX = 65_504
 
 
+# upstream: ashvardanian/NumKong#315 (open; PR #376 closed, none open): remove if a release ships a fused mixed-dtype
+# affine.
 def _quantize_uint8_numkong(
     img: NDArray[np.float32],
     max_value: float,
@@ -68,6 +70,8 @@ def _convert_float_to_uint8(
         and img.flags.c_contiguous
         and (out is None or out.flags.c_contiguous)
     ):
+        # upstream: opencv/opencv#31625 (open; draft PR #31628): remove the float32 widening when the minimum OpenCV in
+        # pyproject.toml ships #31628.
         if img.dtype == np.float16 and abs(scale) > _FLOAT16_MAX:
             # OpenCV casts the scale to half, where it overflows to inf and saturates every nonzero pixel.
             img = _cast_float_numpy(img, np.dtype(np.float32), out=None)
@@ -106,7 +110,8 @@ def _convert_dtype_torch(
             if out is None or working_dtype != torch_dtype or (torch_dtype == torch.float16 and not out.is_contiguous())
             else out.copy_(img)
         )
-        normalized.div_(divisor)
+        if divisor != 1:
+            normalized.div_(divisor)
         if out is None and working_dtype != torch_dtype:
             normalized = normalized.to(torch_dtype)
         return normalized if out is None or normalized is out else out.copy_(normalized)
@@ -123,9 +128,13 @@ def _convert_dtype_torch(
         with np.errstate(over="ignore", invalid="ignore"):
             half_scale = np.float16(scale)
         if np.isfinite(half_scale) and float(half_scale) == float(scale):
-            rounded = torch.round(img * float(half_scale)).clamp_(0.0, 255.0)
+            rounded = (img * float(half_scale)).round_().clamp_(0.0, 255.0)
             return rounded.to(torch.uint8) if out is None else out.copy_(rounded)
-    rounded = torch.round(img.to(torch.float32) * scale).clamp_(0.0, 255.0)
+    if img.dtype == torch.float32:
+        rounded = (img * scale).round_().clamp_(0.0, 255.0)
+    else:
+        rounded = img.to(torch.float32)
+        rounded.mul_(scale).round_().clamp_(0.0, 255.0)
     return rounded.to(torch.uint8) if out is None else out.copy_(rounded)
 
 

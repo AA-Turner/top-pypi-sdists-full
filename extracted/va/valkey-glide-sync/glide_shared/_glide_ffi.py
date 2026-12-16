@@ -86,18 +86,18 @@ class _GlideFFI:
 
             typedef struct CommandResponse {
                 int response_type;
-                long int_value;
+                int64_t int_value;
                 double float_value;
                 bool bool_value;
                 char* string_value;
-                long string_value_len;
+                int64_t string_value_len;
                 struct CommandResponse* array_value;
-                long array_value_len;
+                int64_t array_value_len;
                 struct CommandResponse* map_key;
                 struct CommandResponse* map_value;
                 struct CommandResponse* sets_value;
-                long sets_value_len;
-                void* user_data;
+                int64_t sets_value_len;
+                void* arena_ptr;
             } CommandResponse;
 
             typedef struct {
@@ -118,6 +118,18 @@ class _GlideFFI:
             CommandResult* command(
                 const void* client_adapter_ptr,
                 uintptr_t channel,
+                int command_type,
+                unsigned long arg_count,
+                const size_t *args,
+                const unsigned long* args_len,
+                const unsigned char* route_bytes,
+                size_t route_bytes_len,
+                uint64_t span_ptr
+            );
+
+            CommandResult* command_with_partial_results(
+                const void* client_adapter_ptr,
+                uintptr_t request_id,
                 int command_type,
                 unsigned long arg_count,
                 const size_t *args,
@@ -406,16 +418,16 @@ class _GlideFFI:
 
             // ============== STATISTICS ==============
             typedef struct {
-                unsigned long total_connections;
-                unsigned long total_clients;
-                unsigned long total_values_compressed;
-                unsigned long total_values_decompressed;
-                unsigned long total_original_bytes;
-                unsigned long total_bytes_compressed;
-                unsigned long total_bytes_decompressed;
-                unsigned long compression_skipped_count;
-                unsigned long subscription_out_of_sync_count;
-                unsigned long subscription_last_sync_timestamp;
+                uint64_t total_connections;
+                uint64_t total_clients;
+                uint64_t total_values_compressed;
+                uint64_t total_values_decompressed;
+                uint64_t total_original_bytes;
+                uint64_t total_bytes_compressed;
+                uint64_t total_bytes_decompressed;
+                uint64_t compression_skipped_count;
+                uint64_t subscription_out_of_sync_count;
+                uint64_t subscription_last_sync_timestamp;
             } Statistics;
 
             Statistics get_statistics();
@@ -466,6 +478,12 @@ class _GlideFFI:
             bool rdma_checksum(const uint8_t* data, size_t length, uint32_t* out);
 
             RdmaRegistration* register_rdma_region(
+                const void* client_adapter_ptr,
+                uint8_t* memory,
+                size_t length
+            );
+
+            RdmaRegistration* register_rdma_cuda_region(
                 const void* client_adapter_ptr,
                 uint8_t* memory,
                 size_t length
@@ -522,14 +540,13 @@ class _GlideFFI:
             );
             int64_t glide_pool_try_acquire(uint64_t pool_id);
             int64_t glide_pool_acquire_blocking(uint64_t pool_id, uint64_t timeout_ms);
-            int32_t glide_pool_release(uint64_t pool_id, uint64_t client_id);
+            int32_t glide_pool_release(uint64_t pool_id, uint64_t lease_id);
             int32_t glide_pool_destroy(uint64_t pool_id);
-            size_t glide_pool_get_client_ptr(uint64_t client_id);
-            int32_t glide_pool_set_pipe_client_id(uint64_t client_id, uint64_t pipe_client_id);
+            size_t glide_pool_lease_client(uint64_t pool_id, uint64_t lease_id, uint64_t *client_id_out);
+            void glide_pool_release_client_ref(size_t adapter_ptr);
             typedef enum {
                 Read = 0,
-                UnknownPool = 1,
-                LockHeld = 2
+                UnknownPool = 1
             } PoolMetricsStatus;
             typedef struct {
                 PoolMetricsStatus status;
@@ -563,12 +580,6 @@ class _GlideFFI:
                 uint64_t scope_id,
                 const uint8_t* command_ptr,
                 size_t command_len
-            );
-            void glide_scope_prewarm(
-                uint64_t client_id,
-                const uint8_t* connection_request_ptr,
-                size_t connection_request_len,
-                uint32_t min_idle
             );
             """)
 

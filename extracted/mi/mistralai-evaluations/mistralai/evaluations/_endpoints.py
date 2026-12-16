@@ -4,6 +4,7 @@ from typing import Any
 from urllib.parse import quote, urlencode
 
 from mistralai.evaluations._api import _ObservabilityAPI
+from mistralai.evaluations._run_url import build_run_url_from_refs
 from mistralai.evaluations.api_models import (
     AddEvaluatorsRequest,
     BulkCreateInputRecordsRequest,
@@ -139,11 +140,15 @@ class _ObservabilityEndpoints:
             f"/evaluations_v2/{evaluation_slug}/runs",
             request.model_dump(mode="json", exclude_none=True),
         )
-        return EvaluationRunCreationResponse.model_validate(response)
+        run = EvaluationRunCreationResponse.model_validate(response)
+        run.run_url = build_run_url_from_refs(self._api.console_base_url, run)
+        return run
 
-    async def get_run(self, run_id: str) -> EvaluationRunResponse:
+    async def get_run(self, run_id: str) -> EvaluationRunWithRefsResponse:
         response = await self._api.get(f"/evaluation-runs_v2/{run_id}")
-        return EvaluationRunResponse.model_validate(response)
+        run = EvaluationRunWithRefsResponse.model_validate(response)
+        run.run_url = build_run_url_from_refs(self._api.console_base_url, run)
+        return run
 
     async def get_run_with_refs(self, run_id: str) -> EvaluationRunWithRefsResponse | None:
         # The cross-evaluation search is the one read that returns a run with its evaluation and project

@@ -5,7 +5,7 @@ import time
 import json
 from aiohttp import ClientSession, BaseConnector
 from urllib.parse import quote
-from typing import List, Dict
+from typing import Optional, List, Dict
 
 try:
     from bs4 import BeautifulSoup
@@ -33,7 +33,7 @@ BAD_IMAGES = [
 
 
 def create_session(
-    cookies: Dict[str, str], proxy: str = None, connector: BaseConnector = None
+    cookies: Dict[str, str], proxy: Optional[str] = None, connector: Optional[BaseConnector] = None
 ) -> ClientSession:
     """
     Creates a new client session with specified cookies and headers.
@@ -129,15 +129,15 @@ async def create_images(
                 await asyncio.sleep(1)
             else:
                 break
-    error = None
+    error_message: Optional[str] = None
     try:
-        error = json.loads(text).get("errorMessage")
+        error_message = json.loads(text).get("errorMessage")
     except Exception:
         pass
-    if error == "Pending":
+    if error_message == "Pending":
         raise RuntimeError("Prompt is been blocked")
-    elif error:
-        raise RuntimeError(error)
+    elif error_message:
+        raise RuntimeError(error_message)
     return read_images(text)
 
 

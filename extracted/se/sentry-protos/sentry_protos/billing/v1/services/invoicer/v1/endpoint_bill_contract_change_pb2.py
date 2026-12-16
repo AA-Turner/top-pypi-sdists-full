@@ -22,12 +22,13 @@ _runtime_version.ValidateProtobufRuntimeVersion(
 _sym_db = _symbol_database.Default()
 
 
+from google.protobuf import timestamp_pb2 as google_dot_protobuf_dot_timestamp__pb2
 from sentry_protos.billing.v1.common.v1 import pending_change_pb2 as sentry__protos_dot_billing_dot_v1_dot_common_dot_v1_dot_pending__change__pb2
 from sentry_protos.billing.v1.common.v1 import stripe_verification_pb2 as sentry__protos_dot_billing_dot_v1_dot_common_dot_v1_dot_stripe__verification__pb2
 from sentry_protos.billing.v1.services.contract.v1 import invoice_pb2 as sentry__protos_dot_billing_dot_v1_dot_services_dot_contract_dot_v1_dot_invoice__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\nQsentry_protos/billing/v1/services/invoicer/v1/endpoint_bill_contract_change.proto\x12-sentry_protos.billing.v1.services.invoicer.v1\x1a\x37sentry_protos/billing/v1/common/v1/pending_change.proto\x1a<sentry_protos/billing/v1/common/v1/stripe_verification.proto\x1a;sentry_protos/billing/v1/services/contract/v1/invoice.proto\"\xe3\x01\n\x19\x42illContractChangeRequest\x12\x13\n\x0b\x63ontract_id\x18\x01 \x01(\x04\x12V\n\nline_items\x18\x02 \x03(\x0b\x32>.sentry_protos.billing.v1.services.contract.v1.InvoiceLineItemB\x02\x18\x01\x12\x41\n\x06\x63hange\x18\x03 \x01(\x0b\x32\x31.sentry_protos.billing.v1.common.v1.PendingChange\x12\x16\n\x0estart_new_term\x18\x04 \x01(\x08\"~\n\x1a\x42illContractChangeResponse\x12\x12\n\ninvoice_id\x18\x01 \x01(\x04\x12L\n\x0cverification\x18\x02 \x01(\x0b\x32\x36.sentry_protos.billing.v1.common.v1.StripeVerificationb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\nQsentry_protos/billing/v1/services/invoicer/v1/endpoint_bill_contract_change.proto\x12-sentry_protos.billing.v1.services.invoicer.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x37sentry_protos/billing/v1/common/v1/pending_change.proto\x1a<sentry_protos/billing/v1/common/v1/stripe_verification.proto\x1a;sentry_protos/billing/v1/services/contract/v1/invoice.proto\"\x9f\x02\n\x19\x42illContractChangeRequest\x12\x13\n\x0b\x63ontract_id\x18\x01 \x01(\x04\x12V\n\nline_items\x18\x02 \x03(\x0b\x32>.sentry_protos.billing.v1.services.contract.v1.InvoiceLineItemB\x02\x18\x01\x12\x41\n\x06\x63hange\x18\x03 \x01(\x0b\x32\x31.sentry_protos.billing.v1.common.v1.PendingChange\x12\x16\n\x0estart_new_term\x18\x04 \x01(\x08\x12:\n\x16override_term_start_ts\x18\x05 \x01(\x0b\x32\x1a.google.protobuf.Timestamp\"~\n\x1a\x42illContractChangeResponse\x12\x12\n\ninvoice_id\x18\x01 \x01(\x04\x12L\n\x0cverification\x18\x02 \x01(\x0b\x32\x36.sentry_protos.billing.v1.common.v1.StripeVerificationb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -36,8 +37,8 @@ if not _descriptor._USE_C_DESCRIPTORS:
   DESCRIPTOR._loaded_options = None
   _globals['_BILLCONTRACTCHANGEREQUEST'].fields_by_name['line_items']._loaded_options = None
   _globals['_BILLCONTRACTCHANGEREQUEST'].fields_by_name['line_items']._serialized_options = b'\030\001'
-  _globals['_BILLCONTRACTCHANGEREQUEST']._serialized_start=313
-  _globals['_BILLCONTRACTCHANGEREQUEST']._serialized_end=540
-  _globals['_BILLCONTRACTCHANGERESPONSE']._serialized_start=542
-  _globals['_BILLCONTRACTCHANGERESPONSE']._serialized_end=668
+  _globals['_BILLCONTRACTCHANGEREQUEST']._serialized_start=346
+  _globals['_BILLCONTRACTCHANGEREQUEST']._serialized_end=633
+  _globals['_BILLCONTRACTCHANGERESPONSE']._serialized_start=635
+  _globals['_BILLCONTRACTCHANGERESPONSE']._serialized_end=761
 # @@protoc_insertion_point(module_scope)

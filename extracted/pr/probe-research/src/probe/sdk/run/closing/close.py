@@ -13,7 +13,7 @@ from ...artifact.storage_handlers import multipart as _multipart
 from ...capture import outputs as _outputs
 from ..launch import preempt as _preempt
 from ..losses import LossKind, render_finish_lines, to_finish_lines
-from .pod_spill import SPILL_SECONDS, UNLISTED_DETAIL, send_run_spill
+from .pod_spill import SPILL_SECONDS, UNLISTED_DETAIL, get_run_queue, send_run_spill
 from ...delivery.journal.flusher import flush_journal
 from ...delivery.outbox.waiter.outcome import SET_ASIDE_WHY
 
@@ -106,14 +106,12 @@ class CloseMixin:
                     # queued every write (review of #2016), or under
                     # contention spent it all WAITING and left the drain no
                     # reserve at all (review of the read/write capture flake).
-                    _inputs.finalize(
-                        self._client,
-                        self.id,
-                        wait_s=min(
-                            _inputs.FINISH_WAIT_S,
-                            0.5 * max(0.0, finalize_ceiling - time.monotonic()),
-                        ),
-                    )
+                    # On the home's helper: its spool is in the home, and one that stopped answering skips it.
+                    from ...delivery.sink import get_state_folder, run_on_home
+
+                    wait_s = min(_inputs.FINISH_WAIT_S, 0.5 * max(0.0, finalize_ceiling - time.monotonic()))
+                    run_on_home(lambda: _inputs.finalize(self._client, self.id, wait_s=wait_s), None,
+                                get_state_folder(), bound=wait_s)
             except Exception:  # noqa: BLE001 -- lineage evidence never gates a close
                 pass
             # Stop the hardware collector first: its final windows emit (or drop —
@@ -497,7 +495,11 @@ class CloseMixin:
             status, ended_at=_now(), summary=close_summary, sync=True, strict=False
         )
         spill = None
-        if lost_with != SERVICE_STOPS_WITH_JOB and undelivered:
+        try:  # `probe outbox pause` holds every write here: the spill must not send them around it
+            is_paused = bool(undelivered) and self._client.journal.paused
+        except Exception:  # noqa: BLE001 -- unreadable: as not paused, as the drain reads it
+            is_paused = False
+        if lost_with != SERVICE_STOPS_WITH_JOB and undelivered and not is_paused:
             if spill_deadline is None:
                 spill_deadline = preempted.deadline if preempted is not None else time.monotonic() + SPILL_SECONDS
             spill = send_run_spill(self, spill_deadline)
@@ -509,18 +511,25 @@ class CloseMixin:
             if not self._has_own_finish():  # counted after the close's report went: post the new total (PR19)
                 self._post_losses_onto_run(to_finish_lines(self.losses.get_losses()))
         on_sigterm = " on SIGTERM" if preempted is not None else ""
+        folder = get_run_queue(self)
         if warning is None and result is None:
             # It fell open into the same outbox: the close goes with the machine too.
             warning = (f"probe: run {self.id} could not be closed{on_sigterm}: the server did not take its close, so "
-                       f"it and {undelivered} write(s) are lost with this machine (the outbox is on {lost_with}, which "
-                       "goes with this machine); the server marks the run crashed once it goes quiet.")
+                       f"it and {undelivered} write(s) are lost with this machine (they stay in {folder}, on "
+                       f"{lost_with}, which goes with this machine); the server marks the run crashed once it goes quiet.")
         # A server still storing the run's data keeps the close and ends the run once it is stored (I15d).
         ended = (f"sent its close ({status}){on_sigterm}; the server ends it once its data is stored,"
                  if is_close_kept(result) else f"closed {status}{on_sigterm}")
+        if is_paused:
+            unsent = "none went to Probe's storage: the outbox is paused (`probe outbox pause`)"
+        elif spill is None:
+            unsent = "none could go to Probe's storage (no spill URL from the server, or no time left)"
+        else:
+            unsent = f"sending them to Probe's storage failed ({spill.error})"
         _diagnostics.warn(
-            warning or (f"probe: run {self.id} {ended} with {undelivered} write(s) lost with "
-                        f"this machine: the outbox is on {lost_with}, which goes with this machine "
-                        "(probe_finish.undelivered)."),
+            warning or (f"probe: run {self.id} {ended} with {undelivered} write(s) lost with this machine: the "
+                        f"outbox is on {lost_with}, which goes with this machine, and {unsent}; they stay in {folder} "
+                        "until it goes, and Probe's service here sends them if it can first (probe_finish.undelivered)."),
             stacklevel=5,
         )
         self._warn_unrecoverable(accounting, recorded=getattr(self, "_closed_status", None) is not None)

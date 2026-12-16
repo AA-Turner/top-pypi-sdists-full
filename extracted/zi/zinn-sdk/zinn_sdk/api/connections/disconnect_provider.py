@@ -144,10 +144,6 @@ def sync_detailed(
             The `seo_*` values are **bring-your-own SEO data** providers. `seo_dataforseo` serves
             backlinks, keyword research, product data and rank tracking from one key.
 
-            `streaming_gcore`, `waap_gcore` and `inference_gcore` are bring-your-own only.
-            `inference_gcore` takes two fields, `api_token` and `project_id`: read each provider's
-            form from `/v1/connections/providers` rather than assuming a single token field.
-
             This enum types the `{provider}` path segment of every operation on this surface.
         connection_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
@@ -231,10 +227,6 @@ def sync(
             The `seo_*` values are **bring-your-own SEO data** providers. `seo_dataforseo` serves
             backlinks, keyword research, product data and rank tracking from one key.
 
-            `streaming_gcore`, `waap_gcore` and `inference_gcore` are bring-your-own only.
-            `inference_gcore` takes two fields, `api_token` and `project_id`: read each provider's
-            form from `/v1/connections/providers` rather than assuming a single token field.
-
             This enum types the `{provider}` path segment of every operation on this surface.
         connection_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
             0190f1a2-3b4c-7d8e-9f01-234567890abc.
@@ -312,10 +304,6 @@ async def asyncio_detailed(
 
             The `seo_*` values are **bring-your-own SEO data** providers. `seo_dataforseo` serves
             backlinks, keyword research, product data and rank tracking from one key.
-
-            `streaming_gcore`, `waap_gcore` and `inference_gcore` are bring-your-own only.
-            `inference_gcore` takes two fields, `api_token` and `project_id`: read each provider's
-            form from `/v1/connections/providers` rather than assuming a single token field.
 
             This enum types the `{provider}` path segment of every operation on this surface.
         connection_id (UUID): UUIDv7 identifier — sortable by creation time. Example:
@@ -397,10 +385,6 @@ async def asyncio(
 
             The `seo_*` values are **bring-your-own SEO data** providers. `seo_dataforseo` serves
             backlinks, keyword research, product data and rank tracking from one key.
-
-            `streaming_gcore`, `waap_gcore` and `inference_gcore` are bring-your-own only.
-            `inference_gcore` takes two fields, `api_token` and `project_id`: read each provider's
-            form from `/v1/connections/providers` rather than assuming a single token field.
 
             This enum types the `{provider}` path segment of every operation on this surface.
         connection_id (UUID): UUIDv7 identifier — sortable by creation time. Example:

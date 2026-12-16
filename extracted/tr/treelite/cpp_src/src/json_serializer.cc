@@ -1,11 +1,12 @@
 /*!
- * Copyright (c) 2020-2023 by Contributors
+ * Copyright (c) 2020-2026 by Contributors
  * \file json_serializer.cc
  * \brief JSON serializer for Tree objects. This is useful for inspecting the content of
  *        Tree objects. Note: we do not provide a deserializer from JSON.
  * \author Hyunsu Cho
  */
 
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <ostream>
@@ -47,6 +48,18 @@ template <typename WriterType, typename T,
     typename std::enable_if<std::is_same_v<T, std::int32_t>, bool>::type = true>
 void WriteElement(WriterType& writer, T e) {
   writer.Int(e);
+}
+
+template <typename WriterType, typename T,
+    typename std::enable_if<std::is_same_v<T, std::uint8_t>, bool>::type = true>
+void WriteElement(WriterType& writer, T e) {
+  writer.Int(static_cast<int>(e));
+}
+
+template <typename WriterType, typename T,
+    typename std::enable_if<std::is_same_v<T, treelite::TypeInfo>, bool>::type = true>
+void WriteElement(WriterType& writer, T e) {
+  writer.Int(static_cast<int>(e));
 }
 
 template <typename WriterType, typename T,
@@ -125,8 +138,19 @@ void WriteNode(
     writer.Double(tree.SumHess(node_id));
   }
   if (tree.HasGain(node_id)) {
-    writer.Key("gain");
-    writer.Double(tree.Gain(node_id));
+    auto gain = tree.Gain(node_id);
+    if (std::isfinite(gain)) {
+      writer.Key("gain");
+      writer.Double(gain);
+    }
+  }
+
+  if (tree.HasImpurity()) {
+    auto impurity = tree.Impurity(node_id);
+    if (std::isfinite(impurity)) {
+      writer.Key("impurity");
+      writer.Double(impurity);
+    }
   }
 
   writer.EndObject();
@@ -154,6 +178,26 @@ void SerializeModelParametersToJSON(WriterType& writer, treelite::Model const& m
   WriteArray(writer, model.base_scores);
   writer.Key("attributes");
   WriteString(writer, model.attributes);
+}
+
+template <typename WriterType>
+void SerializeCategoricalEncodingToJSON(WriterType& writer, treelite::Model const& model) {
+  writer.Key("int_cat_values");
+  WriteArray(writer, model.int_cat_values_);
+  writer.Key("int_cat_feature_segments");
+  WriteArray(writer, model.int_cat_feature_segments_);
+  writer.Key("int_cat_type");
+  WriteArray(writer, model.int_cat_type_);
+  writer.Key("int_sorted_idx");
+  WriteArray(writer, model.int_sorted_idx_);
+  writer.Key("str_cat_values");
+  WriteArray(writer, model.str_cat_values_);
+  writer.Key("str_cat_offsets");
+  WriteArray(writer, model.str_cat_offsets_);
+  writer.Key("str_cat_feature_segments");
+  WriteArray(writer, model.str_cat_feature_segments_);
+  writer.Key("str_sorted_idx");
+  WriteArray(writer, model.str_sorted_idx_);
 }
 
 }  // anonymous namespace
@@ -201,6 +245,8 @@ void DumpModelAsJSON(WriterType& writer, Model const& model) {
   WriteArray(writer, model.class_id);
 
   SerializeModelParametersToJSON(writer, model);
+
+  SerializeCategoricalEncodingToJSON(writer, model);
 
   writer.Key("trees");
   writer.StartArray();

@@ -5,6 +5,7 @@
 name = "nemo-relay-python"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "Python native extension bindings for NeMo Relay built with PyO3."
@@ -18,13 +19,20 @@ name = "_native"
 crate-type = ["cdylib", "rlib"]
 
 [features]
-__skip-implicit-config = ["nemo-relay/__skip-implicit-config"]
+__skip-implicit-config = ["nemo-relay-plugin-host/__skip-implicit-config"]
 
 [dependencies]
+nemo-relay-builtins.workspace = true
 # First-party crates.
-nemo-relay = { workspace = true, features = ["atof-streaming", "guardrails-remote", "object-store", "worker-grpc"] }
-nemo-relay-adaptive = { workspace = true, features = ["redis-backend"] }
+nemo-relay-adaptive = { workspace = true }
+nemo-relay-codecs.workspace = true
+nemo-relay-diagnostics.workspace = true
+nemo-relay-logging.workspace = true
+nemo-relay-observability.workspace = true
 nemo-relay-pii-redaction.workspace = true
+nemo-relay-plugin-host.workspace = true
+nemo-relay-runtime.workspace = true
+nemo-relay-types.workspace = true
 
 # Third-party dependencies.
 chrono = { workspace = true, default-features = true }
@@ -42,7 +50,6 @@ libc.workspace = true
 
 [dev-dependencies]
 # First-party crates.
-nemo-relay = { workspace = true, features = ["__test-plugin-host"] }
 
 # Third-party dependencies.
 tempfile.workspace = true

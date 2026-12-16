@@ -73,7 +73,7 @@ import traceback
 import types
 import builtins as _builtins
 from pathlib import Path
-from typing import Any, Dict, FrozenSet, List, Optional, Tuple, Type
+from typing import Any, Callable, Dict, FrozenSet, Iterator, List, Optional, Tuple, Type, cast
 from .. import debug
 from ..files import secure_filename
 from ..config import CONFIG_DIR
@@ -161,8 +161,8 @@ def get_secret_workspace_dir(user_id: str) -> Path:
 
 def resolve_workspace_path(
     rel_path: str,
-    user_id: str = None,
-    workspace_secret: str = None,
+    user_id: Optional[str] = None,
+    workspace_secret: Optional[str] = None,
     for_write: bool = False,
 ) -> Tuple[Path, Path]:
     """Resolve a relative path to an actual filesystem path with fallback.
@@ -231,7 +231,7 @@ def _encrypt_data(data: bytes, workspace_secret: str) -> bytes:
     key = _derive_key(workspace_secret)
     nonce = os.urandom(12)
     aesgcm = AESGCM(key)
-    ciphertext = aesgcm.encrypt(nonce, data, None)
+    ciphertext: bytes = aesgcm.encrypt(nonce, data, None)
     return nonce + ciphertext
 
 
@@ -249,24 +249,25 @@ def _decrypt_data(blob: bytes, workspace_secret: str) -> Optional[bytes]:
     ciphertext = blob[12:]
     aesgcm = AESGCM(key)
     try:
-        return aesgcm.decrypt(nonce, ciphertext, None)
+        decrypted: bytes = aesgcm.decrypt(nonce, ciphertext, None)
+        return decrypted
     except Exception:
         return None
 
 
-def _encrypt_json(obj: dict, workspace_secret: str) -> bytes:
+def _encrypt_json(obj: dict[str, Any], workspace_secret: str) -> bytes:
     """Serialise *obj* to JSON and encrypt with AES-256-GCM."""
     raw = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     return _encrypt_data(raw, workspace_secret)
 
 
-def _decrypt_json(blob: bytes, workspace_secret: str) -> Optional[dict]:
+def _decrypt_json(blob: bytes, workspace_secret: str) -> Optional[dict[str, Any]]:
     """Decrypt a blob and parse the plaintext as JSON."""
     raw = _decrypt_data(blob, workspace_secret)
     if raw is None:
         return None
     try:
-        return json.loads(raw.decode("utf-8"))
+        return cast(dict[str, Any], json.loads(raw.decode("utf-8")))
     except (json.JSONDecodeError, UnicodeDecodeError):
         return None
 
@@ -280,7 +281,7 @@ def _is_encrypted_blob(data: bytes) -> bool:
     return data[:6] == b"G4FENC"
 
 
-def _encrypt_json_file(obj: dict, workspace_secret: str) -> bytes:
+def _encrypt_json_file(obj: dict[str, Any], workspace_secret: str) -> bytes:
     """Encrypt *obj* as JSON with a magic header for easy identification.
 
     Format: ``G4FENC (6) || version (1) || nonce (12) || ciphertext || tag``
@@ -292,11 +293,11 @@ def _encrypt_json_file(obj: dict, workspace_secret: str) -> bytes:
     key = _derive_key(workspace_secret)
     nonce = os.urandom(12)
     aesgcm = AESGCM(key)
-    ciphertext = aesgcm.encrypt(nonce, raw, None)
+    ciphertext: bytes = aesgcm.encrypt(nonce, raw, None)
     return b"G4FENC" + b"\x01" + nonce + ciphertext
 
 
-def _decrypt_json_file(data: bytes, workspace_secret: str) -> Optional[dict]:
+def _decrypt_json_file(data: bytes, workspace_secret: str) -> Optional[dict[str, Any]]:
     """Decrypt and parse a file produced by :func:`_encrypt_json_file`.
 
     Falls back to plaintext JSON parsing if the data is not encrypted
@@ -305,7 +306,7 @@ def _decrypt_json_file(data: bytes, workspace_secret: str) -> Optional[dict]:
     if not _is_encrypted_blob(data):
         # Plaintext fallback — old files stored before encryption
         try:
-            return json.loads(data.decode("utf-8"))
+            return cast(dict[str, Any], json.loads(data.decode("utf-8")))
         except (json.JSONDecodeError, UnicodeDecodeError):
             return None
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -318,8 +319,8 @@ def _decrypt_json_file(data: bytes, workspace_secret: str) -> Optional[dict]:
     key = _derive_key(workspace_secret)
     aesgcm = AESGCM(key)
     try:
-        raw = aesgcm.decrypt(nonce, ciphertext, None)
-        return json.loads(raw.decode("utf-8"))
+        raw: bytes = aesgcm.decrypt(nonce, ciphertext, None)
+        return cast(dict[str, Any], json.loads(raw.decode("utf-8")))
     except Exception:
         return None
 
@@ -337,7 +338,7 @@ def get_secret_conversation_dir(user_id: str) -> Path:
     return conv_dir
 
 
-def save_secret_conversation(user_id: str, conversation: dict, workspace_secret: str = None) -> dict:
+def save_secret_conversation(user_id: str, conversation: dict[str, Any], workspace_secret: Optional[str] = None) -> dict[str, Any]:
     """Save a single conversation to the user's secret workspace.
 
     *conversation* must contain an ``id`` field.  The conversation is
@@ -366,7 +367,7 @@ def save_secret_conversation(user_id: str, conversation: dict, workspace_secret:
     return {"saved": True, "id": conv_id, "path": str(conv_file.name), "encrypted": bool(workspace_secret or client_blob)}
 
 
-def _decode_client_blob(blob) -> Optional[bytes]:
+def _decode_client_blob(blob: Any) -> Optional[bytes]:
     """Decode a base64 ciphertext blob uploaded by an end-to-end client.
 
     Returns ``None`` when *blob* is absent or not valid base64, so callers
@@ -381,11 +382,11 @@ def _decode_client_blob(blob) -> Optional[bytes]:
     return data or None
 
 
-def _update_secret_conversation_index(user_id: str, conversation: dict) -> None:
+def _update_secret_conversation_index(user_id: str, conversation: dict[str, Any]) -> None:
     """Update the index file with a summary of *conversation*."""
     conv_dir = get_secret_conversation_dir(user_id)
     index_file = conv_dir / "index.json"
-    index: list = []
+    index: list[Any] = []
     if index_file.exists():
         try:
             index = json.loads(index_file.read_text(encoding="utf-8"))
@@ -412,19 +413,19 @@ def _update_secret_conversation_index(user_id: str, conversation: dict) -> None:
     index_file.write_text(json.dumps(index, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
-def list_secret_conversations(user_id: str) -> list:
+def list_secret_conversations(user_id: str) -> list[Any]:
     """Return the index of all secret conversations for *user_id*."""
     conv_dir = get_secret_conversation_dir(user_id)
     index_file = conv_dir / "index.json"
     if index_file.exists():
         try:
-            return json.loads(index_file.read_text(encoding="utf-8"))
+            return cast(list[Any], json.loads(index_file.read_text(encoding="utf-8")))
         except (json.JSONDecodeError, OSError):
             return []
     return []
 
 
-def get_secret_conversation(user_id: str, conv_id: str, workspace_secret: str = None) -> Optional[dict]:
+def get_secret_conversation(user_id: str, conv_id: str, workspace_secret: Optional[str] = None) -> Optional[dict[str, Any]]:
     """Retrieve a single secret conversation by ID.
 
     If *workspace_secret* is provided, encrypted files are decrypted.
@@ -494,7 +495,7 @@ def _get_secret_requests_dir(user_id: str) -> Path:
     return req_dir
 
 
-def create_secret_request(user_id: str, device_name: str = "") -> dict:
+def create_secret_request(user_id: str, device_name: str = "") -> dict[str, Any]:
     """Create a pending secret-sharing request from a new device.
 
     Returns a dict with ``request_id`` and ``status``.  The online device
@@ -519,7 +520,7 @@ def create_secret_request(user_id: str, device_name: str = "") -> dict:
     return {"request_id": request_id, "status": "pending"}
 
 
-def list_secret_requests(user_id: str) -> list:
+def list_secret_requests(user_id: str) -> list[Any]:
     """List all pending secret-sharing requests for *user_id*.
 
     Expired requests (older than 5 minutes) are automatically removed.
@@ -542,7 +543,7 @@ def list_secret_requests(user_id: str) -> list:
     return requests
 
 
-def confirm_secret_request(user_id: str, request_id: str, workspace_secret: str) -> dict:
+def confirm_secret_request(user_id: str, request_id: str, workspace_secret: str) -> dict[str, Any]:
     """Confirm a pending secret request by providing the workspace secret.
 
     Called by the online device that already has the secret.
@@ -565,7 +566,7 @@ def confirm_secret_request(user_id: str, request_id: str, workspace_secret: str)
     return {"confirmed": True, "request_id": request_id}
 
 
-def poll_secret_request(user_id: str, request_id: str) -> dict:
+def poll_secret_request(user_id: str, request_id: str) -> dict[str, Any]:
     """Poll a secret request to check if it has been confirmed.
 
     Returns the request data including the secret if confirmed.
@@ -745,7 +746,7 @@ class _LimitedStringIO(io.StringIO):
 
 
 @contextlib.contextmanager
-def _limited_depth(max_depth: int):
+def _limited_depth(max_depth: int) -> Iterator[None]:
     """Bound the Python call depth of the *current thread* to *max_depth*.
 
     A profile hook counts calls in this thread only. ``sys.setrecursionlimit``
@@ -759,7 +760,7 @@ def _limited_depth(max_depth: int):
         return
     depth = 0
 
-    def hook(frame, event, arg):
+    def hook(frame: types.FrameType, event: str, arg: Any) -> None:
         nonlocal depth
         if event == "call":
             depth += 1
@@ -812,7 +813,7 @@ def _exec_in_thread(
     safe_globals: Dict[str, Any],
     local_vars: Dict[str, Any],
     max_depth: int,
-    exc_box: List,
+    exc_box: List[Any],
 ) -> None:
     """Run *compiled* code with a bounded recursion depth.
 
@@ -853,7 +854,7 @@ def _load_workspace_module(
     name: str,
     workspace: Path,
     globals_dict: Optional[Dict[str, Any]],
-    fromlist: tuple = (),
+    fromlist: tuple[Any, ...] = (),
     level: int = 0,
 ) -> Optional[types.ModuleType]:
     """Try to load *name* as a ``.py`` file from the workspace.
@@ -946,7 +947,9 @@ def _load_workspace_module(
         module.__package__ = ""
 
     # Build sandbox globals for the module
-    module_globals = _make_safe_globals(SAFE_MODULES)
+    # file_path: relative open() in a module resolves next to the module
+    # (e.g. a .wasm shipped beside it), not in the workspace root.
+    module_globals = _make_safe_globals(SAFE_MODULES, file_path=source_path.resolve())
     module_globals["__file__"] = str(source_path.resolve())
     module_globals["__name__"] = name
     module_globals["__package__"] = module.__package__
@@ -1004,7 +1007,7 @@ def _make_restricted_os() -> types.ModuleType:
     return shim
 
 
-def _make_restricted_import(allowed: FrozenSet[str]):
+def _make_restricted_import(allowed: FrozenSet[str]) -> Callable[..., Any]:
     """Return a ``__import__`` replacement that only allows *allowed* modules."""
     original = _builtins.__import__
 
@@ -1039,7 +1042,7 @@ def _make_restricted_import(allowed: FrozenSet[str]):
         }
     )
 
-    def _restricted_import(name, globals=None, locals=None, fromlist=(), level=0):
+    def _restricted_import(name: str, globals: Optional[Dict[str, Any]] = None, locals: Optional[Dict[str, Any]] = None, fromlist: Any = (), level: int = 0) -> Any:
         if level > 0:
             raise ImportError(
                 "Relative imports are not allowed inside a .pa.py sandbox."
@@ -1051,14 +1054,14 @@ def _make_restricted_import(allowed: FrozenSet[str]):
             if name == "os":
                 return _os_shim
             # Handle "os.submodule" — try to resolve from the shim
-            obj = _os_shim
+            shim_obj: Any = _os_shim
             for part in name.split(".")[1:]:
-                obj = getattr(obj, part, None)
-                if obj is None:
+                shim_obj = getattr(shim_obj, part, None)
+                if shim_obj is None:
                     raise ImportError(
                         f"'{name}' is not available in the restricted os shim."
                     )
-            return obj
+            return shim_obj
         if base not in allowed:
             # Before rejecting, check if it's a workspace module (sibling .py file).
             workspace = get_workspace_dir()
@@ -1069,14 +1072,14 @@ def _make_restricted_import(allowed: FrozenSet[str]):
                 # Handle submodule imports (e.g. "pkg.sub")
                 if name != base:
                     # Try to resolve the full dotted path from the loaded module
-                    obj = ws_module
+                    sub_obj: Any = ws_module
                     for part in name.split(".")[1:]:
-                        obj = getattr(obj, part, None)
-                        if obj is None:
+                        sub_obj = getattr(sub_obj, part, None)
+                        if sub_obj is None:
                             raise ImportError(
                                 f"Cannot find submodule '{name}' in workspace module '{base}'."
                             )
-                    return obj
+                    return sub_obj
                 return ws_module
             raise ImportError(
                 f"Import of '{name}' is not allowed in safe execution mode.\n"
@@ -1125,18 +1128,26 @@ def _make_safe_globals(
     }
 
     # Provide a workspace-scoped open()
-    def _safe_open(file, mode="r", *args, **kwargs):
+    def _safe_open(file: Any, mode: str = "r", *args: Any, **kwargs: Any) -> Any:
         """open() restricted to the workspace directory."""
         path = Path(file)
         if not path.is_absolute():
             if file_path is None:
                 path = workspace / path
             else:
-                path = file_path.parent / path.name
+                # Relative to the calling file, keeping subdirectories. A read
+                # that misses there falls back to the workspace root, where
+                # relative paths used to resolve for workspace modules.
+                local = file_path.parent / path
+                if local.exists() or any(c in mode for c in "wax+"):
+                    path = local
+                else:
+                    path = workspace / path
         try:
             resolved = path.resolve()
             ws_resolved = workspace.resolve()
-            if not str(resolved).startswith(str(ws_resolved)):
+            # is_relative_to, not a string prefix: "/ws2" starts with "/ws".
+            if not resolved.is_relative_to(ws_resolved):
                 raise PermissionError(
                     f"File access outside workspace is denied: '{file}'. "
                     f"Workspace: {workspace}"
@@ -1155,7 +1166,7 @@ def _make_safe_globals(
     if stdout_buf is not None:
         _real_print = _builtins.print
 
-        def _safe_print(*args, **kwargs):
+        def _safe_print(*args: Any, **kwargs: Any) -> None:
             kwargs.setdefault("file", stdout_buf)
             _real_print(*args, **kwargs)
 
@@ -1270,7 +1281,7 @@ def execute_safe_code(
     # We use a raw daemon Thread (not ThreadPoolExecutor) so that if the
     # sandboxed code runs forever the thread is discarded when the process
     # exits rather than blocking interpreter shutdown.
-    exc_box: List = []
+    exc_box: List[Any] = []
     thread = threading.Thread(
         target=_exec_in_thread,
         args=(compiled, safe_globals, safe_globals, max_depth, exc_box),
@@ -1325,7 +1336,7 @@ def execute_safe_code(
 # ---------------------------------------------------------------------------
 
 
-def load_pa_provider(file_path: "str | Path") -> Optional[Type]:
+def load_pa_provider(file_path: "str | Path") -> Optional[Type[Any]]:
     """Load a ``.pa.py`` file and return the provider class it defines.
 
     The file is executed inside the safe sandbox.  The module is expected to
@@ -1361,7 +1372,7 @@ def load_pa_provider(file_path: "str | Path") -> Optional[Type]:
     # Prefer an explicit 'Provider' name
     provider_class = result.locals.get("Provider")
     if provider_class is not None:
-        return provider_class
+        return cast(Type[Any], provider_class)
 
     # Fall back to any class that looks like a provider
     for obj in result.locals.values():
@@ -1416,10 +1427,10 @@ class PaProviderRegistry:
 
     def __init__(self) -> None:
         # Each entry: (id, label, models, working, url, cls, relative_path)
-        self._entries: List[tuple] = []
-        self._entries_by_id: Dict[str, tuple] = {}
+        self._entries: List[tuple[Any, ...]] = []
+        self._entries_by_id: Dict[str, tuple[Any, ...]] = {}
         # id -> (absolute path, (mtime_ns, size)) for incremental refreshes.
-        self._file_stats: Dict[str, tuple] = {}
+        self._file_stats: Dict[str, tuple[Any, ...]] = {}
         self._paths: Dict[str, Path] = {}
         self._lock = threading.RLock()
         # Force a refresh on the first access.
@@ -1454,7 +1465,7 @@ class PaProviderRegistry:
         listing cheap when a caller only needs the provider IDs.
         """
         with self._lock:
-            entries: List[tuple] = []
+            entries: List[tuple[Any, ...]] = []
             paths: Dict[str, Path] = {}
             directory, pa_paths = list_pa_providers()
             for pa_path in pa_paths:
@@ -1480,7 +1491,7 @@ class PaProviderRegistry:
             self._paths = paths
 
     @staticmethod
-    def _build_entry(pa_path: Path, directory: Path, provider_id: str) -> Optional[tuple]:
+    def _build_entry(pa_path: Path, directory: Path, provider_id: str) -> Optional[tuple[Any, ...]]:
         """Load one ``.pa.py`` file and return its registry entry."""
         cls = load_pa_provider(pa_path)
         if cls is None:
@@ -1495,9 +1506,9 @@ class PaProviderRegistry:
                 models_list = list(getattr(cls, "models") or [])
         except Exception:
             pass
-        relative_path = pa_path.relative_to(directory).as_posix()
+        relative_path: Optional[str] = pa_path.relative_to(directory).as_posix()
         debug.log(f"Loaded PA provider: {provider_id} ({relative_path})")
-        if is_hidden_file(relative_path):
+        if relative_path is not None and is_hidden_file(relative_path):
             relative_path = None
         return (
             provider_id,
@@ -1518,9 +1529,9 @@ class PaProviderRegistry:
         executed again.
         """
         with self._lock:
-            entries: List[tuple] = []
-            entries_by_id: Dict[str, tuple] = {}
-            file_stats: Dict[str, tuple] = {}
+            entries: List[tuple[Any, ...]] = []
+            entries_by_id: Dict[str, tuple[Any, ...]] = {}
+            file_stats: Dict[str, tuple[Any, ...]] = {}
             paths: Dict[str, Path] = {}
             directory, pa_paths = list_pa_providers()
             for pa_path in pa_paths:
@@ -1530,6 +1541,7 @@ class PaProviderRegistry:
                     provider_id = self._make_id(pa_path)
                     cached = self._entries_by_id.get(provider_id)
                     cached_file = self._file_stats.get(provider_id)
+                    entry: Optional[tuple[Any, ...]]
                     if (
                         cached is not None
                         and cached[5] is not None
@@ -1553,7 +1565,7 @@ class PaProviderRegistry:
             self._loaded_at = _time_module.monotonic()
 
     @staticmethod
-    def _entry_info(entry: tuple) -> Dict[str, Any]:
+    def _entry_info(entry: tuple[Any, ...]) -> Dict[str, Any]:
         return {
             "id": entry[0],
             "object": "pa_provider",
@@ -1570,7 +1582,7 @@ class PaProviderRegistry:
         with self._lock:
             return [self._entry_info(entry) for entry in self._entries]
 
-    def get_provider_class(self, provider_id: str) -> Optional[Type]:
+    def get_provider_class(self, provider_id: str) -> Optional[Type[Any]]:
         """Return the provider class for *provider_id*, or ``None``."""
         self._ensure_index()
         with self._lock:
@@ -1578,7 +1590,7 @@ class PaProviderRegistry:
             if entry is None:
                 return None
             if entry[5] is not None:
-                return entry[5]
+                return cast(Type[Any], entry[5])
             path = self._paths.get(provider_id)
             if path is None:
                 return None

@@ -1,5 +1,3 @@
-
-
 import random
 
 from ._summarizer import AbstractSummarizer
@@ -18,4 +16,4 @@ class RandomSummarizer(AbstractSummarizer):
         ratings = list(range(len(sentences)))
         random.shuffle(ratings)
 
-        return {s: r for s, r in zip(sentences, ratings)}
+        return dict(zip(sentences, ratings))

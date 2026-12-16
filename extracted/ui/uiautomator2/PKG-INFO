@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: uiautomator2
-Version: 3.11.2
+Version: 3.13.0
 Summary: uiautomator for android device
 Project-URL: Homepage, https://github.com/openatx/uiautomator2
 Author-email: codeskyblue <codeskyblue@gmail.com>
@@ -576,10 +576,61 @@ Note: click, swipe, drag operations support percentage position values. Example:
     xml = screen.dump_hierarchy()
     screen(text="Login").click()
     screen.xpath('//*[@text="Login"]').click()
-    screen.press("back")
+    screen.press("back")                 # targeted at display 5's focused app
+    screen.keyevent("back")
+    screen.long_press("back")
+    screen.send_text("hello")            # key events, no IME focus
     screen.send_keys("hello")            # ACTION_SET_TEXT on display 5
+    screen.ime_window()                  # None: no IME window on display 5
+    d.ime_window(0)                      # keyboard bounds on the main display
     screen.app_start("com.tencent.mm")   # am start --display 5
     ```
+
+    On Android 13 (API 33) and newer the server resolves the uid of the app
+    focused on the display and passes it to the platform's targeted injection.
+    An event whose target app is not focused is dropped: `press()` returns
+    `False` and does not retry an untargeted injection. A secondary display
+    whose focused uid cannot be resolved also reports the key as not sent; on
+    older systems the server keeps tagging the event with the display id.
+    `keyevent`/`long_press` always keep `input -d` as the last resort, which
+    follows the global input focus.
+
+    A virtual display cannot host the system IME: focusing an `EditText` there
+    (which `set_text` and `send_keys` do implicitly) asks the platform to show
+    the keyboard, and it always appears on the physical display. While it is
+    open, an untargeted key such as `back` may reach the IME instead of the
+    virtual display. `send_text` avoids this by typing with key events: it does
+    not focus the field or start an IME session, but only ASCII/Latin text can
+    be sent. Targeted text on a secondary display needs Android 13+ and a u2.apk
+    with the `sendText` RPC (an older apk raises `RPCUnknownError`); `False` can
+    also mean a prefix was typed, so clear the field before retrying.
+
+    The root fix is to refuse the IME on the display at all. A virtual display
+    marked `DISPLAY_IME_POLICY_HIDE` never opens the keyboard and never steals
+    the global IME client from the main screen, so typing on the physical
+    display is not interrupted:
+
+    ```python
+    d.set_display_ime_policy(5, u2.DISPLAY_IME_POLICY_HIDE)
+    d.get_display_ime_policy(5)          # 2 == DISPLAY_IME_POLICY_HIDE
+    screen.set_display_ime_policy(u2.DISPLAY_IME_POLICY_HIDE)
+    ```
+
+    The call returns `True` only when the platform reports the policy back:
+    the hide policy needs Android 12 (API 31), older systems only have
+    `setShouldShowIme` (local vs fallback, no hide) and some ROMs ignore the
+    setting, so `False` means keep verifying with `ime_window(0)`. Display 0
+    is rejected: its policy belongs to the platform. Text keeps working
+    without a keyboard because `send_keys` writes `ACTION_SET_TEXT` directly.
+
+    Full focus isolation of a virtual display needs two more platform knobs
+    that belong to whoever creates the display (u2 does not create displays;
+    scrcpy `new_display=` does): the `OWN_FOCUS | STEAL_TOP_FOCUS_DISABLED`
+    flags (Android 14 / API 34+) stop the display from becoming the top
+    focused display, which is what unbinds the main screen's IME client, and
+    injected touches should carry `MotionEvent.FLAG_NO_FOCUS_CHANGE` so a tap
+    does not trigger a window/focus change. A read-back that says HIDE alone
+    does not prove the IME client is isolated: also watch `ime_window(0)`.
 
     `send_keys` on a secondary display writes to its focused editable node and
     falls back to the first `EditText` on that screen; it does not depend on
@@ -614,6 +665,13 @@ Selector is a handy mechanism to identify a specific UI object in the current wi
 ```python
 # Select the object with text 'Clock' and its className is 'android.widget.TextView'
 d(text='Clock', className='android.widget.TextView')
+# Make selector reusable
+from uiautomator2 import Selector
+clock_icon = Selector(text='Clock', className='android.widget.TextView')
+# Use selector as positional argument
+d(clock_icon)
+# Use selector as keyword argument
+d(selector=clock_icon)
 ```
 
 Selector supports the below parameters. Refer to [UiSelector Java doc](http://developer.android.com/tools/help/uiautomator/UiSelector.html) for detailed information.
@@ -973,6 +1031,8 @@ Selector supports the below parameters. Refer to [UiSelector Java doc](http://de
 ```python
 d.send_keys("Hello123abcEFG") # Send text
 d.send_keys("Hello123abcEFG", clear=True) # Clear existing text then send
+
+d.send_text("Hello123abcEFG") # Type with key events: no IME focus (ASCII only)
 
 d.clear_text() # Clear all content in the input field
 

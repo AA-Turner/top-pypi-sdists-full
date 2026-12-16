@@ -1,7 +1,7 @@
 Metadata-Version: 2.5
 Name: kerykeion
-Version: 6.1.1
-Summary: A Python library for astrological calculations, including natal charts, houses, planetary aspects, and SVG chart generation.
+Version: 6.1.2
+Summary: Astrological calculations and SVG charts using independent LibEphemeris and NASA/JPL ephemerides.
 Project-URL: Homepage, https://www.kerykeion.net/
 Project-URL: Repository, https://github.com/g-battaglia/kerykeion
 Project-URL: Documentation, https://www.kerykeion.net/python-library/docs/v6/
@@ -32,7 +32,7 @@ Classifier: Topic :: Software Development :: Libraries :: Python Modules
 Classifier: Typing :: Typed
 Requires-Python: >=3.12
 Requires-Dist: certifi>=2026.10.18
-Requires-Dist: libephemeris==4.1.0
+Requires-Dist: libephemeris==4.2.0
 Requires-Dist: pydantic>=2.5
 Requires-Dist: requests-cache>=1.2.1
 Requires-Dist: requests>=2.33.0
@@ -74,6 +74,8 @@ Description-Content-Type: text/markdown
 
 Kerykeion is a Python library for astrology. It computes planetary and house positions, detects aspects, and generates SVG charts, including birth, synastry, transit, and composite charts. You can also customize which planets to include in your calculations.
 
+Kerykeion is powered by LibEphemeris, an astronomical calculation engine based on NASA/JPL ephemerides.
+
 The main goal of this project is to provide high-precision astrological calculations through a clean, data-driven approach, making them accessible and programmable.
 
 Kerykeion also serves as the engine behind the hosted [Astrologer API](https://www.kerykeion.net/astrologer-api), and it integrates seamlessly with LLM and AI applications.
@@ -83,6 +85,8 @@ Kerykeion also serves as the engine behind the hosted [Astrologer API](https://w
 If you are building a commercial application, a SaaS, or prefer to keep the codebase closed-source, consider the hosted **[Astrologer API](https://www.kerykeion.net/astrologer-api/subscribe)** on RapidAPI.
 
 Your app consumes Kerykeion as an external service rather than importing the AGPL library directly — no server setup, no copyleft concerns. Subscribing directly supports the ongoing development of this open-source project.
+
+No Swiss Ephemeris license needed for hosted API use. [Licensing details](https://kerykeion.net/astrologer-api/licensing).
 
 **[Full API Documentation](https://www.kerykeion.net/astrologer-api)**
 
@@ -805,7 +809,7 @@ Common first-run issues:
 
 ## Swiss Ephemeris backend
 
-Kerykeion 6.1 uses **libephemeris 4.0.0** by default. To use the optional Swiss Ephemeris backend:
+Kerykeion 6.1.2 uses **libephemeris 4.2.0** by default. To use the optional Swiss Ephemeris backend:
 
 ```bash
 pip install "kerykeion[swiss]"
@@ -875,12 +879,12 @@ LIBEPHEMERIS_PRECISION=extended uv run poe test:extended
 
 Kerykeion and the default libephemeris backend are distributed under **AGPL-3.0**. If your software imports or operates the library, review the AGPL's requirements for distribution and network use. See <a href="https://github.com/g-battaglia/kerykeion/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">LICENSE</a> and <a href="https://github.com/g-battaglia/kerykeion/blob/main/LICENSING.md" target="_blank" rel="noopener noreferrer">LICENSING.md</a>.
 
-For every commercial application, SaaS product, mobile app, paid service, or closed-source codebase, use the hosted **Astrologer API**:
+For a proprietary integration, you can obtain a separate <a href="https://github.com/g-battaglia/kerykeion/blob/main/COMMERCIAL-LICENSE.md" target="_blank" rel="noopener noreferrer">commercial license</a> or use the hosted **Astrologer API** instead of running the library yourself:
 
 - **<a href="https://rapidapi.com/gbattaglia/api/astrologer/pricing" target="_blank" rel="noopener noreferrer">Subscribe on RapidAPI</a>**
 - **<a href="https://www.kerykeion.net/content/astrologer-api/" target="_blank" rel="noopener noreferrer">Read the Full API Documentation</a>**
 
-Your product calls an external service rather than importing Kerykeion directly. Subscription revenue directly funds the maintenance and continued development of this repository.
+Your product calls an external service rather than importing Kerykeion directly. The hosted API uses `libephemeris`, so calling it does not require a Swiss Ephemeris license. Subscription revenue directly funds the maintenance and continued development of this repository.
 
 CLI access through Astrologer API is planned.
 

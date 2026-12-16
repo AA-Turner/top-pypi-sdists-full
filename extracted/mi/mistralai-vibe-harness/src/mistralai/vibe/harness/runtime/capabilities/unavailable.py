@@ -14,6 +14,7 @@ from .models import (
     PreAgentTurnHookInvocation,
     PreLlmCallHookContinue,
     PreLlmCallHookInvocation,
+    PreToolCallHookContinue,
     PreToolCallHookInvocation,
     PreToolCallHookSkip,
     ProvidedToolInvocation,
@@ -22,14 +23,24 @@ from .models import (
 
 
 class UnavailableCapabilityHandler:
-    """Fail a Tool's calls and pass or skip at a Hook, for a route with no handler in this build.
+    """Fail a Tool's calls and pass at a Hook, for a route with no handler in this build.
 
     A Session restored on other code keeps the Tools and Hooks it saved (see
     `SessionRuntime.open`). Where the new code lost one, the Session goes on: a call of the
-    Tool returns a tool error the model reads, and the Hook leaves its input as it is. A lost
-    pre-tool-call Hook fails closed instead: it may have been a guard (a deny or approval
-    check), so the tool calls it matches are skipped, with a reason the model reads.
+    Tool returns a tool error the model reads, and the Hook is skipped: it leaves its input as
+    it is, so a tool call a lost pre-tool-call Hook would check runs. A lost Hook never
+    blocks the Session's tool calls.
+
+    One case refuses instead: a pre-tool-call Hook call that was already pending when the
+    Session was restored (its checks waiting on an approval, say), named in
+    `pending_action_ids`. The Action holds the whole pre-tool-call chain of that one tool
+    call, and one of its checks is gone, so that call does not run, with a reason the model
+    reads. The rest of the Session runs, and a new call of the same tool is not checked by
+    the lost Hook: that is the cost of never blocking a Session on a lost Hook.
     """
+
+    def __init__(self, *, pending_action_ids: frozenset[str] = frozenset()) -> None:
+        self._pending_action_ids = pending_action_ids
 
     async def invoke(self, invocation: CapabilityInvocation) -> CapabilityInvocationResult:
         if isinstance(invocation, ProvidedToolInvocation):
@@ -53,12 +64,17 @@ class UnavailableCapabilityHandler:
         if isinstance(invocation, PostAgentTurnHookInvocation):
             return PostAgentTurnHookAccept()
         if isinstance(invocation, PreToolCallHookInvocation):
+            if invocation.action_id not in self._pending_action_ids:
+                return PreToolCallHookContinue(
+                    effective_arguments=dict(invocation.tool_call.call.arguments)
+                )
             return PreToolCallHookSkip(
                 reason=[
                     core_protocol.TextContentBlock(
                         text=(
-                            "This tool call did not run: a check it needs, hook "
-                            f"{invocation.binding_id!r}, is not available on this build"
+                            "This tool call did not run: it was waiting on its checks when "
+                            f"the session moved to this build, and one of them, hook "
+                            f"{invocation.binding_id!r}, is not in this build"
                         )
                     )
                 ]

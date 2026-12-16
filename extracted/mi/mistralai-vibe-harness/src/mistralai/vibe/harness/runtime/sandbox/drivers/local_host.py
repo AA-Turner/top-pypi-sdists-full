@@ -347,6 +347,8 @@ async def run_local_host_command(
     """
 
     env = {**os.environ, **request.env} if request.env else None
+    if os.name == "nt":
+        env = process_tree.windows_command_env(env)
     process = await asyncio.create_subprocess_exec(
         *_host_shell_args(request.shell),
         # The worker's own interpreter runs the helper: its packages hold this helper version,

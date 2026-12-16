@@ -12,7 +12,9 @@ pub mod decomposition;
 pub mod device;
 pub mod discriminant;
 pub mod dit_io;
+pub mod dit_runtime;
 pub mod error;
+pub mod export;
 pub mod feature_selection;
 pub mod forest;
 pub mod gaussian_process;
@@ -35,38 +37,51 @@ pub mod nn;
 pub mod preprocessing;
 pub mod primitives;
 pub mod ridge;
+pub mod rl;
 pub mod sgd;
+pub mod sparse;
 pub mod sparse_linear;
 
 use decision_tree::{DecisionTreeClassifier, DecisionTreeRegressor, TreeNode};
 use device::parse_device;
 use error::{OchreError, OchreResult};
 use linear_regression::LinearRegression;
+#[cfg(feature = "python")]
 use logistic_regression::LogisticRegression;
 use matrix::Matrix;
+#[cfg(feature = "python")]
 use pyo3::exceptions::PyValueError;
+#[cfg(feature = "python")]
 use pyo3::prelude::*;
+#[cfg(feature = "python")]
 use pyo3::types::PyBytes;
 use ridge::{Ridge, RidgeCV, RidgeClassifier};
+#[cfg(feature = "python")]
 use sgd::{SGDClassifier, SGDRegressor};
+#[cfg(feature = "python")]
+use sparse::py_buffers_to_csr;
+#[cfg(feature = "python")]
 use sparse_linear::{ElasticNet, Lasso};
+#[cfg(feature = "python")]
 use std::collections::HashMap;
+#[cfg(feature = "python")]
 use std::fs;
 
 // Auto-convert OchreError to PyValueError with kaomoji preserved (*≧ω≦*)
+#[cfg(feature = "python")]
 impl From<OchreError> for pyo3::PyErr {
     fn from(err: OchreError) -> Self {
         pyo3::exceptions::PyValueError::new_err(err.to_string())
     }
 }
 
-const DIT_MAGIC: &[u8; 4] = b"DIT\x01";
-const TAG_LINEAR_REGRESSION: u8 = 1;
-const TAG_DT_CLASSIFIER: u8 = 2;
-const TAG_DT_REGRESSOR: u8 = 3;
-const TAG_RIDGE: u8 = 4;
-const TAG_RIDGE_CLASSIFIER: u8 = 5;
-const TAG_RIDGE_CV: u8 = 6;
+pub const DIT_MAGIC: &[u8; 4] = b"DIT\x01";
+pub const TAG_LINEAR_REGRESSION: u8 = 1;
+pub const TAG_DT_CLASSIFIER: u8 = 2;
+pub const TAG_DT_REGRESSOR: u8 = 3;
+pub const TAG_RIDGE: u8 = 4;
+pub const TAG_RIDGE_CLASSIFIER: u8 = 5;
+pub const TAG_RIDGE_CV: u8 = 6;
 pub const TAG_STANDARD_SCALER: u8 = preprocessing::scalers::TAG_STANDARD_SCALER;
 pub const TAG_MINMAX_SCALER: u8 = preprocessing::scalers::TAG_MINMAX_SCALER;
 pub const TAG_MAXABS_SCALER: u8 = preprocessing::scalers::TAG_MAXABS_SCALER;
@@ -162,7 +177,23 @@ pub const TAG_SELECT_PERCENTILE: u8 = feature_selection::TAG_SELECT_PERCENTILE;
 pub const TAG_NN_SEQUENTIAL: u8 = nn::sequential::TAG_NN_SEQUENTIAL;
 pub const TAG_NN_TRANSFORMER_LM: u8 = nn::transformer::TAG_NN_TRANSFORMER_LM;
 pub const TAG_NN_STATE_DICT: u8 = nn::lora::TAG_NN_STATE_DICT;
+pub const TAG_NN_CAUSAL_LM_COMPACT: u8 = nn::transformer::TAG_NN_CAUSAL_LM_COMPACT;
+pub const TAG_RL_EPSILON_GREEDY: u8 = rl::TAG_RL_EPSILON_GREEDY;
+pub const TAG_RL_UCB1: u8 = rl::TAG_RL_UCB1;
+pub const TAG_RL_THOMPSON_SAMPLING: u8 = rl::TAG_RL_THOMPSON_SAMPLING;
+pub const TAG_RL_Q_LEARNING: u8 = rl::TAG_RL_Q_LEARNING;
+pub const TAG_RL_SARSA: u8 = rl::TAG_RL_SARSA;
+pub const TAG_RL_EXPECTED_SARSA: u8 = rl::TAG_RL_EXPECTED_SARSA;
+pub const TAG_RL_DQN: u8 = rl::TAG_RL_DQN;
+pub const TAG_RL_DOUBLE_DQN: u8 = rl::TAG_RL_DOUBLE_DQN;
+pub const TAG_RL_DUELING_DQN: u8 = rl::TAG_RL_DUELING_DQN;
+pub const TAG_RL_REINFORCE: u8 = rl::TAG_RL_REINFORCE;
+pub const TAG_RL_A2C: u8 = rl::TAG_RL_A2C;
+pub const TAG_RL_PPO: u8 = rl::TAG_RL_PPO;
+pub const TAG_RL_SAC: u8 = rl::TAG_RL_SAC;
+pub const TAG_RL_TD3: u8 = rl::TAG_RL_TD3;
 
+#[cfg(feature = "python")]
 fn validate_dit_path(path: &str) -> OchreResult<()> {
     if !path.trim().to_lowercase().ends_with(".dit") {
         return Err(OchreError::InvalidModelExtension(path.to_string()));
@@ -427,6 +458,7 @@ fn resolve_loaded_device(
     Ok((dev, device_))
 }
 
+#[cfg(feature = "python")]
 fn matrix_to_nested_vec(m: &Matrix) -> Vec<Vec<f64>> {
     let mut out = Vec::with_capacity(m.rows);
     for r in 0..m.rows {
@@ -795,22 +827,27 @@ impl DecisionTreeRegressor {
     }
 }
 
+#[cfg(feature = "python")]
 #[pyfunction]
 pub fn get_available_devices() -> Vec<String> {
     device::get_available_devices_list()
 }
 
+#[cfg(feature = "python")]
 #[pyfunction]
 pub fn get_device_info() -> HashMap<String, String> {
     device::get_device_info_map()
 }
 
+#[cfg(feature = "python")]
 const MAX_POOLED_VEC_CAP: usize = 48 * 1024 * 1024;
 
+#[cfg(feature = "python")]
 thread_local! {
     static MATRIX_BUF_POOL: std::cell::RefCell<Vec<Vec<f64>>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
+#[cfg(feature = "python")]
 fn pop_pooled_vec_for_copy(min_len: usize) -> Option<Vec<f64>> {
     MATRIX_BUF_POOL.with(|pool| {
         let mut slots = pool.borrow_mut();
@@ -826,10 +863,12 @@ fn pop_pooled_vec_for_copy(min_len: usize) -> Option<Vec<f64>> {
     })
 }
 
+#[cfg(feature = "python")]
 struct PooledMatrix {
     mat: Matrix,
 }
 
+#[cfg(feature = "python")]
 impl std::ops::Deref for PooledMatrix {
     type Target = Matrix;
 
@@ -839,6 +878,7 @@ impl std::ops::Deref for PooledMatrix {
     }
 }
 
+#[cfg(feature = "python")]
 impl Drop for PooledMatrix {
     fn drop(&mut self) {
         let buf = std::mem::take(&mut self.mat.data);
@@ -858,6 +898,7 @@ impl Drop for PooledMatrix {
     }
 }
 
+#[cfg(feature = "python")]
 fn buffer_to_matrix(py: Python<'_>, x: &pyo3::buffer::PyBuffer<f64>) -> PyResult<PooledMatrix> {
     let shape = x.shape();
     if shape.len() != 2 {
@@ -892,6 +933,7 @@ fn buffer_to_matrix(py: Python<'_>, x: &pyo3::buffer::PyBuffer<f64>) -> PyResult
     })
 }
 
+#[cfg(feature = "python")]
 fn buffer_to_target_vector(py: Python<'_>, y: &pyo3::buffer::PyBuffer<f64>) -> PyResult<Vec<f64>> {
     let shape = y.shape();
     if shape.len() > 2 || (shape.len() == 2 && shape[1] != 1) {
@@ -904,6 +946,7 @@ fn buffer_to_target_vector(py: Python<'_>, y: &pyo3::buffer::PyBuffer<f64>) -> P
     })
 }
 
+#[cfg(feature = "python")]
 fn buffer_to_target_matrix(
     py: Python<'_>,
     y: &pyo3::buffer::PyBuffer<f64>,
@@ -943,6 +986,7 @@ fn buffer_to_target_matrix(
     Ok((PooledMatrix { mat }, is_2d))
 }
 
+#[cfg(feature = "python")]
 fn buffer_to_sample_weight(py: Python<'_>, sw: &pyo3::buffer::PyBuffer<f64>) -> PyResult<Vec<f64>> {
     let shape = sw.shape();
     if shape.len() != 1 {
@@ -959,12 +1003,14 @@ fn buffer_to_sample_weight(py: Python<'_>, sw: &pyo3::buffer::PyBuffer<f64>) -> 
     })
 }
 
+#[cfg(feature = "python")]
 #[pyclass(from_py_object, name = "LinearRegression")]
 #[derive(Clone)]
 pub struct PyLinearRegression {
     inner: LinearRegression,
 }
 
+#[cfg(feature = "python")]
 #[pymethods]
 impl PyLinearRegression {
     #[new]
@@ -1190,12 +1236,14 @@ impl PyLinearRegression {
     }
 }
 
+#[cfg(feature = "python")]
 #[pyclass(from_py_object, name = "DecisionTreeClassifier")]
 #[derive(Clone)]
 pub struct PyDecisionTreeClassifier {
     inner: DecisionTreeClassifier,
 }
 
+#[cfg(feature = "python")]
 #[pymethods]
 impl PyDecisionTreeClassifier {
     #[new]
@@ -1345,12 +1393,14 @@ impl PyDecisionTreeClassifier {
     }
 }
 
+#[cfg(feature = "python")]
 #[pyclass(from_py_object, name = "DecisionTreeRegressor")]
 #[derive(Clone)]
 pub struct PyDecisionTreeRegressor {
     inner: DecisionTreeRegressor,
 }
 
+#[cfg(feature = "python")]
 #[pymethods]
 impl PyDecisionTreeRegressor {
     #[new]
@@ -1495,12 +1545,14 @@ impl PyDecisionTreeRegressor {
     }
 }
 
+#[cfg(feature = "python")]
 #[pyclass(from_py_object, name = "Ridge")]
 #[derive(Clone)]
 pub struct PyRidge {
     inner: Ridge,
 }
 
+#[cfg(feature = "python")]
 #[pymethods]
 impl PyRidge {
     #[new]
@@ -1624,6 +1676,42 @@ impl PyRidge {
         Ok(self.inner.score_multi(&x_mat, &y_mat, sw_vec.as_deref())?)
     }
 
+    #[pyo3(signature = (data, indices, indptr, n_rows, n_cols, y, sample_weight = None))]
+    #[allow(clippy::too_many_arguments)]
+    pub fn fit_sparse(
+        &mut self,
+        py: Python<'_>,
+        data: &Bound<'_, PyAny>,
+        indices: &Bound<'_, PyAny>,
+        indptr: &Bound<'_, PyAny>,
+        n_rows: usize,
+        n_cols: usize,
+        y: pyo3::buffer::PyBuffer<f64>,
+        sample_weight: Option<pyo3::buffer::PyBuffer<f64>>,
+    ) -> PyResult<()> {
+        let csr = py_buffers_to_csr(py, data, indices, indptr, n_rows, n_cols)?;
+        let target = buffer_to_target_vector(py, &y)?;
+        let sw_vec = match sample_weight {
+            Some(ref sw_buf) => Some(buffer_to_sample_weight(py, sw_buf)?),
+            None => None,
+        };
+        self.inner.fit_sparse(&csr, &target, sw_vec.as_deref())?;
+        Ok(())
+    }
+
+    pub fn predict_sparse(
+        &self,
+        py: Python<'_>,
+        data: &Bound<'_, PyAny>,
+        indices: &Bound<'_, PyAny>,
+        indptr: &Bound<'_, PyAny>,
+        n_rows: usize,
+        n_cols: usize,
+    ) -> PyResult<Vec<f64>> {
+        let csr = py_buffers_to_csr(py, data, indices, indptr, n_rows, n_cols)?;
+        Ok(self.inner.predict_sparse(&csr)?)
+    }
+
     pub fn save(&self, path: &str) -> PyResult<()> {
         validate_dit_path(path)?;
         fs::write(path, self.inner.to_bytes()).map_err(|e| {
@@ -1719,12 +1807,14 @@ impl PyRidge {
     }
 }
 
+#[cfg(feature = "python")]
 #[pyclass(from_py_object, name = "RidgeClassifier")]
 #[derive(Clone)]
 pub struct PyRidgeClassifier {
     inner: RidgeClassifier,
 }
 
+#[cfg(feature = "python")]
 #[pymethods]
 impl PyRidgeClassifier {
     #[new]
@@ -1806,6 +1896,69 @@ impl PyRidgeClassifier {
     ) -> PyResult<Vec<Vec<f64>>> {
         let mat = buffer_to_matrix(py, &x)?;
         let scores = self.inner.decision_function_multi(&mat)?;
+        Ok(matrix_to_nested_vec(&scores))
+    }
+
+    #[pyo3(signature = (data, indices, indptr, n_rows, n_cols, y, sample_weight = None))]
+    #[allow(clippy::too_many_arguments)]
+    pub fn fit_sparse(
+        &mut self,
+        py: Python<'_>,
+        data: &Bound<'_, PyAny>,
+        indices: &Bound<'_, PyAny>,
+        indptr: &Bound<'_, PyAny>,
+        n_rows: usize,
+        n_cols: usize,
+        y: pyo3::buffer::PyBuffer<f64>,
+        sample_weight: Option<pyo3::buffer::PyBuffer<f64>>,
+    ) -> PyResult<()> {
+        let csr = py_buffers_to_csr(py, data, indices, indptr, n_rows, n_cols)?;
+        let target = buffer_to_target_vector(py, &y)?;
+        let sw_vec = match sample_weight {
+            Some(ref sw_buf) => Some(buffer_to_sample_weight(py, sw_buf)?),
+            None => None,
+        };
+        self.inner.fit_sparse(&csr, &target, sw_vec.as_deref())?;
+        Ok(())
+    }
+
+    pub fn predict_sparse(
+        &self,
+        py: Python<'_>,
+        data: &Bound<'_, PyAny>,
+        indices: &Bound<'_, PyAny>,
+        indptr: &Bound<'_, PyAny>,
+        n_rows: usize,
+        n_cols: usize,
+    ) -> PyResult<Vec<f64>> {
+        let csr = py_buffers_to_csr(py, data, indices, indptr, n_rows, n_cols)?;
+        Ok(self.inner.predict_sparse(&csr)?)
+    }
+
+    pub fn decision_function_sparse(
+        &self,
+        py: Python<'_>,
+        data: &Bound<'_, PyAny>,
+        indices: &Bound<'_, PyAny>,
+        indptr: &Bound<'_, PyAny>,
+        n_rows: usize,
+        n_cols: usize,
+    ) -> PyResult<Vec<f64>> {
+        let csr = py_buffers_to_csr(py, data, indices, indptr, n_rows, n_cols)?;
+        Ok(self.inner.decision_function_sparse(&csr)?)
+    }
+
+    pub fn decision_function_multi_sparse(
+        &self,
+        py: Python<'_>,
+        data: &Bound<'_, PyAny>,
+        indices: &Bound<'_, PyAny>,
+        indptr: &Bound<'_, PyAny>,
+        n_rows: usize,
+        n_cols: usize,
+    ) -> PyResult<Vec<Vec<f64>>> {
+        let csr = py_buffers_to_csr(py, data, indices, indptr, n_rows, n_cols)?;
+        let scores = self.inner.decision_function_multi_sparse(&csr)?;
         Ok(matrix_to_nested_vec(&scores))
     }
 
@@ -1932,12 +2085,14 @@ impl PyRidgeClassifier {
     }
 }
 
+#[cfg(feature = "python")]
 #[pyclass(from_py_object, name = "RidgeCV")]
 #[derive(Clone)]
 pub struct PyRidgeCV {
     inner: RidgeCV,
 }
 
+#[cfg(feature = "python")]
 #[pymethods]
 impl PyRidgeCV {
     #[new]
@@ -2179,6 +2334,7 @@ impl PyRidgeCV {
 
 // --- Thin PyO3 Diagnostic & Benchmark Wrappers for Primitives N1..N6 (*≧ω≦*) ---
 
+#[cfg(feature = "python")]
 #[pyfunction]
 #[pyo3(signature = (x_buf, device = "cpu"))]
 fn _prim_n1_col_stats(
@@ -2193,6 +2349,7 @@ fn _prim_n1_col_stats(
     Ok((stats.mean, stats.std, stats.min, stats.max))
 }
 
+#[cfg(feature = "python")]
 fn matrix_to_pybytes<'py>(py: Python<'py>, mat: &Matrix) -> (usize, usize, Bound<'py, PyBytes>) {
     let mut raw = Vec::with_capacity(mat.data.len() * std::mem::size_of::<f64>());
     for &v in &mat.data {
@@ -2201,6 +2358,7 @@ fn matrix_to_pybytes<'py>(py: Python<'py>, mat: &Matrix) -> (usize, usize, Bound
     (mat.rows, mat.cols, PyBytes::new(py, &raw))
 }
 
+#[cfg(feature = "python")]
 #[pyfunction]
 #[pyo3(signature = (x_buf, op = "relu", param = 0.0, device = "cpu"))]
 fn _prim_n2_elementwise<'py>(
@@ -2236,6 +2394,7 @@ fn _prim_n2_elementwise<'py>(
     Ok(matrix_to_pybytes(py, &out))
 }
 
+#[cfg(feature = "python")]
 #[pyfunction]
 #[pyo3(signature = (a_buf, b_buf, device = "cpu"))]
 fn _prim_n3_pairwise_l2<'py>(
@@ -2253,6 +2412,7 @@ fn _prim_n3_pairwise_l2<'py>(
     Ok(matrix_to_pybytes(py, &out))
 }
 
+#[cfg(feature = "python")]
 #[pyfunction]
 #[pyo3(signature = (d_buf, k = 1, device = "cpu"))]
 fn _prim_n4_topk_argmin(
@@ -2272,6 +2432,7 @@ fn _prim_n4_topk_argmin(
     Ok((idx, dists.data))
 }
 
+#[cfg(feature = "python")]
 #[pyfunction]
 #[pyo3(signature = (x_buf, center = true, device = "cpu"))]
 fn _prim_n5_gram_svd(
@@ -2287,6 +2448,7 @@ fn _prim_n5_gram_svd(
     Ok((svals, matrix_to_nested_vec(&v), mean))
 }
 
+#[cfg(feature = "python")]
 #[pyfunction]
 #[pyo3(signature = (x_buf, grad, hess, max_bins = 64, device = "cpu"))]
 fn _prim_n6_histogram_split(
@@ -2308,6 +2470,7 @@ fn _prim_n6_histogram_split(
     Ok(split.map(|s| (s.feature_idx, s.bin_idx, s.threshold, s.gain)))
 }
 
+#[cfg(feature = "python")]
 #[pyclass(
     name = "LogisticRegression",
     module = "ochreml._ochreml",
@@ -2318,6 +2481,7 @@ pub struct PyLogisticRegression {
     inner: LogisticRegression,
 }
 
+#[cfg(feature = "python")]
 #[pymethods]
 impl PyLogisticRegression {
     #[new]
@@ -2448,6 +2612,83 @@ impl PyLogisticRegression {
         ))
     }
 
+    #[pyo3(signature = (data, indices, indptr, n_rows, n_cols, y, sample_weight = None))]
+    #[allow(clippy::too_many_arguments)]
+    pub fn fit_sparse(
+        &mut self,
+        py: Python<'_>,
+        data: &Bound<'_, PyAny>,
+        indices: &Bound<'_, PyAny>,
+        indptr: &Bound<'_, PyAny>,
+        n_rows: usize,
+        n_cols: usize,
+        y: pyo3::buffer::PyBuffer<f64>,
+        sample_weight: Option<pyo3::buffer::PyBuffer<f64>>,
+    ) -> PyResult<()> {
+        let csr = py_buffers_to_csr(py, data, indices, indptr, n_rows, n_cols)?;
+        let target = buffer_to_target_vector(py, &y)?;
+        let sw_vec = match sample_weight {
+            Some(ref sw_buf) => Some(buffer_to_sample_weight(py, sw_buf)?),
+            None => None,
+        };
+        self.inner.fit_sparse(&csr, &target, sw_vec.as_deref())?;
+        Ok(())
+    }
+
+    pub fn predict_sparse(
+        &self,
+        py: Python<'_>,
+        data: &Bound<'_, PyAny>,
+        indices: &Bound<'_, PyAny>,
+        indptr: &Bound<'_, PyAny>,
+        n_rows: usize,
+        n_cols: usize,
+    ) -> PyResult<Vec<f64>> {
+        let csr = py_buffers_to_csr(py, data, indices, indptr, n_rows, n_cols)?;
+        Ok(self.inner.predict_sparse(&csr)?)
+    }
+
+    pub fn predict_proba_sparse(
+        &self,
+        py: Python<'_>,
+        data: &Bound<'_, PyAny>,
+        indices: &Bound<'_, PyAny>,
+        indptr: &Bound<'_, PyAny>,
+        n_rows: usize,
+        n_cols: usize,
+    ) -> PyResult<Vec<Vec<f64>>> {
+        let csr = py_buffers_to_csr(py, data, indices, indptr, n_rows, n_cols)?;
+        let probs = self.inner.predict_proba_sparse(&csr)?;
+        Ok(matrix_to_nested_vec(&probs))
+    }
+
+    pub fn decision_function_sparse(
+        &self,
+        py: Python<'_>,
+        data: &Bound<'_, PyAny>,
+        indices: &Bound<'_, PyAny>,
+        indptr: &Bound<'_, PyAny>,
+        n_rows: usize,
+        n_cols: usize,
+    ) -> PyResult<Vec<f64>> {
+        let csr = py_buffers_to_csr(py, data, indices, indptr, n_rows, n_cols)?;
+        Ok(self.inner.decision_function_sparse(&csr)?)
+    }
+
+    pub fn decision_function_multi_sparse(
+        &self,
+        py: Python<'_>,
+        data: &Bound<'_, PyAny>,
+        indices: &Bound<'_, PyAny>,
+        indptr: &Bound<'_, PyAny>,
+        n_rows: usize,
+        n_cols: usize,
+    ) -> PyResult<Vec<Vec<f64>>> {
+        let csr = py_buffers_to_csr(py, data, indices, indptr, n_rows, n_cols)?;
+        let scores = self.inner.decision_function_multi_sparse(&csr)?;
+        Ok(matrix_to_nested_vec(&scores))
+    }
+
     #[pyo3(signature = (x, y, sample_weight = None))]
     pub fn score(
         &self,
@@ -2576,12 +2817,14 @@ impl PyLogisticRegression {
     }
 }
 
+#[cfg(feature = "python")]
 #[pyclass(name = "Lasso", module = "ochreml._ochreml", skip_from_py_object)]
 #[derive(Clone)]
 pub struct PyLasso {
     inner: Lasso,
 }
 
+#[cfg(feature = "python")]
 #[pymethods]
 impl PyLasso {
     #[new]
@@ -2817,12 +3060,14 @@ impl PyLasso {
     }
 }
 
+#[cfg(feature = "python")]
 #[pyclass(name = "ElasticNet", module = "ochreml._ochreml", skip_from_py_object)]
 #[derive(Clone)]
 pub struct PyElasticNet {
     inner: ElasticNet,
 }
 
+#[cfg(feature = "python")]
 #[pymethods]
 impl PyElasticNet {
     #[new]
@@ -3071,6 +3316,7 @@ impl PyElasticNet {
     }
 }
 
+#[cfg(feature = "python")]
 #[pyclass(
     name = "SGDClassifier",
     module = "ochreml._ochreml",
@@ -3081,6 +3327,7 @@ pub struct PySGDClassifier {
     inner: SGDClassifier,
 }
 
+#[cfg(feature = "python")]
 #[pymethods]
 impl PySGDClassifier {
     #[new]
@@ -3379,6 +3626,7 @@ impl PySGDClassifier {
     }
 }
 
+#[cfg(feature = "python")]
 #[pyclass(
     name = "SGDRegressor",
     module = "ochreml._ochreml",
@@ -3389,6 +3637,7 @@ pub struct PySGDRegressor {
     inner: SGDRegressor,
 }
 
+#[cfg(feature = "python")]
 #[pymethods]
 impl PySGDRegressor {
     #[new]
@@ -3604,10 +3853,83 @@ impl PySGDRegressor {
     }
 }
 
-#[pymodule]
-fn _ochreml(m: &Bound<'_, PyModule>) -> PyResult<()> {
+/// Caps the default Rayon global thread pool on mega-core hosts (>32 vCPUs, e.g., 224-vCPU
+/// Cloud TPU VMs) to avoid cross-NUMA barrier/futex oversubscription on small-to-medium matrices.
+/// Respects explicit `RAYON_NUM_THREADS` or `OCHREML_NUM_THREADS` environment overrides (＾▽＾).
+#[cfg(feature = "python")]
+fn init_rayon_pool() {
+    if std::env::var_os("RAYON_NUM_THREADS").is_some() {
+        return;
+    }
+    let desired = std::env::var("OCHREML_NUM_THREADS")
+        .ok()
+        .and_then(|v| v.trim().parse::<usize>().ok())
+        .filter(|&n| n > 0)
+        .or_else(|| {
+            let avail = std::thread::available_parallelism()
+                .map(|n| n.get())
+                .unwrap_or(1);
+            if avail > 32 { Some(32) } else { None }
+        });
+
+    if let Some(num_threads) = desired {
+        let _ = rayon::ThreadPoolBuilder::new()
+            .num_threads(num_threads)
+            .build_global();
+    }
+}
+
+#[cfg(feature = "python")]
+#[pyfunction]
+#[pyo3(signature = (dit_bytes, prefix = "ochreml"))]
+fn _export_edge_c_bytes(dit_bytes: &[u8], prefix: &str) -> PyResult<String> {
+    let loaded = dit_runtime::LoadedModel::from_dit_bytes(dit_bytes, Some("cpu"))?;
+    Ok(export::export_edge_c(&loaded.model, prefix)?)
+}
+
+#[cfg(feature = "python")]
+#[pyfunction]
+fn _export_edge_rust_bytes(dit_bytes: &[u8]) -> PyResult<String> {
+    let loaded = dit_runtime::LoadedModel::from_dit_bytes(dit_bytes, Some("cpu"))?;
+    Ok(export::export_edge_rust(&loaded.model)?)
+}
+
+#[cfg(feature = "python")]
+#[pyfunction]
+#[pyo3(signature = (dit_bytes, opset = 15))]
+fn _export_onnx_bytes<'py>(
+    py: Python<'py>,
+    dit_bytes: &[u8],
+    opset: i64,
+) -> PyResult<(
+    Bound<'py, PyBytes>,
+    i64,
+    bool,
+    usize,
+    Vec<String>,
+    Vec<String>,
+)> {
+    let loaded = dit_runtime::LoadedModel::from_dit_bytes(dit_bytes, Some("cpu"))?;
+    let rep = export::export_onnx(&loaded.model, opset)?;
+    Ok((
+        PyBytes::new(py, &rep.bytes),
+        rep.opset,
+        rep.uses_ml_domain,
+        rep.node_count,
+        rep.inputs,
+        rep.outputs,
+    ))
+}
+
+/// Registers all OchreML PyO3 functions, classes, and submodules onto `m` (＾▽＾).
+#[cfg(feature = "python")]
+pub fn register_ochreml_pymodule(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    init_rayon_pool();
     m.add_function(wrap_pyfunction!(get_available_devices, m)?)?;
     m.add_function(wrap_pyfunction!(get_device_info, m)?)?;
+    m.add_function(wrap_pyfunction!(_export_edge_c_bytes, m)?)?;
+    m.add_function(wrap_pyfunction!(_export_edge_rust_bytes, m)?)?;
+    m.add_function(wrap_pyfunction!(_export_onnx_bytes, m)?)?;
     m.add_function(wrap_pyfunction!(_prim_n1_col_stats, m)?)?;
     m.add_function(wrap_pyfunction!(_prim_n2_elementwise, m)?)?;
     m.add_function(wrap_pyfunction!(_prim_n3_pairwise_l2, m)?)?;
@@ -3650,5 +3972,8 @@ fn _ochreml(m: &Bound<'_, PyModule>) -> PyResult<()> {
     let nn_mod = PyModule::new(m.py(), "nn")?;
     nn::py_bindings::register_nn_submodule(&nn_mod)?;
     m.add_submodule(&nn_mod)?;
+    let rl_mod = PyModule::new(m.py(), "rl")?;
+    rl::py_bindings::register_rl_submodule(&rl_mod)?;
+    m.add_submodule(&rl_mod)?;
     Ok(())
 }

@@ -13,6 +13,9 @@ _NEXT = {
         "the refused ones stay in the outbox, as dead letters until its cleanup moves them to discarded/, "
         "with nothing to send again (`probe outbox status`)"
     ),
+    WaitOutcome.UNSENT: (
+        "check each is not in Probe, then `probe outbox retry <op id>` sends it (`probe outbox status` lists them)"
+    ),
     WaitOutcome.LOGIN_REFUSED: "sign in again (`probe login`); the writes go out on their own then",
     WaitOutcome.PAUSED: "`probe outbox resume` sends them",
     WaitOutcome.STALLED: "they are retried every hour; `probe outbox retry` tries them now",
@@ -31,7 +34,11 @@ _NEXT = {
 }
 
 _WHY = {
-    WaitOutcome.REFUSED: "the server refused {failed} of them for good",
+    WaitOutcome.REFUSED: "the server refused {refused} of them for good",
+    WaitOutcome.UNSENT: (
+        "{unsent} may already be in Probe (no clear answer came to their send), so they were kept, not sent again, "
+        "as a second send could write them twice"
+    ),
     WaitOutcome.SET_ASIDE: "the server refuses {set_aside} of them for good (" + SET_ASIDE_WHY + ")",
     WaitOutcome.LOGIN_REFUSED: "the server refused this machine's credential",
     WaitOutcome.PAUSED: "the outbox is paused",
@@ -65,9 +72,13 @@ def describe(result: WaitResult, *, minutes: int = 10) -> str:
         return _describe_refusals(result)
     left = result.pending + result.held + result.failed + result.set_aside
     why = _WHY.get(result.outcome, str(result.outcome)).format(
-        failed=result.failed, held=result.held, set_aside=result.set_aside, minutes=minutes, holder=result.holder or "?",
+        refused=result.failed - result.unsent, unsent=result.unsent, held=result.held, set_aside=result.set_aside, minutes=minutes, holder=result.holder or "?",
         service_version=result.service_version or "unknown version",
     )
+    next_step = _NEXT.get(result.outcome, "see `probe outbox status`")
+    if result.outcome == WaitOutcome.REFUSED and result.unsent:  # the rest kept unsent: say them too
+        why = f"{why}, and " + _WHY[WaitOutcome.UNSENT].format(unsent=result.unsent)
+        next_step = f"{next_step}; for the ones kept unsent, {_NEXT[WaitOutcome.UNSENT]}"
     if result.no_sender_why and result.outcome in (WaitOutcome.NO_SENDER, WaitOutcome.KEY_NOT_HANDED):
         why = f"{why}: {result.no_sender_why}"  # why none took them (T2b)
     error = f" (first error: {result.first_error[:200]})" if result.first_error else ""
@@ -75,9 +86,10 @@ def describe(result: WaitResult, *, minutes: int = 10) -> str:
     if result.server:
         server = f" and PROBE_BASE_URL={result.server}" if _is_plain_url(result.server) else _SERVER_NOT_SHOWN_ADVICE
     return (
-        f"run {result.run_ref}: {left} write(s) not delivered: {why}{error}. "
+        f"run {result.run_ref}: {left} write(s) not {'confirmed ' if result.outcome == WaitOutcome.UNSENT else ''}"
+        f"delivered: {why}{error}. "
         f"They are kept on disk; "
-        f"{_NEXT.get(result.outcome, 'see `probe outbox status`').format(outbox=result.outbox or '<the outbox>', server=server, newer_service_advice=_get_newer_service_advice())}."
+        f"{next_step.format(outbox=result.outbox or '<the outbox>', server=server, newer_service_advice=_get_newer_service_advice())}."
     )
 
 

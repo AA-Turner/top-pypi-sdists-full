@@ -268,22 +268,13 @@ def _allowlist() -> frozenset[str]:
     return ENV_ALLOWLIST | names
 
 
-def _detect_container(_dockerenv_path: str = "/.dockerenv") -> dict[str, Any] | None:
+def _detect_container(root: str = "/") -> dict[str, Any] | None:
     """Container context, provenance-tagged. Image identity is PROVENANCE, not
     correctness (design doc D1 / the 2026-07-29 begin-state-bytes decision)."""
-    via = None
-    if os.environ.get("KUBERNETES_SERVICE_HOST"):
-        via = "kubernetes"
-    elif os.path.exists(_dockerenv_path):
-        via = "dockerenv"
-    else:
-        try:
-            with open("/proc/1/cgroup") as fh:
-                text = fh.read()
-            if any(marker in text for marker in ("docker", "containerd", "kubepods")):
-                via = "cgroup"
-        except OSError:
-            pass
+    from probe.foundation.identity import read_environment
+
+    signal = read_environment(root=root).container_signal
+    via = str(signal) if signal is not None else None
     if via is None:
         return None
     info: dict[str, Any] = {"detected_via": via}
@@ -296,7 +287,7 @@ def _detect_container(_dockerenv_path: str = "/.dockerenv") -> dict[str, Any] | 
 
 
 def capture_runtime(
-    _dockerenv_path: str = "/.dockerenv",
+    _root: str = "/",
 ) -> tuple[dict[str, Any], list[str]]:
     """Env-var names (all), values (allowlist + NCCL_* only), container context."""
     errors: list[str] = []
@@ -308,7 +299,7 @@ def capture_runtime(
             k: os.environ[k] for k in names if k in allow or k.startswith("NCCL_")
         },
     }
-    container = _detect_container(_dockerenv_path)
+    container = _detect_container(_root)
     if container:
         info["container"] = container
     return info, errors

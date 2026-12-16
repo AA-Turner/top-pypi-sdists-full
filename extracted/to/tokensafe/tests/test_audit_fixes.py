@@ -267,6 +267,7 @@ class TestMetricsAutoprune(unittest.TestCase):
             db = os.path.join(tmp, "metrics.db")
             tracker = MetricsTracker(db_path=db)
             tracker.record_event("s", "PROMPT", 100, 40)
+            MetricsTracker.run_maintenance(db_path=db)
             marker = os.path.join(tmp, ".metrics_last_prune")
             claim = marker + ".claim"
             self.assertTrue(os.path.exists(marker))
@@ -892,7 +893,7 @@ class TestProxyReplaceModeDedup(unittest.TestCase):
         res = subprocess.run(
             [sys.executable, os.path.join(PROJECT_ROOT, "hooks", "pre_invocation.py")],
             input=payload, capture_output=True, text=True, timeout=60,
-            env={**os.environ}
+            env={**os.environ, "TOKENSAFE_TOCP_HOOK_HINT": "1"}
         )
         self.assertEqual(res.returncode, 0, res.stderr)
         out = json.loads(res.stdout or "{}")
@@ -1344,7 +1345,7 @@ class TestContextBudgetHUD(unittest.TestCase):
         self.assertEqual(res2.returncode, 0, res2.stderr)
         self.assertNotIn("Context Budget", res2.stdout, "warning must fire only once per session")
 
-    def test_hook_rearms_the_warning_on_a_new_turn(self):
+    def test_hook_dedupes_same_band_warning_across_turns(self):
         transcript = os.path.join(self._tmp, "model-io-session.jsonl")
         with open(transcript, "w", encoding="utf-8") as tf:
             tf.write(json.dumps({
@@ -1371,7 +1372,7 @@ class TestContextBudgetHUD(unittest.TestCase):
         first = run("first prompt")
         self.assertIn("Context Budget", first.stdout)
         second = run("a different prompt")
-        self.assertIn("Context Budget", second.stdout, "a new turn must re-arm the warning")
+        self.assertNotIn("Context Budget", second.stdout, "same band on a new turn must stay silent")
 
 
 @unittest.skipIf(

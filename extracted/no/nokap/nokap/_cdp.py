@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import threading
 from collections.abc import Callable
 from typing import Any
@@ -10,6 +11,8 @@ import websockets
 import websockets.asyncio.client
 
 from ._errors import CDPError, ConnectionError_
+
+Listener = Callable[[dict[str, Any]], None]
 
 
 class CDPConnection:
@@ -27,13 +30,22 @@ class CDPConnection:
         Default timeout in seconds for command responses.
     """
 
-    def __init__(self, ws_url: str, timeout: float = 30.0) -> None:
+    def __init__(
+        self,
+        ws_url: str,
+        timeout: float = 30.0,
+        *,
+        connect_timeout: float = 10.0,
+        logger: logging.Logger | None = None,
+    ) -> None:
         self._ws_url = ws_url
         self._timeout = timeout
+        self._connect_timeout = connect_timeout
+        self._logger = logger
         self._ws: websockets.asyncio.client.ClientConnection | None = None
         self._cmd_id = 0
         self._pending: dict[int, asyncio.Future[dict[str, Any]]] = {}
-        self._event_listeners: dict[str, list[Callable[[dict[str, Any]], None]]] = {}
+        self._event_listeners: dict[str, list[tuple[Listener, str | None]]] = {}
         self._recv_task: asyncio.Task[None] | None = None
         self._closed = False
 
@@ -42,6 +54,8 @@ class CDPConnection:
         self._ws = await websockets.asyncio.client.connect(
             self._ws_url,
             max_size=100 * 1024 * 1024,  # 100MB max message size for screenshots
+            open_timeout=self._connect_timeout,
+            logger=self._logger,
         )
         self._recv_task = asyncio.create_task(self._receive_loop())
 
@@ -72,9 +86,12 @@ class CDPConnection:
                     # Event notification
                     method = msg["method"]
                     params = msg.get("params", {})
-                    listeners = self._event_listeners.get(method, [])
-                    for listener in listeners:
-                        listener(params)
+                    # Copy, as a listener may remove itself (or be removed
+                    # from another thread) while the event is dispatched
+                    listeners = list(self._event_listeners.get(method, []))
+                    for listener, session_id in listeners:
+                        if session_id is None or session_id == msg.get("sessionId"):
+                            listener(params)
         except websockets.exceptions.ConnectionClosed:
             if not self._closed:
                 # Resolve all pending futures with an error
@@ -138,17 +155,22 @@ class CDPConnection:
 
         return await asyncio.wait_for(future, timeout=timeout or self._timeout)
 
-    def on(self, event: str, callback: Callable[[dict[str, Any]], None]) -> None:
-        """Register a listener for a CDP event."""
-        if event not in self._event_listeners:
-            self._event_listeners[event] = []
-        self._event_listeners[event].append(callback)
+    def on(self, event: str, callback: Listener, session_id: str | None = None) -> None:
+        """
+        Register a listener for a CDP event.
 
-    def off(self, event: str, callback: Callable[[dict[str, Any]], None]) -> None:
-        """Remove a listener for a CDP event."""
+        With a `session_id`, the listener only gets events from that session;
+        without one, it gets the event from every session.
+        """
+        self._event_listeners.setdefault(event, []).append((callback, session_id))
+
+    def off(
+        self, event: str, callback: Listener, session_id: str | None = None
+    ) -> None:
+        """Remove a listener registered with the same `session_id`."""
         listeners = self._event_listeners.get(event, [])
-        if callback in listeners:
-            listeners.remove(callback)
+        if (callback, session_id) in listeners:
+            listeners.remove((callback, session_id))
 
     async def close(self) -> None:
         """Close the WebSocket connection."""
@@ -190,9 +212,18 @@ class SyncCDP:
         Default timeout in seconds for command responses.
     """
 
-    def __init__(self, ws_url: str, timeout: float = 30.0) -> None:
+    def __init__(
+        self,
+        ws_url: str,
+        timeout: float = 30.0,
+        *,
+        connect_timeout: float = 10.0,
+        logger: logging.Logger | None = None,
+    ) -> None:
         self._ws_url = ws_url
         self._timeout = timeout
+        self._connect_timeout = connect_timeout
+        self._logger = logger
         self._loop: asyncio.AbstractEventLoop | None = None
         self._thread: threading.Thread | None = None
         self._connection: CDPConnection | None = None
@@ -215,17 +246,28 @@ class SyncCDP:
         self._started.set()
         self._loop.run_forever()
 
-    def _run_coroutine(self, coro: Any) -> Any:
-        """Submit a coroutine to the background loop and wait for the result."""
+    def _run_coroutine(self, coro: Any, timeout: float | None = None) -> Any:
+        """
+        Submit a coroutine to the background loop and wait for the result.
+
+        `timeout` is the coroutine's own; this waits a little longer, so the
+        coroutine's timeout is the one that fires.
+        """
         if self._loop is None or self._loop.is_closed():
             raise RuntimeError("Background event loop is not running")
         future = asyncio.run_coroutine_threadsafe(coro, self._loop)
-        return future.result(timeout=self._timeout + 5)
+        deadline = self._timeout if timeout is None else timeout
+        return future.result(timeout=deadline + 5)
 
     def connect(self) -> None:
         """Connect to the Chrome DevTools WebSocket."""
-        self._connection = CDPConnection(self._ws_url, self._timeout)
-        self._run_coroutine(self._connection.connect())
+        self._connection = CDPConnection(
+            self._ws_url,
+            self._timeout,
+            connect_timeout=self._connect_timeout,
+            logger=self._logger,
+        )
+        self._run_coroutine(self._connection.connect(), timeout=self._connect_timeout)
 
     def send(
         self,
@@ -238,20 +280,22 @@ class SyncCDP:
         if self._connection is None:
             raise RuntimeError("Not connected. Call connect() first.")
         return self._run_coroutine(
-            self._connection.send(method, params, session_id, timeout)
+            self._connection.send(method, params, session_id, timeout), timeout
         )
 
-    def on(self, event: str, callback: Callable[[dict[str, Any]], None]) -> None:
-        """Register a listener for a CDP event."""
+    def on(self, event: str, callback: Listener, session_id: str | None = None) -> None:
+        """Register a listener for a CDP event (from one session, if given)."""
         if self._connection is None:
             raise RuntimeError("Not connected. Call connect() first.")
-        self._connection.on(event, callback)
+        self._connection.on(event, callback, session_id)
 
-    def off(self, event: str, callback: Callable[[dict[str, Any]], None]) -> None:
-        """Remove a listener for a CDP event."""
+    def off(
+        self, event: str, callback: Listener, session_id: str | None = None
+    ) -> None:
+        """Remove a listener registered with the same `session_id`."""
         if self._connection is None:
             raise RuntimeError("Not connected. Call connect() first.")
-        self._connection.off(event, callback)
+        self._connection.off(event, callback, session_id)
 
     def close(self) -> None:
         """Close the connection and stop the background loop."""

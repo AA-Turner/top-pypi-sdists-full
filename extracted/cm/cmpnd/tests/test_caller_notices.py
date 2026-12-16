@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import warnings
 from unittest import mock
 
@@ -105,6 +106,14 @@ class TestReportingOncePerProcess:
             client.get(f"{EP}/api/v1/programs")
             client.get(f"{EP}/api/v1/programs")
         reporter.assert_called_once()
+
+    def test_the_warning_names_the_callers_line(self):
+        transport = httpx.MockTransport(lambda _request: _answer(TERMS_NOTICE))
+        with _http.new_client(transport=transport) as client:
+            with pytest.warns(CallerNoticeWarning) as caught:
+                call_line = sys._getframe().f_lineno + 1
+                client.get(f"{EP}/api/v1/programs")
+        assert (caught[0].filename, caught[0].lineno) == (__file__, call_line)
 
 
 def _run_cli(argv: list[str], capsys, handler) -> tuple[str, str, list[str]]:

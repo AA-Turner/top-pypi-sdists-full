@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import errno as errno_module
+import json
 import os
 from pathlib import Path
 import re
 import shutil
 import time
 
+from ....foundation.compat.compat import StrEnum
 from ....foundation.os_backend import os_backend as oscompat
 from ....foundation.durable.durable import file_lock
 from ....foundation.process_rank import OPENMPI, SLURM, TORCH, read_env_text, read_rank_text
@@ -17,6 +19,9 @@ from ....foundation.outbox_root.outbox_root import (
     ensure_private_fallback_root,
     get_fallback_bases,
     get_fallback_root,
+    Placement,
+    get_home_outbox_root,
+    get_outbox_place,
     get_outbox_root,
     is_trusted_dir,
 )
@@ -53,23 +58,78 @@ def _rank_suffix(environ=None) -> str | None:
     return None
 
 
+def _get_queue_name(root: Path, environ=None, *, is_own_root: bool = False) -> str | None:
+    """A distributed job's queue folder under ``root`` (None for a single process): ``rank-N``, named for its job
+    too where other jobs may queue in ``root`` (audit 12-13 F11, D14), so two jobs' rank 0s never share a queue:
+    ``rank-0.slurm-<job>-<node>`` / ``rank-0.pod-<name>``, and outside a job ``rank-0.host-<host>`` on a root other
+    machines mount. A job's own root (``is_own_root``, `Placement.JOB`) keeps ``rank-N``. The ``rank-`` prefix stays:
+    every reader (this release's and older ones, probe-node) finds a queue by it, the plain names queued before this
+    release included. Why: DESIGN.md "Queue names"."""
+    plain = _rank_suffix(environ)
+    if plain is None or is_own_root:
+        return plain
+    from ....foundation.identity import get_host_name, read_environment
+
+    job = read_environment(environ).job_name
+    if job:
+        return f"{plain}.{job}"
+    if read_rank_text(environ, _RANK_SCHEMES) is None:  # `rank-<host>-<local>`: named for its host already
+        return plain
+    from ....foundation.os_backend.filesystems import get_multi_host_fstype
+
+    key = str(root)
+    if key not in _multi_host_roots:  # read once: a failed read later must not move a live process's queue
+        _multi_host_roots[key] = bool(get_multi_host_fstype(root))
+    return f"{plain}.host-{_safe_component(get_host_name())}" if _multi_host_roots[key] else plain
+
+
+#: Outbox root -> whether other machines mount it, as this process first read it (`_get_queue_name`).
+_multi_host_roots: dict[str, bool] = {}
+
+
 def default_dir(environ=None) -> Path:
-    """This process's queue: the root, or its ``rank-*`` child in a distributed job.
+    """This process's queue: the root, or its ``rank-*`` child in a distributed job (`_get_queue_name`).
     ``environ``: another process's variables, as `default_root` takes them.
 
     An explicit ``PROBE_OUTBOX_DIR`` is the ROOT too. It is exported once for a whole job (the
     reliability plan's rollout note tells a cluster to set it), so returning it as is put every
     rank of every node on one ``.append.lock``: on an NFS home a cross-client lock the kernel
     polls with backoff, which held each ``log()`` up to ~30 s (agent/tests/environments/nfs_home)."""
-    root = default_root(environ)
-    suffix = _rank_suffix(environ)
-    return root / suffix if suffix else root
+    place = get_outbox_place(environ)
+    name = _get_queue_name(place.root, environ, is_own_root=place.placement is Placement.JOB)
+    return place.root / name if name else place.root
+
+
+class QueueKind(StrEnum):
+    """Where a queue lives, as `sdk.delivery.summary.queue_folder_remade_by_kind` counts it (`get_queue_kind`)."""
+
+    ROOT = "root"
+    RANK = "rank"
+    CREDENTIAL = "credential"
+    ENV_NAMED = "env_named"
+    FALLBACK = "fallback"
+
+
+def get_queue_kind(queue_dir: Path) -> QueueKind:
+    """The kind of the queue at ``queue_dir`` (its receipt namespace counts as it): a credential's, a rank's, else
+    by its outbox root, the private $TMPDIR fallback, one `PROBE_OUTBOX_DIR` names, or any other root."""
+    path = queue_dir.parent if queue_dir.name == DELIVERY_NAMESPACE else queue_dir
+    if path.parent.name == CREDENTIAL_NAMESPACE:
+        return QueueKind.CREDENTIAL
+    if path.name.startswith("rank-"):
+        return QueueKind.RANK
+    if path.name == f"probe-outbox-{_uid()}" or path.name.startswith(f"probe-outbox-{_uid()}-"):
+        return QueueKind.FALLBACK
+    configured = os.environ.get("PROBE_OUTBOX_DIR")
+    if configured and os.path.abspath(Path(configured).expanduser()) == os.path.abspath(path):
+        return QueueKind.ENV_NAMED
+    return QueueKind.ROOT
 
 
 def fallback_dir() -> Path:
-    suffix = _rank_suffix()
     root = private_fallback_root()
-    return root / suffix if suffix else root
+    name = _get_queue_name(root)
+    return root / name if name else root
 
 
 def _fallback_roots(environ=None) -> list[Path]:
@@ -133,6 +193,8 @@ def holds_nothing_unsent(path: Path) -> bool:
     # `multipart/*` (plan (g)): a queue holding only an upload in progress (its op, staged
     # bytes) is not empty and must never be pruned. `discarded/`: writes someone set aside are
     # kept, not deleted with the folder (`relocate_discards` moves them to the root first).
+    if _holds_fresh_manifest(path / "catalog"):
+        return False
     for sub in (
         "ops", "failed", "discarded", "waiting", "blobs", "held",
         "multipart/ops", "multipart/staged", "multipart/failed", "multipart/held",
@@ -151,11 +213,37 @@ def holds_nothing_unsent(path: Path) -> bool:
     return not holds_live_spill(path)
 
 
+def _holds_fresh_manifest(catalog: Path) -> bool:
+    """A manifest in ``catalog`` saved within `MANIFEST_IN_FLIGHT_SECONDS`: `append_catalog_manifest` saves its
+    bytes before the op naming them, so one with no op yet may be on its way. An older one whose op is in no
+    folder `holds_nothing_unsent` counts is left over (its op dropped, or delivered and the unlink failed):
+    nothing collects `catalog/`, so counted forever it would keep its queue and kept key for good."""
+    try:
+        entries = list(os.scandir(catalog))
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    now = time.time()
+    for entry in entries:
+        try:
+            if now - entry.stat().st_mtime < MANIFEST_IN_FLIGHT_SECONDS:
+                return True
+        except OSError:
+            continue  # gone since the listing
+    return False
+
+
 #: How many discards one `prune_credential_queues` moves to the root at most.
 _PRUNE_MOVE_LIMIT = 1000
 #: A credential queue left empty this long is removed (`prune_credential_queues`).
 CREDENTIAL_QUEUE_IDLE_SECONDS = 3600.0
 _last_prune = float("-inf")
+#: How long a saved catalog manifest counts as on its way to its op (`_holds_fresh_manifest`): far past the
+#: append lock's wait, even unbounded behind a drain's recount. Twice the idle window, which it must outlast:
+#: the kept key (`kept_key`) reads this window alone, and a client clock ahead of an NFS server's mtimes
+#: shortens it.
+MANIFEST_IN_FLIGHT_SECONDS = 2 * CREDENTIAL_QUEUE_IDLE_SECONDS
 
 
 def prune_credential_queues(
@@ -201,25 +289,239 @@ def prune_credential_queues(
             continue
         if time.time() - newest < idle_seconds or not _queue_is_empty(path):
             continue
-        handles = []
-        try:
-            for name in (".drain.lock", ".worker.lock"):
-                handle = (path / name).open("a+")
-                handles.append(handle)
-                oscompat.flock(handle.fileno(), oscompat.LOCK_EX | oscompat.LOCK_NB)
-            trash = path.parent / f".pruned-{path.name}-{os.getpid()}-{time.time_ns()}"
-            with file_lock(path / ".append.lock"):
-                if not _queue_is_empty(path):
-                    continue
-                os.replace(path, trash)
-            shutil.rmtree(trash, ignore_errors=True)
-            removed += 1
-        except (BlockingIOError, OSError):
-            continue
-        finally:
-            for handle in handles:
-                handle.close()
+        removed += _remove_queue(path, path.parent / f".pruned-{path.name}-{os.getpid()}-{time.time_ns()}")
     return removed
+
+
+#: A rank queue whose every writer closed is removed this long after its last write (`prune_rank_queues`)...
+RANK_QUEUE_IDLE_SECONDS = CREDENTIAL_QUEUE_IDLE_SECONDS
+#: ...and one with a writer still open (alive, or killed) or not every write settled only this long after: a live
+#: job writing nothing for a week. A queue deleted under a live writer can drop its next write.
+OPEN_RANK_QUEUE_IDLE_SECONDS = 7 * 86_400.0
+#: How often one process prunes the rank queues of every outbox here (`prune_every_rank_queue`).
+_RANK_PRUNE_EVERY_SECONDS = 600.0
+_rank_pruned_at = float("-inf")
+#: What a rank queue holds once everything in it went: its locks and markers, its status, the reports a drain
+#: rewrites for this machine (`contract.V1_QUEUE_FILES`' notes) and the folders `_queue_is_empty` reads. A folder
+#: holding anything else (`sample-bundles/`, `offline/`, a `paused` marker, the receipt namespace, the receipt index,
+#: a restore under way, someone's own files, a name a later release adds) stays.
+_SPENT_QUEUE_ENTRIES = frozenset({
+    ".append.lock", ".drain.lock", ".drain.want", ".promote.lock", ".worker.lock", ".worker-caps.json",
+    ".worker-stop", ".seq", ".wake", ".run-locks", ".rescue-at", ".rescue-claim.lock", ".restore-at",
+    ".restore-done", ".auto-retry-at", ".registrations.json", ".ignored_points.json.lock",
+    ".kept_coordinates.json.lock",
+    "status.json", "producers", "progress.json", "dead_letters.json", "ignored_points.json", "kept_coordinates.json",
+    "team_slowed_at", "sender_id", "drainer.log", "correlations", "correlation-stripes",
+    "ops", "failed", "discarded", "waiting", "blobs", "held", "multipart", "spill",
+})
+#: Folders a spent rank queue may hold only empty (and its credential namespace: `CREDENTIAL_NAMESPACE`).
+_EMPTY_QUEUE_ENTRIES = frozenset({".waiting-runs", "catalog", "intents", "receipts", "deferred"})
+#: How long the pruner waits for a queue's append lock: a wedged writer never pins one of the service's threads.
+_PRUNE_LOCK_SECONDS = 1.0
+
+
+def find_outbox_roots(environ=None) -> "list[tuple[Path, bool]]":
+    """Every outbox root of this user here, each with whether it sits in a temp dir (LOCAL, NO_HOME, JOB: a name
+    anyone could have made first, trusted only once `is_trusted_dir` says so): the default root, the home's (writes
+    queued there before the outbox moved to local disk, D11), the $TMPDIR fallbacks, each job's own (Q1) and, for
+    this machine's, the roots processes noted (a job's own $TMPDIR). `Journal.discover` reads their queues."""
+    from ....foundation.service_api.handoff import get_job_outbox_roots, get_recorded_outbox_roots
+
+    fallbacks = _fallback_roots(environ)
+    place = get_outbox_place(environ)
+    roots = [(place.root, place.placement not in (Placement.CONFIGURED, Placement.HOME))]
+    home = get_home_outbox_root(environ)
+    if home is not None and home != roots[0][0]:
+        roots.append((home, False))
+    roots += [(root, True) for root in fallbacks]
+    try:
+        roots += [(root, True) for root in get_job_outbox_roots(fallbacks)]
+    except OSError:  # no home to look in
+        pass
+    if environ is None:
+        roots += [(root, True) for root in get_recorded_outbox_roots()]
+    return roots
+
+
+def prune_every_rank_queue() -> int:
+    """`prune_rank_queues` on every outbox root of this user here (`find_outbox_roots`), at most once per process
+    per 10 minutes: how many went. A root is never pruned, even one named ``rank-N`` under another root."""
+    global _rank_pruned_at
+    if time.monotonic() - _rank_pruned_at < _RANK_PRUNE_EVERY_SECONDS:
+        return 0
+    _rank_pruned_at = time.monotonic()
+    roots = find_outbox_roots()
+    keep = {root for root, _ in roots}
+    return sum(prune_rank_queues(root, keep=keep, must_be_trusted=untrusted) for root, untrusted in roots)
+
+
+def prune_rank_queues(
+    root: Path, *, keep: "set[Path] | frozenset[Path]" = frozenset(), must_be_trusted: bool = False,
+    now: float | None = None,
+) -> int:
+    """Remove ``root``'s ``rank-*`` queues that hold nothing (`_is_rank_queue_done`) with their leases free: a queue
+    named for its job (`_get_queue_name`) is left behind by every distributed job, and each one is a folder every
+    outbox look of the Probe service reads (F11). Renamed away under its append lock first, as
+    `prune_credential_queues` does. Never one in ``keep`` (an outbox root itself), nor, with ``must_be_trusted``
+    (a root in a temp dir), one `is_trusted_dir` refuses. Returns how many went. Never raises."""
+    moment = time.time() if now is None else now
+    removed = 0
+    try:
+        children = sorted(root.iterdir())
+    except OSError:
+        return 0
+    for path in children:
+        if path.name.startswith(".pruned-rank-") and not path.is_symlink():  # a prune that died mid-way
+            _settle_trash(path, root / path.name[len(".pruned-"):], is_queue_required=False)  # half deleted
+            continue
+        if not path.name.startswith("rank-") or path in keep or path.is_symlink():
+            continue
+        if must_be_trusted and not is_trusted_dir(path):
+            continue
+        if _is_rank_queue_done(path, moment):
+            removed += _remove_queue(
+                path, root / f".pruned-{path.name}-{os.getpid()}-{time.time_ns()}",
+                is_spent=lambda queue: _is_rank_queue_spent(queue, time.time()), settle=_settle_trash,
+            )
+    return removed
+
+
+def _is_rank_queue_done(path: Path, moment: float) -> bool:
+    """The rank queue at ``path`` holds only what a spent queue holds, untouched for `RANK_QUEUE_IDLE_SECONDS`, and
+    is spent (`_is_rank_queue_spent`). The cheap checks first: most queues of a busy root are young."""
+    try:
+        entries = _list_spent_entries(path)
+        if entries is None or moment - max(p.stat().st_mtime for p in (path, *entries)) < RANK_QUEUE_IDLE_SECONDS:
+            return False
+    except (OSError, ValueError):
+        return False
+    return _is_rank_queue_spent(path, moment)
+
+
+def _is_rank_queue_spent(path: Path, moment: float) -> bool:
+    """Nothing queued in the rank queue at ``path`` nor its credential queues, nothing else in it, and its writers'
+    records idle as long as they ask (`_get_idle_limit`). Checked again under the append lock just before the
+    queue goes (the lock files the pruner opens touch the folder, so its own mtimes are not read here)."""
+    try:
+        if _list_spent_entries(path) is None or not _queue_is_empty(path):
+            return False
+        records = list((path / "producers").glob("*.json"))
+        newest = max((record.stat().st_mtime for record in records), default=float("-inf"))
+        limit = _get_idle_limit(records)
+        # A token job's credential queues (#2035) go with it, each spent and its leases free.
+        credentials = list((path / CREDENTIAL_NAMESPACE).iterdir()) if (path / CREDENTIAL_NAMESPACE).is_dir() else []
+        if any(c.is_symlink() or not _is_rank_queue_spent(c, moment) or not _are_leases_free(c) for c in credentials):
+            return False
+    except (OSError, ValueError, AttributeError, TypeError):
+        return False
+    return limit is not None and moment - newest >= limit
+
+
+def _are_leases_free(path: Path) -> bool:
+    """No process holds the drain or worker lease of the queue at ``path`` (a lock file never made is free)."""
+    for name in (".drain.lock", ".worker.lock"):
+        try:
+            handle = (path / name).open("r")
+        except FileNotFoundError:
+            continue
+        with handle:
+            try:
+                oscompat.flock(handle.fileno(), oscompat.LOCK_EX | oscompat.LOCK_NB)
+            except OSError:
+                return False
+            oscompat.flock(handle.fileno(), oscompat.LOCK_UN)
+    return True
+
+
+def _list_spent_entries(path: Path, *, is_queue_required: bool = True) -> "list[Path] | None":
+    """The entries of the queue at ``path``, or None when it is not a Probe queue (no `status.json` nor `ops/`) or an
+    entry is not what a spent queue holds (`_SPENT_QUEUE_ENTRIES`), is a symlink, or is a folder that must be empty
+    and is not. Its credential namespace is judged queue by queue (`_is_rank_queue_spent`). Raises OSError."""
+    entries = list(path.iterdir())
+    if is_queue_required and not any(entry.name in ("status.json", "ops") for entry in entries):
+        return None
+    for entry in entries:
+        if entry.is_symlink():
+            return None
+        if entry.name in _EMPTY_QUEUE_ENTRIES:
+            if any(entry.iterdir()):
+                return None
+        elif entry.name not in _SPENT_QUEUE_ENTRIES and entry.name != CREDENTIAL_NAMESPACE:
+            return None
+    return entries
+
+
+def _holds_nothing(path: Path, *, is_queue_required: bool = True) -> bool:
+    """Nothing in the queue at ``path`` nor its credential queues but what a spent queue holds. False on any
+    doubt."""
+    try:
+        if _list_spent_entries(path, is_queue_required=is_queue_required) is None or not _queue_is_empty(path):
+            return False
+        folder = path / CREDENTIAL_NAMESPACE
+        return not folder.is_dir() or all(
+            _holds_nothing(queue, is_queue_required=is_queue_required) for queue in folder.iterdir())
+    except OSError:
+        return False
+
+
+def _settle_trash(trash: Path, home: Path, *, is_queue_required: bool = True) -> int:
+    """Delete a rank queue renamed to ``trash`` once it still holds nothing: a writer that never takes the queue's
+    append lock (a credential or receipt queue under it, a multipart upload) may have written in it between the
+    check and the rename. One holding a write goes back to ``home``, or beside it under a ``rank-`` name every reader
+    drains, never deleted. A died prune's leftover (``is_queue_required`` False) may be half deleted already. 1 when
+    it went, else 0."""
+    if _holds_nothing(trash, is_queue_required=is_queue_required):
+        shutil.rmtree(trash, ignore_errors=True)
+        return 1
+    for target in (home, home.with_name(f"{home.name}.kept-{time.time_ns()}")):
+        try:
+            os.rename(trash, target)  # never over a folder its writer made again
+            return 0
+        except OSError:
+            continue
+    return 0
+
+
+def _get_idle_limit(records: "list[Path]") -> float | None:
+    """How long a rank queue must sit idle before it goes, from its writers' records: None to keep it for good
+    (a named writer, whose sequence would restart, or one that recorded lost writes: `prune_producers` keeps those
+    too)."""
+    from .producers import _build_status_row, _is_short
+
+    limit = RANK_QUEUE_IDLE_SECONDS
+    for path in records:
+        record = json.loads(path.read_text())
+        if not isinstance(record, dict) or record.get("named") or record.get("gaps") or record.get("gap_count"):
+            return None
+        if record.get("state") != "closed" or _is_short(_build_status_row(record)):
+            limit = OPEN_RANK_QUEUE_IDLE_SECONDS
+    return limit
+
+
+def _remove_queue(path: Path, trash: Path, *, is_spent=None, settle=None) -> int:
+    """Delete the queue at ``path`` when its drain and worker leases are free, after renaming it to ``trash``
+    under its append lock while it still reads spent (``is_spent``, default `_queue_is_empty`: a racing write
+    lands in the folder its writer makes again); ``settle(trash, path)`` deletes it instead when given. 1 when it
+    went, else 0."""
+    handles = []
+    try:
+        for name in (".drain.lock", ".worker.lock"):
+            handle = (path / name).open("a+")
+            handles.append(handle)
+            oscompat.flock(handle.fileno(), oscompat.LOCK_EX | oscompat.LOCK_NB)
+        with file_lock(path / ".append.lock", timeout=_PRUNE_LOCK_SECONDS):
+            if not (is_spent or _queue_is_empty)(path):
+                return 0
+            os.replace(path, trash)
+    except (BlockingIOError, OSError):  # a busy lock (`AppendLockBusy`) too
+        return 0
+    finally:
+        for handle in handles:
+            handle.close()
+    if settle is not None:
+        return settle(trash, path)
+    shutil.rmtree(trash, ignore_errors=True)
+    return 1
 
 
 class QueueDiscoveryMixin:
@@ -263,11 +565,11 @@ class QueueDiscoveryMixin:
 
     @staticmethod
     def discover(environ=None) -> list[Path]:
-        """Every outbox directory of this user here, each holding a queue: the default root, the trusted
-        $TMPDIR fallback and their ``rank-*`` children. Offline and per-credential queues are not roots."""
+        """Every outbox directory of this user here, each holding a queue: the default root, the home's (writes
+        queued there before the outbox moved to local disk, D11), the trusted $TMPDIR fallbacks, each job's own
+        (Q1), and their ``rank-*`` children. Offline and per-credential queues are not roots."""
         found: list[Path] = []
-        roots = [(default_root(environ), False)] + [(root, True) for root in _fallback_roots(environ)]
-        for root, untrusted_place in roots:
+        for root, untrusted_place in find_outbox_roots(environ):
             candidates = [root]
             try:
                 candidates += sorted(

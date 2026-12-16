@@ -1,5 +1,5 @@
 /*!
- * Copyright (c) 2017-2023 by Contributors
+ * Copyright (c) 2017-2026 by Contributors
  * \file tree.h
  * \brief model structure for tree ensemble
  * \author Hyunsu Cho
@@ -15,6 +15,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <type_traits>
@@ -23,6 +24,7 @@
 #include <vector>
 
 #include <treelite/contiguous_array.h>
+#include <treelite/enum/categorical.h>
 #include <treelite/enum/operator.h>
 #include <treelite/enum/task_type.h>
 #include <treelite/enum/tree_node_type.h>
@@ -74,6 +76,10 @@ struct Version {
   std::int32_t patch_ver;
 };
 
+constexpr std::int32_t kNumOptionalFieldPerModel = 9;
+constexpr std::int32_t kNumOptionalFieldPerTree = 0;
+constexpr std::int32_t kNumOptionalFieldPerNode = 1;
+
 /*! \brief in-memory representation of a decision tree */
 template <typename ThresholdType, typename LeafOutputType>
 class Tree {
@@ -119,6 +125,7 @@ class Tree {
   ContiguousArray<std::uint64_t> data_count_;
   ContiguousArray<double> sum_hess_;
   ContiguousArray<double> gain_;
+  ContiguousArray<double> impurity_;
   ContiguousArray<bool> data_count_present_;
   ContiguousArray<bool> sum_hess_present_;
   ContiguousArray<bool> gain_present_;
@@ -128,8 +135,8 @@ class Tree {
   /* Note: the following member fields shall be re-computed at serialization time */
 
   // Number of optional fields in the extension slots
-  std::int32_t num_opt_field_per_tree_{0};
-  std::int32_t num_opt_field_per_node_{0};
+  std::int32_t num_opt_field_per_tree_{kNumOptionalFieldPerTree};
+  std::int32_t num_opt_field_per_node_{kNumOptionalFieldPerNode};
 
   template <typename WriterType, typename X, typename Y>
   friend void DumpTreeAsJSON(WriterType& writer, Tree<X, Y> const& tree);
@@ -151,8 +158,7 @@ class Tree {
       std::int64_t const* children_right, std::int64_t const* feature, double const* threshold,
       double const* value, std::uint8_t const* missing_go_to_left,
       std::int64_t const* n_node_samples, double const* weighted_n_node_samples,
-      double const* impurity, std::int64_t total_sample_cnt, int n_targets, int max_num_class,
-      bool is_classifier);
+      double const* impurity, int n_targets, int max_num_class, bool is_classifier);
 
  public:
   /*! \brief Number of nodes */
@@ -320,6 +326,19 @@ class Tree {
     return gain_[nid];
   }
   /*!
+   * \brief Test whether this tree has impurity value
+   */
+  inline bool HasImpurity() const {
+    return !impurity_.Empty();
+  }
+  /*!
+   * \brief Get impurity value
+   * \param nid ID of node being queried
+   */
+  inline double Impurity(int nid) const {
+    return impurity_[nid];
+  }
+  /*!
    * \brief Test whether the list given by CategoryList(nid) is associated with the right
    *        child node or the left child node
    * \param nid ID of node being queried
@@ -401,6 +420,12 @@ class Tree {
    * \param gain Gain value
    */
   inline void SetGain(int nid, double gain);
+  /*!
+   * \brief Set the impurity value of the node
+   * \param nid ID of node being updated
+   * \param impurity impurity value
+   */
+  inline void SetImpurity(int nid, double impurity);
 };
 
 /*! \brief Typed portion of the model class */
@@ -553,12 +578,34 @@ class Model {
   ContiguousArray<double> base_scores;
   std::string attributes;
 
+  /* Categorical encoding */
+  ContiguousArray<CategoricalKind> cat_kind_;
+  ContiguousArray<std::int64_t> int_cat_values_;
+  ContiguousArray<std::int32_t> int_cat_feature_segments_;
+  ContiguousArray<TypeInfo> int_cat_type_;
+  ContiguousArray<std::int32_t> int_sorted_idx_;
+  ContiguousArray<std::uint8_t> str_cat_values_;
+  ContiguousArray<std::int32_t> str_cat_offsets_;
+  ContiguousArray<std::int32_t> str_cat_feature_segments_;
+  ContiguousArray<std::int32_t> str_sorted_idx_;
+
+  CategoricalKind GetCategoricalKind(std::int32_t feature_id) const {
+    if (cat_kind_.Empty()) {
+      return CategoricalKind::kNone;
+    }
+    TREELITE_CHECK(feature_id >= 0 && feature_id < num_feature) << "feature_id out of range";
+    return cat_kind_[feature_id];
+  }
+  std::variant<std::monostate, std::vector<std::int64_t>, std::vector<std::string>>
+  GetCategoryValues(std::int32_t feature_id) const;
+  std::optional<std::vector<std::int32_t>> GetCategorySortedIdx(std::int32_t feature_id) const;
+
  private:
   /* Note: the following member fields shall be re-computed at serialization time */
   // Number of trees
   std::uint64_t num_tree_{0};
   // Number of optional fields in the extension slot
-  std::int32_t num_opt_field_per_model_{0};
+  std::int32_t num_opt_field_per_model_{kNumOptionalFieldPerModel};
   // Which Treelite version produced this model
   std::int32_t major_ver_;
   std::int32_t minor_ver_;
@@ -575,7 +622,8 @@ class Model {
 
 /*!
  * \brief Concatenate multiple model objects into a single model object by copying
- *        all member trees into the destination model object
+ *        all member trees into the destination model object. Note that the
+ *        concatenation function will always use the metadata from the first model.
  * \param objs List of model objects
  * \return Concatenated model
  */

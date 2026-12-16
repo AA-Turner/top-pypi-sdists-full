@@ -20,6 +20,13 @@ _GAPS_KEPT = 32
 ANY_PRODUCER = object()
 
 
+#: On a producer record `probe outbox status` reads: how many of its queued writes belong to a run waiting for its chat's
+#: project (`get_chat_waiting_refs`). Never written to the record file.
+WAITING_FOR_PROJECT_KEY = "waiting_for_project"
+#: Beside it on a status row: all of the producer's writes still queued (`probe outbox status`), so a wait by design
+#: is read from the unsent writes themselves, never from `last_sequence`, which a power loss can wind back.
+UNSENT_KEY = "unsent"
+
 #: How many producers `probe outbox status` lists without `--verbose`: only ones with a capture
 #: gap or a write not settled yet, and the rest are only counted. A long-lived machine's outbox
 #: keeps one record per process that ever wrote, so the full list ran to hundreds of rows.
@@ -44,6 +51,25 @@ _PRUNE_BATCH = 32
 SETTLED_KEY = "settled_counted"
 #: How long a restore waits for another queue's append lock to take a credit back; past it the op stays aside.
 _TAKE_BACK_LOCK_SECONDS = 10.0
+
+
+#: On a producer record whose line was restored from a sequence-floor scan that ran out of time
+#: (`_find_sequence_floor`): every file it did not read counted as this producer's op still queued, other
+#: producers' too, so `settled` can stay below `last_sequence` for good. Status calls its counts approximate
+#: rather than short; the prune deletes it once none of its ops is queued.
+FLOOR_ESTIMATED_KEY = "floor_estimated"
+#: How long `_find_sequence_floor` reads queued ops at most: it runs on a `log()` whose write is still to land.
+_FLOOR_SCAN_SECONDS = 1.0
+
+
+def _read_queued_op(path: Path) -> dict | None:
+    """The op in the queued file at ``path`` (a waiting record wraps it), else None: gone, or not an op."""
+    try:
+        body = json.loads(path.read_text())
+        op = body.get("op") if isinstance(body.get("op"), dict) else body
+    except (OSError, ValueError, AttributeError):
+        return None
+    return op if isinstance(op, dict) else None
 
 
 def _as_count(value: object) -> int:
@@ -75,11 +101,20 @@ def _build_status_row(record: dict) -> dict:
         "gaps": record.get("gaps") or [],
         # Which queue under the outbox read holds it (`credential-v1/<fingerprint>`); absent for the queue read itself.
         **({"queue": record["queue"]} if record.get("queue") else {}),
+        # Its counts are approximate (`FLOOR_ESTIMATED_KEY`): `settled` may stay below `last_sequence` for good.
+        **({FLOOR_ESTIMATED_KEY: True} if record.get(FLOOR_ESTIMATED_KEY) else {}),
+        # Its queued writes of a run waiting for its chat's project (`WAITING_FOR_PROJECT_KEY`).
+        **({WAITING_FOR_PROJECT_KEY: record[WAITING_FOR_PROJECT_KEY]} if record.get(WAITING_FOR_PROJECT_KEY) else {}),
+        **({UNSENT_KEY: record[UNSENT_KEY]} if record.get(WAITING_FOR_PROJECT_KEY) and UNSENT_KEY in record else {}),
     }
 
 
 def _is_short(row: dict) -> bool:
-    """Not every op it queued has settled yet (delivered or not). Status and the prune share it."""
+    """Not every op it queued has settled yet (delivered or not). Status and the prune share it. Never for a
+    record whose counts are approximate (`FLOOR_ESTIMATED_KEY`): its shortfall is no write lost, and the prune
+    asks its queue instead (`_prune_producers_now`)."""
+    if row.get(FLOOR_ESTIMATED_KEY):
+        return False
     return _as_count(row.get("settled")) < _as_count(row.get("last_sequence"))
 
 
@@ -92,9 +127,28 @@ def _count_by_producer(ops: Iterable[dict | None]) -> dict[str, int]:
     return counts
 
 
+def _is_waiting(row: dict) -> bool:
+    """Short, with no gap, only by writes of a run waiting for its chat's project (`WAITING_FOR_PROJECT_KEY`): held by
+    design, not undelivered (12-15 smoke: an SDK producer read `undelivered` and `flagged` for that wait alone). Both
+    counts must say so: every write it still has queued (`UNSENT_KEY`) is such a run's (`last_sequence` is not
+    fsynced and can go back after a power loss, hiding an ordinary one), and so is its shortfall (`last_sequence -
+    settled`, which also counts a write held outside its queue)."""
+    if row["gaps"] or not _is_short(row) or UNSENT_KEY not in row:
+        return False
+    waiting = _as_count(row.get(WAITING_FOR_PROJECT_KEY))
+    short = _as_count(row.get("last_sequence")) - _as_count(row.get("settled"))
+    return 0 < waiting and _as_count(row.get(UNSENT_KEY)) <= waiting and short <= waiting
+
+
+def _is_undelivered(row: dict) -> bool:
+    """Not every op it queued has settled yet, beyond a run's wait for its chat's project (`_is_waiting`)."""
+    return _is_short(row) and not _is_waiting(row)
+
+
 def _is_flagged(row: dict) -> bool:
-    """A producer worth a look: it lost a write (a gap), or not all it queued has settled yet."""
-    return bool(row["gaps"]) or _is_short(row)
+    """A producer worth a look: it lost a write (a gap), or not all it queued has settled yet beyond a wait by
+    design (`_is_waiting`)."""
+    return bool(row["gaps"]) or _is_undelivered(row)
 
 
 def _get_listing_order(record: dict) -> tuple[bool, str]:
@@ -109,7 +163,9 @@ def _get_listing_order(record: dict) -> tuple[bool, str]:
 def get_status_report(records: list[dict], *, should_list_all: bool) -> dict:
     """`probe outbox status`'s producer fields: `producer_counts`, and `producers` -- every one
     under `should_list_all`, else at most `STATUS_LISTED` with a gap or a write not yet delivered,
-    gaps first and newest first; `flagged` counts all of those, listed or not."""
+    gaps first and newest first; `flagged` counts all of those, listed or not. A producer whose
+    unsettled writes all wait for their run's chat project counts `waiting`, never `undelivered`
+    or `flagged`."""
     if not records:
         return {}
     rows = [_build_status_row(record) for record in records]
@@ -123,7 +179,8 @@ def get_status_report(records: list[dict], *, should_list_all: bool) -> dict:
         "total": len(rows),
         "open": sum(row["state"] != "closed" for row in rows),
         "with_gaps": sum(bool(row["gaps"]) for row in rows),
-        "undelivered": sum(_is_short(row) for row in rows),
+        "undelivered": sum(_is_undelivered(row) for row in rows),
+        "waiting": sum(_is_waiting(row) for row in rows),
         "flagged": len(flagged),
         "not_listed": len(rows) - len(listed),
     }
@@ -216,31 +273,96 @@ class ProducersMixin:
         self._ensure_producers_dir()
         self._producer_id = producer_id
         self._producer_role = role
-        with file_lock(self.append_lock):
-            record = self._read_producer_locked(producer_id)
-            if is_named:
-                record["named"] = True
-            self._update_producer_locked(
-                producer_id, record, role=role, state="open"
+
+        def register() -> None:
+            with file_lock(self.append_lock):
+                record = self._read_producer_locked(producer_id)
+                if is_named:
+                    record["named"] = True
+                self._update_producer_locked(
+                    producer_id, record, role=role, state="open"
+                )
+
+        self._retry_if_folder_gone(register)
+
+    def _take_next_sequence_locked(self, record: dict) -> int:
+        """This producer's next sequence from its ``record``, under the append lock: above the ops it still had
+        queued when its record went with a deleted folder (`_ensure_again`), so no number is minted twice. The
+        numbers below those went with the folder: settled, so the record can still be pruned."""
+        last = _as_count(record.get("last_sequence"))
+        floor, self._sequence_floor = self._sequence_floor, None
+        if floor is not None and last < floor[0]:
+            high, here, is_estimated = floor
+            if is_estimated:
+                record[FLOOR_ESTIMATED_KEY] = True
+            settled = get_settled(record)
+            record["last_sequence"] = high
+            record["settled_undelivered"] = (
+                _as_count(record.get("settled_undelivered")) + max(0, high - here - settled)
             )
+            last = high
+        self._sequence_taken = max(self._sequence_taken, last + 1)
+        return last + 1
+
+    def _find_sequence_floor(self, producer_id: str) -> tuple[int, int, bool] | None:
+        """(highest sequence, how many ops, whether both are estimated) ``producer_id`` holds in `ops/`, `failed/`
+        and `waiting/`; None when it holds none. Only after its record was found gone (`_ensure_again`), outside the append lock:
+        a deep queue's parse must never hold a `log()` waiting on it.
+
+        Bounded (`_FLOOR_SCAN_SECONDS`, at most half of what is left of the `log()` bound): the sequence is this
+        machine's own loss accounting, never worth a write. A scan that runs out of time takes the highest
+        sequence this Journal took itself (`_sequence_taken`) as well, so a one-run producer's line (an SDK
+        process: no one else writes it) still goes above every op it queued. A producer id another process
+        shares (the CLI's per-host one) may then get a floor below an op of the other process it did not read:
+        a number minted twice in the local accounting, accepted over a dropped write. Each op it did not read
+        counts as still queued, so no op is reported settled that may not be; the record says its counts are
+        estimated (`FLOOR_ESTIMATED_KEY`)."""
+        budget = _FLOOR_SCAN_SECONDS
+        left = get_time_left()
+        if left is not None:
+            budget = min(budget, left / 2)
+        deadline = time.monotonic() + budget
+        sequences: dict[str, int] = {}
+        unread = 0
+        for folder in (self.ops_dir, self.failed_dir, self.waiting_dir):
+            try:
+                names = [name for name in os.listdir(folder) if name.endswith(".json")]
+            except OSError:
+                continue
+            for position, name in enumerate(names):
+                if time.monotonic() >= deadline:
+                    unread += len(names) - position
+                    break
+                op = _read_queued_op(folder / name)
+                if op is not None and op.get("producer_id") == producer_id:
+                    sequences[str(op.get("op_id"))] = _as_count(op.get("producer_sequence"))
+        if unread:
+            high = max([self._sequence_taken, *sequences.values()])
+            return (high, len(sequences) + unread, True) if high else None
+        return (max(sequences.values()), len(sequences), False) if sequences else None
 
     def note_capture_gap(self, reason: str) -> None:
         """Burn a sequence for a write that never reached the journal, so the loss is a visible
         hole, not silence (Miles' capture_gaps)."""
         if self._producer_id is None or removal.was_removed():
             return  # removed: Probe was uninstalled under this process, nothing is written again
-        # Bounded like a `log()` append: a drop is recorded from the training loop.
-        with self._lock_append_bounded():
-            record = self._read_producer_locked(self._producer_id)
-            sequence = int(record.get("last_sequence") or 0) + 1
-            self._update_producer_locked(
-                self._producer_id,
-                record,
-                role=self._producer_role,
-                last_sequence=sequence,
-                # scanning disabled: gap={"sequence": sequence, "reason": scrub_text(reason), "at": now_iso()},
-                gap={"sequence": sequence, "reason": reason, "at": now_iso()},
-            )
+        producer_id = self._producer_id
+
+        def note() -> None:
+            # Bounded like a `log()` append: a drop is recorded from the training loop.
+            with self._lock_append_bounded():
+                record = self._read_producer_locked(producer_id)
+                sequence = self._take_next_sequence_locked(record)
+                self._update_producer_locked(
+                    producer_id,
+                    record,
+                    role=self._producer_role,
+                    last_sequence=sequence,
+                    # scanning disabled: gap={"sequence": sequence, "reason": scrub_text(reason), "at": now_iso()},
+                    gap={"sequence": sequence, "reason": reason, "at": now_iso()},
+                )
+
+        self._retry_if_folder_gone(note)
 
     def note_delivered(self, producer_id: str, count: int = 1) -> None:
         """Add ``count`` landed ops to one producer's tally, per delivered op (a pass may die mid-way). A
@@ -360,10 +482,8 @@ class ProducersMixin:
             except OSError:
                 continue
             for name in names:
-                try:
-                    producer_id = json.loads((folder / name).read_text()).get("producer_id")
-                except (OSError, ValueError, AttributeError):
-                    continue
+                op = _read_queued_op(folder / name)  # a waiting record wraps its op
+                producer_id = op.get("producer_id") if op is not None else None
                 if producer_id in producer_ids:
                     found[producer_id] = found.get(producer_id, 0) + 1
         return found
@@ -392,6 +512,7 @@ class ProducersMixin:
         except OSError:
             return 0
         doomed = [path for path in paths if _is_prunable(path, moment)]
+        doomed = self._drop_estimated_with_ops(doomed)
         removed = 0
         for start in range(0, len(doomed), _PRUNE_BATCH):
             with file_lock(self.append_lock):
@@ -401,20 +522,40 @@ class ProducersMixin:
                         removed += 1
         return removed
 
+    def _drop_estimated_with_ops(self, paths: list[Path]) -> list[Path]:
+        """``paths`` less each record with approximate counts (`FLOOR_ESTIMATED_KEY`, never short by `_is_short`)
+        whose producer still has an op queued here: its tally is not over yet. One listing of the queue, only when
+        such a record is up for pruning; a closed one-run producer queues nothing more meanwhile."""
+        estimated: dict[str, Path] = {}
+        for path in paths:
+            try:
+                record = json.loads(path.read_text())
+            except (OSError, ValueError):
+                continue
+            if isinstance(record, dict) and record.get(FLOOR_ESTIMATED_KEY):
+                estimated[str(record.get("producer_id"))] = path
+        if not estimated:
+            return paths
+        busy = {estimated[producer_id] for producer_id in self._count_ops_here(set(estimated))}
+        return [path for path in paths if path not in busy]
+
     def seal_producer(self) -> None:
         """Mark this producer cleanly closed. A producer left "open" whose process is gone is a
         crashed writer: the report shows exactly that."""
-        if self._producer_id is None or not self.producers_dir.exists():
+        producer_id = self._producer_id
+        if producer_id is None or removal.was_removed():
             return
-        try:
+
+        def write_closed() -> None:
             # Bounded: `Client.close` runs it after the drain, and a wedged lock must not keep the
             # process from exiting. Skipped, the producer reads as a crashed writer.
             with self._lock_append_bounded():
-                record = self._read_producer_locked(self._producer_id)
-                self._update_producer_locked(
-                    self._producer_id, record, role=self._producer_role, state="closed"
-                )
-        except AppendLockBusy:
+                record = self._read_producer_locked(producer_id)
+                self._update_producer_locked(producer_id, record, role=self._producer_role, state="closed")
+
+        try:
+            self._retry_if_folder_gone(write_closed)  # a deleted queue is made again, never after an uninstall
+        except (AppendLockBusy, FileNotFoundError):
             pass
 
     def producer_report(self) -> list[dict]:
@@ -455,5 +596,6 @@ def _is_prunable(path: Path, moment: float) -> bool:
     return not _is_short(_build_status_row(record))
 
 
+from probe.sdk.delivery.journal.hung_mount import get_time_left  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.ops import SCHEMA  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.ops import _safe_component  # noqa: E402 -- pieces need each other; the front door loads this one first

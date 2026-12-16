@@ -6,6 +6,7 @@ import pytest
 from statsig_python_core import (
     DataStore,
     DataStoreBase,
+    SpecAdapterConfig,
     StatsigOptions,
     StatsigUser,
     Statsig,
@@ -224,6 +225,92 @@ def statsig_bytes_setup(httpserver: HTTPServer, request):
     yield statsig, data_store, user
 
     statsig.shutdown().wait()
+
+
+@pytest.mark.parametrize("explicit_url", [False, True])
+def test_datastore_only_specs_need_an_explicit_manifest_url(httpserver, explicit_url):
+    httpserver.expect_request("/manifest").respond_with_json({})
+    options = StatsigOptions(
+        data_store=MockDataStore(),
+        spec_adapter_configs=[SpecAdapterConfig("data_store")],
+        id_lists_url=httpserver.url_for("/manifest") if explicit_url else None,
+        disable_all_logging=True,
+    )
+    sdk = Statsig("secret-test", options)
+    try:
+        details = sdk.initialize_with_details().result()
+        assert details.is_config_spec_ready
+        assert details.is_id_list_ready is (True if explicit_url else None)
+        assert len(httpserver.log) == int(explicit_url)
+    finally:
+        sdk.shutdown().wait()
+
+
+@pytest.mark.parametrize("flags", [None, set(), {"python_specs_snapshot_export=true"}])
+def test_specs_export_requires_exact_opt_in(flags):
+    sdk = Statsig(
+        "secret-test",
+        StatsigOptions(
+            data_store=MockDataStore(),
+            spec_adapter_configs=[SpecAdapterConfig("data_store")],
+            disable_all_logging=True,
+            experimental_flags=flags,
+        ),
+    )
+    try:
+        assert sdk.initialize_with_details().result().is_config_spec_ready
+        assert sdk.export_specs_snapshot() is None
+    finally:
+        sdk.shutdown().wait()
+
+
+def test_export_specs_snapshot_once_for_offline_replay(httpserver: HTTPServer):
+    path = "/v2/download_config_specs"
+    httpserver.expect_request(path).respond_with_data(
+        dcs_content, content_type="application/json"
+    )
+    sdk = Statsig(
+        "secret-test",
+        StatsigOptions(
+            specs_url=httpserver.url_for(path),
+            disable_all_logging=True,
+            experimental_flags={"python_specs_snapshot_export"},
+        ),
+    )
+    try:
+        assert sdk.export_specs_snapshot() is None
+        sdk.initialize().wait()
+        payload = sdk.export_specs_snapshot()
+        assert payload is not None
+        assert sdk.export_specs_snapshot() is None
+    finally:
+        sdk.shutdown().wait()
+
+    snapshot = json.loads(payload)
+    assert snapshot["response_format"] == "dcs-v2"
+    assert snapshot["time"] == known_lcut
+
+    class FrozenStore(DataStore):
+        def is_read_only(self):
+            return True
+
+        def get(self, key):
+            return DataStoreResponse(result=payload, time=snapshot["time"])
+
+    offline = Statsig(
+        "secret-offline",
+        StatsigOptions(
+            data_store=FrozenStore(),
+            spec_adapter_configs=[SpecAdapterConfig("data_store")],
+            fallback_to_statsig_api=False,
+            disable_all_logging=True,
+        ),
+    )
+    try:
+        assert offline.initialize_with_details().result().is_config_spec_ready
+        assert offline.check_gate(StatsigUser("a-user"), "test_public")
+    finally:
+        offline.shutdown().wait()
 
 
 def test_data_store_usage_get_with_test_param():

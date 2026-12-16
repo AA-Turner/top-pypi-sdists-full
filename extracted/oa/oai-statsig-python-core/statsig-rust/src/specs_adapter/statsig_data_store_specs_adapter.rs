@@ -23,7 +23,11 @@ use crate::{
 use crate::{StatsigErr, StatsigOptions, StatsigRuntime};
 use async_trait::async_trait;
 use chrono::Utc;
-use parking_lot::RwLock;
+use futures::{
+    FutureExt,
+    future::{BoxFuture, Shared},
+};
+use parking_lot::{Mutex, RwLock};
 #[cfg(test)]
 use prost::Message;
 use std::collections::HashMap;
@@ -32,6 +36,8 @@ use tokio::sync::Notify;
 use tokio::time::{self, sleep};
 
 const TAG: &str = "StatsigDataStoreSpecsAdapter";
+
+type StoreInitialization = Shared<BoxFuture<'static, Result<(), StatsigErr>>>;
 
 pub struct StatsigDataStoreSpecsAdapter {
     output_policy: crate::output_policy::OutputPolicy,
@@ -43,6 +49,7 @@ pub struct StatsigDataStoreSpecsAdapter {
     hydration_source_url: String,
     allow_dcs_zstd: bool,
     listener: RwLock<Option<Arc<dyn SpecsUpdateListener>>>,
+    mmap_init: Mutex<Option<StoreInitialization>>,
     shutdown_notify: Arc<Notify>,
 }
 
@@ -96,16 +103,28 @@ impl StatsigDataStoreSpecsAdapter {
                     .specs_sync_interval_ms
                     .unwrap_or(DEFAULT_SYNC_INTERVAL_MS),
             )),
-            remote_config_value_hydrator: Arc::new(RemoteConfigValueHydrator::new_with_ops_stats(
-                network,
-                ops_stats.clone(),
-            )),
+            remote_config_value_hydrator: Arc::new(
+                RemoteConfigValueHydrator::new_with_ops_stats(network, ops_stats.clone())
+                    .with_options(options_ref),
+            ),
             hydration_source_url: config_specs_url(hydration_specs_url),
             allow_dcs_zstd,
             ops_stats,
             listener: RwLock::new(None),
+            mmap_init: Mutex::new(None),
             shutdown_notify: Arc::new(Notify::new()),
         }
+    }
+
+    // Concurrent initialization and timeout recovery must finish the same store setup.
+    // A later initialize call can retry once that setup completes.
+    pub(super) fn prepare_mmap_refresh(&self) {
+        let mut pending = self.mmap_init.lock();
+        if pending.as_ref().is_some_and(|init| init.peek().is_none()) {
+            return;
+        }
+        let store = self.data_store.clone();
+        *pending = Some(async move { store.initialize().await }.boxed().shared());
     }
 }
 
@@ -118,11 +137,12 @@ impl SpecsAdapter for StatsigDataStoreSpecsAdapter {
         self.output_policy
             .scope(async {
                 let sync_start_ms = Utc::now().timestamp_millis() as u64;
-                self.data_store.initialize().await?;
-
-                let update = self.load_cached_specs(None, None).await?;
-                if update.result.is_none() && update.has_updates != Some(false) {
-                    return Err(StatsigErr::DataStoreFailure("Empty result".to_string()));
+                let mmap_init = self.mmap_init.lock().clone();
+                let mmap_attached = mmap_init.is_some();
+                if let Some(init) = mmap_init {
+                    init.await?;
+                } else {
+                    self.data_store.initialize().await?;
                 }
 
                 let listener = {
@@ -141,6 +161,15 @@ impl SpecsAdapter for StatsigDataStoreSpecsAdapter {
                         }
                     }
                 };
+
+                let update = if mmap_attached {
+                    self.load_cached_specs_from_listener(&listener).await?
+                } else {
+                    self.load_cached_specs(None, None).await?
+                };
+                if update.result.is_none() && update.has_updates != Some(false) {
+                    return Err(StatsigErr::DataStoreFailure("Empty result".to_string()));
+                }
 
                 let (result, response_format) =
                     self.send_specs_update_to_listener(&listener, update).await;
@@ -166,13 +195,15 @@ impl SpecsAdapter for StatsigDataStoreSpecsAdapter {
     ) -> Result<(), StatsigErr> {
         self.output_policy
             .scope(async {
-                // Support polling updates function should be pretty cheap. But we have to make it async
-                let should_schedule = self
+                let mmap_init = self.mmap_init.lock().clone();
+                if let Some(init) = mmap_init {
+                    init.await?;
+                }
+                if !self
                     .data_store
                     .support_polling_updates_for(RequestPath::RulesetsV2)
-                    .await;
-
-                if !should_schedule {
+                    .await
+                {
                     return Err(StatsigErr::SpecsAdapterSkipPoll(self.get_type_name()));
                 }
 
@@ -181,16 +212,12 @@ impl SpecsAdapter for StatsigDataStoreSpecsAdapter {
                 statsig_runtime.spawn(
                     "data_store_specs_adapter",
                     move |rt_shutdown_notify| async move {
-                        let strong_self = if let Some(strong_self) = weak_self.upgrade() {
-                            strong_self
-                        } else {
+                        let Some(adapter) = weak_self.upgrade() else {
                             log_w!(TAG, "Failed to upgrade weak instance");
                             return;
                         };
 
-                        strong_self
-                            .execute_background_sync(&rt_shutdown_notify)
-                            .await;
+                        adapter.run_poll_loop(&rt_shutdown_notify).await;
                     },
                 )?;
 
@@ -212,6 +239,14 @@ impl SpecsAdapter for StatsigDataStoreSpecsAdapter {
                     .map_err(|e| StatsigErr::DataStoreFailure(format!("Failed to shutdown: {e}")))?
             })
             .await
+    }
+
+    fn is_local_only(&self) -> bool {
+        true
+    }
+
+    fn retries_failed_start(&self) -> bool {
+        true
     }
 
     fn get_type_name(&self) -> String {
@@ -490,10 +525,12 @@ impl StatsigDataStoreSpecsAdapter {
         );
     }
 
-    async fn execute_background_sync(&self, rt_shutdown_notify: &Arc<Notify>) {
+    async fn run_poll_loop(&self, rt_shutdown_notify: &Notify) {
         loop {
             tokio::select! {
-                () = sleep(self.sync_interval) => self.execute_background_sync_impl().await,
+                () = sleep(self.sync_interval) => {
+                    self.poll_once().await;
+                },
                 () = rt_shutdown_notify.notified() => {
                     log_d!(TAG, "Runtime shutdown. Shutting down specs background sync");
                     break;
@@ -506,7 +543,7 @@ impl StatsigDataStoreSpecsAdapter {
         }
     }
 
-    async fn execute_background_sync_impl(&self) {
+    async fn poll_once(&self) {
         let sync_start_ms = Utc::now().timestamp_millis() as u64;
         let listener = {
             let read_lock = read_lock_or_else!(self.listener, {

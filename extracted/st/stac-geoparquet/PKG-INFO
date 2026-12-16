@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: stac-geoparquet
-Version: 0.9.0
+Version: 0.9.1
 Dynamic: Summary
 Project-URL: Home, https://github.com/stac-utils/stac-geoparquet
 Author-email: Tom Augspurger <taugspurger@microsoft.com>
@@ -35,7 +35,6 @@ Classifier: Programming Language :: Python :: 3.14
 Requires-Python: >=3.10
 Requires-Dist: ciso8601
 Requires-Dist: geopandas
-Requires-Dist: orjson
 Requires-Dist: packaging
 Requires-Dist: pandas
 Requires-Dist: psutil>=7.0.0

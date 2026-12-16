@@ -12,6 +12,7 @@ import pytest
 from cmpnd.cli import credentials
 from cmpnd.cli.api_client import ApiClient, CliError
 from cmpnd.cli.commands import auth, org
+from cmpnd_ingest.endpoints import Endpoints
 
 
 class TestOrgMembers:
@@ -179,6 +180,7 @@ def _client_for(api_key: str):
     client = mock.create_autospec(ApiClient, instance=True)
     client._api_key = api_key
     client._endpoint = EP
+    type(client).endpoints = mock.PropertyMock(return_value=Endpoints(EP))
     return client
 
 
@@ -639,7 +641,7 @@ class TestOrgSwitch:
         legacy.get.return_value = {"organization": {"id": "o_own", "name": "Own", "slug": "own"}}
         with mock.patch.object(org.api_client, "ApiClient", return_value=legacy) as ctor:
             org.handle_switch(None, _switch_args("own"))
-        ctor.assert_called_once_with("cmpnd_legacy", EP)
+        ctor.assert_called_once_with("cmpnd_legacy", Endpoints(EP))
         legacy.get.assert_called_once_with("/api/v1/auth/me")
         assert credentials.load(EP) == "cmpnd_legacy"
         assert credentials.active_org(EP) == "o_own"
@@ -674,7 +676,7 @@ class TestOrgSwitchMintsAMissingKey:
 
         org.handle_switch(None, _switch_args("beta", mint=True))
 
-        ctor.assert_called_once_with("cmpnd_own", EP)
+        ctor.assert_called_once_with("cmpnd_own", Endpoints(EP))
         client.post.assert_called_once()
         assert credentials.load(EP) == "cmpnd_beta"
         assert credentials.active_org(EP) == "o_beta"

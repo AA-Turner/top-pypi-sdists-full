@@ -113,7 +113,7 @@ fn ahash_pending_probe_collisions_keep_distinct_exact_keys_and_replacements() {
     for i in 0..1_000_000u32 {
         if inline.len() < 24 {
             let key: [u8; 8] = format!("{i:08x}").as_bytes().try_into().unwrap();
-            let hash = state.hash_one(key);
+            let hash = state.hash_one(super::InlineKey(key));
             if hash & 63 == 0 && hash >> 57 == 0 {
                 inline.push(key);
             }

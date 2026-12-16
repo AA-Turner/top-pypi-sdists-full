@@ -3,7 +3,7 @@ from __future__ import annotations
 import requests
 import json
 import base64
-from typing import Optional
+from typing import Any, Optional, cast
 
 from ..helper import filter_none
 from ...typing import AsyncResult, Messages, MediaListType
@@ -47,7 +47,7 @@ class Anthropic(OpenaiTemplate):
     }
 
     @classmethod
-    def get_models(cls, api_key: str = None, **kwargs):
+    def get_models(cls, api_key: Optional[str] = None, **kwargs: Any) -> list[str]:
         if not cls.models:
             url = f"https://api.anthropic.com/v1/models"
             response = requests.get(
@@ -63,27 +63,28 @@ class Anthropic(OpenaiTemplate):
             cls.models = [model["id"] for model in models["data"]]
         return cls.models
 
+    # Anthropic Messages API parameters, not the OpenAI ones of the template.
     @classmethod
-    async def create_async_generator(
+    async def create_async_generator(  # type: ignore[override]
         cls,
         model: str,
         messages: Messages,
-        proxy: str = None,
+        proxy: Optional[str] = None,
         timeout: int = 120,
-        media: MediaListType = None,
-        api_key: str = None,
-        temperature: float = None,
+        media: Optional[MediaListType] = None,
+        api_key: Optional[str] = None,
+        temperature: Optional[float] = None,
         max_tokens: int = 4096,
-        top_k: int = None,
-        top_p: float = None,
-        stop: list[str] = None,
+        top_k: Optional[int] = None,
+        top_p: Optional[float] = None,
+        stop: Optional[list[str]] = None,
         stream: bool = False,
-        headers: dict = None,
-        impersonate: str = None,
-        tools: Optional[list] = None,
-        beta_headers: Optional[list] = None,
-        extra_body: dict = {},
-        **kwargs,
+        headers: Optional[dict[str, Any]] = None,
+        impersonate: Optional[str] = None,
+        tools: Optional[list[Any]] = None,
+        beta_headers: Optional[list[Any]] = None,
+        extra_body: dict[str, Any] = {},
+        **kwargs: Any,
     ) -> AsyncResult:
         if api_key is None:
             raise MissingAuthError('Add a "api_key"')
@@ -92,26 +93,26 @@ class Anthropic(OpenaiTemplate):
         if media is not None:
             insert_images = []
             for image, _ in media:
-                data = to_bytes(image)
+                image_data = to_bytes(image)
                 insert_images.append(
                     {
                         "type": "image",
                         "source": {
                             "type": "base64",
-                            "media_type": is_accepted_format(data),
-                            "data": base64.b64encode(data).decode(),
+                            "media_type": is_accepted_format(image_data),
+                            "data": base64.b64encode(image_data).decode(),
                         },
                     }
                 )
-            messages[-1]["content"] = [
+            messages[-1]["content"] = cast(Any, [
                 *insert_images,
                 {"type": "text", "text": messages[-1]["content"]},
-            ]
+            ])
 
         # Extract system messages
-        system = "\n".join(
+        system: Optional[str] = "\n".join(
             [
-                message["content"]
+                str(message["content"])
                 for message in messages
                 if message.get("role") == "system"
             ]
@@ -240,10 +241,10 @@ class Anthropic(OpenaiTemplate):
     def get_headers(
         cls,
         stream: bool,
-        api_key: str = None,
-        headers: dict = None,
-        beta_headers: Optional[list] = None,
-    ) -> dict:
+        api_key: Optional[str] = None,
+        headers: Optional[dict[str, Any]] = None,
+        beta_headers: Optional[list[Any]] = None,
+    ) -> dict[str, Any]:
         result = {
             "Accept": "text/event-stream" if stream else "application/json",
             "Content-Type": "application/json",

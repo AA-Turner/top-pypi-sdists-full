@@ -77,6 +77,8 @@ class ScreenState:
     text: str
     since: float  # monotonic time the classified state was first seen
     ansi: str | None = None
+    # File hooks can fire behind a blocking dialog and never report its dismissal.
+    dialog_authoritative: bool = False
 
 
 @dataclass
@@ -95,6 +97,7 @@ class LiveSession:
     effective: Effective | None = None
     remote_id: str | None = None  # the same agent's Remote Control session (see claude_processes.py)
     transcript: str | None = None  # its Claude Code transcript file, when it has one
+    event_offset: int = 0
     hook_transcript: str | None = None  # the transcript its hooks last named
     works_in: str | None = None  # the folder its transcript's latest line was written in (`transcript_cwd.py`)
     title: str | None = None  # the name its Claude Code goes by, when it has one
@@ -124,6 +127,9 @@ def _hook_knows_better(hook: HookState | None, screen: ScreenState) -> bool:
     if hook is None or hook.state in ATTENTION_STATES:
         return False
     state = screen.classification.state
+    if screen.dialog_authoritative:
+        # File hooks own ordinary turn state. Blocking dialogs are visible only on screen.
+        return state in (AgentState.IDLE, AgentState.BUSY)
     if screen.classification.kind == DIALOG:
         return hook.state == AgentState.BUSY and hook.at >= screen.since
     if state == AgentState.ERROR:  # an error the agent went on from: its Stop comes with it, a later hook after
@@ -194,6 +200,8 @@ def merge(
 
     if screen is not None and rule is not None and not overruled:
         return Effective(screen_state, StateSource.SCREEN, rule, None)
+    if hook and screen and screen.dialog_authoritative and screen_state == hook.state:
+        return Effective(hook.state, StateSource.HOOK, None, None)
     if hook is not None and hook.state == AgentState.BUSY and busy_stale and screen is not None:
         # Without the box the screen may hide work (a view of the agent's own): only a far longer wait ends it.
         wait = busy_stale_hidden if screen.classification.box_missing else busy_stale

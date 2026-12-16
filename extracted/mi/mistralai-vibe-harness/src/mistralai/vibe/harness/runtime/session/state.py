@@ -123,6 +123,11 @@ class PendingHostAction(RuntimeModel):
     tool_approval: ToolApprovalOutcome | None = Field(
         default=None, exclude_if=lambda approval: approval is None
     )
+    # On a post-tool-call Hook, the revision its provided tool call ran under, so the Hook
+    # reads the tool's hints as the call ran. Kept in memory only, so the saved state is
+    # unchanged: a Hook restored from saved state, or carried by a continue-as-new, reads its
+    # own revision's hints, as before this field.
+    tool_call_revision: Annotated[int, Field(ge=0)] | None = Field(default=None, exclude=True)
 
 
 type PendingAction = PendingLLMAction | PendingFailedLLMAction | PendingHostAction
@@ -540,7 +545,8 @@ class RuntimeSessionState(RuntimeModel):
     received_child_results: dict[str, ChildTerminalFact] = Field(default_factory=dict)
     received_child_result_order: list[str] = Field(default_factory=list)
     agent_definitions: dict[int, SessionDefinition] = Field(default_factory=dict)
-    # What the provider's catalogue said about the model; a restore reuses it.
+    # What the provider's catalogue said about the model; a restore reuses it, except
+    # the image limit, which it asks the catalogue for again.
     completion_catalogue: CompletionCatalogueSnapshot | None = Field(
         default=None, exclude_if=lambda snapshot: snapshot is None
     )

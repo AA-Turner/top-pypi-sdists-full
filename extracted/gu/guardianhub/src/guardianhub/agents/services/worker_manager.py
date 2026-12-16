@@ -34,7 +34,8 @@ class TenantWorkerManager:
         if one is not already active.
         """
         if not tenant_id:
-            tenant_id = "testing3"
+            # No default tenant: a guessed one starts a worker for a tenant this cluster may not have
+            raise ValueError("ensure_tenant_worker: no tenant")
 
         # Check if active and healthy
         if tenant_id in self.active_workers and not self.active_workers[tenant_id].done():

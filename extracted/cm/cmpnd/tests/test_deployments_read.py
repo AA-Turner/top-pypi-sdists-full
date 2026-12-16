@@ -69,7 +69,7 @@ def test_list_deployments_pages_by_limit_and_filters(monkeypatch):
         status="ready",
         since="2026-10-01T00:00:00Z",
         limit=20,
-        offset=40,
+        cursor="2026-10-02T00:00:00Z~d_abc",
         api_key="key",
         endpoint="https://platform.test",
     )
@@ -79,15 +79,43 @@ def test_list_deployments_pages_by_limit_and_filters(monkeypatch):
     assert request.url.path == "/api/v1/deployments"
     assert dict(request.url.params) == {
         "per_page": "20",
-        "page": "3",
+        "cursor": "2026-10-02T00:00:00Z~d_abc",
         "status": "ready",
         "since": "2026-10-01T00:00:00Z",
     }
     assert request.headers["x-api-key"] == "key"
 
 
+def test_list_deployments_sends_no_page_without_an_offset(monkeypatch):
+    wire = _WireApiClient(monkeypatch, lambda request: httpx.Response(200, json={"deployments": [], "has_more": False}))
+
+    _deployments.list_deployments(limit=20, api_key="key", endpoint="https://platform.test")
+
+    (request,) = wire.requests
+    assert dict(request.url.params) == {"per_page": "20"}
+
+
+def test_list_deployments_offset_is_deprecated_toward_the_cursor(monkeypatch):
+    wire = _WireApiClient(monkeypatch, lambda request: httpx.Response(200, json={"deployments": [], "has_more": False}))
+
+    with pytest.warns(DeprecationWarning, match="offset is deprecated"):
+        _deployments.list_deployments(limit=20, offset=40, api_key="key", endpoint="https://platform.test")
+
+    (request,) = wire.requests
+    assert dict(request.url.params) == {"per_page": "20", "page": "3"}
+
+
+def test_list_deployments_refuses_a_cursor_beside_an_offset(monkeypatch):
+    wire = _WireApiClient(monkeypatch, lambda request: httpx.Response(200, json={"deployments": [], "has_more": False}))
+
+    with pytest.raises(ValueError, match="cursor or offset"):
+        _deployments.list_deployments(limit=20, offset=40, cursor="c", api_key="key", endpoint="https://platform.test")
+
+    assert wire.requests == []
+
+
 def test_list_deployments_refuses_an_offset_off_the_page_grid():
-    with pytest.raises(_http.ApiError, match="offset must be a multiple of limit"):
+    with pytest.raises(_http.ApiError, match="offset must be a multiple of limit"), pytest.warns(DeprecationWarning):
         _deployments.list_deployments(limit=20, offset=30, api_key="key", endpoint="https://platform.test")
 
 

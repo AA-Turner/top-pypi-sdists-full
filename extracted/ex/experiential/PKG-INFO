@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: experiential
-Version: 0.7.284
+Version: 0.7.286
 Summary: Build simulations and optimize model routing from agent traces.
 License:                                  Apache License
                                    Version 2.0, January 2004
@@ -213,6 +213,7 @@ Requires-Dist: numpy==2.5.1
 Requires-Dist: openai<4,>=3.0
 Requires-Dist: posthog==7.21.3
 Requires-Dist: pydantic==2.13.4
+Requires-Dist: pypdf==7.3.0
 Requires-Dist: rich==15.0.0
 Requires-Dist: tiktoken==0.14.0
 Requires-Dist: tomli-w==1.2.0

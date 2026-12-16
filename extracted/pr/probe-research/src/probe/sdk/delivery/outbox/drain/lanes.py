@@ -124,6 +124,10 @@ class LaneBackoff:
                 if lane not in report.queued_runs:
                     self._forget(lane)
         for lane, stall in report.stalled_runs.items():
+            if lane in report.chat_lanes:
+                # Its create waits for its chat's project (local files only): looked at again each pass, never on a
+                # ladder that would keep it from the pass `probe session home set` wakes.
+                continue
             if stall.is_busy:
                 # Seconds, never the minutes ladder; the failure ladder is left where it was.
                 busy = self._busy_delays.setdefault(lane, self._durable.backoff_delays(None, BUSY_BACKOFF))
@@ -329,6 +333,9 @@ class DrainLanesMixin:
         if lane in self.held_lanes:
             report.lane_held += 1
             return True  # held after a stall: nothing of its run passes its stuck write
+        if lane in report.chat_lanes:
+            report.chat_held += 1
+            return True  # its run's create waits for its chat's project: so does the rest of the run
         if lane in self.skip:
             report.skipped += 1
             return True  # backed off: its run waits; the other runs do not

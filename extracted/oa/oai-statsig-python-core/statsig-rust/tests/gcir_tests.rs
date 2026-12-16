@@ -93,6 +93,7 @@ async fn setup(hash_algorithm: HashAlgorithm) -> Value {
             previous_response_hash: None,
             remove_experiments_in_layers: Some(false),
             experiments_in_layers_allowlist: None,
+            omit_gate_versions_from_checksum: false,
         },
     );
     let json = serde_json::to_string(&response).unwrap();
@@ -132,6 +133,7 @@ async fn setup_with_specs_data_and_user(
             previous_response_hash: None,
             remove_experiments_in_layers: Some(false),
             experiments_in_layers_allowlist: None,
+            omit_gate_versions_from_checksum: false,
         },
     );
     let json = serde_json::to_string(&response).unwrap();
@@ -841,7 +843,7 @@ async fn dynamic_config_reports_the_selected_pipeline_spec_version() {
 }
 
 #[tokio::test]
-async fn feature_gate_reports_its_served_version_across_nested_canary_evaluations() {
+async fn callers_report_their_own_versions_across_nested_canary_evaluations() {
     let mut specs: Value = serde_json::from_str(&eval_proj_dcs_with_pipeline_override()).unwrap();
     let gate_name = "served_gate";
     let candidate_name = "served_gate::pipeline_trigger";
@@ -855,6 +857,7 @@ async fn feature_gate_reports_its_served_version_across_nested_canary_evaluation
     specs["feature_gates"][gate_name] = gate(false);
     specs["feature_gates"][gate_name]["servedVersion"] = json!(41);
     specs["feature_gates"][candidate_name] = gate(true);
+    specs["feature_gates"][candidate_name]["version"] = json!(43);
     specs["overrides"][gate_name] = json!([{
         "new_config_name": candidate_name,
         "rules": [{"rule_name": "statsig::everyone", "start_time": 0}]
@@ -862,11 +865,24 @@ async fn feature_gate_reports_its_served_version_across_nested_canary_evaluation
     specs["condition_map"]["depends_on_served_gate"] =
         json!({"type": "pass_gate", "targetValue": gate_name, "idType": "userID"});
     specs["feature_gates"]["parent_gate"] = gate(false);
+    specs["feature_gates"]["parent_gate"]["version"] = json!(12);
     specs["feature_gates"]["parent_gate"]["servedVersion"] = json!(11);
     specs["feature_gates"]["parent_gate"]["rules"] = json!([{
         "name": "depends-on-canary", "id": "depends-on-canary", "passPercentage": 100,
         "conditions": ["depends_on_served_gate"], "returnValue": true, "idType": "userID"
     }]);
+    specs["dynamic_configs"]["parent_config"] = json!({
+        "type": "dynamic_config", "entity": "dynamic_config", "salt": "parent",
+        "idType": "userID", "enabled": true, "defaultValue": {"on": false}, "version": 17,
+        "rules": [{
+            "name": "parent", "id": "parent", "passPercentage": 100, "idType": "userID",
+            "conditions": ["depends_on_served_gate", "depends_on_served_gate"],
+            "returnValue": {"on": true}
+        }]
+    });
+    let mut unversioned = specs["dynamic_configs"]["parent_config"].clone();
+    unversioned.as_object_mut().unwrap().remove("version");
+    specs["dynamic_configs"]["unversioned"] = unversioned;
 
     for (pass_percentage, expected_value, expected_served_version) in
         [(0, false, Some(41)), (100, true, None)]
@@ -883,12 +899,23 @@ async fn feature_gate_reports_its_served_version_across_nested_canary_evaluation
 
         let selected = statsig.get_feature_gate(&USER, gate_name);
         assert_eq!(selected.value, expected_value);
-        assert_eq!(selected.details.version, Some(42));
+        let selected_version = if expected_value { 43 } else { 42 };
+        assert_eq!(selected.details.version, Some(selected_version));
         assert_eq!(selected.details.served_version, expected_served_version);
 
         let parent = statsig.get_feature_gate(&USER, "parent_gate");
         assert_eq!(parent.value, expected_value);
+        assert_eq!(parent.details.version, Some(12));
         assert_eq!(parent.details.served_version, Some(11));
+
+        for (name, version) in [
+            ("parent_config", Some(17)),
+            ("unversioned", Some(selected_version)),
+        ] {
+            let config = statsig.get_dynamic_config(&USER, name);
+            assert_eq!(json!(config.value), json!({"on": expected_value}));
+            assert_eq!(config.details.version, version);
+        }
     }
 }
 

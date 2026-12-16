@@ -1,13 +1,11 @@
-
-
 import re
 import string
 import zipfile
+from functools import partial
 from typing import ClassVar
 
 import nltk
 
-from .._compat import to_unicode, unicode
 from ..utils import normalize_language
 
 
@@ -27,11 +25,11 @@ class HebrewWordTokenizer:
         try:
             from hebrew_tokenizer import tokenize
             from hebrew_tokenizer.groups import Groups
-        except ImportError:
+        except ImportError as e:
             raise ValueError(
                 "Hebrew tokenizer requires hebrew_tokenizer. "
                 "Please, install it by command 'pip install hebrew_tokenizer'."
-            )
+            ) from e
 
         text = text.translate(cls._TRANSLATOR)
         return [
@@ -45,10 +43,10 @@ class JapaneseWordTokenizer:
     def tokenize(text):
         try:
             import tinysegmenter
-        except ImportError:
+        except ImportError as e:
             raise ValueError(
                 "Japanese tokenizer requires tinysegmenter. Please, install it by command 'pip install tinysegmenter'."
-            )
+            ) from e
         return tinysegmenter.TinySegmenter().tokenize(text)
 
 
@@ -57,8 +55,8 @@ class ChineseWordTokenizer:
     def tokenize(text):
         try:
             import jieba
-        except ImportError:
-            raise ValueError("Chinese tokenizer requires jieba. Please, install it by command 'pip install jieba'.")
+        except ImportError as e:
+            raise ValueError("Chinese tokenizer requires jieba. Please, install it by command 'pip install jieba'.") from e
         return jieba.cut(text)
 
 
@@ -67,8 +65,8 @@ class KoreanSentencesTokenizer:
     def tokenize(text):
         try:
             from konlpy.tag import Kkma
-        except ImportError:
-            raise ValueError("Korean tokenizer requires konlpy. Please, install it by command 'pip install konlpy'.")
+        except ImportError as e:
+            raise ValueError("Korean tokenizer requires konlpy. Please, install it by command 'pip install konlpy'.") from e
         return Kkma().sentences(text)
 
 
@@ -77,13 +75,13 @@ class KoreanWordTokenizer:
     def tokenize(text):
         try:
             from konlpy.tag import Kkma
-        except ImportError:
-            raise ValueError("Korean tokenizer requires konlpy. Please, install it by command 'pip install konlpy'.")
+        except ImportError as e:
+            raise ValueError("Korean tokenizer requires konlpy. Please, install it by command 'pip install konlpy'.") from e
         return Kkma().nouns(text)
 
 
-class GreekSentencesTokenizer:
-    """Calls sent_tokenize for greek text, which doesn't split sentences
+class GreekSentencesTokenizer(nltk.tokenize.PunktTokenizer):
+    """Punkt tokenizer for greek text, which doesn't split sentences
     on the english semicolon ';' (U+003B - https://unicode-table.com/en/003B/)
     or the greek question mark ';' (U+037E - https://unicode-table.com/en/037E/).
     The regex below splits on both characters while retaining them in the sentence.
@@ -94,9 +92,11 @@ class GreekSentencesTokenizer:
         ) end of look-behind
         {escape}s+ -> match and remove a single whitespace character one or more times.
     """
-    @classmethod
-    def tokenize(cls, text):
-        sentences = nltk.sent_tokenize(text, language='greek')
+    def __init__(self):
+        super().__init__("greek")
+
+    def tokenize(self, text):
+        sentences = super().tokenize(text)
         sentences = (filter(None, re.split(r'(?<=[;;])\s+', sentence)) for sentence in sentences)
         return [sentence.strip() for sent_gen in sentences for sentence in sent_gen]
 
@@ -106,8 +106,8 @@ class ArabicWordTokenizer:
     def tokenize(text):
         try:
             from pyarabic.araby import tokenize
-        except ImportError:
-            raise ValueError("Arabic tokenizer requires pyarabic. Please, install it with 'pip install pyarabic'.")
+        except ImportError as e:
+            raise ValueError("Arabic tokenizer requires pyarabic. Please, install it with 'pip install pyarabic'.") from e
         return tokenize(text)
 
 
@@ -116,8 +116,8 @@ class ArabicSentencesTokenizer:
     def tokenize(text):
         try:
             from pyarabic.araby import sentence_tokenize
-        except ImportError:
-            raise ValueError("Arabic tokenizer requires pyarabic. Please, install it with 'pip install pyarabic'.")
+        except ImportError as e:
+            raise ValueError("Arabic tokenizer requires pyarabic. Please, install it with 'pip install pyarabic'.") from e
         return sentence_tokenize(text)
 
 
@@ -126,8 +126,8 @@ class ThaiWordTokenizer:
     def tokenize(text):
         try:
             from pythainlp.tokenize import word_tokenize
-        except ImportError:
-            raise ValueError("Thai tokenizer requires pythainlp. Please, install it with 'pip install pythainlp'.")
+        except ImportError as e:
+            raise ValueError("Thai tokenizer requires pythainlp. Please, install it with 'pip install pythainlp'.") from e
         return word_tokenize(text)
 
 
@@ -136,9 +136,13 @@ class ThaiSentencesTokenizer:
     def tokenize(text):
         try:
             from pythainlp.tokenize import sent_tokenize
-        except ImportError:
-            raise ValueError("Thai tokenizer requires pythainlp. Please, install it with 'pip install pythainlp'.")
+        except ImportError as e:
+            raise ValueError("Thai tokenizer requires pythainlp. Please, install it with 'pip install pythainlp'.") from e
         return sent_tokenize(text)
+
+
+class UkrainianLanguageVars(nltk.tokenize.punkt.PunktLanguageVars):
+    sent_end_chars = (".", "?", "!", "…")
 
 
 class Tokenizer:
@@ -155,21 +159,25 @@ class Tokenizer:
     LANGUAGE_EXTRA_ABREVS: ClassVar[dict] = {
         "english": ["e.g", "al", "i.e"],
         "german": ["al", "z.B", "Inc", "engl", "z. B", "vgl", "lat", "bzw", "S"],
-        "ukrainian": ["ім.", "о.", "вул.", "просп.", "бул.", "пров.", "пл.", "г.", "р.", "див.", "п.", "с.", "м."],
+        "ukrainian": ["ім", "о", "вул", "просп", "бул", "пров", "пл", "г", "р", "див", "п", "с", "м"],
         "greek": ["π.χ", "κ.α", "Α.Ε", "Ο.Ε", "κ.λπ", "κ.τ.λ", "λ.χ", "χμ", "χλμ", "Υ.Γ", "τηλ", "π.Χ",
                   "μ.Χ", "π.μ", "μ.μ", "δηλ", "βλ", "κ.ο.κ", "σελ", "κεφ", "χιλ", "αρ"],
     }
 
+    _DEFAULT_TOKENIZER = nltk.tokenize.PunktTokenizer
+
+    # factories, so NLTK data is loaded only for the language in use
     SPECIAL_SENTENCE_TOKENIZERS: ClassVar[dict] = {
-        'ukrainian': nltk.RegexpTokenizer(r'[.!?…»]', gaps=True),
-        'hebrew': nltk.RegexpTokenizer(r'\.\s+', gaps=True),
+        # untrained Punkt, so LANGUAGE_EXTRA_ABREVS apply to it
+        'ukrainian': partial(nltk.tokenize.punkt.PunktSentenceTokenizer, lang_vars=UkrainianLanguageVars()),
+        'hebrew': partial(nltk.RegexpTokenizer, r'\.\s+', gaps=True),
         # optional terminator: a required one backtracks quadratically on text without it
-        'japanese': nltk.RegexpTokenizer('[^　！？。]+[！？。]?'),
-        'chinese': nltk.RegexpTokenizer('[^　！？。]+[！？。]?'),
-        'korean': KoreanSentencesTokenizer(),
-        'greek': GreekSentencesTokenizer(),
-        'arabic': ArabicSentencesTokenizer(),
-        'thai': ThaiSentencesTokenizer(),
+        'japanese': partial(nltk.RegexpTokenizer, '[^　！？。]+[！？。]?'),
+        'chinese': partial(nltk.RegexpTokenizer, '[^　！？。]+[！？。]?'),
+        'korean': KoreanSentencesTokenizer,
+        'greek': GreekSentencesTokenizer,
+        'arabic': ArabicSentencesTokenizer,
+        'thai': ThaiSentencesTokenizer,
     }
 
     SPECIAL_WORD_TOKENIZERS: ClassVar[dict] = {
@@ -188,6 +196,9 @@ class Tokenizer:
 
         tokenizer_language = self.LANGUAGE_ALIASES.get(language, language)
         self._sentence_tokenizer = self._get_sentence_tokenizer(tokenizer_language)
+        if hasattr(self._sentence_tokenizer, '_params'):
+            extra_abbreviations = self.LANGUAGE_EXTRA_ABREVS.get(language, [])
+            self._sentence_tokenizer._params.abbrev_types.update(a.lower() for a in extra_abbreviations)
         self._word_tokenizer = self._get_word_tokenizer(tokenizer_language)
 
     @property
@@ -195,16 +206,15 @@ class Tokenizer:
         return self._language
 
     def _get_sentence_tokenizer(self, language):
-        if language in self.SPECIAL_SENTENCE_TOKENIZERS:
-            return self.SPECIAL_SENTENCE_TOKENIZERS[language]
+        factory = self.SPECIAL_SENTENCE_TOKENIZERS.get(language, partial(self._DEFAULT_TOKENIZER, language))
         try:
-            return nltk.tokenize.PunktTokenizer(language)
+            return factory()
         except (LookupError, zipfile.BadZipfile) as e:
             raise LookupError(
                 "NLTK tokenizers are missing or the language is not supported.\n"
                 """Download them by following command: python -c "import nltk; nltk.download('punkt_tab')"\n"""
                 "Original error was:\n" + str(e)
-            )
+            ) from e
 
     def _get_word_tokenizer(self, language):
         if language in self.SPECIAL_WORD_TOKENIZERS:
@@ -213,14 +223,11 @@ class Tokenizer:
             return DefaultWordTokenizer()
 
     def to_sentences(self, paragraph):
-        if hasattr(self._sentence_tokenizer, '_params'):
-            extra_abbreviations = self.LANGUAGE_EXTRA_ABREVS.get(self._language, [])
-            self._sentence_tokenizer._params.abbrev_types.update(extra_abbreviations)
-        sentences = self._sentence_tokenizer.tokenize(to_unicode(paragraph))
-        return tuple(map(unicode.strip, sentences))
+        sentences = self._sentence_tokenizer.tokenize(paragraph)
+        return tuple(map(str.strip, sentences))
 
     def to_words(self, sentence):
-        words = self._word_tokenizer.tokenize(to_unicode(sentence))
+        words = self._word_tokenizer.tokenize(sentence)
         return tuple(filter(self._is_word, words))
 
     @staticmethod

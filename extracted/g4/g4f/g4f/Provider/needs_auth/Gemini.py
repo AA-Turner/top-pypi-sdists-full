@@ -13,8 +13,9 @@ import uuid
 from pathlib import Path
 from urllib.parse import quote, quote_plus, unquote_plus
 
-from aiohttp import BaseConnector, ClientError, ClientSession
+from aiohttp import BaseConnector, ClientError, ClientResponse, ClientSession, StreamReader
 
+from ...providers.retry_after import parse_retry_after
 from ...requests.cdp_browser import cdp
 from ... import debug
 from ...typing import Messages, Cookies, MediaListType, AsyncResult, AsyncIterator
@@ -70,6 +71,7 @@ from .gemini_utils import (
     parse_google_frames as _parse_google_frames,
     raise_gemini_error as _raise_gemini_error,
 )
+from typing import Any, Iterable, Iterator, Optional, Union
 
 REQUEST_HEADERS = {
     "accept": "*/*",
@@ -126,6 +128,8 @@ MODEL_CACHE_SECONDS = 15 * 60
 MAX_PROMPT_CHARACTERS = 1_000_000
 MAX_CONCURRENT_UPLOADS = 4
 RETRYABLE_STATUS_CODES = {408, 425, 429, 500, 502, 503, 504}
+# Longest Retry-After waited out in place; longer ones are raised.
+MAX_INLINE_RETRY_WAIT = 30.0
 
 models = {
     # Values captured from authenticated Gemini Web requests. The model is
@@ -170,6 +174,21 @@ def _account_prefix(auth_user: int | str | None) -> str:
     return f"/u/{quote(str(auth_user), safe='')}"
 
 
+def _merge_response_cookies(
+    cookies: dict[str, Any], response: ClientResponse
+) -> dict[str, Any]:
+    """Copy Set-Cookie values of *response* into *cookies*.
+
+    Returns the cookies that changed.
+    """
+    updated: dict[str, Any] = {}
+    for name, morsel in response.cookies.items():
+        if morsel.value and cookies.get(name) != morsel.value:
+            updated[name] = morsel.value
+    cookies.update(updated)
+    return updated
+
+
 def _make_sapisid_hash(cookies: Cookies) -> str | None:
     sapisid = cookies.get("SAPISID") or cookies.get("__Secure-1PAPISID")
     if not sapisid:
@@ -181,7 +200,7 @@ def _make_sapisid_hash(cookies: Cookies) -> str | None:
     return f"SAPISIDHASH {timestamp}_{digest}"
 
 
-def _extract_response_content(response_part: list) -> str | None:
+def _extract_response_content(response_part: list[Any]) -> str | None:
     try:
         parts = response_part[4]
     except (IndexError, TypeError):
@@ -200,8 +219,8 @@ def _extract_response_content(response_part: list) -> str | None:
     return snapshots[-1] if snapshots else None
 
 
-def _extract_response_part(value) -> list | None:
-    response_parts = []
+def _extract_response_part(value: Any) -> list[Any] | None:
+    response_parts: list[list[Any]] = []
     for payload in _iter_wrb_payloads(value):
         try:
             response_part = json.loads(payload)
@@ -209,14 +228,14 @@ def _extract_response_part(value) -> list | None:
             continue
         if isinstance(response_part, list):
             response_parts.append(response_part)
-    for response_part in reversed(response_parts):
-        if _extract_response_content(response_part) is not None:
-            return response_part
+    for candidate_part in response_parts[::-1]:
+        if _extract_response_content(candidate_part) is not None:
+            return candidate_part
     return response_parts[-1] if response_parts else None
 
 
 async def _iter_response_lines(
-    content,
+    content: StreamReader,
     idle_timeout: float | None = None,
 ) -> AsyncIterator[str]:
     buffer = b""
@@ -243,7 +262,7 @@ async def _iter_response_lines(
         yield buffer.decode("utf-8", errors="replace")
 
 
-def _resolve_model(model: str, think_override: int = None) -> tuple[str, bool]:
+def _resolve_model(model: str, think_override: Optional[int] = None) -> tuple[str, bool]:
     requested_model = model
     think_mode = think_override
     if "@think=" in model:
@@ -288,7 +307,7 @@ def _normalize_messages(messages: Messages | None) -> Messages:
 def _resolve_gemini_prompt(
     messages: Messages,
     prompt: str | None,
-    conversation,
+    conversation: Any,
 ) -> str:
     if prompt is not None:
         return prompt
@@ -304,15 +323,15 @@ def _has_authenticated_session(cookies: Cookies) -> bool:
 
 
 def _resolve_gemini_conversation(
-    conversation,
+    conversation: Any,
     model: str,
     cookies: Cookies,
-):
+) -> Any:
     if conversation is None:
         return None
     model = MODEL_ALIASES.get(model, model)
     conversation_model = getattr(conversation, "model", None)
-    if MODEL_ALIASES.get(conversation_model, conversation_model) != model:
+    if MODEL_ALIASES.get(str(conversation_model), conversation_model) != model:
         return None
     # Gemini currently returns conversation identifiers to anonymous sessions,
     # but rejects those identifiers with BardErrorInfo 1096 when they are used
@@ -341,26 +360,26 @@ class Gemini(AsyncGeneratorProvider, ProviderModelMixin):
     default_vision_model = default_model
     image_models = [default_image_model]
     models = [*models, *MODEL_ALIASES]
-    model_aliases = MODEL_ALIASES
+    model_aliases: Optional[dict[str, Union[str, list[str]]]] = {**MODEL_ALIASES}
 
     synthesize_content_type = "audio/vnd.wav"
 
-    _cookies: Cookies = None
-    _snlm0e: str = None
-    _sid: str = None
+    _cookies: Optional[Cookies] = None
+    _snlm0e: Optional[str] = None
+    _sid: Optional[str] = None
     _bl: str = REQUEST_BL_PARAM
     _upload_push_id: str = UPLOAD_IMAGE_HEADERS["push-id"]
     _pctx: str = ""
     _metadata_fetched_at: float = 0
     _metadata_cookie_key: tuple[str | None, str | None] | None = None
-    _metadata_auth_user: int | str = None
+    _metadata_auth_user: int | str | None = None
     _account_status: int | None = None
-    _account_models: dict[str, dict] = {}
+    _account_models: dict[str, dict[str, Any]] = {}
     _account_models_fetched_at: float = 0
 
     auto_refresh = True
     refresh_interval = 60 * 15  # 15 minutes
-    rotate_tasks = {}
+    rotate_tasks: dict[str, asyncio.Task[None]] = {}
 
     @classmethod
     def _cdp_login_available(cls) -> bool:
@@ -384,7 +403,7 @@ class Gemini(AsyncGeneratorProvider, ProviderModelMixin):
             return False
 
     @classmethod
-    def _persist_cookies(cls, cookie_list: list) -> None:
+    def _persist_cookies(cls, cookie_list: list[Any]) -> None:
         """Save captured Google cookies as a JSON cookie file.
 
         ``read_cookie_files`` picks ``*.json`` exports up on the next
@@ -419,7 +438,7 @@ class Gemini(AsyncGeneratorProvider, ProviderModelMixin):
             debug.error(f"Gemini: failed to persist cookies: {e}")
 
     @classmethod
-    async def _login_via_cdp(cls, proxy: str = None, timeout: int = 300) -> Cookies:
+    async def _login_via_cdp(cls, proxy: Optional[str] = None, timeout: int = 300) -> Cookies:
         """Ask the user to log in with Google in the CDP browser.
 
         ``get_nodriver`` is the CDP browser (it emulates the nodriver API
@@ -460,12 +479,12 @@ class Gemini(AsyncGeneratorProvider, ProviderModelMixin):
             await stop_browser()
 
     @classmethod
-    async def login_generator(cls, proxy: str = None) -> AsyncIterator[str]:
+    async def login_generator(cls, proxy: Optional[str] = None) -> AsyncIterator[RequestLogin]:
         yield RequestLogin(cls.label, os.environ.get("G4F_LOGIN_URL", ""))
         await cls._login_via_cdp(proxy)
 
     @classmethod
-    async def login(cls, proxy: str = None) -> AsyncIterator[str]:
+    async def login(cls, proxy: Optional[str] = None) -> dict[str, Any]:
         async for _ in cls.login_generator(proxy):
             pass
         return {"success": True, "message": "Login successful"}
@@ -473,8 +492,8 @@ class Gemini(AsyncGeneratorProvider, ProviderModelMixin):
     @classmethod
     async def start_auto_refresh(
         cls,
-        proxy: str = None,
-        cookies: Cookies = None,
+        proxy: Optional[str] = None,
+        cookies: Optional[Cookies] = None,
     ) -> None:
         """
         Start the background task to automatically refresh cookies.
@@ -562,7 +581,7 @@ class Gemini(AsyncGeneratorProvider, ProviderModelMixin):
     @classmethod
     def get_model_mode(cls, model: str) -> int:
         if model in cls._account_models:
-            return cls._account_models[model]["mode"]
+            return int(cls._account_models[model]["mode"])
         if model in models:
             return models[model]["mode"]
         name = model.lower()
@@ -575,7 +594,7 @@ class Gemini(AsyncGeneratorProvider, ProviderModelMixin):
     @classmethod
     def get_model_family(cls, model: str) -> str:
         if model in cls._account_models:
-            return cls._account_models[model].get("family", "flash")
+            return str(cls._account_models[model].get("family", "flash"))
         if model in MODEL_FAMILIES:
             return MODEL_FAMILIES[model]
         name = model.lower()
@@ -586,7 +605,8 @@ class Gemini(AsyncGeneratorProvider, ProviderModelMixin):
     @classmethod
     def get_model_headers(cls, model: str) -> dict[str, str]:
         if model in cls._account_models:
-            return cls._account_models[model].get("headers", {})
+            headers: dict[str, str] = cls._account_models[model].get("headers", {})
+            return headers
         family = cls.get_model_family(model)
         # Request field 79 selects the model. Pro additionally needs the
         # account-specific model header or Google silently routes it to Flash.
@@ -594,7 +614,8 @@ class Gemini(AsyncGeneratorProvider, ProviderModelMixin):
             return {}
         for model_data in cls._account_models.values():
             if model_data.get("family") == family and model_data.get("available"):
-                return model_data.get("headers", {})
+                family_headers: dict[str, str] = model_data.get("headers", {})
+                return family_headers
         return {}
 
     @classmethod
@@ -630,7 +651,7 @@ class Gemini(AsyncGeneratorProvider, ProviderModelMixin):
             )
 
     @classmethod
-    async def get_quota(cls, **kwargs):
+    async def get_quota(cls, **kwargs: Any) -> dict[str, Any]:
         if not cls._cookies:
             cls._cookies = await get_cookies_async(GOOGLE_COOKIE_DOMAIN, False, True)
         if not cls._cookies:
@@ -643,14 +664,14 @@ class Gemini(AsyncGeneratorProvider, ProviderModelMixin):
         return {"sid": cls._sid, "bl": cls._bl, "push_id": cls._upload_push_id, "pctx": cls._pctx}
 
     @classmethod
-    async def get_models(
+    async def get_models(  # type: ignore[override]  # async: callers await it
         cls,
         proxy: str | None = None,
         cookies: Cookies | None = None,
         connector: BaseConnector | None = None,
         auth_user: int | str | None = None,
-        **kwargs,
-    ) -> dict[str, dict]:
+        **kwargs: Any,
+    ) -> dict[str, dict[str, Any]]:
         if cookies is not None:
             cls._cookies = cookies
         elif cls._cookies is None:
@@ -691,17 +712,17 @@ class Gemini(AsyncGeneratorProvider, ProviderModelMixin):
         proxy: str | None = None,
         cookies: Cookies | None = None,
         connector: BaseConnector | None = None,
-        media: MediaListType = None,
+        media: Optional[MediaListType] = None,
         return_conversation: bool = True,
-        conversation: Conversation = None,
+        conversation: Optional[Conversation] = None,
         language: str = "en",
-        prompt: str = None,
-        audio: dict = None,
-        auth_user: int | str = None,
-        think_override: int = None,
-        expanded_thinking: bool = None,
-        temporary: bool = None,
-        **kwargs,
+        prompt: Optional[str] = None,
+        audio: Optional[dict[str, Any]] = None,
+        auth_user: Optional[int | str] = None,
+        think_override: Optional[int] = None,
+        expanded_thinking: Optional[bool] = None,
+        temporary: Optional[bool] = None,
+        **kwargs: Any,
     ) -> AsyncResult:
         if temporary is None:
             temporary = kwargs.get("action") is not None and kwargs.get("conversation_id") is None
@@ -729,7 +750,7 @@ class Gemini(AsyncGeneratorProvider, ProviderModelMixin):
                 "medium": 2,
                 "high": 1,
                 "xhigh": 0,
-            }.get(kwargs.get("reasoning_effort"))
+            }.get(str(kwargs.get("reasoning_effort")))
         if cookies is not None:
             cls._cookies = cookies
         elif cls._cookies is None:
@@ -837,7 +858,7 @@ class Gemini(AsyncGeneratorProvider, ProviderModelMixin):
 
             uploads = await cls.upload_images(
                 session,
-                merge_media(media, messages),
+                merge_media(media or [], messages),
                 request_cookies,
             )
             params = {
@@ -896,15 +917,42 @@ class Gemini(AsyncGeneratorProvider, ProviderModelMixin):
                 if stream_timeout <= 0:
                     raise ValueError("stream_timeout must be a positive number or None")
             response = None
+            redirected = False
             for attempt in range(max_retries + 1):
                 try:
+                    # Don't follow redirects: Google answers stale or rotated
+                    # cookies with a redirect loop (TooManyRedirects, #3607),
+                    # because the per-request cookies win over the Set-Cookie
+                    # updates on every hop.
                     response = await session.post(
                         f"{cls.url}{prefix}{REQUEST_PATH}",
                         data=data,
                         params=params,
                         headers=request_headers or None,
                         cookies=request_cookies,
+                        allow_redirects=False,
                     )
+                    if 300 <= response.status < 400:
+                        location = response.headers.get("Location", "")
+                        updated = _merge_response_cookies(
+                            request_cookies, response
+                        )
+                        response.release()
+                        response = None
+                        if updated:
+                            cls._cookies = {**(cls._cookies or {}), **updated}
+                        redirect_error = MissingAuthError(
+                            "Gemini redirected the request"
+                            + (f" to {location.split('?', 1)[0]}" if location else "")
+                            + ": the Google cookies are expired or invalid."
+                            " Log in to gemini.google.com again and export"
+                            " fresh cookies or a new .har file."
+                        )
+                        if redirected or not updated or attempt >= max_retries:
+                            raise redirect_error
+                        redirected = True
+                        debug.log("Gemini: redirect with rotated cookies, retrying")
+                        continue
                     await raise_for_status(response)
                     break
                 except (ClientError, RateLimitError, ResponseStatusError) as error:
@@ -939,12 +987,14 @@ class Gemini(AsyncGeneratorProvider, ProviderModelMixin):
                             data.pop("at", None)
                         response = None
                         continue
-                    retry_after = None
-                    if response is not None:
-                        try:
-                            retry_after = float(response.headers.get("Retry-After", ""))
-                        except ValueError:
-                            pass
+                    retry_after = (
+                        parse_retry_after(response.headers) if response is not None else None
+                    )
+                    if retry_after is not None and retry_after > MAX_INLINE_RETRY_WAIT:
+                        # Don't hold the request for minutes: hand the wait to
+                        # the caller (fallback providers, API Retry-After).
+                        error.retry_after = retry_after
+                        raise
                     delay = (
                         retry_after
                         if retry_after is not None
@@ -995,7 +1045,7 @@ class Gemini(AsyncGeneratorProvider, ProviderModelMixin):
                             and isinstance(response_part[2], dict)
                             and response_part[2].get("11")
                         ):
-                            yield TitleGeneration(response_part[2].get("11"))
+                            yield TitleGeneration(str(response_part[2].get("11")))
                         if len(response_part) < 5:
                             continue
                         if return_conversation and authenticated_session:
@@ -1016,7 +1066,7 @@ class Gemini(AsyncGeneratorProvider, ProviderModelMixin):
                             except (IndexError, TypeError):
                                 pass
 
-                        def find_youtube_ids(content: str):
+                        def find_youtube_ids(content: str) -> Iterator[str]:
                             pattern = re.compile(
                                 r"https?://www.youtube.com/watch\?v=([\w-]+)"
                             )
@@ -1048,7 +1098,7 @@ class Gemini(AsyncGeneratorProvider, ProviderModelMixin):
                         if reasoning:
                             reasoning = re.sub(r"<b>|</b>", "**", reasoning)
 
-                            def replace_image(match):
+                            def replace_image(match: re.Match[str]) -> str:
                                 return f"![](https:{match.group(0)})"
 
                             reasoning = re.sub(
@@ -1093,7 +1143,7 @@ class Gemini(AsyncGeneratorProvider, ProviderModelMixin):
                     )
                     content = INTERNAL_CODE_PATTERN.sub("", content)
 
-                    def replace_link(match):
+                    def replace_link(match: re.Match[str]) -> str:
                         return f"(https://{quote_plus(unquote_plus(match.group(1)), '/?&=#')})"
 
                     content = re.sub(
@@ -1202,7 +1252,7 @@ class Gemini(AsyncGeneratorProvider, ProviderModelMixin):
                     raise ResponseError("Gemini stream ended without a response")
 
     @classmethod
-    async def synthesize(cls, params: dict, proxy: str = None) -> AsyncIterator[bytes]:
+    async def synthesize(cls, params: dict[str, Any], proxy: Optional[str] = None) -> AsyncIterator[bytes]:
         if "text" not in params:
             raise ValueError("Missing parameter text")
         async with ClientSession(
@@ -1244,14 +1294,14 @@ class Gemini(AsyncGeneratorProvider, ProviderModelMixin):
         language: str,
         model: str,
         expanded_thinking: bool = False,
-        conversation: Conversation = None,
-        uploads: list[list[str, str]] = None,
-        tools: list[list[str]] = None,
-        request_uuid: str = None,
+        conversation: Optional[Conversation] = None,
+        uploads: Optional[list[list[str]]] = None,
+        tools: Optional[list[list[str]]] = None,
+        request_uuid: Optional[str] = None,
         temporary: bool = False,
-        gem_id: str = None,
-    ) -> list:
-        image_list = []
+        gem_id: Optional[str] = None,
+    ) -> list[Any]:
+        image_list: list[Any] = []
         if uploads:
             for image_url, image_name in uploads:
                 # Prefer the form observed in rev bridge.js ([[ref, 1], name]).
@@ -1260,7 +1310,7 @@ class Gemini(AsyncGeneratorProvider, ProviderModelMixin):
         turn_index = (
             getattr(conversation, "turn_index", 0) if conversation is not None else 0
         )
-        request = [None] * 97
+        request: list[Any] = [None] * 97
         request[0] = [prompt, 0, None, image_list or None, None, None, 0]
         request[1] = [language]
         request[2] = [
@@ -1305,16 +1355,18 @@ class Gemini(AsyncGeneratorProvider, ProviderModelMixin):
     async def upload_images(
         cls,
         session: ClientSession,
-        media: MediaListType,
-        cookies: Cookies = None,
-    ) -> list:
+        media: Iterable[tuple[Any, Optional[str]]],
+        cookies: Optional[Cookies] = None,
+    ) -> list[Any]:
         request_cookies = cookies if cookies is not None else cls._cookies
         semaphore = asyncio.Semaphore(MAX_CONCURRENT_UPLOADS)
 
         def _valid_identifier(text: str) -> bool:
             return bool(text) and text.startswith("/") and "<" not in text and "\n" not in text
 
-        async def upload_form(image: bytes, image_name: str = None):
+        async def upload_form(
+            image: bytes, image_name: Optional[str] = None
+        ) -> list[Optional[str]]:
             form_url = "https://content-push.googleapis.com/upload"
             name = image_name or "file"
             boundary = f"----gemini{uuid.uuid4().hex}"
@@ -1342,7 +1394,9 @@ class Gemini(AsyncGeneratorProvider, ProviderModelMixin):
                     raise ResponseError(f"Gemini form upload returned an invalid identifier: {identifier[:160]}")
                 return [identifier, image_name]
 
-        async def upload_image(image: bytes, image_name: str = None):
+        async def upload_image(
+            image: Any, image_name: Optional[str] = None
+        ) -> list[Optional[str]]:
             async with semaphore:
                 image = to_bytes(image)
                 upload_headers = {
@@ -1415,8 +1469,8 @@ class Gemini(AsyncGeneratorProvider, ProviderModelMixin):
         cls,
         session: ClientSession,
         cookies: Cookies,
-        auth_user: int | str = None,
-    ):
+        auth_user: Optional[int | str] = None,
+    ) -> None:
         response_text = ""
         prefix = _account_prefix(auth_user)
         async with session.get(f"{cls.url}{prefix}/app", cookies=cookies) as response:
@@ -1453,7 +1507,7 @@ class Gemini(AsyncGeneratorProvider, ProviderModelMixin):
         language: str = "en",
         max_attempts: int = 8,
         gap_seconds: float = 2.0,
-    ):
+    ) -> Optional[list[Any]]:
         """Read a finished answer from Gemini history (hNvQHb) when the stream ended pending."""
         if not conversation_id:
             return None
@@ -1543,10 +1597,10 @@ class Gemini(AsyncGeneratorProvider, ProviderModelMixin):
         cookies: Cookies,
         auth_user: int | str | None,
         rpcid: str,
-        payload,
+        payload: Any,
         language: str = "en",
         source_path: str = "/app",
-    ):
+    ) -> Any:
         prefix = _account_prefix(auth_user)
         params = {
             "rpcids": rpcid,
@@ -1596,9 +1650,9 @@ class Gemini(AsyncGeneratorProvider, ProviderModelMixin):
         cls,
         name: str,
         prompt: str,
-        proxy: str = None,
-        cookies: Cookies = None,
-        auth_user: int | str = None,
+        proxy: Optional[str] = None,
+        cookies: Optional[Cookies] = None,
+        auth_user: Optional[int | str] = None,
         language: str = "en",
     ) -> str:
         """Create a Gemini Gem and return its id."""
@@ -1610,7 +1664,7 @@ class Gemini(AsyncGeneratorProvider, ProviderModelMixin):
         async with ClientSession(headers=REQUEST_HEADERS, connector=get_connector(proxy=proxy), **RESPONSE_HEADER_LIMITS) as session:
             if not cls._snlm0e:
                 await cls.fetch_snlm0e(session, request_cookies, auth_user)
-            fields = [name, "", prompt, None, None, None, None, None, 0, None, 1, None, None, None, []]
+            fields: list[Any] = [name, "", prompt, None, None, None, None, None, 0, None, 1, None, None, None, []]
             result = await cls._rpc(session, request_cookies, auth_user, "oMH3Zd", [fields], language=language)
             gem_id = _get_nested_value(result, [0])
             if not isinstance(gem_id, str) or not gem_id:
@@ -1623,9 +1677,9 @@ class Gemini(AsyncGeneratorProvider, ProviderModelMixin):
         gem_id: str,
         name: str,
         prompt: str,
-        proxy: str = None,
-        cookies: Cookies = None,
-        auth_user: int | str = None,
+        proxy: Optional[str] = None,
+        cookies: Optional[Cookies] = None,
+        auth_user: Optional[int | str] = None,
         language: str = "en",
     ) -> str:
         """Update an existing Gemini Gem, falling back to create if update fails."""
@@ -1637,7 +1691,7 @@ class Gemini(AsyncGeneratorProvider, ProviderModelMixin):
         async with ClientSession(headers=REQUEST_HEADERS, connector=get_connector(proxy=proxy), **RESPONSE_HEADER_LIMITS) as session:
             if not cls._snlm0e:
                 await cls.fetch_snlm0e(session, request_cookies, auth_user)
-            fields = [name, "", prompt, None, None, None, None, None, 0, None, 1, None, None, None, []]
+            fields: list[Any] = [name, "", prompt, None, None, None, None, None, 0, None, 1, None, None, None, []]
             try:
                 await cls._rpc(session, request_cookies, auth_user, "kHv0Vd", [gem_id, fields + [0]], language=language)
                 return gem_id
@@ -1705,7 +1759,9 @@ async def iter_base64_decode(chunks: AsyncIterator[bytes]) -> AsyncIterator[byte
         yield base64.b64decode(buffer + (-len(buffer) % 4) * b"=")
 
 
-async def rotate_1psidts(url, cookies: dict, proxy: str | None = None) -> str:
+async def rotate_1psidts(
+    url: str, cookies: dict[str, Any], proxy: str | None = None
+) -> str | None:
     path = Path(get_cookies_dir())
     path.mkdir(parents=True, exist_ok=True)
     filename = "auth_Gemini.json"
@@ -1741,4 +1797,5 @@ async def rotate_1psidts(url, cookies: dict, proxy: str | None = None) -> str:
                     )
                 )
                 if new_1psidts:
-                    return new_1psidts.value
+                    return str(new_1psidts.value)
+    return None

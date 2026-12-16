@@ -738,11 +738,27 @@ void MilpThreeSpaces::run()
     // automatic selection.
     highs.setOptionValue("threads", 1);
     mathoptsolverscmake::reduce_printout(highs);
+    // Log of the model (see 'Parameters::milp_logs_prefix').
+    if (!parameters_.milp_logs_prefix.empty()) {
+        highs.setOptionValue("output_flag", true);
+        highs.setOptionValue("log_to_console", false);
+        highs.setOptionValue("log_file", parameters_.milp_logs_prefix
+                + ((first_cut_orientation_ == CutOrientation::Horizontal)? "_horizontal": "_vertical")
+                + ".log");
+    }
     mathoptsolverscmake::set_time_limit(highs, parameters_.timer.remaining_time());
     // The optimal solution of the model is wanted: the profits of the
     // pricing subproblems of the column generation are close to each other.
     highs.setOptionValue("mip_rel_gap", 1e-7);
     highs.setOptionValue("mip_abs_gap", 1e-9);
+    // See 'MilpThreeSpacesParameters::disable_heuristics'.
+    if (parameters_.disable_heuristics) {
+        highs.setOptionValue("mip_heuristic_effort", 0.0);
+        highs.setOptionValue("mip_heuristic_run_feasibility_jump", false);
+        highs.setOptionValue("mip_heuristic_run_rins", false);
+        highs.setOptionValue("mip_heuristic_run_rens", false);
+        highs.setOptionValue("mip_heuristic_run_root_reduced_cost", false);
+    }
     mathoptsolverscmake::load(highs, model_);
     highs.setCallback([this, &label](
                 const int callback_type,
@@ -756,9 +772,23 @@ void MilpThreeSpaces::run()
                     Solution solution = retrieve_solution(highs_output->mip_solution);
                     algorithm_formatter_.update_solution(solution, label);
                 }
-                if (callback_type == HighsCallbackType::kCallbackMipInterrupt
-                        && parameters_.timer.needs_to_end()) {
-                    highs_input->user_interrupt = 1;
+                if (callback_type == HighsCallbackType::kCallbackMipInterrupt) {
+                    if (parameters_.timer.needs_to_end())
+                        highs_input->user_interrupt = 1;
+                    // The algorithm formatter ends, e.g. when a solution
+                    // reaches the knapsack goal (see
+                    // 'Instance::knapsack_goal'). Its end boolean may not be
+                    // in the timer (e.g. in the 'NotAnytimeDeterministic'
+                    // mode, the model reports to a local algorithm formatter).
+                    if (algorithm_formatter_.end_boolean())
+                        highs_input->user_interrupt = 1;
+                    // The model is restricted to the patterns with three
+                    // spaces, so its dual bound is not a bound of the
+                    // instance, but it proves that the model has no solution
+                    // reaching the knapsack cutoff (see
+                    // 'Instance::knapsack_cutoff').
+                    if (highs_output->mip_dual_bound < instance_.knapsack_cutoff())
+                        highs_input->user_interrupt = 1;
                 }
             },
             nullptr);

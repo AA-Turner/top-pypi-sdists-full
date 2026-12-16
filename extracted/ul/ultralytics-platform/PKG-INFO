@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: ultralytics-platform
-Version: 0.2.7
+Version: 0.2.9
 Summary: Typed Python SDK for the Ultralytics Platform API
 Keywords: api-client,computer-vision,machine-learning,openapi,sdk,ultralytics,yolo
 Author: Ultralytics
@@ -75,7 +75,7 @@ After a successful ingest or training start, both clients send a best-effort `GE
 
 ## Unified `ul` CLI
 
-This package installs `ul`. API resource commands work without the ML package. Local commands and `ul cloud train/predict/export/download` require `ultralytics` in the same environment. Existing `yolo` behavior, including local training with `ul://` inputs, is unchanged.
+This package installs `ul`. API resource commands work without the ML package. `ul login`/`logout`, local commands, and `ul cloud train/predict/export/download` require `ultralytics` in the same environment. Existing `yolo` behavior, including local training with `ul://` inputs, is unchanged.
 
 ```bash
 ul login API_KEY                # validate and save a Platform API key

@@ -251,8 +251,12 @@ def run_started(row: Mapping[str, Any] | None) -> bool:
 
 
 def run_ended(run_id: str, status: str) -> bool:
-    """Announce that this process closed a run, with the status it wrote."""
+    """Announce that this process closed a run, with the status it wrote. The daemon's socket sits in the home: in a
+    job, off its closing thread within its bound (`durable.home_look`), so a frozen home never holds `finish()`."""
     try:
-        return announce(EVENT_RUN_ENDED, run_id=str(run_id), status=str(status))
+        from ....foundation.durable import home_look, homedir
+
+        return home_look.run_home_look(lambda: announce(EVENT_RUN_ENDED, run_id=str(run_id), status=str(status)),
+                                       False, homedir.get_named_state_base() / "probe")
     except Exception:  # noqa: BLE001
         return False

@@ -1,3 +1,4 @@
+use crate::interned_values::mmap_data_v3::ArchivedDirectTarget;
 use ahash::HashMap as AHashMap;
 use fancy_regex::Regex as FancyRegex;
 use serde::{
@@ -54,6 +55,36 @@ pub enum EvaluatorValueInner {
     Pointer(Arc<MemoizedEvaluatorValue>),
     Static(&'static MemoizedEvaluatorValue),
     Mmap(MmapEvaluatorValueHandle),
+    Direct(Arc<DirectEvaluatorHandle>),
+}
+
+pub struct DirectEvaluatorHandle {
+    value: &'static ArchivedDirectTarget,
+    regex: Option<FancyRegex>,
+    owned: std::sync::OnceLock<Box<MemoizedEvaluatorValue>>,
+}
+
+impl DirectEvaluatorHandle {
+    pub(crate) fn new(value: &'static ArchivedDirectTarget) -> Self {
+        let regex = value
+            .string_value
+            .as_ref()
+            .filter(|_| value.has_regex)
+            .and_then(|s| FancyRegex::new(s.value.as_str()).ok());
+        Self {
+            value,
+            regex,
+            owned: std::sync::OnceLock::new(),
+        }
+    }
+
+    fn materialized(&self) -> &MemoizedEvaluatorValue {
+        self.owned.get_or_init(|| {
+            let mut value = self.value.to_memoized();
+            value.regex_value = self.regex.clone();
+            Box::new(value)
+        })
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -77,6 +108,7 @@ impl std::fmt::Debug for EvaluatorValueInner {
             Self::Pointer(value) => formatter.debug_tuple("Pointer").field(value).finish(),
             Self::Static(value) => formatter.debug_tuple("Static").field(value).finish(),
             Self::Mmap(_) => formatter.write_str("Mmap"),
+            Self::Direct(_) => formatter.write_str("Direct"),
         }
     }
 }
@@ -88,6 +120,13 @@ pub struct EvaluatorValue {
 }
 
 impl EvaluatorValue {
+    pub(crate) fn from_direct(hash: u64, handle: Arc<DirectEvaluatorHandle>) -> Self {
+        Self {
+            hash,
+            inner: EvaluatorValueInner::Direct(handle),
+        }
+    }
+
     pub fn empty() -> &'static Self {
         &EMPTY_EVALUATOR_VALUE
     }
@@ -137,6 +176,13 @@ impl EvaluatorValue {
                 // static values are immutable and should already be compiled during `InternedStore::preload(..)`
                 log_e!(TAG, "Cannot compile regex for static EvaluatorValue");
             }
+            EvaluatorValueInner::Direct(handle) => {
+                if handle.regex.is_none() {
+                    let mut value = handle.value.to_memoized();
+                    value.compile_regex();
+                    self.inner = EvaluatorValueInner::Pointer(Arc::new(value));
+                }
+            }
             EvaluatorValueInner::Mmap(handle) => {
                 if handle.regex.is_some() {
                     return;
@@ -161,6 +207,7 @@ impl AsRef<MemoizedEvaluatorValue> for EvaluatorValue {
         match &self.inner {
             EvaluatorValueInner::Pointer(inner) => inner,
             EvaluatorValueInner::Static(inner) => inner,
+            EvaluatorValueInner::Direct(handle) => handle.materialized(),
             EvaluatorValueInner::Mmap(handle) => InternedStore::materialize_mmap_evaluator_value(
                 self.hash,
                 handle.value,
@@ -174,6 +221,7 @@ impl AsRef<MemoizedEvaluatorValue> for EvaluatorValue {
 pub(crate) enum EvaluatorValueRef<'a> {
     Owned(&'a MemoizedEvaluatorValue),
     Mmap(&'a ArchivedMmapEvaluatorValue, Option<&'a FancyRegex>),
+    Direct(&'a DirectEvaluatorHandle),
 }
 
 impl<'a> From<&'a MemoizedEvaluatorValue> for EvaluatorValueRef<'a> {
@@ -187,6 +235,7 @@ impl EvaluatorValue {
         match &self.inner {
             EvaluatorValueInner::Pointer(value) => EvaluatorValueRef::Owned(value),
             EvaluatorValueInner::Static(value) => EvaluatorValueRef::Owned(value),
+            EvaluatorValueInner::Direct(handle) => EvaluatorValueRef::Direct(handle),
             EvaluatorValueInner::Mmap(handle) => {
                 EvaluatorValueRef::Mmap(handle.value, handle.regex)
             }
@@ -198,6 +247,7 @@ impl<'a> EvaluatorValueRef<'a> {
     pub(crate) fn bool_value(self) -> Option<bool> {
         match self {
             Self::Owned(value) => value.bool_value,
+            Self::Direct(h) => h.value.bool_value.as_ref().copied(),
             Self::Mmap(value, _) => value.bool_value.as_ref().copied(),
         }
     }
@@ -205,6 +255,7 @@ impl<'a> EvaluatorValueRef<'a> {
     pub(crate) fn float_value(self) -> Option<f64> {
         match self {
             Self::Owned(value) => value.float_value,
+            Self::Direct(h) => h.value.float_value.as_ref().map(|v| v.to_native()),
             Self::Mmap(value, _) => value.float_value.as_ref().map(|value| value.to_native()),
         }
     }
@@ -215,6 +266,7 @@ impl<'a> EvaluatorValueRef<'a> {
                 .string_value
                 .as_ref()
                 .map(|value| value.value.as_str()),
+            Self::Direct(h) => h.value.string_value.as_ref().map(|v| v.value.as_str()),
             Self::Mmap(value, _) => {
                 let hash = value.string_value.as_ref().map(|hash| hash.to_native())?;
                 InternedStore::get_mmap_string(hash)
@@ -228,6 +280,11 @@ impl<'a> EvaluatorValueRef<'a> {
                 .string_value
                 .as_ref()
                 .map(|value| (&value.value).into()),
+            Self::Direct(h) => h
+                .value
+                .string_value
+                .as_ref()
+                .map(|v| InternedStrRef::Direct(&v.value)),
             Self::Mmap(value, _) => value
                 .string_value
                 .as_ref()
@@ -238,6 +295,7 @@ impl<'a> EvaluatorValueRef<'a> {
     pub(crate) fn regex_value(self) -> Option<&'a FancyRegex> {
         match self {
             Self::Owned(value) => value.regex_value.as_ref(),
+            Self::Direct(h) => h.regex.as_ref(),
             Self::Mmap(_, regex) => regex,
         }
     }
@@ -245,6 +303,7 @@ impl<'a> EvaluatorValueRef<'a> {
     pub(crate) fn timestamp_value(self) -> Option<i64> {
         match self {
             Self::Owned(value) => value.timestamp_value,
+            Self::Direct(h) => h.value.timestamp_value.as_ref().map(|v| v.to_native()),
             Self::Mmap(value, _) => value
                 .timestamp_value
                 .as_ref()
@@ -255,6 +314,7 @@ impl<'a> EvaluatorValueRef<'a> {
     pub(crate) fn array_len(self) -> Option<usize> {
         match self {
             Self::Owned(value) => value.array_value.as_ref().map(AHashMap::len),
+            Self::Direct(h) => h.value.array_value.as_ref().map(|a| a.len()),
             Self::Mmap(value, _) => value.array_value.as_ref().map(|value| value.len()),
         }
     }
@@ -262,6 +322,7 @@ impl<'a> EvaluatorValueRef<'a> {
     pub(crate) fn object_len(self) -> Option<usize> {
         match self {
             Self::Owned(value) => value.object_value.as_ref().map(AHashMap::len),
+            Self::Direct(h) => h.value.object_value.as_ref().map(|a| a.len()),
             Self::Mmap(value, _) => value.object_value.as_ref().map(|value| value.len()),
         }
     }
@@ -272,6 +333,11 @@ impl<'a> EvaluatorValueRef<'a> {
                 .array_value
                 .as_ref()
                 .is_some_and(|array| array.contains_key(key)),
+            Self::Direct(h) => h
+                .value
+                .array_value
+                .as_ref()
+                .is_some_and(|a| a.contains_key(key.as_str())),
             Self::Mmap(value, _) => value.array_value.as_ref().is_some_and(|array| {
                 array.contains_key(&rkyv::primitive::ArchivedU64::from_native(key.hash))
             }),
@@ -284,6 +350,11 @@ impl<'a> EvaluatorValueRef<'a> {
                 .array_value
                 .as_ref()
                 .is_some_and(|array| array.keys().any(|candidate| candidate.as_str() == key)),
+            Self::Direct(h) => h
+                .value
+                .array_value
+                .as_ref()
+                .is_some_and(|a| a.contains_key(key)),
             Self::Mmap(value, _) => value.array_value.as_ref().is_some_and(|array| {
                 let hash = hashing::hash_one(key.as_bytes());
                 array.contains_key(&rkyv::primitive::ArchivedU64::from_native(hash))
@@ -316,6 +387,9 @@ impl<'a> EvaluatorValueRef<'a> {
                     .and_then(|array| array.get(key.as_ref()))
                     .is_some_and(|(_, candidate)| candidate.as_str() == original)
             }
+            Self::Direct(_) => self
+                .array_entry(original)
+                .is_some_and(|(_, s)| s == original),
             Self::Mmap(value, _) => {
                 let hash = cached_original
                     .filter(|key| !original.is_empty() && key.as_str() == original)
@@ -357,6 +431,9 @@ impl<'a> EvaluatorValueRef<'a> {
                 .as_ref()
                 .and_then(|array| array.get(key.as_ref()))
                 .is_some_and(|(_, candidate)| candidate.as_str() == original),
+            Self::Direct(_) => self
+                .array_entry(key.as_str())
+                .is_some_and(|(_, s)| s == original),
             Self::Mmap(value, _) => value
                 .array_value
                 .as_ref()
@@ -372,6 +449,11 @@ impl<'a> EvaluatorValueRef<'a> {
                 .object_value
                 .as_ref()
                 .is_some_and(|object| object.contains_key(key)),
+            Self::Direct(h) => h
+                .value
+                .object_value
+                .as_ref()
+                .is_some_and(|a| a.contains_key(key.as_str())),
             Self::Mmap(value, _) => value.object_value.as_ref().is_some_and(|object| {
                 object.contains_key(&rkyv::primitive::ArchivedU64::from_native(key.hash))
             }),
@@ -384,6 +466,11 @@ impl<'a> EvaluatorValueRef<'a> {
                 .object_value
                 .as_ref()
                 .is_some_and(|object| object.keys().any(|candidate| candidate.as_str() == key)),
+            Self::Direct(h) => h
+                .value
+                .object_value
+                .as_ref()
+                .is_some_and(|a| a.contains_key(key)),
             Self::Mmap(value, _) => value.object_value.as_ref().is_some_and(|object| {
                 let hash = hashing::hash_one(key.as_bytes());
                 object.contains_key(&rkyv::primitive::ArchivedU64::from_native(hash))
@@ -406,6 +493,10 @@ impl<'a> EvaluatorValueRef<'a> {
                     })
                 })
             }),
+            Self::Direct(h) => h.value.array_value.as_ref().is_some_and(|a| {
+                a.iter()
+                    .any(|(k, e)| predicate(if lowercase { k.as_str() } else { e.1.as_str() }))
+            }),
             Self::Mmap(value, _) => value.array_value.as_ref().is_some_and(|array| {
                 array.iter().any(|(lowered, entry)| {
                     // Both references are validated on load; resolve only the
@@ -424,6 +515,10 @@ impl<'a> EvaluatorValueRef<'a> {
                 array
                     .iter()
                     .all(|(_, (index, original))| predicate(*index, original.as_str()))
+            }),
+            Self::Direct(h) => h.value.array_value.as_ref().is_some_and(|a| {
+                a.iter()
+                    .all(|(_, e)| predicate(e.0.to_native() as usize, e.1.as_str()))
             }),
             Self::Mmap(value, _) => value.array_value.as_ref().is_some_and(|array| {
                 array.iter().all(|(_, entry)| {
@@ -444,6 +539,10 @@ impl<'a> EvaluatorValueRef<'a> {
                 array.iter().all(|(lowercase, (index, original))| {
                     predicate(lowercase.as_str(), *index, original.as_str())
                 })
+            }),
+            Self::Direct(h) => h.value.array_value.as_ref().is_some_and(|a| {
+                a.iter()
+                    .all(|(k, e)| predicate(k.as_str(), e.0.to_native() as usize, e.1.as_str()))
             }),
             Self::Mmap(value, _) => value.array_value.as_ref().is_some_and(|array| {
                 array.iter().all(|(lowercase, entry)| {
@@ -467,6 +566,10 @@ impl<'a> EvaluatorValueRef<'a> {
                     .iter()
                     .all(|(key, value)| predicate(key.as_str(), value.value.as_str()))
             }),
+            Self::Direct(h) => h.value.object_value.as_ref().is_some_and(|a| {
+                a.iter()
+                    .all(|(k, v)| predicate(k.as_str(), v.value.as_str()))
+            }),
             Self::Mmap(value, _) => value.object_value.as_ref().is_some_and(|object| {
                 object.iter().all(|(key, value)| {
                     let Some(key) = InternedStore::get_mmap_string(key.to_native()) else {
@@ -484,14 +587,8 @@ impl<'a> EvaluatorValueRef<'a> {
     fn value_type(self) -> EvaluatorValueType {
         match self {
             Self::Owned(value) => value.value_type,
-            Self::Mmap(value, _) => match value.value_type {
-                ArchivedMmapEvaluatorValueType::Null => EvaluatorValueType::Null,
-                ArchivedMmapEvaluatorValueType::Bool => EvaluatorValueType::Bool,
-                ArchivedMmapEvaluatorValueType::Number => EvaluatorValueType::Number,
-                ArchivedMmapEvaluatorValueType::String => EvaluatorValueType::String,
-                ArchivedMmapEvaluatorValueType::Array => EvaluatorValueType::Array,
-                ArchivedMmapEvaluatorValueType::Object => EvaluatorValueType::Object,
-            },
+            Self::Direct(h) => h.value.value_type(),
+            Self::Mmap(value, _) => value.value_type.to_native(),
         }
     }
 
@@ -509,19 +606,9 @@ impl<'a> EvaluatorValueRef<'a> {
                 if other.array_len() != Some(len) {
                     return false;
                 }
-                if len == 0 {
-                    return true;
-                }
-                match self {
-                    Self::Owned(_) => self.all_array_entries(|_, index, expected| {
-                        other.array_item(index).and_then(UserValueRef::string_value)
-                            == Some(expected)
-                    }),
-                    Self::Mmap(_, _) => self.all_array_originals(|index, expected| {
-                        other.array_item(index).and_then(UserValueRef::string_value)
-                            == Some(expected)
-                    }),
-                }
+                self.all_array_originals(|index, expected| {
+                    other.array_item(index).and_then(UserValueRef::string_value) == Some(expected)
+                })
             }
             EvaluatorValueType::Object => {
                 let Some(len) = self.object_len() else {
@@ -548,6 +635,12 @@ impl<'a> EvaluatorValueRef<'a> {
                         (candidate.as_str() == lowercase).then_some((*index, original.as_str()))
                     })
             }
+            Self::Direct(h) => h
+                .value
+                .array_value
+                .as_ref()?
+                .get(lowercase)
+                .map(|e| (e.0.to_native() as usize, e.1.as_str())),
             Self::Mmap(value, _) => {
                 let hash = hashing::hash_one(lowercase.as_bytes());
                 let entry = value
@@ -573,6 +666,12 @@ impl<'a> EvaluatorValueRef<'a> {
                         (candidate.as_str() == key).then_some(value.value.as_str())
                     })
             }
+            Self::Direct(h) => h
+                .value
+                .object_value
+                .as_ref()?
+                .get(key)
+                .map(|v| v.value.as_str()),
             Self::Mmap(value, _) => {
                 let hash = hashing::hash_one(key.as_bytes());
                 let value = value
@@ -653,6 +752,7 @@ impl Serialize for EvaluatorValueRef<'_> {
     {
         let value = match *self {
             Self::Owned(value) => return value.serialize(serializer),
+            Self::Direct(handle) => return handle.materialized().serialize(serializer),
             Self::Mmap(value, _) => value,
         };
 

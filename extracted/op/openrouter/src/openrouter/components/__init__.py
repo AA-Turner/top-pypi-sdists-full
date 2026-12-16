@@ -641,6 +641,13 @@ if TYPE_CHECKING:
         AnthropicWebSearchToolUserLocationTypedDict,
     )
     from .apierrortype import APIErrorType
+    from .apikeytag import APIKeyTag, APIKeyTagTypedDict
+    from .apikeytagpolicy import APIKeyTagPolicy, APIKeyTagPolicyTypedDict
+    from .apikeytagpolicyrequest import (
+        APIKeyTagPolicyRequest,
+        APIKeyTagPolicyRequestTypedDict,
+    )
+    from .apikeytagresponse import APIKeyTagResponse, APIKeyTagResponseTypedDict
     from .applypatchcallitem import (
         ApplyPatchCallItem,
         ApplyPatchCallItemType,
@@ -1292,6 +1299,7 @@ if TYPE_CHECKING:
     from .chatrequest import (
         ChatRequest,
         ChatRequestEffort,
+        ChatRequestModality,
         ChatRequestPlugin,
         ChatRequestPluginTypedDict,
         ChatRequestReasoning,
@@ -1301,7 +1309,6 @@ if TYPE_CHECKING:
         ChatRequestStop,
         ChatRequestStopTypedDict,
         ChatRequestTypedDict,
-        Modality,
         ResponseFormat,
         ResponseFormatTypedDict,
     )
@@ -1651,6 +1658,10 @@ if TYPE_CHECKING:
         ContextCompressionPluginTypedDict,
     )
     from .costdetails import CostDetails, CostDetailsTypedDict
+    from .createapikeytagrequest import (
+        CreateAPIKeyTagRequest,
+        CreateAPIKeyTagRequestTypedDict,
+    )
     from .createbudgetguardrailpolicyrequest import (
         CreateBudgetGuardrailPolicyRequest,
         CreateBudgetGuardrailPolicyRequestPolicyType,
@@ -2172,6 +2183,10 @@ if TYPE_CHECKING:
     from .deferredtoolssearchstrategy import (
         DeferredToolsSearchStrategy,
         DeferredToolsSearchStrategyTypedDict,
+    )
+    from .deleteapikeytagresponse import (
+        DeleteAPIKeyTagResponse,
+        DeleteAPIKeyTagResponseTypedDict,
     )
     from .deletebyokkeyresponse import (
         DeleteBYOKKeyResponse,
@@ -3036,6 +3051,12 @@ if TYPE_CHECKING:
         InputVideoType,
         InputVideoTypedDict,
     )
+    from .inputvideoreference import (
+        InputVideoReference,
+        InputVideoReferenceExecution,
+        InputVideoReferenceType,
+        InputVideoReferenceTypedDict,
+    )
     from .instructtype import InstructType
     from .internalserverresponseerrordata import (
         InternalServerResponseErrorData,
@@ -3076,6 +3097,10 @@ if TYPE_CHECKING:
     from .listaccountguardrailpoliciesresponse import (
         ListAccountGuardrailPoliciesResponse,
         ListAccountGuardrailPoliciesResponseTypedDict,
+    )
+    from .listapikeytagsresponse import (
+        ListAPIKeyTagsResponse,
+        ListAPIKeyTagsResponseTypedDict,
     )
     from .listbudgetguardrailpoliciesresponse import (
         ListBudgetGuardrailPoliciesResponse,
@@ -4414,6 +4439,17 @@ if TYPE_CHECKING:
         OutputItemToolSearchCallType,
         OutputItemToolSearchCallTypedDict,
     )
+    from .outputitemvideometadatacall import (
+        OutputItemVideoMetadataCall,
+        OutputItemVideoMetadataCallType,
+        OutputItemVideoMetadataCallTypedDict,
+    )
+    from .outputitemvideoreadcall import (
+        OutputItemVideoReadCall,
+        OutputItemVideoReadCallStatus,
+        OutputItemVideoReadCallType,
+        OutputItemVideoReadCallTypedDict,
+    )
     from .outputitemwebsearchcall import (
         OutputItemWebSearchCall,
         OutputItemWebSearchCallActionFindInPage,
@@ -4624,6 +4660,10 @@ if TYPE_CHECKING:
         PersistentConfigurationUpdateItemType,
         PersistentConfigurationUpdateItemTypedDict,
     )
+    from .persistentconfigurationupdatetools import (
+        PersistentConfigurationUpdateTools,
+        PersistentConfigurationUpdateToolsTypedDict,
+    )
     from .persistentreasoning import (
         Deadline,
         PersistentReasoning,
@@ -4632,6 +4672,15 @@ if TYPE_CHECKING:
     from .persistentreasoningupdate import (
         PersistentReasoningUpdate,
         PersistentReasoningUpdateTypedDict,
+    )
+    from .persistentupdateaddedtool import (
+        PersistentUpdateAddedTool,
+        PersistentUpdateAddedToolTypedDict,
+    )
+    from .persistentupdateclocktooldefinition import (
+        PersistentUpdateClockToolDefinition,
+        PersistentUpdateClockToolDefinitionType,
+        PersistentUpdateClockToolDefinitionTypedDict,
     )
     from .pipelinestage import PipelineStage, PipelineStageTypedDict
     from .pipelinestagetype import PipelineStageType
@@ -4691,6 +4740,10 @@ if TYPE_CHECKING:
     from .privateendpointcheckreason import PrivateEndpointCheckReason
     from .privateendpointdeclaredparameter import PrivateEndpointDeclaredParameter
     from .privateendpointdeclaredregion import PrivateEndpointDeclaredRegion
+    from .privateendpointlistitem import (
+        PrivateEndpointListItem,
+        PrivateEndpointListItemTypedDict,
+    )
     from .privateendpointparametercheck import (
         PrivateEndpointParameterCheck,
         PrivateEndpointParameterCheckTypedDict,
@@ -4725,10 +4778,6 @@ if TYPE_CHECKING:
         PrivateEndpointSettingsTypedDict,
     )
     from .privateendpointstatus import PrivateEndpointStatus
-    from .privateendpointsummary import (
-        PrivateEndpointSummary,
-        PrivateEndpointSummaryTypedDict,
-    )
     from .privateendpointvalidation import (
         PrivateEndpointValidation,
         PrivateEndpointValidationTypedDict,
@@ -5547,6 +5596,11 @@ if TYPE_CHECKING:
         ToolChoiceAllowedType,
         ToolChoiceAllowedTypedDict,
     )
+    from .toolchoicecustom import (
+        ToolChoiceCustom,
+        ToolChoiceCustomType,
+        ToolChoiceCustomTypedDict,
+    )
     from .toolchoicemcp import ToolChoiceMcp, ToolChoiceMcpType, ToolChoiceMcpTypedDict
     from .toolchoicesupport import ToolChoiceSupport, ToolChoiceSupportTypedDict
     from .toolsearchcallitem import (
@@ -5651,6 +5705,10 @@ if TYPE_CHECKING:
     from .unprocessableentityresponseerrordata import (
         UnprocessableEntityResponseErrorData,
         UnprocessableEntityResponseErrorDataTypedDict,
+    )
+    from .updateapikeytagrequest import (
+        UpdateAPIKeyTagRequest,
+        UpdateAPIKeyTagRequestTypedDict,
     )
     from .updatebudgetguardrailpolicyrequest import (
         UpdateBudgetGuardrailPolicyRequest,
@@ -5901,6 +5959,21 @@ if TYPE_CHECKING:
         VideoGenerationUsage,
         VideoGenerationUsageTypedDict,
     )
+    from .videometadata import VideoMetadata, VideoMetadataTypedDict
+    from .videometadatacallitem import (
+        VideoMetadataCallItem,
+        VideoMetadataCallItemExecution,
+        VideoMetadataCallItemType,
+        VideoMetadataCallItemTypedDict,
+    )
+    from .videometadatacalloutputitem import (
+        VideoMetadataCallOutputItem,
+        VideoMetadataCallOutputItemExecution,
+        VideoMetadataCallOutputItemOutput,
+        VideoMetadataCallOutputItemOutputTypedDict,
+        VideoMetadataCallOutputItemType,
+        VideoMetadataCallOutputItemTypedDict,
+    )
     from .videomodel import (
         DefaultResolution,
         RequiredInputModality,
@@ -5918,6 +5991,45 @@ if TYPE_CHECKING:
     from .videomodelslistresponse import (
         VideoModelsListResponse,
         VideoModelsListResponseTypedDict,
+    )
+    from .videoreadcallitem import (
+        VideoReadCallItem,
+        VideoReadCallItemExecution,
+        VideoReadCallItemModality,
+        VideoReadCallItemStatus,
+        VideoReadCallItemType,
+        VideoReadCallItemTypedDict,
+    )
+    from .videoreadcalloutputitem import (
+        VideoReadCallOutputItem,
+        VideoReadCallOutputItemExecution,
+        VideoReadCallOutputItemOutput,
+        VideoReadCallOutputItemOutputTypedDict,
+        VideoReadCallOutputItemStatus,
+        VideoReadCallOutputItemType,
+        VideoReadCallOutputItemTypedDict,
+    )
+    from .videoreadframes import (
+        Crop,
+        CropTypedDict,
+        Size,
+        SizeTypedDict,
+        VideoReadFrames,
+        VideoReadFramesTypedDict,
+    )
+    from .videoreadresult import (
+        Frame,
+        FrameTypedDict,
+        VideoReadResult,
+        VideoReadResultAudio,
+        VideoReadResultAudioTypedDict,
+        VideoReadResultTypedDict,
+    )
+    from .videoreadtool import (
+        VideoReadTool,
+        VideoReadToolExecution,
+        VideoReadToolType,
+        VideoReadToolTypedDict,
     )
     from .webfetchengineenum import WebFetchEngineEnum
     from .webfetchplugin import (
@@ -5996,6 +6108,10 @@ if TYPE_CHECKING:
         WebSearchUserLocationServerToolTypedDict,
     )
     from .workspace import Workspace, WorkspaceTypedDict
+    from .workspaceapikeytagpolicy import (
+        WorkspaceAPIKeyTagPolicy,
+        WorkspaceAPIKeyTagPolicyTypedDict,
+    )
     from .workspacebudget import (
         WorkspaceBudget,
         WorkspaceBudgetResetInterval,
@@ -6013,6 +6129,14 @@ __all__ = [
     "AABenchmarkEntry",
     "AABenchmarkEntryTypedDict",
     "APIErrorType",
+    "APIKeyTag",
+    "APIKeyTagPolicy",
+    "APIKeyTagPolicyRequest",
+    "APIKeyTagPolicyRequestTypedDict",
+    "APIKeyTagPolicyTypedDict",
+    "APIKeyTagResponse",
+    "APIKeyTagResponseTypedDict",
+    "APIKeyTagTypedDict",
     "APIType",
     "Account",
     "AccountGuardrailPolicy",
@@ -6861,6 +6985,7 @@ __all__ = [
     "ChatReasoningSummaryVerbosityEnum",
     "ChatRequest",
     "ChatRequestEffort",
+    "ChatRequestModality",
     "ChatRequestPlugin",
     "ChatRequestPluginTypedDict",
     "ChatRequestReasoning",
@@ -7152,6 +7277,8 @@ __all__ = [
     "CostDetailsTypedDict",
     "Coverage",
     "CoverageTypedDict",
+    "CreateAPIKeyTagRequest",
+    "CreateAPIKeyTagRequestTypedDict",
     "CreateBYOKKeyRequest",
     "CreateBYOKKeyRequestDeclaredRegion",
     "CreateBYOKKeyRequestTypedDict",
@@ -7212,6 +7339,8 @@ __all__ = [
     "CriteriaTypedDict",
     "Criterion",
     "CriterionTypedDict",
+    "Crop",
+    "CropTypedDict",
     "Crv",
     "CurrentTimeReminderItem",
     "CurrentTimeReminderItemType",
@@ -7514,6 +7643,8 @@ __all__ = [
     "DeferredToolsDetailsTypedDict",
     "DeferredToolsSearchStrategy",
     "DeferredToolsSearchStrategyTypedDict",
+    "DeleteAPIKeyTagResponse",
+    "DeleteAPIKeyTagResponseTypedDict",
     "DeleteBYOKKeyResponse",
     "DeleteBYOKKeyResponseTypedDict",
     "DeleteGuardrailPolicyResponse",
@@ -7826,12 +7957,14 @@ __all__ = [
     "FormatTypedDict",
     "Formats",
     "FormatsTypedDict",
+    "Frame",
     "FrameImage",
     "FrameImageImageURL",
     "FrameImageImageURLTypedDict",
     "FrameImageType",
     "FrameImageTypedDict",
     "FrameType",
+    "FrameTypedDict",
     "FreeModelDailyRequests",
     "FreeModelDailyRequestsTypedDict",
     "FunctionCallArgsDeltaEvent",
@@ -8142,6 +8275,10 @@ __all__ = [
     "InputUnionTypedDict",
     "InputVideo",
     "InputVideoProcessing",
+    "InputVideoReference",
+    "InputVideoReferenceExecution",
+    "InputVideoReferenceType",
+    "InputVideoReferenceTypedDict",
     "InputVideoType",
     "InputVideoTypedDict",
     "InputsContent1",
@@ -8217,6 +8354,8 @@ __all__ = [
     "LevelModel",
     "Line",
     "LineTypedDict",
+    "ListAPIKeyTagsResponse",
+    "ListAPIKeyTagsResponseTypedDict",
     "ListAccountGuardrailPoliciesResponse",
     "ListAccountGuardrailPoliciesResponseTypedDict",
     "ListBYOKKeysResponse",
@@ -8535,7 +8674,6 @@ __all__ = [
     "MessagesToolSearchToolSearchResultTypedDict",
     "MetadataLevel",
     "MismatchBehavior",
-    "Modality",
     "Mode",
     "ModeAuto",
     "ModeRequired",
@@ -9090,6 +9228,13 @@ __all__ = [
     "OutputItemToolSearchCallStatus",
     "OutputItemToolSearchCallType",
     "OutputItemToolSearchCallTypedDict",
+    "OutputItemVideoMetadataCall",
+    "OutputItemVideoMetadataCallType",
+    "OutputItemVideoMetadataCallTypedDict",
+    "OutputItemVideoReadCall",
+    "OutputItemVideoReadCallStatus",
+    "OutputItemVideoReadCallType",
+    "OutputItemVideoReadCallTypedDict",
     "OutputItemWebSearchCall",
     "OutputItemWebSearchCallActionFindInPage",
     "OutputItemWebSearchCallActionFindInPageTypedDict",
@@ -9261,10 +9406,17 @@ __all__ = [
     "PersistentConfigurationUpdateItem",
     "PersistentConfigurationUpdateItemType",
     "PersistentConfigurationUpdateItemTypedDict",
+    "PersistentConfigurationUpdateTools",
+    "PersistentConfigurationUpdateToolsTypedDict",
     "PersistentReasoning",
     "PersistentReasoningTypedDict",
     "PersistentReasoningUpdate",
     "PersistentReasoningUpdateTypedDict",
+    "PersistentUpdateAddedTool",
+    "PersistentUpdateAddedToolTypedDict",
+    "PersistentUpdateClockToolDefinition",
+    "PersistentUpdateClockToolDefinitionType",
+    "PersistentUpdateClockToolDefinitionTypedDict",
     "PiiFilter",
     "PiiFilterAction",
     "PiiFilterTypedDict",
@@ -9316,6 +9468,8 @@ __all__ = [
     "PrivateEndpointCheckTypedDict",
     "PrivateEndpointDeclaredParameter",
     "PrivateEndpointDeclaredRegion",
+    "PrivateEndpointListItem",
+    "PrivateEndpointListItemTypedDict",
     "PrivateEndpointParameterCheck",
     "PrivateEndpointParameterCheckTypedDict",
     "PrivateEndpointPricing",
@@ -9338,8 +9492,6 @@ __all__ = [
     "PrivateEndpointSettingsToolChoiceTypedDict",
     "PrivateEndpointSettingsTypedDict",
     "PrivateEndpointStatus",
-    "PrivateEndpointSummary",
-    "PrivateEndpointSummaryTypedDict",
     "PrivateEndpointTypedDict",
     "PrivateEndpointValidation",
     "PrivateEndpointValidationNullable",
@@ -9756,6 +9908,8 @@ __all__ = [
     "ShellServerToolOpenRouterTypedDict",
     "ShellServerToolType",
     "ShellServerToolTypedDict",
+    "Size",
+    "SizeTypedDict",
     "Slack",
     "SlackMemberLink",
     "SlackMemberLinkTypedDict",
@@ -10009,6 +10163,9 @@ __all__ = [
     "ToolChoiceAnyTypedDict",
     "ToolChoiceAuto",
     "ToolChoiceAutoTypedDict",
+    "ToolChoiceCustom",
+    "ToolChoiceCustomType",
+    "ToolChoiceCustomTypedDict",
     "ToolChoiceMcp",
     "ToolChoiceMcpType",
     "ToolChoiceMcpTypedDict",
@@ -10218,6 +10375,8 @@ __all__ = [
     "UnknownTypedDict",
     "UnprocessableEntityResponseErrorData",
     "UnprocessableEntityResponseErrorDataTypedDict",
+    "UpdateAPIKeyTagRequest",
+    "UpdateAPIKeyTagRequestTypedDict",
     "UpdateBYOKKeyRequest",
     "UpdateBYOKKeyRequestDeclaredRegion",
     "UpdateBYOKKeyRequestTypedDict",
@@ -10381,10 +10540,45 @@ __all__ = [
     "VideoGenerationTypedDict",
     "VideoGenerationUsage",
     "VideoGenerationUsageTypedDict",
+    "VideoMetadata",
+    "VideoMetadataCallItem",
+    "VideoMetadataCallItemExecution",
+    "VideoMetadataCallItemType",
+    "VideoMetadataCallItemTypedDict",
+    "VideoMetadataCallOutputItem",
+    "VideoMetadataCallOutputItemExecution",
+    "VideoMetadataCallOutputItemOutput",
+    "VideoMetadataCallOutputItemOutputTypedDict",
+    "VideoMetadataCallOutputItemType",
+    "VideoMetadataCallOutputItemTypedDict",
+    "VideoMetadataTypedDict",
     "VideoModel",
     "VideoModelTypedDict",
     "VideoModelsListResponse",
     "VideoModelsListResponseTypedDict",
+    "VideoReadCallItem",
+    "VideoReadCallItemExecution",
+    "VideoReadCallItemModality",
+    "VideoReadCallItemStatus",
+    "VideoReadCallItemType",
+    "VideoReadCallItemTypedDict",
+    "VideoReadCallOutputItem",
+    "VideoReadCallOutputItemExecution",
+    "VideoReadCallOutputItemOutput",
+    "VideoReadCallOutputItemOutputTypedDict",
+    "VideoReadCallOutputItemStatus",
+    "VideoReadCallOutputItemType",
+    "VideoReadCallOutputItemTypedDict",
+    "VideoReadFrames",
+    "VideoReadFramesTypedDict",
+    "VideoReadResult",
+    "VideoReadResultAudio",
+    "VideoReadResultAudioTypedDict",
+    "VideoReadResultTypedDict",
+    "VideoReadTool",
+    "VideoReadToolExecution",
+    "VideoReadToolType",
+    "VideoReadToolTypedDict",
     "VideoURL",
     "VideoURLTypedDict",
     "Watch",
@@ -10438,6 +10632,8 @@ __all__ = [
     "WebSearchUserLocationType",
     "WebSearchUserLocationTypedDict",
     "Workspace",
+    "WorkspaceAPIKeyTagPolicy",
+    "WorkspaceAPIKeyTagPolicyTypedDict",
     "WorkspaceBudget",
     "WorkspaceBudgetInterval",
     "WorkspaceBudgetResetInterval",
@@ -10880,6 +11076,14 @@ _dynamic_imports: dict[str, str] = {
     "AnthropicWebSearchToolUserLocationType": ".anthropicwebsearchtooluserlocation",
     "AnthropicWebSearchToolUserLocationTypedDict": ".anthropicwebsearchtooluserlocation",
     "APIErrorType": ".apierrortype",
+    "APIKeyTag": ".apikeytag",
+    "APIKeyTagTypedDict": ".apikeytag",
+    "APIKeyTagPolicy": ".apikeytagpolicy",
+    "APIKeyTagPolicyTypedDict": ".apikeytagpolicy",
+    "APIKeyTagPolicyRequest": ".apikeytagpolicyrequest",
+    "APIKeyTagPolicyRequestTypedDict": ".apikeytagpolicyrequest",
+    "APIKeyTagResponse": ".apikeytagresponse",
+    "APIKeyTagResponseTypedDict": ".apikeytagresponse",
     "ApplyPatchCallItem": ".applypatchcallitem",
     "ApplyPatchCallItemType": ".applypatchcallitem",
     "ApplyPatchCallItemTypedDict": ".applypatchcallitem",
@@ -11366,6 +11570,7 @@ _dynamic_imports: dict[str, str] = {
     "ChatReasoningSummaryVerbosityEnum": ".chatreasoningsummaryverbosityenum",
     "ChatRequest": ".chatrequest",
     "ChatRequestEffort": ".chatrequest",
+    "ChatRequestModality": ".chatrequest",
     "ChatRequestPlugin": ".chatrequest",
     "ChatRequestPluginTypedDict": ".chatrequest",
     "ChatRequestReasoning": ".chatrequest",
@@ -11375,7 +11580,6 @@ _dynamic_imports: dict[str, str] = {
     "ChatRequestStop": ".chatrequest",
     "ChatRequestStopTypedDict": ".chatrequest",
     "ChatRequestTypedDict": ".chatrequest",
-    "Modality": ".chatrequest",
     "ResponseFormat": ".chatrequest",
     "ResponseFormatTypedDict": ".chatrequest",
     "ChatResult": ".chatresult",
@@ -11620,6 +11824,8 @@ _dynamic_imports: dict[str, str] = {
     "ContextCompressionPluginTypedDict": ".contextcompressionplugin",
     "CostDetails": ".costdetails",
     "CostDetailsTypedDict": ".costdetails",
+    "CreateAPIKeyTagRequest": ".createapikeytagrequest",
+    "CreateAPIKeyTagRequestTypedDict": ".createapikeytagrequest",
     "CreateBudgetGuardrailPolicyRequest": ".createbudgetguardrailpolicyrequest",
     "CreateBudgetGuardrailPolicyRequestPolicyType": ".createbudgetguardrailpolicyrequest",
     "CreateBudgetGuardrailPolicyRequestTypedDict": ".createbudgetguardrailpolicyrequest",
@@ -11993,6 +12199,8 @@ _dynamic_imports: dict[str, str] = {
     "DeferredToolsDetailsTypedDict": ".deferredtoolsdetails",
     "DeferredToolsSearchStrategy": ".deferredtoolssearchstrategy",
     "DeferredToolsSearchStrategyTypedDict": ".deferredtoolssearchstrategy",
+    "DeleteAPIKeyTagResponse": ".deleteapikeytagresponse",
+    "DeleteAPIKeyTagResponseTypedDict": ".deleteapikeytagresponse",
     "DeleteBYOKKeyResponse": ".deletebyokkeyresponse",
     "DeleteBYOKKeyResponseTypedDict": ".deletebyokkeyresponse",
     "DeleteGuardrailPolicyResponse": ".deleteguardrailpolicyresponse",
@@ -12643,6 +12851,10 @@ _dynamic_imports: dict[str, str] = {
     "InputVideoProcessing": ".inputvideo",
     "InputVideoType": ".inputvideo",
     "InputVideoTypedDict": ".inputvideo",
+    "InputVideoReference": ".inputvideoreference",
+    "InputVideoReferenceExecution": ".inputvideoreference",
+    "InputVideoReferenceType": ".inputvideoreference",
+    "InputVideoReferenceTypedDict": ".inputvideoreference",
     "InstructType": ".instructtype",
     "InternalServerResponseErrorData": ".internalserverresponseerrordata",
     "InternalServerResponseErrorDataTypedDict": ".internalserverresponseerrordata",
@@ -12669,6 +12881,8 @@ _dynamic_imports: dict[str, str] = {
     "LegacyWebSearchServerToolTypedDict": ".legacy_websearchservertool",
     "ListAccountGuardrailPoliciesResponse": ".listaccountguardrailpoliciesresponse",
     "ListAccountGuardrailPoliciesResponseTypedDict": ".listaccountguardrailpoliciesresponse",
+    "ListAPIKeyTagsResponse": ".listapikeytagsresponse",
+    "ListAPIKeyTagsResponseTypedDict": ".listapikeytagsresponse",
     "ListBudgetGuardrailPoliciesResponse": ".listbudgetguardrailpoliciesresponse",
     "ListBudgetGuardrailPoliciesResponseTypedDict": ".listbudgetguardrailpoliciesresponse",
     "ListBYOKKeysResponse": ".listbyokkeysresponse",
@@ -13693,6 +13907,13 @@ _dynamic_imports: dict[str, str] = {
     "OutputItemToolSearchCallStatus": ".outputitemtoolsearchcall",
     "OutputItemToolSearchCallType": ".outputitemtoolsearchcall",
     "OutputItemToolSearchCallTypedDict": ".outputitemtoolsearchcall",
+    "OutputItemVideoMetadataCall": ".outputitemvideometadatacall",
+    "OutputItemVideoMetadataCallType": ".outputitemvideometadatacall",
+    "OutputItemVideoMetadataCallTypedDict": ".outputitemvideometadatacall",
+    "OutputItemVideoReadCall": ".outputitemvideoreadcall",
+    "OutputItemVideoReadCallStatus": ".outputitemvideoreadcall",
+    "OutputItemVideoReadCallType": ".outputitemvideoreadcall",
+    "OutputItemVideoReadCallTypedDict": ".outputitemvideoreadcall",
     "OutputItemWebSearchCall": ".outputitemwebsearchcall",
     "OutputItemWebSearchCallActionFindInPage": ".outputitemwebsearchcall",
     "OutputItemWebSearchCallActionFindInPageTypedDict": ".outputitemwebsearchcall",
@@ -13856,11 +14077,18 @@ _dynamic_imports: dict[str, str] = {
     "PersistentConfigurationUpdateItem": ".persistentconfigurationupdateitem",
     "PersistentConfigurationUpdateItemType": ".persistentconfigurationupdateitem",
     "PersistentConfigurationUpdateItemTypedDict": ".persistentconfigurationupdateitem",
+    "PersistentConfigurationUpdateTools": ".persistentconfigurationupdatetools",
+    "PersistentConfigurationUpdateToolsTypedDict": ".persistentconfigurationupdatetools",
     "Deadline": ".persistentreasoning",
     "PersistentReasoning": ".persistentreasoning",
     "PersistentReasoningTypedDict": ".persistentreasoning",
     "PersistentReasoningUpdate": ".persistentreasoningupdate",
     "PersistentReasoningUpdateTypedDict": ".persistentreasoningupdate",
+    "PersistentUpdateAddedTool": ".persistentupdateaddedtool",
+    "PersistentUpdateAddedToolTypedDict": ".persistentupdateaddedtool",
+    "PersistentUpdateClockToolDefinition": ".persistentupdateclocktooldefinition",
+    "PersistentUpdateClockToolDefinitionType": ".persistentupdateclocktooldefinition",
+    "PersistentUpdateClockToolDefinitionTypedDict": ".persistentupdateclocktooldefinition",
     "PipelineStage": ".pipelinestage",
     "PipelineStageTypedDict": ".pipelinestage",
     "PipelineStageType": ".pipelinestagetype",
@@ -13906,6 +14134,8 @@ _dynamic_imports: dict[str, str] = {
     "PrivateEndpointCheckReason": ".privateendpointcheckreason",
     "PrivateEndpointDeclaredParameter": ".privateendpointdeclaredparameter",
     "PrivateEndpointDeclaredRegion": ".privateendpointdeclaredregion",
+    "PrivateEndpointListItem": ".privateendpointlistitem",
+    "PrivateEndpointListItemTypedDict": ".privateendpointlistitem",
     "PrivateEndpointParameterCheck": ".privateendpointparametercheck",
     "PrivateEndpointParameterCheckTypedDict": ".privateendpointparametercheck",
     "PrivateEndpointPricing": ".privateendpointpricing",
@@ -13928,8 +14158,6 @@ _dynamic_imports: dict[str, str] = {
     "PrivateEndpointSettingsToolChoiceTypedDict": ".privateendpointsettings",
     "PrivateEndpointSettingsTypedDict": ".privateendpointsettings",
     "PrivateEndpointStatus": ".privateendpointstatus",
-    "PrivateEndpointSummary": ".privateendpointsummary",
-    "PrivateEndpointSummaryTypedDict": ".privateendpointsummary",
     "PrivateEndpointValidation": ".privateendpointvalidation",
     "PrivateEndpointValidationTypedDict": ".privateendpointvalidation",
     "PrivateEndpointValidationNullable": ".privateendpointvalidationnullable",
@@ -14552,6 +14780,9 @@ _dynamic_imports: dict[str, str] = {
     "ToolChoiceAllowed": ".toolchoiceallowed",
     "ToolChoiceAllowedType": ".toolchoiceallowed",
     "ToolChoiceAllowedTypedDict": ".toolchoiceallowed",
+    "ToolChoiceCustom": ".toolchoicecustom",
+    "ToolChoiceCustomType": ".toolchoicecustom",
+    "ToolChoiceCustomTypedDict": ".toolchoicecustom",
     "ToolChoiceMcp": ".toolchoicemcp",
     "ToolChoiceMcpType": ".toolchoicemcp",
     "ToolChoiceMcpTypedDict": ".toolchoicemcp",
@@ -14631,6 +14862,8 @@ _dynamic_imports: dict[str, str] = {
     "UnknownTypedDict": ".unknown",
     "UnprocessableEntityResponseErrorData": ".unprocessableentityresponseerrordata",
     "UnprocessableEntityResponseErrorDataTypedDict": ".unprocessableentityresponseerrordata",
+    "UpdateAPIKeyTagRequest": ".updateapikeytagrequest",
+    "UpdateAPIKeyTagRequestTypedDict": ".updateapikeytagrequest",
     "UpdateBudgetGuardrailPolicyRequest": ".updatebudgetguardrailpolicyrequest",
     "UpdateBudgetGuardrailPolicyRequestTypedDict": ".updatebudgetguardrailpolicyrequest",
     "UpdateBYOKKeyRequest": ".updatebyokkeyrequest",
@@ -14815,6 +15048,18 @@ _dynamic_imports: dict[str, str] = {
     "VideoGenerationResponseTypedDict": ".videogenerationresponse",
     "VideoGenerationUsage": ".videogenerationusage",
     "VideoGenerationUsageTypedDict": ".videogenerationusage",
+    "VideoMetadata": ".videometadata",
+    "VideoMetadataTypedDict": ".videometadata",
+    "VideoMetadataCallItem": ".videometadatacallitem",
+    "VideoMetadataCallItemExecution": ".videometadatacallitem",
+    "VideoMetadataCallItemType": ".videometadatacallitem",
+    "VideoMetadataCallItemTypedDict": ".videometadatacallitem",
+    "VideoMetadataCallOutputItem": ".videometadatacalloutputitem",
+    "VideoMetadataCallOutputItemExecution": ".videometadatacalloutputitem",
+    "VideoMetadataCallOutputItemOutput": ".videometadatacalloutputitem",
+    "VideoMetadataCallOutputItemOutputTypedDict": ".videometadatacalloutputitem",
+    "VideoMetadataCallOutputItemType": ".videometadatacalloutputitem",
+    "VideoMetadataCallOutputItemTypedDict": ".videometadatacalloutputitem",
     "DefaultResolution": ".videomodel",
     "RequiredInputModality": ".videomodel",
     "SupportedAspectRatio": ".videomodel",
@@ -14829,6 +15074,35 @@ _dynamic_imports: dict[str, str] = {
     "VideoModelTypedDict": ".videomodel",
     "VideoModelsListResponse": ".videomodelslistresponse",
     "VideoModelsListResponseTypedDict": ".videomodelslistresponse",
+    "VideoReadCallItem": ".videoreadcallitem",
+    "VideoReadCallItemExecution": ".videoreadcallitem",
+    "VideoReadCallItemModality": ".videoreadcallitem",
+    "VideoReadCallItemStatus": ".videoreadcallitem",
+    "VideoReadCallItemType": ".videoreadcallitem",
+    "VideoReadCallItemTypedDict": ".videoreadcallitem",
+    "VideoReadCallOutputItem": ".videoreadcalloutputitem",
+    "VideoReadCallOutputItemExecution": ".videoreadcalloutputitem",
+    "VideoReadCallOutputItemOutput": ".videoreadcalloutputitem",
+    "VideoReadCallOutputItemOutputTypedDict": ".videoreadcalloutputitem",
+    "VideoReadCallOutputItemStatus": ".videoreadcalloutputitem",
+    "VideoReadCallOutputItemType": ".videoreadcalloutputitem",
+    "VideoReadCallOutputItemTypedDict": ".videoreadcalloutputitem",
+    "Crop": ".videoreadframes",
+    "CropTypedDict": ".videoreadframes",
+    "Size": ".videoreadframes",
+    "SizeTypedDict": ".videoreadframes",
+    "VideoReadFrames": ".videoreadframes",
+    "VideoReadFramesTypedDict": ".videoreadframes",
+    "Frame": ".videoreadresult",
+    "FrameTypedDict": ".videoreadresult",
+    "VideoReadResult": ".videoreadresult",
+    "VideoReadResultAudio": ".videoreadresult",
+    "VideoReadResultAudioTypedDict": ".videoreadresult",
+    "VideoReadResultTypedDict": ".videoreadresult",
+    "VideoReadTool": ".videoreadtool",
+    "VideoReadToolExecution": ".videoreadtool",
+    "VideoReadToolType": ".videoreadtool",
+    "VideoReadToolTypedDict": ".videoreadtool",
     "WebFetchEngineEnum": ".webfetchengineenum",
     "WebFetchPlugin": ".webfetchplugin",
     "WebFetchPluginID": ".webfetchplugin",
@@ -14880,6 +15154,8 @@ _dynamic_imports: dict[str, str] = {
     "WebSearchUserLocationServerToolTypedDict": ".websearchuserlocationservertool",
     "Workspace": ".workspace",
     "WorkspaceTypedDict": ".workspace",
+    "WorkspaceAPIKeyTagPolicy": ".workspaceapikeytagpolicy",
+    "WorkspaceAPIKeyTagPolicyTypedDict": ".workspaceapikeytagpolicy",
     "WorkspaceBudget": ".workspacebudget",
     "WorkspaceBudgetResetInterval": ".workspacebudget",
     "WorkspaceBudgetTypedDict": ".workspacebudget",

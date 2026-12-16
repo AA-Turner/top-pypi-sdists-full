@@ -396,7 +396,7 @@ COMPUTE_DESCRIPTION = """The team's GPUs in the Compute page's words: clusters, 
 - `nodes` (`state`, `capacity`, `provider`, `cluster`): the team's nodes, each with its GPUs and last report; retired ones only with `state`=`retired`, so an empty list does not mean none are registered.
 - `node` (`node`): one node, each GPU and who is on it.
 - `history` (`node`; `keys`, `gpu`, `since`, `until`): each metric as last/min/mean/max and at most 60 points (default the last hour, at most 7 days).
-- `queue` (`cluster`, `run`): jobs of runs still waiting, and each queue reader's freshness. An empty list means empty only when a reader `is_current` and `is_complete`.
+- `queue` (`cluster`, `run`): jobs of runs still waiting (with `run`, that run's jobs whatever its status), and each queue reader's freshness. An empty list means empty only when a reader `is_current` and `is_complete`.
 - `idle` (`include_cleared`): open idle alerts and what Probe does when a machine goes idle.
 - `usage` (`since`, `until`, `bucket`, `cluster`): GPU-hours, utilization and estimated cost over a window (default the last 7 days): `totals` for everything read, then each cluster's (`cluster` null: machines in no cluster), whole on every page even when it is cut; only the per-bucket `series` pages by `cursor` (to page one fixed window, give `since` and `until` from the first call).
 - `run` (`run`): the nodes and GPUs a run used."""

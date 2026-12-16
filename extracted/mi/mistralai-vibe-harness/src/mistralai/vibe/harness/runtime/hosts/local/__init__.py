@@ -6,7 +6,12 @@ from .callbacks import InMemoryCapabilityCallbackPort
 from .determinism import LocalDeterminismSource
 from .events import InMemorySessionEventPublisher
 from .journal import InMemorySessionJournal, JsonFileSessionJournal
-from .processes import LOCAL_PROCESS_WAIT_SLICE_MS, LocalBackgroundProcessTransport
+from .processes import (
+    DEFAULT_LOCAL_PROCESS_SERVER_POLICY,
+    LOCAL_PROCESS_WAIT_SLICE_MS,
+    LocalBackgroundProcessTransport,
+    LocalProcessServerPolicy,
+)
 from .session import LocalSessionHost
 from .tools import LocalWorkspaceTools
 
@@ -18,8 +23,10 @@ __all__ = [
     "InMemorySessionJournal",
     "JsonFileSessionJournal",
     "LocalDeterminismSource",
+    "DEFAULT_LOCAL_PROCESS_SERVER_POLICY",
     "LOCAL_PROCESS_WAIT_SLICE_MS",
     "LocalBackgroundProcessTransport",
+    "LocalProcessServerPolicy",
     "LocalSessionHost",
     "LocalWorkspaceTools",
 ]

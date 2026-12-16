@@ -147,11 +147,11 @@ fn unavailable_remote_membership_blocks_only_a_potential_match() {
     let sdk = crate::Statsig::new(
         "secret-test",
         Some(std::sync::Arc::new(crate::StatsigOptions {
-            enable_id_lists: Some(true),
             experimental_flags: Some(["remote_id_lists".into()].into()),
             ..Default::default()
         })),
     );
+    sdk.set_test_id_list_mode("members", "remote");
     let lists = HashMap::new();
     let public_user = StatsigUser::with_user_id("alice");
     let user = StatsigUserInternal::new(&public_user, None);

@@ -1119,8 +1119,10 @@ from .aged_domain_live_check_state import AgedDomainLiveCheckState
 from .aged_domain_order import AgedDomainOrder
 from .aged_domain_order_destination import AgedDomainOrderDestination
 from .aged_domain_order_destination_kind import AgedDomainOrderDestinationKind
+from .aged_domain_order_hold_reason import AgedDomainOrderHoldReason
 from .aged_domain_order_state import AgedDomainOrderState
 from .aged_domain_order_transfer import AgedDomainOrderTransfer
+from .aged_domain_order_warning_code import AgedDomainOrderWarningCode
 from .aged_domain_page import AgedDomainPage
 from .aged_domain_page_applied import AgedDomainPageApplied
 from .aged_domain_page_facets import AgedDomainPageFacets
@@ -1463,6 +1465,7 @@ from .ai_site_agent_preferences_modes_item import AiSiteAgentPreferencesModesIte
 from .ai_summary import AiSummary
 from .ai_summary_funding_route import AiSummaryFundingRoute
 from .ai_usage_line import AiUsageLine
+from .ai_visibility_market import AiVisibilityMarket
 from .alert import Alert
 from .alert_list import AlertList
 from .alert_params import AlertParams
@@ -2624,6 +2627,7 @@ from .create_site_word_press_network_site_response_201_data_item import (
     CreateSiteWordPressNetworkSiteResponse201DataItem,
 )
 from .create_site_word_press_user_body import CreateSiteWordPressUserBody
+from .create_social_approval_link_body import CreateSocialApprovalLinkBody
 from .credential_field import CredentialField
 from .credits_offer import CreditsOffer
 from .crypto_auto_renew_request import CryptoAutoRenewRequest
@@ -2647,6 +2651,10 @@ from .decide_marketplace_listing_data_room_access_response_200 import DecideMark
 from .decide_marketplace_listing_data_room_access_response_200_state import (
     DecideMarketplaceListingDataRoomAccessResponse200State,
 )
+from .decide_public_social_approval_body import DecidePublicSocialApprovalBody
+from .decide_public_social_approval_body_action import DecidePublicSocialApprovalBodyAction
+from .decide_social_post_approval_body import DecideSocialPostApprovalBody
+from .decide_social_post_approval_body_action import DecideSocialPostApprovalBodyAction
 from .decline_ads_geo_holdout_response_200 import DeclineAdsGeoHoldoutResponse200
 from .decline_public_proposal_body import DeclinePublicProposalBody
 from .default_registrant_envelope import DefaultRegistrantEnvelope
@@ -2875,6 +2883,9 @@ from .download_partner_plugin_package_plugin import DownloadPartnerPluginPackage
 from .draft_site_mode_page_body import DraftSiteModePageBody
 from .draft_site_mode_page_body_mode import DraftSiteModePageBodyMode
 from .draft_site_mode_page_response_200 import DraftSiteModePageResponse200
+from .draft_social_post_body import DraftSocialPostBody
+from .draft_social_post_response_200 import DraftSocialPostResponse200
+from .draft_social_post_response_200_variants_item import DraftSocialPostResponse200VariantsItem
 from .dunning_policy_version import DunningPolicyVersion
 from .dunning_step import DunningStep
 from .duplicate_email_marketing_campaign_body import DuplicateEmailMarketingCampaignBody
@@ -3550,6 +3561,8 @@ from .get_public_house_tags_response_200_tags import GetPublicHouseTagsResponse2
 from .get_public_proposal_labels_response_200 import GetPublicProposalLabelsResponse200
 from .get_public_proposal_labels_response_200_direction import GetPublicProposalLabelsResponse200Direction
 from .get_public_proposal_labels_response_200_labels import GetPublicProposalLabelsResponse200Labels
+from .get_public_social_approval_page_response_200 import GetPublicSocialApprovalPageResponse200
+from .get_public_social_approval_page_response_200_brand import GetPublicSocialApprovalPageResponse200Brand
 from .get_public_social_link_response_200 import GetPublicSocialLinkResponse200
 from .get_scim_service_provider_config_response_200 import GetScimServiceProviderConfigResponse200
 from .get_seo_autopilot_site_offer_preview import GetSeoAutopilotSiteOfferPreview
@@ -3621,8 +3634,6 @@ from .git_hub_webhook_state import GitHubWebhookState
 from .glue_record import GlueRecord
 from .glue_registry_state import GlueRegistryState
 from .glue_registry_state_state import GlueRegistryStateState
-from .gpu_flavour import GpuFlavour
-from .gpu_flavour_list import GpuFlavourList
 from .guest_payment import GuestPayment
 from .guest_payment_card_reuse import GuestPaymentCardReuse
 from .guest_payment_local_methods_item import GuestPaymentLocalMethodsItem
@@ -3713,9 +3724,6 @@ from .index_monitoring_target import IndexMonitoringTarget
 from .index_monitoring_target_create import IndexMonitoringTargetCreate
 from .index_monitoring_target_create_kind import IndexMonitoringTargetCreateKind
 from .index_monitoring_target_kind import IndexMonitoringTargetKind
-from .inference_deployment import InferenceDeployment
-from .inference_deployment_list import InferenceDeploymentList
-from .inference_deployment_state import InferenceDeploymentState
 from .inspect_seo_url_body import InspectSeoUrlBody
 from .install_ads_word_press_zaraz_body import InstallAdsWordPressZarazBody
 from .install_ads_word_press_zaraz_response_200 import InstallAdsWordPressZarazResponse200
@@ -4144,6 +4152,8 @@ from .list_site_word_press_network_sites_response_200 import ListSiteWordPressNe
 from .list_site_word_press_network_sites_response_200_data_item import ListSiteWordPressNetworkSitesResponse200DataItem
 from .list_sites_ordering import ListSitesOrdering
 from .list_sms_marketing_campaigns_channel import ListSmsMarketingCampaignsChannel
+from .list_social_approval_links_response_200 import ListSocialApprovalLinksResponse200
+from .list_social_approvals_response_200 import ListSocialApprovalsResponse200
 from .list_social_competitors_response_200 import ListSocialCompetitorsResponse200
 from .list_social_reports_response_200 import ListSocialReportsResponse200
 from .list_storage_buckets_response_200 import ListStorageBucketsResponse200
@@ -4166,6 +4176,8 @@ from .list_time_billing_runs_status import ListTimeBillingRunsStatus
 from .list_time_entry_proofs_response_200 import ListTimeEntryProofsResponse200
 from .list_tld_pricing_table_order import ListTldPricingTableOrder
 from .list_vector_indexes_response_200 import ListVectorIndexesResponse200
+from .list_visibility_ai_markets_response_200 import ListVisibilityAiMarketsResponse200
+from .list_visibility_ai_markets_response_200_addon import ListVisibilityAiMarketsResponse200Addon
 from .list_visibility_audit_pages_response_200 import ListVisibilityAuditPagesResponse200
 from .list_visibility_audit_pages_response_200_issue_counts import ListVisibilityAuditPagesResponse200IssueCounts
 from .list_visibility_audit_pages_response_200_pages_item import ListVisibilityAuditPagesResponse200PagesItem
@@ -4184,9 +4196,6 @@ from .listing_sync_write_result import ListingSyncWriteResult
 from .listing_sync_write_result_buy import ListingSyncWriteResultBuy
 from .listing_sync_write_result_held import ListingSyncWriteResultHeld
 from .listing_sync_write_result_reason import ListingSyncWriteResultReason
-from .live_stream import LiveStream
-from .live_stream_list import LiveStreamList
-from .live_stream_state import LiveStreamState
 from .local_allowance import LocalAllowance
 from .local_business import LocalBusiness
 from .local_business_request import LocalBusinessRequest
@@ -4920,6 +4929,7 @@ from .partner_customer_notified_request import PartnerCustomerNotifiedRequest
 from .partner_customer_notified_request_channel import PartnerCustomerNotifiedRequestChannel
 from .partner_customer_state import PartnerCustomerState
 from .partner_domain_item import PartnerDomainItem
+from .partner_domain_item_destination import PartnerDomainItemDestination
 from .partner_domain_item_kind import PartnerDomainItemKind
 from .partner_domain_mailboxes import PartnerDomainMailboxes
 from .partner_domain_mailboxes_mail_status import PartnerDomainMailboxesMailStatus
@@ -5005,6 +5015,20 @@ from .partner_seo_order_dispute import PartnerSeoOrderDispute
 from .partner_seo_order_dispute_credit_type_1 import PartnerSeoOrderDisputeCreditType1
 from .partner_seo_order_dispute_credit_type_1_statement import PartnerSeoOrderDisputeCreditType1Statement
 from .partner_seo_order_dispute_status import PartnerSeoOrderDisputeStatus
+from .partner_seo_plan import PartnerSeoPlan
+from .partner_seo_plan_change import PartnerSeoPlanChange
+from .partner_seo_plan_create import PartnerSeoPlanCreate
+from .partner_seo_plan_create_brand import PartnerSeoPlanCreateBrand
+from .partner_seo_plan_create_settlement import PartnerSeoPlanCreateSettlement
+from .partner_seo_plan_end import PartnerSeoPlanEnd
+from .partner_seo_plan_end_reason import PartnerSeoPlanEndReason
+from .partner_seo_plan_list import PartnerSeoPlanList
+from .partner_seo_plan_list_brand_status import PartnerSeoPlanListBrandStatus
+from .partner_seo_plan_period import PartnerSeoPlanPeriod
+from .partner_seo_plan_period_billed import PartnerSeoPlanPeriodBilled
+from .partner_seo_plan_price import PartnerSeoPlanPrice
+from .partner_seo_plan_renew import PartnerSeoPlanRenew
+from .partner_seo_plan_status import PartnerSeoPlanStatus
 from .partner_site_move import PartnerSiteMove
 from .partner_site_move_checks import PartnerSiteMoveChecks
 from .partner_site_move_create import PartnerSiteMoveCreate
@@ -6110,6 +6134,8 @@ from .seo_autopilot_report_search_item_domain_score_type_0 import SeoAutopilotRe
 from .seo_autopilot_report_search_item_rank_type_0 import SeoAutopilotReportSearchItemRankType0
 from .seo_autopilot_report_search_item_rank_type_0_phrases_item import SeoAutopilotReportSearchItemRankType0PhrasesItem
 from .seo_autopilot_sale_offer import SeoAutopilotSaleOffer
+from .seo_autopilot_sale_offer_guest_post_schedule_type_0 import SeoAutopilotSaleOfferGuestPostScheduleType0
+from .seo_autopilot_sale_offer_includes_type_0 import SeoAutopilotSaleOfferIncludesType0
 from .seo_autopilot_sale_offer_interval import SeoAutopilotSaleOfferInterval
 from .seo_autopilot_sale_offer_kind import SeoAutopilotSaleOfferKind
 from .seo_autopilot_sale_offer_list import SeoAutopilotSaleOfferList
@@ -6520,6 +6546,7 @@ from .set_site_word_press_update_policy_body_ring import SetSiteWordPressUpdateP
 from .set_site_word_press_user_password_body import SetSiteWordPressUserPasswordBody
 from .set_site_word_press_user_role_body import SetSiteWordPressUserRoleBody
 from .set_social_ai_model_choice_job import SetSocialAiModelChoiceJob
+from .set_social_approval_policy_body import SetSocialApprovalPolicyBody
 from .set_status_page_image_body import SetStatusPageImageBody
 from .set_status_page_image_kind import SetStatusPageImageKind
 from .set_tour_progress_body import SetTourProgressBody
@@ -6534,6 +6561,9 @@ from .set_visibility_own_pages_body import SetVisibilityOwnPagesBody
 from .set_visibility_products_body import SetVisibilityProductsBody
 from .set_visibility_prompts_body import SetVisibilityPromptsBody
 from .set_visibility_review_profiles_body import SetVisibilityReviewProfilesBody
+from .set_visibility_target_ai_markets_body import SetVisibilityTargetAiMarketsBody
+from .set_visibility_target_ai_markets_body_markets_item import SetVisibilityTargetAiMarketsBodyMarketsItem
+from .set_visibility_target_ai_markets_response_200 import SetVisibilityTargetAiMarketsResponse200
 from .set_visibility_watched_links_body import SetVisibilityWatchedLinksBody
 from .settle_ads_budget_decision_body import SettleAdsBudgetDecisionBody
 from .settle_ads_budget_decision_body_answer import SettleAdsBudgetDecisionBodyAnswer
@@ -7543,6 +7573,13 @@ from .social_analytics_by_channel_item import SocialAnalyticsByChannelItem
 from .social_analytics_counts import SocialAnalyticsCounts
 from .social_analytics_top_posts_item import SocialAnalyticsTopPostsItem
 from .social_analytics_totals import SocialAnalyticsTotals
+from .social_approval_link import SocialApprovalLink
+from .social_approval_policy import SocialApprovalPolicy
+from .social_approval_post import SocialApprovalPost
+from .social_approval_post_approval_state import SocialApprovalPostApprovalState
+from .social_approval_post_history_item import SocialApprovalPostHistoryItem
+from .social_approval_post_history_item_action import SocialApprovalPostHistoryItemAction
+from .social_approval_post_variants_item import SocialApprovalPostVariantsItem
 from .social_bio_analytics import SocialBioAnalytics
 from .social_bio_analytics_blocks_item import SocialBioAnalyticsBlocksItem
 from .social_bio_block import SocialBioBlock
@@ -7585,8 +7622,14 @@ from .social_competitor_in import SocialCompetitorIn
 from .social_competitor_series_item import SocialCompetitorSeriesItem
 from .social_feed import SocialFeed
 from .social_feed_create import SocialFeedCreate
+from .social_feed_detect_request import SocialFeedDetectRequest
+from .social_feed_detected import SocialFeedDetected
+from .social_feed_detected_sources_item import SocialFeedDetectedSourcesItem
+from .social_feed_detected_sources_item_categories_item import SocialFeedDetectedSourcesItemCategoriesItem
+from .social_feed_detected_sources_item_label import SocialFeedDetectedSourcesItemLabel
 from .social_feed_mode import SocialFeedMode
 from .social_feed_page import SocialFeedPage
+from .social_feed_source_kind import SocialFeedSourceKind
 from .social_feed_update import SocialFeedUpdate
 from .social_hashtag_group import SocialHashtagGroup
 from .social_hashtag_group_create import SocialHashtagGroupCreate
@@ -7783,9 +7826,6 @@ from .store_support_ticket_latest_reply_type_0 import StoreSupportTicketLatestRe
 from .store_support_ticket_list import StoreSupportTicketList
 from .store_support_ticket_state import StoreSupportTicketState
 from .store_support_ticket_status import StoreSupportTicketStatus
-from .stored_video import StoredVideo
-from .stored_video_list import StoredVideoList
-from .stored_video_state import StoredVideoState
 from .stripe_mandate_confirm_request import StripeMandateConfirmRequest
 from .submit_certificate_order_body import SubmitCertificateOrderBody
 from .submit_email_marketing_us_registration_body import SubmitEmailMarketingUsRegistrationBody
@@ -7924,6 +7964,12 @@ from .test_email_marketing_campaign_body import TestEmailMarketingCampaignBody
 from .test_outbound_mail_body import TestOutboundMailBody
 from .test_push_device_response_200 import TestPushDeviceResponse200
 from .test_send_campaign_body import TestSendCampaignBody
+from .threads_data_deletion_callback_body import ThreadsDataDeletionCallbackBody
+from .threads_data_deletion_callback_response_200 import ThreadsDataDeletionCallbackResponse200
+from .threads_deletion_status_response_200 import ThreadsDeletionStatusResponse200
+from .threads_deletion_status_response_200_status import ThreadsDeletionStatusResponse200Status
+from .threads_uninstall_callback_body import ThreadsUninstallCallbackBody
+from .threads_uninstall_callback_response_200 import ThreadsUninstallCallbackResponse200
 from .ticket import Ticket
 from .ticket_access_grant import TicketAccessGrant
 from .ticket_attachment import TicketAttachment
@@ -8209,6 +8255,7 @@ from .upload_marketplace_listing_data_room_document_response_201 import (
 from .upload_marketplace_listing_image_body import UploadMarketplaceListingImageBody
 from .upload_partner_holder_document_body import UploadPartnerHolderDocumentBody
 from .upload_site_chat_agent_source_body import UploadSiteChatAgentSourceBody
+from .upload_social_brand_logo_body import UploadSocialBrandLogoBody
 from .upload_social_media_body import UploadSocialMediaBody
 from .upload_ticket_attachment_body import UploadTicketAttachmentBody
 from .upsert_synced_listing_body import UpsertSyncedListingBody
@@ -8318,11 +8365,6 @@ from .vitals_check import VitalsCheck
 from .vitals_check_request import VitalsCheckRequest
 from .vitals_check_status import VitalsCheckStatus
 from .void_agency_invoice_body import VoidAgencyInvoiceBody
-from .waap_domain import WaapDomain
-from .waap_domain_list import WaapDomainList
-from .waap_domain_mode import WaapDomainMode
-from .waap_mode_request import WaapModeRequest
-from .waap_mode_request_mode import WaapModeRequestMode
 from .wallet_purse import WalletPurse
 from .wallet_purse_purpose import WalletPursePurpose
 from .wallet_settings import WalletSettings
@@ -9561,8 +9603,10 @@ __all__ = (
     "AgedDomainOrder",
     "AgedDomainOrderDestination",
     "AgedDomainOrderDestinationKind",
+    "AgedDomainOrderHoldReason",
     "AgedDomainOrderState",
     "AgedDomainOrderTransfer",
+    "AgedDomainOrderWarningCode",
     "AgedDomainPage",
     "AgedDomainPageApplied",
     "AgedDomainPageFacets",
@@ -9905,6 +9949,7 @@ __all__ = (
     "AiSummary",
     "AiSummaryFundingRoute",
     "AiUsageLine",
+    "AiVisibilityMarket",
     "Alert",
     "AlertList",
     "AlertParams",
@@ -11058,6 +11103,7 @@ __all__ = (
     "CreateSiteWordPressNetworkSiteResponse201",
     "CreateSiteWordPressNetworkSiteResponse201DataItem",
     "CreateSiteWordPressUserBody",
+    "CreateSocialApprovalLinkBody",
     "CredentialField",
     "CreditsOffer",
     "CryptoAutoRenewRequest",
@@ -11077,6 +11123,10 @@ __all__ = (
     "DecideMarketplaceListingDataRoomAccessBodyDecision",
     "DecideMarketplaceListingDataRoomAccessResponse200",
     "DecideMarketplaceListingDataRoomAccessResponse200State",
+    "DecidePublicSocialApprovalBody",
+    "DecidePublicSocialApprovalBodyAction",
+    "DecideSocialPostApprovalBody",
+    "DecideSocialPostApprovalBodyAction",
     "DeclineAdsGeoHoldoutResponse200",
     "DeclinePublicProposalBody",
     "DefaultRegistrantEnvelope",
@@ -11305,6 +11355,9 @@ __all__ = (
     "DraftSiteModePageBody",
     "DraftSiteModePageBodyMode",
     "DraftSiteModePageResponse200",
+    "DraftSocialPostBody",
+    "DraftSocialPostResponse200",
+    "DraftSocialPostResponse200VariantsItem",
     "DunningPolicyVersion",
     "DunningStep",
     "DuplicateEmailMarketingCampaignBody",
@@ -11912,6 +11965,8 @@ __all__ = (
     "GetPublicProposalLabelsResponse200",
     "GetPublicProposalLabelsResponse200Direction",
     "GetPublicProposalLabelsResponse200Labels",
+    "GetPublicSocialApprovalPageResponse200",
+    "GetPublicSocialApprovalPageResponse200Brand",
     "GetPublicSocialLinkResponse200",
     "GetScimServiceProviderConfigResponse200",
     "GetSeoAutopilotSiteOfferPreview",
@@ -11979,8 +12034,6 @@ __all__ = (
     "GlueRecord",
     "GlueRegistryState",
     "GlueRegistryStateState",
-    "GpuFlavour",
-    "GpuFlavourList",
     "GuestPayment",
     "GuestPaymentCardReuse",
     "GuestPaymentLocalMethodsItem",
@@ -12071,9 +12124,6 @@ __all__ = (
     "IndexMonitoringTargetCreate",
     "IndexMonitoringTargetCreateKind",
     "IndexMonitoringTargetKind",
-    "InferenceDeployment",
-    "InferenceDeploymentList",
-    "InferenceDeploymentState",
     "InspectSeoUrlBody",
     "InstallAdsWordPressZarazBody",
     "InstallAdsWordPressZarazResponse200",
@@ -12480,6 +12530,8 @@ __all__ = (
     "ListSiteWordPressNetworkSitesResponse200",
     "ListSiteWordPressNetworkSitesResponse200DataItem",
     "ListSmsMarketingCampaignsChannel",
+    "ListSocialApprovalLinksResponse200",
+    "ListSocialApprovalsResponse200",
     "ListSocialCompetitorsResponse200",
     "ListSocialReportsResponse200",
     "ListStorageBucketsResponse200",
@@ -12498,6 +12550,8 @@ __all__ = (
     "ListTimeEntryProofsResponse200",
     "ListTldPricingTableOrder",
     "ListVectorIndexesResponse200",
+    "ListVisibilityAiMarketsResponse200",
+    "ListVisibilityAiMarketsResponse200Addon",
     "ListVisibilityAuditPagesResponse200",
     "ListVisibilityAuditPagesResponse200IssueCounts",
     "ListVisibilityAuditPagesResponse200PagesItem",
@@ -12510,9 +12564,6 @@ __all__ = (
     "ListWordPressSitesHealth",
     "ListWordPressSitesResponse200",
     "ListWordPressTemplatesResponse200",
-    "LiveStream",
-    "LiveStreamList",
-    "LiveStreamState",
     "LocalAllowance",
     "LocalBusiness",
     "LocalBusinessRequest",
@@ -13216,6 +13267,7 @@ __all__ = (
     "PartnerCustomerNotifiedRequestChannel",
     "PartnerCustomerState",
     "PartnerDomainItem",
+    "PartnerDomainItemDestination",
     "PartnerDomainItemKind",
     "PartnerDomainMailboxes",
     "PartnerDomainMailboxesMailboxesItem",
@@ -13299,6 +13351,20 @@ __all__ = (
     "PartnerSeoOrderDisputeCreditType1",
     "PartnerSeoOrderDisputeCreditType1Statement",
     "PartnerSeoOrderDisputeStatus",
+    "PartnerSeoPlan",
+    "PartnerSeoPlanChange",
+    "PartnerSeoPlanCreate",
+    "PartnerSeoPlanCreateBrand",
+    "PartnerSeoPlanCreateSettlement",
+    "PartnerSeoPlanEnd",
+    "PartnerSeoPlanEndReason",
+    "PartnerSeoPlanList",
+    "PartnerSeoPlanListBrandStatus",
+    "PartnerSeoPlanPeriod",
+    "PartnerSeoPlanPeriodBilled",
+    "PartnerSeoPlanPrice",
+    "PartnerSeoPlanRenew",
+    "PartnerSeoPlanStatus",
     "PartnerSiteMove",
     "PartnerSiteMoveChecks",
     "PartnerSiteMoveCreate",
@@ -14360,6 +14426,8 @@ __all__ = (
     "SeoAutopilotReportSearchItemRankType0",
     "SeoAutopilotReportSearchItemRankType0PhrasesItem",
     "SeoAutopilotSaleOffer",
+    "SeoAutopilotSaleOfferGuestPostScheduleType0",
+    "SeoAutopilotSaleOfferIncludesType0",
     "SeoAutopilotSaleOfferInterval",
     "SeoAutopilotSaleOfferKind",
     "SeoAutopilotSaleOfferList",
@@ -14758,6 +14826,7 @@ __all__ = (
     "SetSiteWordPressUserPasswordBody",
     "SetSiteWordPressUserRoleBody",
     "SetSocialAiModelChoiceJob",
+    "SetSocialApprovalPolicyBody",
     "SetStatusPageImageBody",
     "SetStatusPageImageKind",
     "SettleAdsBudgetDecisionBody",
@@ -14777,6 +14846,9 @@ __all__ = (
     "SetVisibilityProductsBody",
     "SetVisibilityPromptsBody",
     "SetVisibilityReviewProfilesBody",
+    "SetVisibilityTargetAiMarketsBody",
+    "SetVisibilityTargetAiMarketsBodyMarketsItem",
+    "SetVisibilityTargetAiMarketsResponse200",
     "SetVisibilityWatchedLinksBody",
     "SftpAllowlist",
     "SharedAgencyBoardActivity",
@@ -15759,6 +15831,13 @@ __all__ = (
     "SocialAnalyticsCounts",
     "SocialAnalyticsTopPostsItem",
     "SocialAnalyticsTotals",
+    "SocialApprovalLink",
+    "SocialApprovalPolicy",
+    "SocialApprovalPost",
+    "SocialApprovalPostApprovalState",
+    "SocialApprovalPostHistoryItem",
+    "SocialApprovalPostHistoryItemAction",
+    "SocialApprovalPostVariantsItem",
     "SocialBioAnalytics",
     "SocialBioAnalyticsBlocksItem",
     "SocialBioBlock",
@@ -15801,8 +15880,14 @@ __all__ = (
     "SocialCompetitorSeriesItem",
     "SocialFeed",
     "SocialFeedCreate",
+    "SocialFeedDetected",
+    "SocialFeedDetectedSourcesItem",
+    "SocialFeedDetectedSourcesItemCategoriesItem",
+    "SocialFeedDetectedSourcesItemLabel",
+    "SocialFeedDetectRequest",
     "SocialFeedMode",
     "SocialFeedPage",
+    "SocialFeedSourceKind",
     "SocialFeedUpdate",
     "SocialHashtagGroup",
     "SocialHashtagGroupCreate",
@@ -15954,9 +16039,6 @@ __all__ = (
     "StoreConsentInputEvidence",
     "StoreConsentInputPurpose",
     "StoreConsentsRecorded",
-    "StoredVideo",
-    "StoredVideoList",
-    "StoredVideoState",
     "StoreEventBatch",
     "StoreEventInput",
     "StoreEventInputCustomer",
@@ -16134,6 +16216,12 @@ __all__ = (
     "TestOutboundMailBody",
     "TestPushDeviceResponse200",
     "TestSendCampaignBody",
+    "ThreadsDataDeletionCallbackBody",
+    "ThreadsDataDeletionCallbackResponse200",
+    "ThreadsDeletionStatusResponse200",
+    "ThreadsDeletionStatusResponse200Status",
+    "ThreadsUninstallCallbackBody",
+    "ThreadsUninstallCallbackResponse200",
     "Ticket",
     "TicketAccessGrant",
     "TicketAttachment",
@@ -16415,6 +16503,7 @@ __all__ = (
     "UploadMarketplaceListingImageBody",
     "UploadPartnerHolderDocumentBody",
     "UploadSiteChatAgentSourceBody",
+    "UploadSocialBrandLogoBody",
     "UploadSocialMediaBody",
     "UploadTicketAttachmentBody",
     "UpsertSyncedListingBody",
@@ -16522,11 +16611,6 @@ __all__ = (
     "VitalsCheckRequest",
     "VitalsCheckStatus",
     "VoidAgencyInvoiceBody",
-    "WaapDomain",
-    "WaapDomainList",
-    "WaapDomainMode",
-    "WaapModeRequest",
-    "WaapModeRequestMode",
     "WalletPurse",
     "WalletPursePurpose",
     "WalletSettings",

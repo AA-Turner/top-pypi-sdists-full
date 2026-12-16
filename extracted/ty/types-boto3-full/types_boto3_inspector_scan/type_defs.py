@@ -42,6 +42,9 @@ class ResponseMetadataTypeDef(TypedDict):
 class ScanSbomRequestTypeDef(TypedDict):
     sbom: Mapping[str, Any]
     outputFormat: NotRequired[OutputFormatType]
+    truncated: NotRequired[bool]
+    scanDuplicates: NotRequired[bool]
+    useVendorAdvisories: NotRequired[bool]
 
 
 class ScanSbomResponseTypeDef(TypedDict):

@@ -1139,10 +1139,10 @@ def test_a_client_that_cannot_be_built_is_reported_once_and_the_lane_recovers(ca
     real = exporter._client_kwargs
     failing = True
 
-    def client_kwargs(*, asynchronous: bool = False) -> dict[str, object]:
+    def client_kwargs(*, asynchronous: bool = False, base_url: str | None = None) -> dict[str, object]:
         if failing and asynchronous:
             raise OSError(24, "Too many open files")
-        return real(asynchronous=asynchronous)
+        return real(asynchronous=asynchronous, base_url=base_url)
 
     exporter._client_kwargs = client_kwargs  # type: ignore[method-assign]
     exporter.start()

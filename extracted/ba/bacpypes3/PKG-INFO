@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: bacpypes3
-Version: 0.1.1
+Version: 0.2.0
 Summary: BACnet Communications Library
 Project-URL: Homepage, https://github.com/JoelBender/bacpypes3
 Project-URL: Repository, https://github.com/JoelBender/bacpypes3
@@ -19,6 +19,9 @@ Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
 Requires-Python: >=3.8
+Provides-Extra: cryptography
+Requires-Dist: cryptography>=42; extra == 'cryptography'
+Requires-Dist: pywin32; (sys_platform == 'win32') and extra == 'cryptography'
 Provides-Extra: ifaddr
 Requires-Dist: ifaddr; extra == 'ifaddr'
 Provides-Extra: mcp

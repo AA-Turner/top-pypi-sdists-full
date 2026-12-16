@@ -150,6 +150,8 @@ TURN_FAILURES: Mapping[str, TurnFailure] = {
     "subagent_concurrency_limit": TurnFailure(TurnFailureKind.SUBAGENT, "failure", "overload"),
     # The Session's sandbox was lost or could not be prepared.
     "sandbox_lost": TurnFailure(TurnFailureKind.SANDBOX, "failure", "sandbox"),
+    # A sandbox the caller provides refused a request and ended the Turn; the Session stays open.
+    "sandbox_aborted": TurnFailure(TurnFailureKind.SANDBOX, "client_error", "client"),
     "sandbox_provisioning_failed": TurnFailure(TurnFailureKind.SANDBOX, "failure", "sandbox"),
     "sandbox_helper_failed": TurnFailure(TurnFailureKind.SANDBOX, "failure", "sandbox"),
     # The Session ended or could not provide what the Turn needs. A host refuses a Turn's message

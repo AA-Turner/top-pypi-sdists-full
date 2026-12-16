@@ -22,8 +22,8 @@ class SiteDnsChoiceRefusedByCdn:
     cannot work; `no_apex`: the bare domain could not resolve through that DNS.
 
         Example:
-            {'cloudflare': {'hetzner_dns': 'cdn_runs_dns', 'route53': 'cdn_runs_dns'}, 'gcore': {'hetzner_dns': 'no_apex'},
-                '*': ['azure_dns', 'cloudflare', 'cloudns', 'desec', 'hetzner_dns']}
+            {'cloudflare': {'hetzner_dns': 'cdn_runs_dns', 'route53': 'cdn_runs_dns'}, '*': ['azure_dns', 'cloudflare',
+                'cloudns', 'desec', 'hetzner_dns']}
 
     """
 

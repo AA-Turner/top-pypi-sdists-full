@@ -35,7 +35,7 @@ class TestJobSpec(unittest.TestCase):
         model = JobSpec()
         if include_optional:
             return JobSpec(
-                job_type = 'onboarding_analysis',
+                job_type = 'apply_task_evals',
                 dataset_id = '',
                 available_dataset_id = '',
                 start_timestamp = datetime.datetime.strptime('2013-10-20 19:20:30.00', '%Y-%m-%d %H:%M:%S.%f'),
@@ -81,6 +81,9 @@ class TestJobSpec(unittest.TestCase):
                         project_id = '', 
                         region = '', 
                         resource_id = '', ), ),
+                trace_source = arthur_client.api_bindings.models.trace_source.TraceSource(
+                    connector_id = '', 
+                    provider_project = '', ),
                 rules_to_enable = [
                     ''
                     ],
@@ -142,6 +145,47 @@ class TestJobSpec(unittest.TestCase):
                                 metric_name = '', 
                                 measures = '', )
                             ], )
+                    ],
+                eval_paths = [
+                    ''
+                    ],
+                evals = [
+                    arthur_client.api_bindings.models.task_eval_spec.TaskEvalSpec(
+                        name = '0', 
+                        kind = 'llm_as_a_judge', 
+                        instructions = '', 
+                        earlier_instructions = [
+                            ''
+                            ], 
+                        model_provider = '', 
+                        model_name = '', 
+                        config = arthur_client.api_bindings.models.config.config(), )
+                    ],
+                transforms = [
+                    arthur_client.api_bindings.models.task_transform_spec.TaskTransformSpec(
+                        name = '0', 
+                        variables = [
+                            arthur_client.api_bindings.models.task_transform_variable_spec.TaskTransformVariableSpec(
+                                variable_name = '0', 
+                                span_name = '0', 
+                                attribute_path = '0', 
+                                fallback = '', 
+                                span_selector = 'first', 
+                                span_kind = '0', )
+                            ], )
+                    ],
+                continuous_evals = [
+                    arthur_client.api_bindings.models.task_continuous_eval_spec.TaskContinuousEvalSpec(
+                        name = '0', 
+                        eval_type = 'llm_eval', 
+                        llm_eval_name = '', 
+                        transform = '', 
+                        transform_variable_mapping = [
+                            arthur_client.api_bindings.models.task_continuous_eval_variable_mapping.TaskContinuousEvalVariableMapping(
+                                transform_variable = '0', 
+                                eval_variable = '0', )
+                            ], 
+                        sample_rate = 1.337, )
                     ]
             )
         else:

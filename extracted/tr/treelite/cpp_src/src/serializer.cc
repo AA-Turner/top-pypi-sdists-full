@@ -83,6 +83,11 @@ struct NodeV3 {
   }
 };
 
+char const* categorical_info_field_names[]
+    = {"cat_kind", "int_cat_values", "int_cat_feature_segments", "int_cat_type", "int_sorted_idx",
+        "str_cat_values", "str_cat_offsets", "str_cat_feature_segments", "str_sorted_idx"};
+char const* node_impurity_field_name = "impurity";
+
 template <typename MixIn>
 class Serializer {
  public:
@@ -120,9 +125,27 @@ class Serializer {
     mixin_->SerializeArray(&model.base_scores);
     mixin_->SerializeString(&model.attributes);
 
-    /* Extension Slot 1: Per-model optional fields -- to be added later */
-    model.num_opt_field_per_model_ = 0;
+    /* Extension Slot 1: Per-model optional fields */
+    model.num_opt_field_per_model_ = kNumOptionalFieldPerModel;
     mixin_->SerializeScalar(&model.num_opt_field_per_model_);
+    mixin_->SerializeStringConstant(categorical_info_field_names[0]);
+    mixin_->SerializeArray(&model.cat_kind_, true);
+    mixin_->SerializeStringConstant(categorical_info_field_names[1]);
+    mixin_->SerializeArray(&model.int_cat_values_, true);
+    mixin_->SerializeStringConstant(categorical_info_field_names[2]);
+    mixin_->SerializeArray(&model.int_cat_feature_segments_, true);
+    mixin_->SerializeStringConstant(categorical_info_field_names[3]);
+    mixin_->SerializeArray(&model.int_cat_type_, true);
+    mixin_->SerializeStringConstant(categorical_info_field_names[4]);
+    mixin_->SerializeArray(&model.int_sorted_idx_, true);
+    mixin_->SerializeStringConstant(categorical_info_field_names[5]);
+    mixin_->SerializeArray(&model.str_cat_values_, true);
+    mixin_->SerializeStringConstant(categorical_info_field_names[6]);
+    mixin_->SerializeArray(&model.str_cat_offsets_, true);
+    mixin_->SerializeStringConstant(categorical_info_field_names[7]);
+    mixin_->SerializeArray(&model.str_cat_feature_segments_, true);
+    mixin_->SerializeStringConstant(categorical_info_field_names[8]);
+    mixin_->SerializeArray(&model.str_sorted_idx_, true);
   }
 
   void SerializeTrees(Model& model) {
@@ -166,12 +189,14 @@ class Serializer {
     mixin_->SerializeArray(&tree.gain_present_);
 
     /* Extension slot 2: Per-tree optional fields -- to be added later */
-    tree.num_opt_field_per_tree_ = 0;
+    tree.num_opt_field_per_tree_ = kNumOptionalFieldPerTree;
     mixin_->SerializeScalar(&tree.num_opt_field_per_tree_);
 
-    /* Extension slot 3: Per-node optional fields -- to be added later */
-    tree.num_opt_field_per_node_ = 0;
+    /* Extension slot 3: Per-node optional fields */
+    tree.num_opt_field_per_node_ = kNumOptionalFieldPerNode;
     mixin_->SerializeScalar(&tree.num_opt_field_per_node_);
+    mixin_->SerializeStringConstant(node_impurity_field_name);
+    mixin_->SerializeArray(&tree.impurity_, true);
   }
 
  private:
@@ -189,10 +214,9 @@ class Deserializer {
     mixin_->DeserializeScalar(&major_ver);
     mixin_->DeserializeScalar(&minor_ver);
     mixin_->DeserializeScalar(&patch_ver);
-    if (major_ver != TREELITE_VER_MAJOR) {
+    if (major_ver == 3) {
       TREELITE_CHECK(major_ver == 3 && minor_ver == 9)
-          << "Cannot load model from a different major Treelite version or "
-          << "a version before 3.9.0." << std::endl
+          << "Cannot load model from a version before 3.9.0." << std::endl
           << "Currently running Treelite version " << TREELITE_VER_MAJOR << "."
           << TREELITE_VER_MINOR << "." << TREELITE_VER_PATCH << std::endl
           << "The model checkpoint was generated from Treelite version " << major_ver << "."
@@ -234,11 +258,33 @@ class Deserializer {
     mixin_->DeserializeArray(&model->base_scores);
     mixin_->DeserializeString(&model->attributes);
 
-    /* Extension Slot 1: Per-model optional fields -- to be added later */
+    /* Extension Slot 1: Per-model optional fields */
     mixin_->DeserializeScalar(&model->num_opt_field_per_model_);
-    // Ignore extra fields; the input is likely from a later version of Treelite
+    std::string opt_field_name;
     for (std::int32_t i = 0; i < model->num_opt_field_per_model_; ++i) {
-      mixin_->SkipOptionalField();
+      mixin_->DeserializeString(&opt_field_name);
+      if (opt_field_name == "cat_kind") {
+        mixin_->DeserializeArray(&model->cat_kind_, true);
+      } else if (opt_field_name == "int_cat_values") {
+        mixin_->DeserializeArray(&model->int_cat_values_, true);
+      } else if (opt_field_name == "int_cat_feature_segments") {
+        mixin_->DeserializeArray(&model->int_cat_feature_segments_, true);
+      } else if (opt_field_name == "int_cat_type") {
+        mixin_->DeserializeArray(&model->int_cat_type_, true);
+      } else if (opt_field_name == "int_sorted_idx") {
+        mixin_->DeserializeArray(&model->int_sorted_idx_, true);
+      } else if (opt_field_name == "str_cat_values") {
+        mixin_->DeserializeArray(&model->str_cat_values_, true);
+      } else if (opt_field_name == "str_cat_offsets") {
+        mixin_->DeserializeArray(&model->str_cat_offsets_, true);
+      } else if (opt_field_name == "str_cat_feature_segments") {
+        mixin_->DeserializeArray(&model->str_cat_feature_segments_, true);
+      } else if (opt_field_name == "str_sorted_idx") {
+        mixin_->DeserializeArray(&model->str_sorted_idx_, true);
+      } else {
+        // Unrecognized optional field
+        mixin_->SkipOptionalField();
+      }
     }
 
     return model;
@@ -299,15 +345,27 @@ class Deserializer {
     /* Extension slot 2: Per-tree optional fields -- to be added later */
     mixin_->DeserializeScalar(&tree.num_opt_field_per_tree_);
     // Ignore extra fields; the input is likely from a later version of Treelite
+    std::string opt_field_name;
     for (std::int32_t i = 0; i < tree.num_opt_field_per_tree_; ++i) {
+      mixin_->DeserializeString(&opt_field_name);
       mixin_->SkipOptionalField();
     }
 
-    /* Extension slot 3: Per-node optional fields -- to be added later */
+    /* Extension slot 3: Per-node optional fields */
     mixin_->DeserializeScalar(&tree.num_opt_field_per_node_);
     // Ignore extra fields; the input is likely from a later version of Treelite
     for (std::int32_t i = 0; i < tree.num_opt_field_per_node_; ++i) {
-      mixin_->SkipOptionalField();
+      mixin_->DeserializeString(&opt_field_name);
+      if (opt_field_name == "impurity") {
+        mixin_->DeserializeArray(&tree.impurity_, true);
+      } else {
+        // Unrecognized optional field
+        mixin_->SkipOptionalField();
+      }
+    }
+    if (!tree.impurity_.Empty()) {
+      TREELITE_CHECK_EQ(tree.impurity_.Size(), static_cast<std::size_t>(tree.num_nodes))
+          << "impurity arrays must have one entry per node";
     }
   }
 

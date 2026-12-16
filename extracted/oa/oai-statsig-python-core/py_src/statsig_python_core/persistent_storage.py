@@ -41,23 +41,21 @@ class PersistentStorage(PersistentStorageBaseClass):
 
     def delete(self, key: str, config_name: str):
         pass
-    
+
 
     def get_user_persisted_value(self, user: StatsigUser, id_type: str) -> Optional[UserPersistedValues]:
-        storage_key = self.get_storage_key(user, id_type) 
+        storage_key = self.get_storage_key(user, id_type)
         if storage_key is not None:
             return self.load(storage_key)
 
         return None
-    
+
     @staticmethod
     def get_storage_key(user: StatsigUser, id_type: str) -> Optional[str]:
         lower_case_id_type = id_type.lower()
-        if (lower_case_id_type == "user_id" or lower_case_id_type == "userid"):
-            id = getattr(user,"user_id")
-            return f"{id}:userID"
-        else:
-            if (user.custom_ids is not None):
-                id = user.custom_ids.get(id_type)
-                return f"{id}:{id_type}"
+        if lower_case_id_type in ("user_id", "userid"):
+            return f"{user.user_id}:userID"
+        if user.custom_ids is not None:
+            id = user.custom_ids.get(id_type)
+            return f"{id}:{id_type}"
         return None

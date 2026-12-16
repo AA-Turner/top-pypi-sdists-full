@@ -9260,11 +9260,13 @@ class ScriptRunner(
 )
 class SnapshotOptions:
     def __init__(self, *, parse_json: typing.Optional[builtins.bool] = None) -> None:
-        '''(experimental) Options for the Snapshot synthesis.
+        '''(deprecated) Options for the Snapshot synthesis.
 
-        :param parse_json: (experimental) Parse .json files as a JS object for improved inspection. This will fail if the contents are invalid JSON. Default: true parse .json files into an object
+        :param parse_json: (deprecated) Parse .json files as a JS object for improved inspection. This will fail if the contents are invalid JSON. Default: true parse .json files into an object
 
-        :stability: experimental
+        :deprecated: use ``TestingSnapshotOptions`` with ``Testing.snapshot()``
+
+        :stability: deprecated
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__4033d52c0dc0e7955fb3f2d24e186e7b85bc74bcaf036fc11fbd959c943d9dba)
@@ -9275,11 +9277,11 @@ class SnapshotOptions:
 
     @builtins.property
     def parse_json(self) -> typing.Optional[builtins.bool]:
-        '''(experimental) Parse .json files as a JS object for improved inspection. This will fail if the contents are invalid JSON.
+        '''(deprecated) Parse .json files as a JS object for improved inspection. This will fail if the contents are invalid JSON.
 
         :default: true parse .json files into an object
 
-        :stability: experimental
+        :stability: deprecated
         '''
         result = self._values.get("parse_json")
         return typing.cast(typing.Optional[builtins.bool], result)
@@ -11614,14 +11616,44 @@ class TestFailureBehavior(enum.Enum):
 
 
 class Testing(metaclass=jsii.JSIIMeta, jsii_type="projen.Testing"):
-    '''(experimental) A Testing static class with a .synth helper for getting a snapshots of construct outputs. Useful for snapshot testing with Jest.
+    '''(experimental) A Testing static class with helpers for testing the files a project generates.
 
     :stability: experimental
 
     Example::
 
-        `expect(Testing.synth(someProject)).toMatchSnapshot()`
+        `expect(Testing.snapshot(someProject).text).toMatchSnapshot()`
     '''
+
+    @jsii.member(jsii_name="snapshot")
+    @builtins.classmethod
+    def snapshot(
+        cls,
+        project: "Project",
+        *,
+        parse_files: typing.Optional[builtins.bool] = None,
+        parsers: typing.Optional[typing.Mapping[builtins.str, "TestingFileParser"]] = None,
+        post: typing.Optional[builtins.bool] = None,
+    ) -> "TestingSnapshot":
+        '''(experimental) Synthesizes the project and returns the generated files, both as text and parsed.
+
+        Binary ``.png`` and ``.ico`` files are not included. A project can only be snapshotted once.
+
+        :param project: the project to produce a snapshot for.
+        :param parse_files: (experimental) Parse files created by object file components into JS objects in ``files``. Applies to ``JsonFile``, ``YamlFile``, ``TomlFile``, ``IniFile``, ``XmlFile``, ``PropertiesFile`` and their subclasses. The parser is selected by the type of the file component, not by the file extension. All other files are returned as strings. Some formats do not keep all value types: INI numbers and all XML and properties values are parsed as strings, and properties keys stay flattened (e.g. ``{ "a.b": "1" }``). Default: true
+        :param parsers: (experimental) Parsers for specific files in ``files``, keyed by file path relative to the project's outdir. Use this for files that are not created by an object file component, or to override the parser for a file. Takes precedence over ``parseFiles``. Default: - the parser is selected by the type of the file component
+        :param post: (experimental) Run post-synthesis steps, such as installing dependencies and ``postSynthesize()`` of components. Default: false
+
+        :stability: experimental
+        '''
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__4adaf753e35b6687fe764ff4e7c1bb6e23798ad03f0474472cd395f8ac2f96bb)
+            check_type(argname="argument project", value=project, expected_type=type_hints["project"])
+        options = TestingSnapshotOptions(
+            parse_files=parse_files, parsers=parsers, post=post
+        )
+
+        return typing.cast("TestingSnapshot", jsii.sinvoke(cls, "snapshot", [project, options]))
 
     @jsii.member(jsii_name="synth")
     @builtins.classmethod
@@ -11631,14 +11663,16 @@ class Testing(metaclass=jsii.JSIIMeta, jsii_type="projen.Testing"):
         *,
         parse_json: typing.Optional[builtins.bool] = None,
     ) -> typing.Mapping[builtins.str, typing.Any]:
-        '''(experimental) Produces a simple JS object that represents the contents of the projects with field names being file paths.
+        '''(deprecated) Produces a simple JS object that represents the contents of the projects with field names being file paths.
 
         :param project: the project to produce a snapshot for.
-        :param parse_json: (experimental) Parse .json files as a JS object for improved inspection. This will fail if the contents are invalid JSON. Default: true parse .json files into an object
+        :param parse_json: (deprecated) Parse .json files as a JS object for improved inspection. This will fail if the contents are invalid JSON. Default: true parse .json files into an object
 
         :return: : any }
 
-        :stability: experimental
+        :deprecated: use ``Testing.snapshot()``
+
+        :stability: deprecated
         '''
         if __debug__:
             type_hints = cached_type_hints(_typecheckingstub__184d7a8774ff332a32a14ae9703ca863b4f123b736abf438d6c5131c636fbeb1)
@@ -11646,6 +11680,214 @@ class Testing(metaclass=jsii.JSIIMeta, jsii_type="projen.Testing"):
         options = SnapshotOptions(parse_json=parse_json)
 
         return typing.cast(typing.Mapping[builtins.str, typing.Any], jsii.sinvoke(cls, "synth", [project, options]))
+
+
+@jsii.enum(jsii_type="projen.TestingFileParser")
+class TestingFileParser(enum.Enum):
+    '''(experimental) A parser used by ``Testing.snapshot()`` to turn the content of a file into a JS value.
+
+    :stability: experimental
+    '''
+
+    JSON = "JSON"
+    '''(experimental) Parse as JSON.
+
+    Comments are allowed and removed.
+
+    :stability: experimental
+    '''
+    YAML = "YAML"
+    '''(experimental) Parse as YAML.
+
+    :stability: experimental
+    '''
+    TOML = "TOML"
+    '''(experimental) Parse as TOML.
+
+    :stability: experimental
+    '''
+    INI = "INI"
+    '''(experimental) Parse as INI.
+
+    Numbers are returned as strings.
+
+    :stability: experimental
+    '''
+    XML = "XML"
+    '''(experimental) Parse as XML using the xmlbuilder2 object format.
+
+    All values are strings.
+
+    :stability: experimental
+    '''
+    PROPERTIES = "PROPERTIES"
+    '''(experimental) Parse as a Java properties file.
+
+    Keys stay flattened and all values are strings.
+
+    :stability: experimental
+    '''
+    TEXT = "TEXT"
+    '''(experimental) Do not parse, return the content as a string.
+
+    :stability: experimental
+    '''
+
+
+@jsii.data_type(
+    jsii_type="projen.TestingSnapshot",
+    jsii_struct_bases=[],
+    name_mapping={"files": "files", "text": "text"},
+)
+class TestingSnapshot:
+    def __init__(
+        self,
+        *,
+        files: typing.Mapping[builtins.str, typing.Any],
+        text: typing.Mapping[builtins.str, builtins.str],
+    ) -> None:
+        '''(experimental) The files generated by a project, returned by ``Testing.snapshot()``.
+
+        :param files: (experimental) The contents of all generated files, keyed by file path. Files created by object file components (e.g. ``JsonFile``, ``YamlFile``) are JS objects, all other files are strings. Use this to assert on individual values.
+        :param text: (experimental) The text of all generated files, keyed by file path, exactly as written to disk. Use this for snapshot tests.
+
+        :stability: experimental
+        '''
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__b5359eec30401d2c837fd8a311e1370c378ed8deb76bd3250b35cbc196a58067)
+            check_type(argname="argument files", value=files, expected_type=type_hints["files"])
+            check_type(argname="argument text", value=text, expected_type=type_hints["text"])
+        self._values: typing.Dict[builtins.str, typing.Any] = {
+            "files": files,
+            "text": text,
+        }
+
+    @builtins.property
+    def files(self) -> typing.Mapping[builtins.str, typing.Any]:
+        '''(experimental) The contents of all generated files, keyed by file path.
+
+        Files created by object file components (e.g. ``JsonFile``, ``YamlFile``) are JS objects, all other files are strings.
+        Use this to assert on individual values.
+
+        :stability: experimental
+        '''
+        result = self._values.get("files")
+        assert result is not None, "Required property 'files' is missing"
+        return typing.cast(typing.Mapping[builtins.str, typing.Any], result)
+
+    @builtins.property
+    def text(self) -> typing.Mapping[builtins.str, builtins.str]:
+        '''(experimental) The text of all generated files, keyed by file path, exactly as written to disk.
+
+        Use this for snapshot tests.
+
+        :stability: experimental
+        '''
+        result = self._values.get("text")
+        assert result is not None, "Required property 'text' is missing"
+        return typing.cast(typing.Mapping[builtins.str, builtins.str], result)
+
+    def __eq__(self, rhs: typing.Any) -> builtins.bool:
+        return isinstance(rhs, self.__class__) and rhs._values == self._values
+
+    def __ne__(self, rhs: typing.Any) -> builtins.bool:
+        return not (rhs == self)
+
+    def __repr__(self) -> str:
+        return "TestingSnapshot(%s)" % ", ".join(
+            k + "=" + repr(v) for k, v in self._values.items()
+        )
+
+
+@jsii.data_type(
+    jsii_type="projen.TestingSnapshotOptions",
+    jsii_struct_bases=[],
+    name_mapping={"parse_files": "parseFiles", "parsers": "parsers", "post": "post"},
+)
+class TestingSnapshotOptions:
+    def __init__(
+        self,
+        *,
+        parse_files: typing.Optional[builtins.bool] = None,
+        parsers: typing.Optional[typing.Mapping[builtins.str, "TestingFileParser"]] = None,
+        post: typing.Optional[builtins.bool] = None,
+    ) -> None:
+        '''(experimental) Options for ``Testing.snapshot()``.
+
+        :param parse_files: (experimental) Parse files created by object file components into JS objects in ``files``. Applies to ``JsonFile``, ``YamlFile``, ``TomlFile``, ``IniFile``, ``XmlFile``, ``PropertiesFile`` and their subclasses. The parser is selected by the type of the file component, not by the file extension. All other files are returned as strings. Some formats do not keep all value types: INI numbers and all XML and properties values are parsed as strings, and properties keys stay flattened (e.g. ``{ "a.b": "1" }``). Default: true
+        :param parsers: (experimental) Parsers for specific files in ``files``, keyed by file path relative to the project's outdir. Use this for files that are not created by an object file component, or to override the parser for a file. Takes precedence over ``parseFiles``. Default: - the parser is selected by the type of the file component
+        :param post: (experimental) Run post-synthesis steps, such as installing dependencies and ``postSynthesize()`` of components. Default: false
+
+        :stability: experimental
+        '''
+        if __debug__:
+            type_hints = cached_type_hints(_typecheckingstub__53e9f95121a40559485d7560fdc1c75c20c7100b9b0b249294b73f6e48a8e4a2)
+            check_type(argname="argument parse_files", value=parse_files, expected_type=type_hints["parse_files"])
+            check_type(argname="argument parsers", value=parsers, expected_type=type_hints["parsers"])
+            check_type(argname="argument post", value=post, expected_type=type_hints["post"])
+        self._values: typing.Dict[builtins.str, typing.Any] = {}
+        if parse_files is not None:
+            self._values["parse_files"] = parse_files
+        if parsers is not None:
+            self._values["parsers"] = parsers
+        if post is not None:
+            self._values["post"] = post
+
+    @builtins.property
+    def parse_files(self) -> typing.Optional[builtins.bool]:
+        '''(experimental) Parse files created by object file components into JS objects in ``files``.
+
+        Applies to ``JsonFile``, ``YamlFile``, ``TomlFile``, ``IniFile``, ``XmlFile``, ``PropertiesFile`` and their subclasses.
+        The parser is selected by the type of the file component, not by the file extension.
+        All other files are returned as strings.
+
+        Some formats do not keep all value types: INI numbers and all XML and properties values are parsed as strings,
+        and properties keys stay flattened (e.g. ``{ "a.b": "1" }``).
+
+        :default: true
+
+        :stability: experimental
+        '''
+        result = self._values.get("parse_files")
+        return typing.cast(typing.Optional[builtins.bool], result)
+
+    @builtins.property
+    def parsers(
+        self,
+    ) -> typing.Optional[typing.Mapping[builtins.str, "TestingFileParser"]]:
+        '''(experimental) Parsers for specific files in ``files``, keyed by file path relative to the project's outdir.
+
+        Use this for files that are not created by an object file component, or to override the parser for a file.
+        Takes precedence over ``parseFiles``.
+
+        :default: - the parser is selected by the type of the file component
+
+        :stability: experimental
+        '''
+        result = self._values.get("parsers")
+        return typing.cast(typing.Optional[typing.Mapping[builtins.str, "TestingFileParser"]], result)
+
+    @builtins.property
+    def post(self) -> typing.Optional[builtins.bool]:
+        '''(experimental) Run post-synthesis steps, such as installing dependencies and ``postSynthesize()`` of components.
+
+        :default: false
+
+        :stability: experimental
+        '''
+        result = self._values.get("post")
+        return typing.cast(typing.Optional[builtins.bool], result)
+
+    def __eq__(self, rhs: typing.Any) -> builtins.bool:
+        return isinstance(rhs, self.__class__) and rhs._values == self._values
+
+    def __ne__(self, rhs: typing.Any) -> builtins.bool:
+        return not (rhs == self)
+
+    def __repr__(self) -> str:
+        return "TestingSnapshotOptions(%s)" % ", ".join(
+            k + "=" + repr(v) for k, v in self._values.items()
+        )
 
 
 class TextFile(FileBase, metaclass=jsii.JSIIMeta, jsii_type="projen.TextFile"):
@@ -14451,6 +14693,9 @@ __all__ = [
     "TasksManifest",
     "TestFailureBehavior",
     "Testing",
+    "TestingFileParser",
+    "TestingSnapshot",
+    "TestingSnapshotOptions",
     "TextFile",
     "TextFileOptions",
     "TomlFile",
@@ -16210,10 +16455,37 @@ def _typecheckingstub__0400d76981616b89be8abb0d5287b8580aa0798ae9b6433bfc19c9e58
     """Type checking stubs"""
     pass
 
+def _typecheckingstub__4adaf753e35b6687fe764ff4e7c1bb6e23798ad03f0474472cd395f8ac2f96bb(
+    project: Project,
+    *,
+    parse_files: typing.Optional[builtins.bool] = None,
+    parsers: typing.Optional[typing.Mapping[builtins.str, TestingFileParser]] = None,
+    post: typing.Optional[builtins.bool] = None,
+) -> None:
+    """Type checking stubs"""
+    pass
+
 def _typecheckingstub__184d7a8774ff332a32a14ae9703ca863b4f123b736abf438d6c5131c636fbeb1(
     project: Project,
     *,
     parse_json: typing.Optional[builtins.bool] = None,
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__b5359eec30401d2c837fd8a311e1370c378ed8deb76bd3250b35cbc196a58067(
+    *,
+    files: typing.Mapping[builtins.str, typing.Any],
+    text: typing.Mapping[builtins.str, builtins.str],
+) -> None:
+    """Type checking stubs"""
+    pass
+
+def _typecheckingstub__53e9f95121a40559485d7560fdc1c75c20c7100b9b0b249294b73f6e48a8e4a2(
+    *,
+    parse_files: typing.Optional[builtins.bool] = None,
+    parsers: typing.Optional[typing.Mapping[builtins.str, TestingFileParser]] = None,
+    post: typing.Optional[builtins.bool] = None,
 ) -> None:
     """Type checking stubs"""
     pass

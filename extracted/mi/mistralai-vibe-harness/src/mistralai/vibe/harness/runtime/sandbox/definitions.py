@@ -1,14 +1,21 @@
 """Shared contracts for sandbox resources."""
 
+import re
 from dataclasses import dataclass
-from typing import Annotated, Literal, Protocol, runtime_checkable
+from pathlib import PurePosixPath, PureWindowsPath
+from typing import Annotated, Literal, Protocol, Self, runtime_checkable
 
-from pydantic import ConfigDict, Field, JsonValue
+from pydantic import ConfigDict, Field, JsonValue, field_validator, model_validator
 
+from ...session_values import EXPERIMENTAL
 from ..model import RuntimeModel
 from .files import (
+    PREVIOUS_SANDBOX_FILES_ROOT,
+    SANDBOX_FILES_ROOT,
     SandboxWriteFilesRequest,
     SandboxWriteFilesResult,
+    is_normalized_absolute_posix_path,
+    sandbox_paths_overlap,
 )
 from .port import (
     SandboxCalls,
@@ -33,6 +40,187 @@ class NoSandboxDefinition(RuntimeModel):
     type: Literal["none"] = "none"
 
 
+# Docker's own rule for a volume name.
+_DOCKER_VOLUME_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]+")
+# A POSIX environment variable name.
+_ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+# The prefix of the variables the sandbox's helper sets itself (``sandbox_helpers.shell``).
+_SANDBOX_ENV_PREFIX = "MISTRALAI_SANDBOX_"
+# A memory limit as docker-py's ``parse_bytes`` reads it, and above zero: Docker reads zero as no
+# limit.
+_DOCKER_MEMORY = r"^([1-9][0-9]*(\.[0-9]+)?|0\.[0-9]*[1-9][0-9]*)([bBkKmMgG]|[kKmMgG][bB])?$"
+
+
+def _host_path_error(path: str) -> str | None:
+    """Why ``path`` is not a host path a bind mount can take, or None when it is one."""
+    windows = PureWindowsPath(path)
+    if windows.drive:
+        # ``PureWindowsPath`` drops ``.`` parts and repeated or trailing separators: a path it
+        # rewrites is not normalized, as ``is_normalized_absolute_posix_path`` has it for POSIX.
+        if (
+            not windows.is_absolute()
+            or ".." in windows.parts
+            or str(windows) != path.replace("/", "\\")
+            or windows == PureWindowsPath(windows.anchor)
+        ):
+            return f"must be a normalized path other than a drive's root, got {path!r}"
+        return None
+    if not PurePosixPath(path).is_absolute():
+        return f"must be an absolute path on the machine that runs the agent, got {path!r}"
+    if not is_normalized_absolute_posix_path(path):
+        return f"must be a normalized path other than '/', got {path!r}"
+    return None
+
+
+class LocalDockerMountDefinition(RuntimeModel):
+    """Experimental: a host file or folder, or a named Docker volume, mounted in a
+    ``LocalDockerSandbox`` container. Build one with ``bind()`` or ``volume()``.
+
+    A named volume is created on first use and kept when the container is removed. Every container
+    on the same Docker daemon that mounts it shares it. The model can change what a writable mount
+    holds, a host folder's files included: set ``read_only`` unless the agent must write there.
+    """
+
+    model_config = ConfigDict(frozen=True, json_schema_extra=EXPERIMENTAL, title="DockerMount")
+
+    type: Literal["bind", "volume"]
+    """``"bind"`` for a file or folder of the host, ``"volume"`` for a named Docker volume."""
+    source: str
+    """The host path of a bind mount, or the name of a volume."""
+    target: str
+    """The absolute path in the container. It cannot be inside ``/workspace`` or
+    ``/tmp/agent-files``, or a folder that contains either, such as ``/tmp``."""
+    read_only: bool = False
+    """Whether the container can only read the mount. Defaults to ``False``."""
+
+    @classmethod
+    def bind(cls, path: str, target: str, *, read_only: bool = False) -> Self:
+        """Mount a file or folder of the machine that runs the agent, which must exist.
+
+        Args:
+            path: Its absolute path on that machine.
+            target: The absolute path in the container.
+            read_only: Whether the container can only read it. Defaults to ``False``.
+        """
+        return cls(type="bind", source=path, target=target, read_only=read_only)
+
+    @classmethod
+    def volume(cls, name: str, target: str, *, read_only: bool = False) -> Self:
+        """Mount a named Docker volume, created on first use and kept when the container is removed.
+
+        Args:
+            name: The volume's name: letters, digits, ``_``, ``.`` and ``-``, at least 2 characters.
+            target: The absolute path in the container.
+            read_only: Whether the container can only read it. Defaults to ``False``.
+        """
+        return cls(type="volume", source=name, target=target, read_only=read_only)
+
+    @model_validator(mode="after")
+    def _check_source(self) -> Self:
+        if self.type == "bind":
+            error = _host_path_error(self.source)
+            if error is not None:
+                raise ValueError(f"a bind mount's path {error}")
+        elif _DOCKER_VOLUME_NAME.fullmatch(self.source) is None:
+            hint = (
+                "; use DockerMount.bind() for a host path"
+                if _host_path_error(self.source) is None
+                else ""
+            )
+            raise ValueError(
+                "a volume's name must be letters, digits, '_', '.' or '-', "
+                f"at least 2 characters, got {self.source!r}{hint}"
+            )
+        return self
+
+    @field_validator("target")
+    @classmethod
+    def _check_target(cls, target: str) -> str:
+        if not is_normalized_absolute_posix_path(target):
+            raise ValueError(
+                f"mount target must be an absolute, normalized container path other than '/', "
+                f"got {target!r}"
+            )
+        # The file tools reach these folders from the host or through their own files, which a
+        # mount over them would hide.
+        for reserved in (DEFAULT_WORKSPACE, SANDBOX_FILES_ROOT, PREVIOUS_SANDBOX_FILES_ROOT):
+            if sandbox_paths_overlap(target, reserved):
+                raise ValueError(f"mount target {target!r} overlaps {reserved!r}")
+        return target
+
+
+def _is_none(value: object) -> bool:
+    return value is None
+
+
+def _is_false(value: bool) -> bool:
+    return not value
+
+
+class LocalDockerContainerOptions(RuntimeModel):
+    """How the container runs besides its image. Each option left unset keeps Docker's default.
+
+    ``user`` is Docker's ``--user``, such as ``"1000:1000"``; it runs the agent's commands, the
+    setup script and the file writes. ``memory`` is Docker's ``--memory``, such as ``"4g"``.
+    Experimental: ``drop_privileges`` drops every Linux capability and blocks gaining new
+    privileges, such as through ``sudo``; without ``user`` the commands still run as root.
+
+    Experimental: ``env`` is set on the container, so the setup script and every command see it;
+    a command's own environment wins for a name both set. ``mounts`` are host paths or named
+    volumes mounted in the container.
+    """
+
+    # Each left out of the payload while unset, so a worker built before it, whose models refuse
+    # unknown fields, still reads the options of a sandbox that does not set it.
+    user: str | None = Field(default=None, exclude_if=_is_none)
+    # A decimal part, a unit in either case, and an optional "b" after k, m or g: "1.5g", "4GB".
+    memory: Annotated[str, Field(pattern=_DOCKER_MEMORY)] | None = Field(
+        default=None, exclude_if=_is_none
+    )
+    # Docker's lower bound: a smaller value rounds to ``nano_cpus=0``, which Docker reads as no
+    # limit.
+    cpus: Annotated[float, Field(ge=0.01)] | None = Field(default=None, exclude_if=_is_none)
+    pids_limit: Annotated[int, Field(ge=1)] | None = Field(default=None, exclude_if=_is_none)
+    drop_privileges: bool = Field(
+        default=False, exclude_if=_is_false, json_schema_extra=EXPERIMENTAL
+    )
+    env: dict[str, str] = Field(default_factory=dict, json_schema_extra=EXPERIMENTAL)
+    mounts: tuple[LocalDockerMountDefinition, ...] = Field(
+        default=(), json_schema_extra=EXPERIMENTAL
+    )
+
+    @field_validator("env")
+    @classmethod
+    def _check_env(cls, env: dict[str, str]) -> dict[str, str]:
+        for name in env:
+            if _ENV_NAME.fullmatch(name) is None:
+                raise ValueError(
+                    f"env name {name!r} must be a letter or '_' followed by letters, digits or '_'"
+                )
+            if name.startswith(_SANDBOX_ENV_PREFIX):
+                raise ValueError(f"env name {name!r} is reserved for the sandbox")
+            if name == "PATH":
+                raise ValueError(
+                    "env cannot set PATH: each command runs in a login shell, which resets it. "
+                    "Install a program with image= or setup_script=, or mount it as one file, "
+                    "such as target='/usr/local/bin/mytool'"
+                )
+        return env
+
+    @model_validator(mode="after")
+    def _check_mount_targets(self) -> Self:
+        targets = [mount.target for mount in self.mounts]
+        if len(set(targets)) != len(targets):
+            raise ValueError("mount targets must be unique")
+        return self
+
+
+def is_default_container(options: LocalDockerContainerOptions) -> bool:
+    """Whether ``options`` set nothing. Left out of the payload then, so a worker built before
+    these options existed, whose models refuse unknown fields, still reads it."""
+    return options == LocalDockerContainerOptions()
+
+
 class LocalDockerSandboxDefinition(RuntimeModel):
     """A Docker container on the worker's machine.
 
@@ -47,6 +235,9 @@ class LocalDockerSandboxDefinition(RuntimeModel):
     default_exec_timeout_seconds: Annotated[int, Field(ge=1)] | None = None
     setup_script: str | None = None
     setup_script_timeout_seconds: Annotated[int, Field(ge=1)] | None = None
+    container: LocalDockerContainerOptions = Field(
+        default_factory=LocalDockerContainerOptions, exclude_if=is_default_container
+    )
     hooks: tuple[SandboxHookDefinition, ...] = ()
 
 
@@ -386,6 +577,7 @@ __all__ = [
     "BuiltinSandboxDefinition",
     "CommandCeiling",
     "CustomSandboxDefinition",
+    "LocalDockerContainerOptions",
     "LocalDockerSandboxDefinition",
     "LocalHostSandboxDefinition",
     "NoSandboxDefinition",

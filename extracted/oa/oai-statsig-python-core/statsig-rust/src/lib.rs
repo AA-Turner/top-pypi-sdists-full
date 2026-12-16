@@ -31,7 +31,7 @@ pub use scoped_snapshot_registry::{
     EvaluationClient, EvaluationDataTransport, EvaluationDataVersion, EvaluationInstance,
     SharedIdLists,
 };
-pub use spec_store::SpecStore;
+pub use spec_store::{MmapSpecs, SpecStore};
 pub use specs_adapter::*;
 pub use statsig::Statsig;
 pub use statsig_core_api_options::{
@@ -39,7 +39,7 @@ pub use statsig_core_api_options::{
     LayerEvaluationOptions, ParameterStoreEvaluationOptions,
 };
 pub use statsig_err::StatsigErr;
-pub use statsig_options::StatsigOptions;
+pub use statsig_options::{DynamicValuesOptions, StatsigOptions};
 pub use statsig_runtime::StatsigRuntime;
 #[cfg(feature = "ffi-support")]
 pub use statsig_types::{
@@ -101,9 +101,12 @@ pub mod statsig_types_raw;
 pub mod user;
 
 #[cfg(test)]
+#[path = "../tests/data/dcs_str.rs"]
 mod dcs_str;
+mod elias_fano;
 mod evaluation_fixture_client;
 mod event_logging_adapter;
+pub mod id_list_snapshot;
 mod id_lists_adapter;
 mod initialize_evaluations_response;
 mod initialize_response;

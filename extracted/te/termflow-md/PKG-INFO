@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: termflow-md
-Version: 1.0.0
+Version: 1.1.0
 Summary: A streaming markdown renderer for modern terminals
 Project-URL: Homepage, https://github.com/mpfaffenberger/termflow
 Project-URL: Repository, https://github.com/mpfaffenberger/termflow
@@ -26,7 +26,7 @@ Classifier: Typing :: Typed
 Requires-Python: >=3.10
 Requires-Dist: pygments>=2.17.0
 Requires-Dist: tomli>=1.1.0; python_version < '3.11'
-Requires-Dist: wcwidth>=0.2.12
+Requires-Dist: wcwidth>=0.3.0
 Provides-Extra: dev
 Requires-Dist: mypy>=1.10.0; extra == 'dev'
 Requires-Dist: pytest-cov>=4.1.0; extra == 'dev'
@@ -194,7 +194,7 @@ reset_palette()  # back to the terminal's own colors
 ```
 
 Bundled palettes: Catppuccin Mocha/Latte, Tokyo Night, Solarized Light,
-GitHub Light, Rose Pine Dawn, and a set of originals (ocean, forest, sunset,
+GitHub Light, Rose Pine Dawn, Pi Light, and a set of originals (ocean, forest, sunset,
 vaporwave, green_screen, deep_black, purple_puppy, bubblegum_pink).
 
 Each palette bridges to the markdown renderer, so themed output matches the

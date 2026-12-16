@@ -76,14 +76,15 @@ def run():
     ctor.findOverload('time_t').ignore()
     ctor.findOverload('struct tm').ignore()
     ctor.findOverload('double jdn').ignore()
-    ctor.findOverload('_SYSTEMTIME').ignore()
+    ctor.findOverload('SYSTEMTIME').ignore()
+    ctor.findOverload('FILETIME').ignore()
     ctor.findOverload('hour').ignore() # careful, the one we want to keep has an 'hour' param too
 
     # Add static factories for some of the ctors we ignored
-    c.addCppMethod('wxDateTime*', 'FromTimeT', '(time_t timet)',
+    c.addCppMethod('wxDateTime*', 'FromTimeT', '(const time_t* timet)',
         factory=True, isStatic=True,
         doc="Construct a :class:`DateTime` from a C ``time_t`` value, the number of seconds since the epoch.",
-        body="return new wxDateTime(timet);")
+        body="return new wxDateTime(*timet);")
 
     c.addCppMethod('wxDateTime*', 'FromJDN', '(double jdn)',
         factory=True, isStatic=True,
@@ -141,6 +142,8 @@ def run():
     # Unknown parameter and return types
     c.find('SetFromMSWSysTime').ignore()
     c.find('GetAsMSWSysTime').ignore()
+    c.find('SetFromMSWFileTime').ignore()
+    c.find('GetAsMSWFileTime').ignore()
 
     # this overload is static, the other isn't.  Rename it?
     c.find('GetCentury').findOverload('year').ignore()

@@ -1,7 +1,7 @@
 from pathlib import Path
 from setuptools import setup
 
-version = "6.2.3"
+version = "6.2.4"
 
 long_description = (
     f"{Path('README.md').read_text()}\n{Path('CHANGES.md').read_text()}\n"
@@ -20,21 +20,20 @@ setup(
         "Framework :: Plone :: 6.2",
         "Framework :: Plone :: Core",
         "Framework :: Zope :: 6",
-        "License :: OSI Approved :: GNU General Public License v2 (GPLv2)",
         "Operating System :: OS Independent",
         "Programming Language :: Python",
-        "Programming Language :: Python :: 3.10",
         "Programming Language :: Python :: 3.11",
         "Programming Language :: Python :: 3.12",
         "Programming Language :: Python :: 3.13",
         "Programming Language :: Python :: 3.14",
+        "Programming Language :: Python :: 3.15",
     ],
-    python_requires=">=3.10",
+    python_requires=">=3.11",
     keywords="Plone CMF Python Zope CMS Webapplication",
     author="Plone Foundation",
     author_email="releasemanager@plone.org",
     url="https://plone.org",
-    license="GPL version 2",
+    license_expression="GPL-2.0-only",
     project_urls={
         "Homepage": "https://plone.org",
         "Documentation": "https://6.docs.plone.org",
@@ -50,6 +49,7 @@ setup(
     include_package_data=True,
     zip_safe=False,
     install_requires=[
+        "AccessControl>=7.6",
         "borg.localrole",
         "five.customerize",
         "five.intid",
@@ -123,7 +123,7 @@ setup(
         "z3c.form",
         "z3c.relationfield",
         "zc.relation",
-        "Zope[wsgi] >= 5.0",
+        "Zope[wsgi] >= 6.4",
         "zope.app.locales >= 3.6.0",
         "zope.cachedescriptors",
         "zope.deferredimport",

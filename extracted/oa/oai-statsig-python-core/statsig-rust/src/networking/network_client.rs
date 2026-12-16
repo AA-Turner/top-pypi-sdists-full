@@ -274,6 +274,10 @@ impl NetworkClient {
         &self.is_shutdown
     }
 
+    pub(crate) fn shutdown_notified(&self) -> tokio::sync::futures::Notified<'_> {
+        self.shutdown_notify.notified()
+    }
+
     pub fn shutdown(&self) {
         self.is_shutdown.store(true, Ordering::SeqCst);
         self.shutdown_notify.notify_waiters();
@@ -401,10 +405,9 @@ impl NetworkClient {
                         &request_args,
                         max_response_bytes,
                         disable_redirects,
-                        false,
+                        None,
                         index,
                         request_args.retries,
-                        false,
                     )
                 },
                 |error| match error {
@@ -429,17 +432,14 @@ impl NetworkClient {
         let retries = request_args.retries;
         request_args.retries = 0;
         self.prepare_request_args(&mut request_args);
-        // A membership response can echo sensitive input in an error.
-        let redact = matches!(kind, ReadKind::Membership);
         let send = self.send_request_once(
             method,
             &request_args,
             max_response_bytes,
-            disable_redirects || redact,
-            !redact,
+            disable_redirects,
+            Some(kind),
             attempt,
             retries,
-            redact,
         );
         self.send_read(kind, &request_args, attempt, send).await
     }
@@ -476,11 +476,14 @@ impl NetworkClient {
         request_args: &RequestArgs,
         max_response_bytes: Option<u64>,
         disable_redirects: bool,
-        state_read: bool,
+        read_kind: Option<ReadKind>,
         attempt: u32,
         retries: u32,
-        redact_response_diagnostics: bool,
     ) -> Result<Response, NetworkError> {
+        // A membership response can echo sensitive input in an error.
+        let redact_response_diagnostics = read_kind == Some(ReadKind::Membership);
+        let disable_redirects = disable_redirects || redact_response_diagnostics;
+        let state_read = read_kind.is_some() && !redact_response_diagnostics;
         self.output_policy
             .scope(async {
                 let is_shutdown = request_args
@@ -571,10 +574,17 @@ impl NetworkClient {
                 // Keep existing unlimited request semantics unchanged. Limited blob
                 // requests need body-read failures to enter retry handling instead
                 // of accepting an empty successful response.
-                let success = !response_size_limit_exceeded
-                    && !response_limit_unsupported
+                let within_limit = !response_size_limit_exceeded && !response_limit_unsupported;
+                // Only the dedicated delta endpoint uses 410 for an expired cursor.
+                let recovery_status = read_kind == Some(ReadKind::SpecsRecovery)
+                    && within_limit
+                    && response.error.is_none()
+                    && (status == Some(204)
+                        || (request_args.deltas_enabled && status == Some(410)));
+                let success = within_limit
                     && (200..300).contains(&status.unwrap_or(0))
                     && (!(state_read || max_response_bytes.is_some())
+                        || recovery_status
                         || (response.error.is_none() && response.data.is_some()));
                 if !response_limit_unsupported {
                     let duration_ms = request_start.elapsed().as_millis() as f64;
@@ -616,7 +626,8 @@ impl NetworkClient {
                 }
 
                 scopeguard::ScopeGuard::into_inner(pending_marker);
-                if success {
+                // Keep the HTTP status in diagnostics, but don't report cursor expiry as an SDK error.
+                if success || recovery_status {
                     return Ok(response);
                 }
 

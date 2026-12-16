@@ -62,12 +62,9 @@ def _process_started(pid: int) -> float | None:
 
 
 def _this_host() -> str:
-    import socket
+    from probe.foundation.identity import get_host_name
 
-    try:
-        return socket.gethostname()
-    except OSError:
-        return ""
+    return get_host_name()
 
 
 def holder_state(holder: dict) -> HolderState:
@@ -78,9 +75,12 @@ def holder_state(holder: dict) -> HolderState:
         return HolderState.UNKNOWN
     if pid <= 0:
         return HolderState.UNKNOWN
-    host = holder.get("host")
-    if host and host != _this_host():
-        return HolderState.UNKNOWN  # its pids are another machine's
+    from probe.foundation.identity import ProcessIdentity
+
+    pidns = holder.get("pidns")
+    place = ProcessIdentity(holder.get("host") or None, pidns if isinstance(pidns, str) else None, pid)
+    if not place.is_local():
+        return HolderState.UNKNOWN  # its pids are another machine's or another PID namespace's
     try:
         import psutil
     except ImportError:
@@ -101,8 +101,8 @@ def holder_state(holder: dict) -> HolderState:
 
 
 def _holder_may_live(holder: dict) -> bool:
-    """Whether ``holder`` may still be running: alive here, or recorded on another host within
-    `_OTHER_HOST_HOLDER_SECONDS`."""
+    """Whether ``holder`` may still be running: alive here, or recorded on another host or in
+    another PID namespace within `_OTHER_HOST_HOLDER_SECONDS`."""
     from datetime import datetime, timezone
 
     state = holder_state(holder)
@@ -110,7 +110,11 @@ def _holder_may_live(holder: dict) -> bool:
         return True
     if state == HolderState.GONE:
         return False
-    if not holder.get("host") or holder.get("host") == _this_host():
+    from probe.foundation.identity import ProcessIdentity
+
+    pidns = holder.get("pidns")
+    place = ProcessIdentity(holder.get("host") or None, pidns if isinstance(pidns, str) else None, 0)
+    if place.is_local():
         return True  # here, but unreadable: it may be running
     try:
         at = datetime.fromisoformat(str(holder.get("at") or ""))
@@ -136,11 +140,14 @@ def record_holder(fingerprint: str | None) -> None:
         version = str(getattr(probe, "__version__", "") or "")
     except Exception:  # noqa: BLE001
         version = ""
+    from probe.foundation.identity import get_pid_namespace
+
     pid = os.getpid()
     entry = {
         "pid": pid,
         "started": _process_started(pid),
         "host": _this_host(),
+        "pidns": get_pid_namespace(),
         "sdk": version,
         "program": os.path.basename(sys.executable or ""),
         "script": os.path.basename(sys.argv[0]) if sys.argv and sys.argv[0] else "",

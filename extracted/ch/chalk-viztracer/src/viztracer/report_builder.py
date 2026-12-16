@@ -249,6 +249,10 @@ class ReportBuilder:
         except Exception:
             return None
 
+    def _json_text(self) -> str:
+        data = json.dumps(self.combined_json)
+        return data.decode("utf-8") if isinstance(data, bytes) else data
+
     def generate_report(
         self, output_file: TextIO, output_format: str, file_info: bool = True
     ) -> None:
@@ -267,26 +271,14 @@ class ReportBuilder:
                 encoding="utf-8",
             ) as f:
                 sub["trace_viewer_full"] = f.read()
-            if json.__name__ == "orjson":
-                sub["json_data"] = (
-                    json.dumps(self.combined_json)
-                    .decode("utf-8")
-                    .replace("</script>", "<\\/script>")
-                )
-            else:
-                sub["json_data"] = json.dumps(self.combined_json).replace(
-                    "</script>", "<\\/script>"
-                )  # type: ignore
+            sub["json_data"] = self._json_text().replace("</script>", "<\\/script>")
             output_file.write(Template(tmpl).substitute(sub))
         elif output_format == "json":
             self.prepare_json(file_info=file_info)
-            if json.__name__ == "orjson":
-                output_file.write(json.dumps(self.combined_json).decode("utf-8"))
+            if self.minimize_memory and hasattr(json, "dump"):
+                json.dump(self.combined_json, output_file)
             else:
-                if self.minimize_memory:
-                    json.dump(self.combined_json, output_file)  # type: ignore
-                else:
-                    output_file.write(json.dumps(self.combined_json))  # type: ignore
+                output_file.write(self._json_text())
 
     def save(
         self, output_file: str | TextIO = "result.html", file_info: bool = True

@@ -29,6 +29,8 @@ class RoleCapabilities:
             tools). Without it a role is view-only. Schedules and triggers keep their own rights; resuming a suspended step
             is not a run.
         fork (bool): Fork the workspace.
+        fork_data (bool): Fork with the rows of data tables, not only their schema. Withheld unless set; an admin always
+            holds it. Never covers a data table under roles.
         visibility (RoleCapabilitiesVisibility): Pages a role sees. Not enforced.
     """
 
@@ -39,6 +41,7 @@ class RoleCapabilities:
     manage_triggers: bool
     run: bool
     fork: bool
+    fork_data: bool
     visibility: "RoleCapabilitiesVisibility"
     additional_properties: Dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -52,6 +55,7 @@ class RoleCapabilities:
         manage_triggers = self.manage_triggers
         run = self.run
         fork = self.fork
+        fork_data = self.fork_data
         visibility = self.visibility.to_dict()
 
         field_dict: Dict[str, Any] = {}
@@ -65,6 +69,7 @@ class RoleCapabilities:
                 "manage_triggers": manage_triggers,
                 "run": run,
                 "fork": fork,
+                "fork_data": fork_data,
                 "visibility": visibility,
             }
         )
@@ -90,6 +95,8 @@ class RoleCapabilities:
 
         fork = d.pop("fork")
 
+        fork_data = d.pop("fork_data")
+
         visibility = RoleCapabilitiesVisibility.from_dict(d.pop("visibility"))
 
         role_capabilities = cls(
@@ -100,6 +107,7 @@ class RoleCapabilities:
             manage_triggers=manage_triggers,
             run=run,
             fork=fork,
+            fork_data=fork_data,
             visibility=visibility,
         )
 

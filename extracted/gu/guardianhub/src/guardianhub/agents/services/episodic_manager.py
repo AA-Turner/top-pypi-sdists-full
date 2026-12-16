@@ -194,12 +194,13 @@ class EpisodicManager:
         return await self.graph_client._execute_write_query(query, params)
 
     @memory_op("episodic", "write")
-    async def record_resource_discovery(self, session_id: str, tool_results: Dict[str, Any], tenant_id: str = "testing3", template_id: str = "TPL-GENERIC"):
+    async def record_resource_discovery(self, session_id: str, tool_results: Dict[str, Any], tenant_id: Optional[str] = None, template_id: str = "TPL-GENERIC"):
         """[COMPATIBILITY ALIAS] Maps legacy record_resource_discovery calls to anchor_mission_findings."""
+        from guardianhub.tenancy import current_tenant
         findings = tool_results.get("report", {}).get("detailed_metrics", [])
         return await self.anchor_mission_findings(
             session_id=session_id,
-            tenant_id=tenant_id,
+            tenant_id=current_tenant(tenant_id),
             template_id=template_id,
             findings=findings,
             source_agent="legacy_discovery"
@@ -213,9 +214,14 @@ class EpisodicManager:
         fact_content: str,
         metrics: Optional[Dict[str, Any]] = None,
         source_agent: str = "system",
-        tenant_id: str = "testing3"
+        tenant_id: Optional[str] = None
     ) -> bool:
         """Promotes a single sensory finding into an InfrastructureFact bound to the MissionBlueprint."""
+        from guardianhub.tenancy import current_tenant
+        tenant_id = current_tenant(tenant_id)
+        if not tenant_id:
+            logger.warning(f"⚠️ [EPISODIC] fact {resource_name} of {template_id} not recorded: no tenant")
+            return False
         fact_id = f"F-{template_id}-{resource_name.replace(' ', '_')}"
 
         query = """
@@ -418,8 +424,12 @@ class EpisodicManager:
             return []
 
     @memory_op("episodic", "read")
-    async def get_hindsight(self, current_task: str, template_id: Optional[str] = None, lineage_key: Optional[str] = None, tenant_id: str = "testing3") -> List[Dict[str, Any]]:
+    async def get_hindsight(self, current_task: str, template_id: Optional[str] = None, lineage_key: Optional[str] = None, tenant_id: Optional[str] = None) -> List[Dict[str, Any]]:
         """Cross-references Graph Episodes with MissionInstances under lineage species."""
+        from guardianhub.tenancy import current_tenant
+        tenant_id = current_tenant(tenant_id)
+        if not tenant_id:
+            return []
         query = """
         MATCH (inst:MissionInstance {tenant_id: $tenant_id})
         MATCH (inst)-[:INSTANTIATED_FROM]->(tpl:MissionBlueprint)

@@ -16,6 +16,8 @@ import threading
 import time
 from collections import OrderedDict
 from collections.abc import Iterable
+from contextvars import ContextVar
+from io import BufferedReader
 from pathlib import Path
 from typing import IO
 
@@ -57,6 +59,7 @@ SETTLE_NS = 2_000_000_000
 _INDEX_CACHE_SIZE = 2
 _index_cache: OrderedDict[_FileVersion, _Spans] = OrderedDict()
 _index_cache_lock = threading.Lock()
+_quiet: ContextVar[bool] = ContextVar("cold_history_quiet", default=False)
 
 
 class ColdHistoryUnreadableError(OSError):
@@ -185,13 +188,7 @@ class ColdHistory:
                 handle.write(record_json[:at])
                 with self._path.open("rb") as source:
                     source.seek(first)
-                    remaining = last - first
-                    while remaining:
-                        chunk = source.read(min(_COPY_CHUNK, remaining))
-                        if not chunk:
-                            raise ValueError("The saved read model changed under its writer")
-                        handle.write(chunk)
-                        remaining -= len(chunk)
+                    _copy_bytes(source, handle, last - first)
                 handle.write(separator)
                 handle.write(record_json[at:])
 
@@ -201,8 +198,22 @@ class ColdHistory:
             self._path = path
 
 
+def _copy_bytes(source: BufferedReader, handle: IO[bytes], count: int) -> None:
+    """Copy the next ``count`` bytes of ``source`` to ``handle`` through one buffer: a read of a
+    new megabyte per chunk, once per commit, churns the allocator by the size of the file."""
+    buffer = bytearray(min(_COPY_CHUNK, count) or 1)
+    view = memoryview(buffer)
+    remaining = count
+    while remaining:
+        filled = source.readinto(view[: min(len(buffer), remaining)])
+        if not filled:
+            raise ValueError("The saved read model changed under its writer")
+        handle.write(view[:filled])
+        remaining -= filled
+
+
 def load_resident_snapshot[SnapshotT: BaseModel](
-    model: type[SnapshotT], path: Path, budget: int
+    model: type[SnapshotT], path: Path, budget: int, *, check_cold: bool = False
 ) -> tuple[SnapshotT, ColdHistory] | None:
     """The read model at ``path`` with only its newest history entries within ``budget`` bytes,
     and the entries left in the file; ``None`` when it should be read whole.
@@ -210,8 +221,22 @@ def load_resident_snapshot[SnapshotT: BaseModel](
     It is read whole when its history fits the budget, when its saved Turn still runs, or when
     its layout is not the one this build writes (compact JSON, each history entry an object with
     an ``id`` and an ``index`` of its own, indexes in order). Each fallback is logged with its
-    reason. Blocking: call it from a worker thread.
+    reason, except in a read with ``check_cold``, which serves a request rather than an open and
+    logs none. With ``check_cold``, each cold entry is also decoded, one at a time and kept by
+    none, from the file this read mapped, so that a file with an entry that cannot be read is
+    refused as a read of the whole file refuses it (a ``ColdHistoryUnreadableError``). Blocking:
+    call it from a worker thread.
     """
+    token = _quiet.set(check_cold)
+    try:
+        return _load_resident_snapshot(model, path, budget, check_cold)
+    finally:
+        _quiet.reset(token)
+
+
+def _load_resident_snapshot[SnapshotT: BaseModel](
+    model: type[SnapshotT], path: Path, budget: int, check_cold: bool
+) -> tuple[SnapshotT, ColdHistory] | None:
     with (
         path.open("rb") as handle,
         mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ) as data,
@@ -235,23 +260,24 @@ def load_resident_snapshot[SnapshotT: BaseModel](
         identities = [_entry_identity(data, begin, end) for begin, end in spans[: keep + 1]]
         missing = next((n for n, identity in enumerate(identities) if identity is None), None)
         if missing is not None:
-            logger.warning(
-                "cold_history_entry_identity_not_found", path=str(path), position=missing
-            )
+            _warn("cold_history_entry_identity_not_found", path=str(path), position=missing)
             return None
         ids = [identity[0] for identity in identities if identity is not None]
         indexes = [identity[1] for identity in identities if identity is not None]
         if indexes != list(range(indexes[0], indexes[0] + len(indexes))):
-            logger.warning("cold_history_indexes_not_consecutive", path=str(path))
+            _warn("cold_history_indexes_not_consecutive", path=str(path))
             return None
         resident = data[:start] + data[spans[keep][0] : end] + data[end:]
-    snapshot = validate_saved_state(model, resident)
-    state = getattr(snapshot, "state", None)
-    if state is None or state.active_turn_id is not None or state.history is None:
-        return None
-    if state.history.items[0].id != ids[keep]:
-        logger.warning("cold_history_resident_start_mismatch", path=str(path))
-        return None
+        snapshot = validate_saved_state(model, resident)
+        state = getattr(snapshot, "state", None)
+        if state is None or state.active_turn_id is not None or state.history is None:
+            return None
+        if state.history.items[0].id != ids[keep]:
+            _warn("cold_history_resident_start_mismatch", path=str(path))
+            return None
+        if check_cold:
+            for begin, finish in spans[:keep]:
+                _decode(data[begin:finish])
     return snapshot, ColdHistory(path, list(spans[:keep]), ids[:keep], indexes[:keep])
 
 
@@ -384,7 +410,12 @@ def _history_spans(data: mmap.mmap) -> tuple[int, int, list[tuple[int, int]]] | 
 
 
 def _foreign_layout(reason: str) -> None:
-    logger.warning("cold_history_layout_not_read", reason=reason)
+    _warn("cold_history_layout_not_read", reason=reason)
+
+
+def _warn(event: str, **fields: object) -> None:
+    if not _quiet.get():
+        logger.warning(event, **fields)
 
 
 __all__ = ["ColdHistory", "ColdHistoryRetiredError", "load_resident_snapshot"]

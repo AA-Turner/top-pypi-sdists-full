@@ -990,6 +990,7 @@ SELECT *
                         {"name":"h3PointDistKm","case_insensitive":0,"table_function":False},
                         {"name":"h3PointDistM","case_insensitive":0,"table_function":False},
                         {"name":"h3PointDistRads","case_insensitive":0,"table_function":False},
+                        {"name":"h3PolygonToCells","case_insensitive":0,"table_function":False},
                         {"name":"h3ToCenterChild","case_insensitive":0,"table_function":False},
                         {"name":"h3ToChildren","case_insensitive":0,"table_function":False},
                         {"name":"h3ToGeo","case_insensitive":0,"table_function":False},

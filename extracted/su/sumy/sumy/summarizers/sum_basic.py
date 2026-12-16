@@ -1,5 +1,3 @@
-
-
 from ._summarizer import AbstractSummarizer
 
 
@@ -9,16 +7,6 @@ class SumBasicSummarizer(AbstractSummarizer):
     sentences are extracted.
     Source: http://www.cis.upenn.edu/~nenkova/papers/ipm.pdf
     """
-    _stop_words = frozenset()
-
-    @property
-    def stop_words(self):
-        return self._stop_words
-
-    @stop_words.setter
-    def stop_words(self, words):
-        self._stop_words = frozenset(map(self.normalize_word, words))
-
     def __call__(self, document, sentences_count):
         sentences = document.sentences
         ratings = self._compute_ratings(sentences)
@@ -109,7 +97,8 @@ class SumBasicSummarizer(AbstractSummarizer):
             best_sentence = sentences_list.pop(best_sentence_index)
 
             # value is the iteration in which it was removed multiplied by -1 so that the first sentences removed (the most important) have highest values
-            ratings[best_sentence] = -len(ratings)
+            # a repeated sentence keeps the rating of its first pick
+            ratings.setdefault(best_sentence, -len(ratings))
 
             # update probabilities
             best_sentence_words = sentences_as_words.pop(best_sentence_index)

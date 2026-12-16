@@ -58,9 +58,7 @@ class TerminalMixin:
         ended_at = ended_at or _now()
         # The close is queued behind the run's data, but this process is done
         # with the run: the daemon hears it now (fire-and-forget).
-        from ..launch import daemon_channel
-
-        daemon_channel.run_ended(self.id, status)
+        _daemon_channel.run_ended(self.id, status)
         beacon_tags: list | None = None
         # A queued tag write makes the beacon unsafe. `set_tags` REPLACES the
         # whole list, so under async the caller's tags may be sitting in the
@@ -284,6 +282,13 @@ class TerminalMixin:
                     f"run {self.id} not closed: the terminal status was rejected: the server refuses "
                     f"it for good ({SET_ASIDE_WHY}); there is nothing to retry (`probe outbox status`)"
                 )
+            elif _is_unsent_letter_at(terminal[1]):
+                # Kept unsent, never refused: its send got no clear answer and a second could land twice.
+                message = (
+                    f"run {self.id} not confirmed closed: its close may already be in Probe (no clear answer came), "
+                    "so it was kept, not sent again; check the run, then `probe outbox retry <op id>` "
+                    "(`probe outbox status` lists it)"
+                )
             else:
                 message = (
                     f"run {self.id} not closed: the terminal status was rejected and "
@@ -316,6 +321,20 @@ class TerminalMixin:
         )
 
 
+def _is_unsent_letter_at(path: Any) -> bool:
+    """Whether the dead letter at ``path`` was kept unsent because it may already be in Probe (`KEY_EXPIRED_KEY`:
+    `KeyNotKept`, `KeyExpired`), never refused by the server. False when it cannot be read."""
+    import json
+
+    from ...delivery.ops.ops import KEY_EXPIRED_KEY
+
+    try:
+        op = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return False
+    return isinstance(op, dict) and bool(op.get(KEY_EXPIRED_KEY))
+
+
 def _is_final_letter_at(path: Any) -> bool:
     """Whether the dead letter at ``path`` is refused for good (`discards.is_final_letter`: the run
     in the trash, a newer attempt owning it), so no `probe outbox retry` sends it. False when it
@@ -332,3 +351,4 @@ def _is_final_letter_at(path: Any) -> bool:
 from probe.sdk.run.closing.status import _TERMINAL_STATUSES  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.run.metrics.values import _now  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.run.summary import _summary_wire, _with_finish_accounting, close_facts  # noqa: E402 -- pieces need each other; the front door loads this one first
+import probe.sdk.run.launch.daemon_channel as _daemon_channel  # noqa: E402 -- loaded before a close: a frozen home holds an import (S6b)

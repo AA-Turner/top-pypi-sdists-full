@@ -43,6 +43,7 @@ from ..akquant import (
 )
 from ..analyzer_plugin import AnalyzerManager, AnalyzerPlugin
 from ..config import (
+    CN_STOCK_STAMP_TAX_SCHEDULE,
     BacktestConfig,
     ChinaFuturesConfig,
     ChinaFuturesInstrumentTemplateConfig,
@@ -558,8 +559,8 @@ def _activate_session_symbols(
 
     期权→标的映射口径同引擎：在用标的中资产类型为期权、标的代码非空的合约。
     ``known_underlyings`` 与 ``known_asset_types`` 对应（存档合约的标的），其余按
-    ``underlying_of`` 解析。商品期权据此跟随标的期货的时段表，否则预检（固定时刻
-    日线告警、只有日期数据的改写）会按 CN_OPTION 判断，与引擎不一致。
+    ``underlying_of`` 解析。商品期权据此跟随标的期货的时段表，否则预检（带时刻
+    日线的识别、只有日期数据的改写）会按 CN_OPTION 判断，与引擎不一致。
 
     返回本次在用配置的签名（标的、资产类型与期权→标的映射），供收盘缓存作键。
     """
@@ -943,13 +944,17 @@ _ONE_DAY_NS = 86_400_000_000_000
 _DAILY_GAP_MIN_NS = 20 * 3_600_000_000_000
 
 
-class _FixedTimeDailyChecker:
-    """检测打在固定非 0 点时刻、未声明 freq 的日线（一次运行只告警一次）.
+class _StampedDailyInferrer:
+    """识别打在非 0 点时刻、未声明 freq 的日线及更长周期 K 线，并为它们补 bar 区间.
+
+    判据：同一标的至少 2 根、相邻时间戳间隔不小于 20 小时、没有本地 0 点的行，且
+    出现过的每个时刻都不落在连续竞价（各根的时刻不必相同，如半日市提前收盘）。
 
     这类数据没有 bar 区间，按“时间戳前 1ns”判时段；时刻落在收盘集合竞价等非连续
-    竞价时段时，这根 bar 被判为该时段（``ctx.session``、``is_market_open()`` 随之
-    变化），按该时段撮合：默认撮合下成交时点与传 ``freq="1d"`` 相同，但按收盘集合
-    竞价成交，市价单成交价为这根 bar 的收盘价而非开盘价。只告警，不推断不改写。
+    竞价时段时，这根 bar 会被判为该时段（``ctx.session``、``is_market_open()`` 随之
+    变化），并按该时段撮合：市价单按这根 bar 的收盘价而非开盘价成交。识别到后按与
+    只有日期数据相同的口径补区间起点（``时间戳 − 24h``），撮合与显式传 ``freq``
+    一致；一次运行只告警一次，建议调用方显式声明周期。
     """
 
     def __init__(
@@ -966,68 +971,111 @@ class _FixedTimeDailyChecker:
         self._logger = logger
         self._warned = False
 
-    def check(self, symbol: str, ts_ns: Any) -> None:
-        """检查一个标的在一个数据单元内、区间未知的行（UTC 纳秒时间戳）."""
-        if self._warned:
-            return
+    def starts_for(
+        self,
+        symbols: Any,
+        ts_ns: Any,
+        unknown: Any = None,
+        *,
+        symbol: Optional[str] = None,
+    ) -> Optional[np.ndarray]:
+        """按标的补带时刻日线的区间起点；没有任何命中时返回 None.
+
+        ``symbols`` 是逐行标的名，单标的数据传 None 并用 ``symbol`` 指定；``unknown``
+        是需要补区间的行掩码，缺省为全部行。命中的行填 ``时间戳 − 24h``，未命中的行
+        填 ``_INTERVAL_UNKNOWN``。
+        """
         ts = np.asarray(ts_ns, dtype=np.int64)
+        count = len(ts)
+        if count == 0:
+            return None
+        mask = (
+            np.ones(count, dtype=bool)
+            if unknown is None
+            else np.asarray(unknown, dtype=bool)
+        )
+        if not bool(mask.any()):
+            return None
+        out = np.full(count, _INTERVAL_UNKNOWN, dtype=np.int64)
+        hit = False
+        for group_symbol, rows in self._groups(symbols, symbol, count):
+            rows = rows[mask[rows]]
+            if len(rows) < 2:
+                continue
+            starts = self._detect(group_symbol, ts[rows])
+            if starts is None:
+                continue
+            out[rows] = starts
+            hit = True
+        return out if hit else None
+
+    @staticmethod
+    def _groups(
+        symbols: Any, symbol: Optional[str], count: int
+    ) -> List[Tuple[Optional[str], np.ndarray]]:
+        """按标的切出行号；``symbols`` 为 None 时视为单序列."""
+        if symbols is None:
+            return [(symbol, np.arange(count))]
+        sym_arr = np.asarray(symbols, dtype=object)
+        if len(sym_arr) != count:
+            return []
+        codes, uniques = pd.factorize(sym_arr, sort=False)
+        # 一次稳定排序切出各标的的行号：逐标的做 codes == code 是 O(行数 × 标的数)
+        order = np.argsort(codes, kind="stable")
+        sorted_codes = codes[order]
+        bounds = np.flatnonzero(np.diff(sorted_codes)) + 1
+        groups: List[Tuple[Optional[str], np.ndarray]] = []
+        for rows in np.split(order, bounds):
+            code = int(codes[rows[0]])
+            groups.append((None if code < 0 else str(uniques[code]), rows))
+        return groups
+
+    def _detect(self, symbol: Optional[str], ts: np.ndarray) -> Optional[np.ndarray]:
+        """一组时间戳若像带时刻的日线，返回逐行 ``ts − 24h``；否则 None."""
         if len(ts) < 2:
-            return
-        ts = np.sort(ts)
-        if int(np.diff(ts).min()) < _DAILY_GAP_MIN_NS:
-            return
-        local = pd.DatetimeIndex(pd.to_datetime(ts, unit="ns", utc=True)).tz_convert(
-            self.timezone
+            return None
+        ts = np.asarray(ts, dtype=np.int64)
+        if int(np.diff(np.sort(ts)).min()) < _DAILY_GAP_MIN_NS:
+            return None
+        local = (
+            pd.DatetimeIndex(ts.astype("datetime64[ns]"))
+            .tz_localize("UTC")
+            .tz_convert(self.timezone)
         )
-        tod = np.asarray(
-            (local - local.normalize()).to_numpy(dtype="timedelta64[ns]"),
-            dtype=np.int64,
-        )
-        first = int(tod[0])
-        if first == 0 or not bool((tod == first).all()):
-            return
-        try:
-            _, session = self.resolver.resolve_instant(
-                str(symbol), int(ts[0]) - 1, self.asset_type_of(str(symbol))
+        # 按本地挂钟整数取模求时刻，不调用 normalize（慢，且当日 0 点因夏令时
+        # 不存在时会报错）
+        wall, per_day = _local_wall_units(local)
+        tod = wall % per_day
+        # 各根的时刻不必相同（半日市提前收盘等）：相邻间隔已保证不是日内数据。
+        # 含本地 0 点的不补：0 点的 bar 归前一日，补 24h 会把它算到前一交易日。
+        times, first_rows = np.unique(tod, return_index=True)
+        if int(times[0]) == 0:
+            return None
+        # 每个时刻取首次出现的那根判时段，全部不在连续竞价才补：有时刻落在连续竞价
+        # 时，要么按时刻撮合本来就对（期货日盘 15:00），要么是稀疏的日内数据（一根
+        # 夜盘加一根盘中），补了会把它们的真实时段盖掉
+        asset_type = self.asset_type_of(str(symbol))
+        for row in first_rows.tolist():
+            try:
+                _, session = self.resolver.resolve_instant(
+                    str(symbol), int(ts[row]) - 1, asset_type
+                )
+            except Exception:
+                return None
+            if session == TradingSession.Continuous:
+                return None
+        hit = int(first_rows[0])
+        if not self._warned:
+            self._warned = True
+            self._logger.warning(
+                "标的 %s 的数据看起来是打在 %s%s的日线（或更长周期的 K 线），"
+                "但未传 freq：已按时间戳−24h 补 bar 区间，撮合与传 freq 一致"
+                '（建议显式传 freq="1d" 等声明周期；同类情况不再提示）',
+                symbol,
+                local[hit].strftime("%H:%M"),
+                " 等时刻" if len(times) > 1 else " ",
             )
-        except Exception:
-            return
-        if session == TradingSession.Continuous:
-            return
-        self._warned = True
-        self._logger.warning(
-            "标的 %s 的数据看起来是打在 %s 的日线，但未传 freq：每根 bar 会被判为该时刻"
-            "所在时段（%s），ctx.session 与 is_market_open() 随之变化，并按该时段撮合"
-            "（收盘集合竞价时市价单按这根 bar 的收盘价成交，而非开盘价）。如为日线，"
-            '请传 freq="1d"，让每根 bar 覆盖整个交易日（同类情况不再提示）',
-            symbol,
-            local[0].strftime("%H:%M"),
-            str(session).split(".")[-1],
-        )
-
-    def check_rows(self, symbols: Any, ts_ns: Any, unknown: Any = None) -> None:
-        """多标的数据：按标的分组检查区间未知（``unknown`` 为真）的行."""
-        if self._warned:
-            return
-        frame = pd.DataFrame({"symbol": np.asarray(symbols, dtype=object), "ts": ts_ns})
-        if unknown is not None:
-            frame = frame[np.asarray(unknown, dtype=bool)]
-        for sym, group in frame.groupby("symbol", sort=False):
-            self.check(str(sym), group["ts"].to_numpy())
-            if self._warned:
-                return
-
-    def check_bars(self, bars: Sequence[Any]) -> None:
-        """Bar 列表：检查没有 ``interval_start`` 的 bar."""
-        if self._warned:
-            return
-        unknown = [b for b in bars if getattr(b, "interval_start", None) is None]
-        if len(unknown) < 2:
-            return
-        self.check_rows(
-            [str(b.symbol) for b in unknown],
-            np.asarray([int(b.timestamp) for b in unknown], dtype=np.int64),
-        )
+        return ts - _ONE_DAY_NS
 
 
 @dataclass(frozen=True)
@@ -1083,11 +1131,14 @@ def _bar_interval_starts(
     date_only: bool,
     period: Optional[_BarPeriod],
     symbols: Optional[Any] = None,
+    symbol: Optional[str] = None,
+    fixer: Optional[_StampedDailyInferrer] = None,
 ) -> Optional[np.ndarray]:
     """Bar 区间起点.
 
-    日历周期按同品种上一根取（只有日期的数据先已改写到收盘时刻）；否则只有日期的
-    数据取 24h 前，声明了固定周期取 ts−周期，都没有为 None。
+    日历周期按同品种上一根取（只有日期的数据先已改写到收盘时刻）；只有日期的
+    数据取 24h 前，声明了固定周期取 ts−周期；都没有时交给带时刻日线的识别器补，
+    仍未知为 None。
     """
     if period is not None and period.calendar:
         return _calendar_interval_starts(ts_ns, symbols, period.ns)
@@ -1095,6 +1146,8 @@ def _bar_interval_starts(
         return ts_ns.astype(np.int64) - _ONE_DAY_NS
     if period is not None:
         return ts_ns.astype(np.int64) - int(period.ns)
+    if fixer is not None:
+        return fixer.starts_for(symbols, ts_ns, symbol=symbol)
     return None
 
 
@@ -1103,25 +1156,106 @@ def _masked_interval_starts(
     rewritten: np.ndarray,
     period: Optional[_BarPeriod],
     symbols: Any,
+    fixer: Optional[_StampedDailyInferrer] = None,
 ) -> Optional[np.ndarray]:
     """多标的数据：被只有日期改写的行按日线取起点，其余行按声明周期（未声明则未知）.
 
-    日历周期不区分是否改写，全部行按同品种上一根取。
+    日历周期不区分是否改写，全部行按同品种上一根取。未声明周期时，未知行交给
+    带时刻日线的识别器补区间。
     """
     ts_ns = np.asarray(ts_ns, dtype=np.int64)
     if period is not None and period.calendar:
         return _calendar_interval_starts(ts_ns, symbols, period.ns)
     rest = _bar_interval_starts(ts_ns, date_only=False, period=period)
     if not rewritten.any():
+        if rest is None and fixer is not None:
+            rest = fixer.starts_for(symbols, ts_ns)
         return rest
     daily = cast(np.ndarray, _bar_interval_starts(ts_ns, date_only=True, period=None))
     if rest is None:
         rest = np.full(len(ts_ns), _INTERVAL_UNKNOWN, dtype=np.int64)
-    return cast(np.ndarray, np.where(rewritten, daily, rest))
+    masked = cast(np.ndarray, np.where(rewritten, daily, rest))
+    if fixer is not None:
+        unknown = masked == _INTERVAL_UNKNOWN
+        if bool(unknown.any()):
+            inferred = fixer.starts_for(symbols, ts_ns, unknown)
+            if inferred is not None:
+                masked = cast(
+                    np.ndarray,
+                    np.where(
+                        unknown & (inferred != _INTERVAL_UNKNOWN), inferred, masked
+                    ),
+                )
+    return masked
+
+
+def _ensure_feed_sorted(feed: Any, logger: Any) -> None:
+    """调用方自建的 ``DataFeed``：没按时间排序时排好并告警一次.
+
+    逐个标的装入后忘了 ``feed.sort()`` 时，K 线是“标的在前、时间在后”的顺序；
+    引擎按到达顺序处理事件，在这样的数据上时钟来回跳，结果不可信且明显变慢。
+    """
+    if feed.is_sorted():
+        return
+    logger.warning(
+        "传入的 DataFeed 没有按时间戳排序（常见于逐个标的 add_arrays / add_bars 后"
+        "没有调用 feed.sort()）：已自动按时间戳排序后回测，建议装完数据后显式调用 "
+        "feed.sort()"
+    )
+    feed.sort()
+
+
+def _fill_feed_interval_starts(
+    feed: Any,
+    fixer: _StampedDailyInferrer,
+    activate: Callable[[List[str]], None],
+) -> None:
+    """调用方自建的 ``DataFeed``：给区间未知的带时刻日线补区间起点.
+
+    feed 里的 K 线不经过 DataFrame 路径，这里从 feed 读出尚未投递的 K 线索引，交给
+    同一个识别器判断后写回；已带区间的行不动。``activate`` 用 feed 里的标的设置
+    解析器的在用标的。流式文件等无法枚举的 feed 不处理。
+    """
+    index = feed.pending_bar_index()
+    if index is None:
+        return
+    ts, codes, names, starts = index
+    unknown = np.asarray(starts, dtype=np.int64) == _INTERVAL_UNKNOWN
+    if not bool(unknown.any()):
+        return
+    activate([str(name) for name in names])
+    symbols = np.asarray(names, dtype=object)[np.asarray(codes, dtype=np.int64)]
+    inferred = fixer.starts_for(symbols, ts, unknown)
+    if inferred is not None:
+        feed.fill_interval_starts(inferred)
+
+
+def _feed_event_index(feed: Any) -> Optional[Tuple[np.ndarray, np.ndarray]]:
+    """``DataFeed`` 里尚未投递的 K 线：时间戳（UTC 纳秒，升序）及对应标的编号.
+
+    与 :func:`_sorted_event_index` 同形，供没有数据表的输入（调用方自建的
+    ``DataFeed``、含 Tick 的列表）推交易日与截面时刻；标的只用来分组，给编号即可。
+    流式文件等无法枚举的 feed、或里面没有 K 线时返回 None。
+    """
+    index = feed.pending_bar_index()
+    if index is None:
+        return None
+    ns = np.asarray(index[0], dtype=np.int64)
+    if len(ns) == 0:
+        return None
+    codes = np.asarray(index[1], dtype=np.int64)
+    if bool((ns[1:] < ns[:-1]).any()):
+        order = np.argsort(ns, kind="stable")
+        ns, codes = ns[order], codes[order]
+    return ns, codes
 
 
 def _arrays_interval_starts(
-    arrays: Tuple[Any, ...], *, date_only: bool, period: Optional[_BarPeriod]
+    arrays: Tuple[Any, ...],
+    *,
+    date_only: bool,
+    period: Optional[_BarPeriod],
+    fixer: Optional[_StampedDailyInferrer] = None,
 ) -> Optional[np.ndarray]:
     """``dataframe_to_arrays`` 结果的区间起点列（时间戳在 ``arrays[0]``）."""
     return _bar_interval_starts(
@@ -1129,6 +1263,8 @@ def _arrays_interval_starts(
         date_only=date_only,
         period=period,
         symbols=arrays[7],
+        symbol=arrays[6],
+        fixer=fixer,
     )
 
 
@@ -1307,12 +1443,14 @@ def _rewrite_date_only_bars(
     bars: List[Bar],
     rewriter: _DateOnlyRewriter,
     period: Optional[_BarPeriod] = None,
+    fixer: Optional[_StampedDailyInferrer] = None,
 ) -> List[Bar]:
     """Bar 列表按标的分组：某标的全部 bar 为本地 0 点时改写该标的的时间戳.
 
     同时填区间起点（用户自带的 ``interval_start`` 原样保留）：日历周期按同标的
     上一根（改写后的）时间戳取；否则被改写的 bar 取改写后时间戳前 24h，未改写且
-    声明了周期 ``period`` 时取时间戳前一个周期。
+    声明了周期 ``period`` 时取时间戳前一个周期；都没有时交给 ``fixer`` 识别固定
+    时刻日线并按 24h 补。
     返回新列表；改动的 bar 是新建的副本，不修改调用方传入的对象。
     """
     by_symbol: Dict[str, List[int]] = {}
@@ -1332,24 +1470,34 @@ def _rewrite_date_only_bars(
                 .to_numpy(dtype="datetime64[ns]")
                 .astype(np.int64)
             )
+        rewritten = new_utc is not None
         if calendar:
             starts = _calendar_interval_starts(
                 stamps, None, cast(_BarPeriod, period).ns
             )
-        elif new_utc is not None:
+        elif rewritten:
             starts = stamps - _ONE_DAY_NS
         elif period is not None:
             starts = stamps - int(period.ns)
         else:
-            continue
-        rewritten = new_utc is not None
+            unknown = np.asarray(
+                [bars[pos].interval_start is None for pos in positions], dtype=bool
+            )
+            if fixer is None or not bool(unknown.any()):
+                continue
+            inferred = fixer.starts_for(None, stamps, unknown, symbol=symbol)
+            if inferred is None:
+                continue
+            starts = inferred
         for pos, ts, start in zip(positions, stamps.tolist(), starts.tolist()):
             old = bars[pos]
             if old.interval_start is not None:
                 if rewritten:
                     out[pos] = _with_interval_start(old, ts, int(old.interval_start))
                 continue
-            out[pos] = _with_interval_start(old, ts, start)
+            if int(start) == _INTERVAL_UNKNOWN:
+                continue
+            out[pos] = _with_interval_start(old, ts, int(start))
     return out
 
 
@@ -1385,7 +1533,10 @@ def rewrite_date_only_bars_for_session(
         lambda sym: asset_types.get(sym),
         underlying_of=lambda sym: underlyings.get(sym),
     )
-    return _rewrite_date_only_bars(bars, rewriter, None)
+    fixer = _StampedDailyInferrer(
+        resolver, timezone, lambda sym: asset_types.get(sym), logger
+    )
+    return _rewrite_date_only_bars(bars, rewriter, None, fixer)
 
 
 def _build_session_underlying_of(
@@ -1655,13 +1806,16 @@ BacktestDataInput = Union[
     DataFeedAdapter,
 ]
 
-# A 股模板: 印花税取 2023-08-28 起的现行税率 0.05%(卖出单边), 回测此前的数据需
-# 显式传 stamp_tax_rate=0.001; 三个模板都按 A 股制度开 T+1。
+# A 股模板: 印花税按成交日查时间表(CN_STOCK_STAMP_TAX_SCHEDULE: 2023-08-28 前
+# 0.1%, 之后 0.05%, 卖出单边); stamp_tax_rate 是时间表里最新一档, 即策略读到的
+# self.stamp_tax_rate。显式传 stamp_tax_rate 时全程用该固定税率、不查表。三个模板
+# 都按 A 股制度开 T+1。
 _BROKER_PROFILE_TEMPLATES: Dict[str, Dict[str, Any]] = {
     "cn_stock_standard": {
         "commission_rate": 0.0003,
         "stamp_tax_rate": 0.0005,
         "transfer_fee_rate": 0.00001,
+        "stamp_tax_schedule": CN_STOCK_STAMP_TAX_SCHEDULE,
         "min_commission": 5.0,
         "slippage": {"type": "percent", "value": 0.0002},
         "volume_limit_pct": 0.2,
@@ -1672,6 +1826,7 @@ _BROKER_PROFILE_TEMPLATES: Dict[str, Dict[str, Any]] = {
         "commission_rate": 0.0002,
         "stamp_tax_rate": 0.0005,
         "transfer_fee_rate": 0.000005,
+        "stamp_tax_schedule": CN_STOCK_STAMP_TAX_SCHEDULE,
         "min_commission": 3.0,
         "slippage": {"type": "percent", "value": 0.0001},
         "volume_limit_pct": 0.25,
@@ -1682,6 +1837,7 @@ _BROKER_PROFILE_TEMPLATES: Dict[str, Dict[str, Any]] = {
         "commission_rate": 0.0003,
         "stamp_tax_rate": 0.0005,
         "transfer_fee_rate": 0.00001,
+        "stamp_tax_schedule": CN_STOCK_STAMP_TAX_SCHEDULE,
         "min_commission": 5.0,
         "slippage": {"type": "percent", "value": 0.001},
         "volume_limit_pct": 0.1,
@@ -1948,6 +2104,9 @@ def _build_resolved_backtest_config(
     history_depth: int,
     resolved_policy: Optional[ResolvedExecutionPolicy],
     risk_config: Optional[RiskConfig] = None,
+    stamp_tax_schedule: Sequence[Tuple[dt_module.date, float]] = (),
+    china_stock: Optional[ChinaStockConfig] = None,
+    zero_volume_orders: str = "reject",
 ) -> Dict[str, Any]:
     """Snapshot-friendly resolved runtime config (issue #282).
 
@@ -1960,12 +2119,17 @@ def _build_resolved_backtest_config(
         "volume_limit_pct": float(volume_limit_pct),
         "commission_policy": dict(commission_policy),
         "stamp_tax_rate": float(stamp_tax_rate),
+        "stamp_tax_schedule": [
+            [day.isoformat(), float(rate)] for day, rate in stamp_tax_schedule
+        ],
         "transfer_fee_rate": float(transfer_fee_rate),
         "min_commission": float(min_commission),
         "t_plus_one": bool(t_plus_one),
         "timezone": str(timezone),
         "history_depth": int(history_depth),
         "risk_config": _risk_config_snapshot(risk_config),
+        "china_stock": asdict(china_stock) if china_stock is not None else None,
+        "zero_volume_orders": str(zero_volume_orders),
     }
     if resolved_policy is not None:
         resolved["fill_policy"] = {
@@ -2155,6 +2319,8 @@ def _accepts_strategy_kwarg(
 _ENGINE_KWARG_NAMES = frozenset(
     {
         "instruments",
+        "stamp_tax_schedule",
+        "zero_volume_orders",
         "asset_type",
         "multiplier",
         "margin_ratio",
@@ -2259,6 +2425,107 @@ def _resolve_broker_profile(profile: Optional[str]) -> Dict[str, Any]:
             f"Unknown broker_profile '{profile}', available profiles: {available}"
         )
     return dict(_BROKER_PROFILE_TEMPLATES[key])
+
+
+def _apply_china_stock_config(
+    engine: Any, china_stock_config: Optional[ChinaStockConfig]
+) -> None:
+    """把股票/基金撮合开关下发给引擎(run_backtest 与续跑共用)."""
+    if china_stock_config is None:
+        return
+    engine.set_stock_validation_options(bool(china_stock_config.enforce_tick_size))
+    if china_stock_config.enforce_price_limit:
+        engine.set_stock_price_limit_options(
+            True,
+            china_stock_config.price_limit_mode,
+            china_stock_config.limit_up_key,
+            china_stock_config.limit_down_key,
+        )
+    if china_stock_config.slippage_price_bounds == "bar_hl":
+        engine.set_stock_slippage_price_bounds(True)
+
+
+def _restore_china_stock_config(saved: Any) -> Optional[ChinaStockConfig]:
+    """用存档快照重建 ``ChinaStockConfig``; 快照缺失或无法识别时为 None(旧存档)."""
+    if not isinstance(saved, dict):
+        return None
+    known = {f.name for f in fields(ChinaStockConfig)}
+    try:
+        return ChinaStockConfig(**{k: v for k, v in saved.items() if k in known})
+    except (TypeError, ValueError):
+        return None
+
+
+def _resolve_zero_volume_orders(value: Any, saved: Any = None) -> str:
+    """``zero_volume_orders`` 的生效值: 显式入参 > 存档(续跑) > ``"reject"``."""
+    resolved = value if value is not None else (saved or "reject")
+    if resolved not in ("reject", "keep_intraday"):
+        raise ValueError(
+            f"zero_volume_orders 须为 'reject' 或 'keep_intraday'，收到 {resolved!r}"
+        )
+    return str(resolved)
+
+
+def _normalize_stamp_tax_schedule(
+    schedule: Any,
+) -> List[Tuple[dt_module.date, float]]:
+    """把印花税时间表整理成按生效日升序的 ``(date, 税率)`` 列表.
+
+    每项是 ``(生效日, 税率)``; 生效日接受 ``"YYYY-MM-DD"`` 字符串、``date``、
+    ``datetime`` 或 ``pd.Timestamp``。生效日重复、税率为负或不是有限数时报错。
+    """
+    entries: List[Tuple[dt_module.date, float]] = []
+    try:
+        items = list(schedule)
+    except TypeError:
+        raise TypeError(
+            "stamp_tax_schedule 应为 (生效日, 税率) 的列表，如 "
+            '[("2008-09-19", 0.001), ("2023-08-28", 0.0005)]'
+        ) from None
+    for item in items:
+        try:
+            effective, rate = item
+            day = pd.Timestamp(effective).date()
+            value = float(rate)
+        except (TypeError, ValueError):
+            raise ValueError(
+                f"stamp_tax_schedule 的每一项应为 (生效日, 税率)，收到 {item!r}"
+            ) from None
+        if pd.isna(pd.Timestamp(effective)) or not np.isfinite(value) or value < 0:
+            raise ValueError(
+                f"stamp_tax_schedule 的生效日须为有效日期、税率须为非负有限数，"
+                f"收到 {item!r}"
+            )
+        entries.append((day, value))
+    days = [day for day, _ in entries]
+    if len(set(days)) != len(days):
+        raise ValueError("stamp_tax_schedule 里有重复的生效日")
+    return sorted(entries)
+
+
+def _resolve_stamp_tax_schedule(
+    schedule: Any,
+    *,
+    rate_explicit: bool,
+    broker_profile_values: Dict[str, Any],
+) -> List[Tuple[dt_module.date, float]]:
+    """决定本次回测用的印花税时间表; 返回空列表表示全程用固定税率.
+
+    优先级: 显式传入的时间表 > 显式传入的固定税率(不查表) > broker_profile 模板
+    的时间表。固定税率与时间表同时显式传入时报错(两者含义冲突)。
+    """
+    if schedule is not None:
+        if rate_explicit:
+            raise ValueError(
+                "stamp_tax_rate 与 stamp_tax_schedule 不能同时传：前者是全程固定"
+                "税率，后者按成交日查表，请只保留一个"
+            )
+        return _normalize_stamp_tax_schedule(schedule)
+    if rate_explicit:
+        return []
+    return _normalize_stamp_tax_schedule(
+        broker_profile_values.get("stamp_tax_schedule") or ()
+    )
 
 
 def _resolve_stock_fee_rules(
@@ -2644,7 +2911,6 @@ def _normalize_strategy_slippage_map(
             raw_slippage,
             logger=logger,
             scope=f"strategy_slippage[{strategy_key_str}]",
-            resolve_ticks=False,
         )
     unknown_keys = sorted(set(normalized.keys()).difference(set(configured_slot_ids)))
     if unknown_keys:
@@ -2668,7 +2934,6 @@ def _build_instrument_slippage_map(
             raw,
             logger=logger,
             scope=f"InstrumentConfig[{symbol}].slippage",
-            resolve_ticks=False,
         )
     return result or None
 
@@ -3430,11 +3695,14 @@ def _warn_unmatched_instrument_config(
 def _normalize_slippage_policy(
     slippage: SlippageInput,
     *,
-    instrument_snapshots: Optional[Dict[str, InstrumentSnapshot]] = None,
     logger: Optional[logging.Logger] = None,
     scope: str = "Global",
-    resolve_ticks: bool = True,
 ) -> SlippagePolicy:
+    """校验并归一滑点配置.
+
+    ``ticks`` 原样保留, 由引擎按每个成交标的自己的 tick_size 换算(订单级在下单时
+    按该标的换算), 不要求组合内各标的 tick_size 相同。
+    """
     if slippage is None:
         return {"type": "zero", "value": 0.0}
     if isinstance(slippage, (int, float)):
@@ -3451,31 +3719,8 @@ def _normalize_slippage_policy(
         raise ValueError(f"{scope} slippage.value must be a number >= 0") from None
     if value < 0:
         raise ValueError(f"{scope} slippage.value must be >= 0")
-    if raw_type in {"percent", "fixed"}:
+    if raw_type in {"percent", "fixed", "ticks"}:
         return {"type": raw_type, "value": value}
-    if raw_type == "ticks":
-        if not resolve_ticks:
-            return {"type": "ticks", "value": value}
-        if not instrument_snapshots:
-            raise ValueError(
-                f"{scope} slippage.type='ticks' requires instrument configuration"
-            )
-        tick_sizes = {
-            float(snapshot.tick_size)
-            for snapshot in instrument_snapshots.values()
-            if snapshot.tick_size is not None
-        }
-        if not tick_sizes:
-            raise ValueError(
-                f"{scope} slippage.type='ticks' requires at least one tick_size"
-            )
-        if len(tick_sizes) != 1:
-            raise ValueError(
-                f"{scope} slippage.type='ticks' requires a single shared tick_size "
-                "across all effective instruments"
-            )
-        tick_size = next(iter(tick_sizes))
-        return {"type": "fixed", "value": value * tick_size}
     raise ValueError(
         f"{scope} slippage.type must be one of: percent, fixed, ticks, zero"
     )
@@ -3546,6 +3791,7 @@ def run_backtest(
     volume_limit_pct: Optional[float] = None,
     timezone: Optional[str] = None,
     sessions: Optional[SessionsArg] = None,
+    stamp_tax_schedule: Optional[Sequence[Tuple[Any, float]]] = None,
     trading_calendar: Optional[Iterable[Any]] = None,
     t_plus_one: Optional[bool] = None,
     initialize: Optional[Callable[[Any], None]] = None,
@@ -3608,6 +3854,7 @@ def run_backtest(
     fill_policy: Optional[Union[FillMode, FillPolicy]] = None,
     strict_strategy_params: bool = True,
     simulate_ticks: bool = False,
+    zero_volume_orders: Literal["reject", "keep_intraday"] = "reject",
     run_info: Optional[Mapping[str, Any]] = None,
     pre_trade_checks: Optional[Sequence[PreTradeCheck]] = None,
     window_preload: Optional[
@@ -3647,7 +3894,15 @@ def run_backtest(
                               {"type": "per_unit", "value": 0.01}。
                               显式传入时优先级高于 commission_rate。
     :param commission_rate: 佣金率 (默认 0.0)
-    :param stamp_tax_rate: 印花税率 (仅卖出, 默认 0.0)
+    :param stamp_tax_rate: 印花税率 (仅卖出, 默认 0.0)。全程固定; 显式传入时不再
+                           按 broker_profile 模板的时间表查。
+    :param stamp_tax_schedule: 印花税时间表 ``[(生效日, 税率), ...]``, 按每笔成交
+                               的成交日(回测时区下的日期)取生效日不晚于它的
+                               最后一项, 早于第一项的取第一项。A 股可传
+                               ``aq.CN_STOCK_STAMP_TAX_SCHEDULE``; A 股
+                               broker_profile 模板默认带它。不能与
+                               ``stamp_tax_rate`` 同时传。按品种配置的
+                               ``InstrumentConfig.stamp_tax_rate`` 仍是固定税率。
     :param transfer_fee_rate: 过户费率 (默认 0.0)
     :param min_commission: 最低佣金 (默认 0.0)
     :param slippage: 滑点策略。必须显式传 dict，如
@@ -3671,6 +3926,12 @@ def run_backtest(
     :param strict_strategy_params: 是否严格校验策略构造参数。True 时若参数不匹配将抛错；
                                    False 时保持兼容行为（忽略未知参数并在失败时
                                    回退无参构造）。
+    :param zero_volume_orders: 下一根 bar 成交的订单遇到该标的零量 bar 时怎么办。
+        ``"reject"``(缺省)按停牌拒单。``"keep_intraday"``: 订单创建的那个交易日内
+        继续挂着, 留到下一根有量的 bar 撮合(分钟线上个别分钟没有成交的品种用它);
+        到下一交易日的第一根 bar 仍是零量时拒单, 所以日线上的停牌仍然拒单。当日
+        一直没等到有量 bar 的订单按有效期处理: ``TimeInForce.Day`` 收盘过期, GTC
+        留到下一交易日。该标的完全没有行情的时间片两种取值都拒单。
     :param simulate_ticks: 回测数据只有 K 线时, 把每根 K 线拆成四个模拟 tick
         (开盘价、两个极值、收盘价)驱动 ``on_tick``。``on_tick`` 里下的单按模拟
         tick 撮合; ``on_bar`` 等处下的单仍按 K 线撮合, 结果与关闭时相同。数据里
@@ -3863,6 +4124,7 @@ def run_backtest(
         strategy_loader=strategy_loader,
         strategy_loader_options=strategy_loader_options,
     )
+    stamp_tax_rate_explicit = stamp_tax_rate is not None
     broker_profile_values = _resolve_broker_profile(broker_profile)
     if broker_profile_values:
         if initial_cash is None:
@@ -3982,6 +4244,14 @@ def run_backtest(
         broker_profile_values=broker_profile_values,
         strategy_config=strategy_config,
     )
+    resolved_stamp_tax_schedule = _resolve_stamp_tax_schedule(
+        stamp_tax_schedule,
+        rate_explicit=stamp_tax_rate_explicit,
+        broker_profile_values=broker_profile_values,
+    )
+    if resolved_stamp_tax_schedule:
+        # 固定税率取时间表最新一档: 策略读到的 self.stamp_tax_rate 即现行税率
+        stamp_tax_rate = resolved_stamp_tax_schedule[-1][1]
     commission_policy = resolved_commission_policy
     commission_rate = (
         float(commission_policy["value"])
@@ -4457,7 +4727,6 @@ def run_backtest(
         current_strategy._set_instrument_snapshots(preliminary_snapshots)
     normalized_global_slippage = _normalize_slippage_policy(
         slippage,
-        instrument_snapshots=preliminary_snapshots,
         logger=logger,
         scope="Global",
     )
@@ -4558,7 +4827,7 @@ def run_backtest(
     session_underlying_of = _build_session_underlying_of(
         preliminary_prebuilt_instruments, preliminary_inst_conf_map
     )
-    fixed_time_checker = _FixedTimeDailyChecker(
+    daily_inferrer = _StampedDailyInferrer(
         session_resolver, timezone, session_asset_type_of, logger
     )
 
@@ -4616,6 +4885,8 @@ def run_backtest(
     if data is not None:
         # polars / pyarrow 输入统一转 pandas, 复用既有数据路径(issue #298)
         data = coerce_to_pandas(data)
+        # 调用方自建的 DataFeed(区别于下面含 Tick 的列表归一出来的那个)
+        feed_from_caller = isinstance(data, DataFeed)
 
         # 含 Tick(或需要校验)的列表先归一成 DataFeed, 交给下面既有的 DataFeed
         # 分支处理: 该路径已实测能正确投递 tick(feed.add_tick -> 引擎
@@ -4710,6 +4981,18 @@ def run_backtest(
             # but usually feed contains all needed data.
             # We might need to update 'symbols' if they were not provided explicitly?
             # For now, assume user provided symbols or feed covers them.
+            if feed_from_caller:
+                _ensure_feed_sorted(feed, logger)
+                declared_symbols = list(symbols)
+                _fill_feed_interval_starts(
+                    feed,
+                    daily_inferrer,
+                    lambda names: date_only_rewriter.activate(
+                        [*declared_symbols, *names],
+                        session_asset_type_of,
+                        underlying_of=session_underlying_of,
+                    ),
+                )
         elif _is_data_feed_adapter(data):
             adapter_data_map, leaked_adapter_symbols = _load_data_map_from_adapter(
                 adapter=data,
@@ -4742,10 +5025,11 @@ def run_backtest(
                     df_prep, symbol=sym, tz=date_only_rewriter.timezone
                 )
                 interval_starts = _arrays_interval_starts(
-                    arrays, date_only=date_only, period=bar_period
+                    arrays,
+                    date_only=date_only,
+                    period=bar_period,
+                    fixer=daily_inferrer,
                 )
-                if interval_starts is None:
-                    fixed_time_checker.check(sym, arrays[0])
                 feed.add_arrays(
                     *arrays,  # type: ignore[arg-type]
                     interval_starts=interval_starts,
@@ -4841,14 +5125,14 @@ def run_backtest(
                         df, date_only_rewriter
                     )
                     arrays = dataframe_to_arrays(df, tz=date_only_rewriter.timezone)
-                    if bar_period is None:
-                        fixed_time_checker.check_rows(
-                            df["symbol"].to_numpy(), arrays[0], ~rewritten_rows
-                        )
                     feed.add_arrays(
                         *arrays,  # type: ignore[arg-type]
                         interval_starts=_masked_interval_starts(
-                            arrays[0], rewritten_rows, bar_period, arrays[7]
+                            arrays[0],
+                            rewritten_rows,
+                            bar_period,
+                            arrays[7],
+                            fixer=daily_inferrer,
                         ),
                     )
                     grouped = df.groupby("symbol", sort=False)
@@ -4889,10 +5173,11 @@ def run_backtest(
                     df, symbol=target_symbol, tz=date_only_rewriter.timezone
                 )
                 interval_starts = _arrays_interval_starts(
-                    arrays, date_only=date_only, period=bar_period
+                    arrays,
+                    date_only=date_only,
+                    period=bar_period,
+                    fixer=daily_inferrer,
                 )
-                if interval_starts is None:
-                    fixed_time_checker.check(target_symbol, arrays[0])
                 feed.add_arrays(
                     *arrays,  # type: ignore[arg-type]
                     interval_starts=interval_starts,
@@ -4953,10 +5238,11 @@ def run_backtest(
                     df_prep, symbol=sym, tz=date_only_rewriter.timezone
                 )
                 interval_starts = _arrays_interval_starts(
-                    arrays, date_only=date_only, period=bar_period
+                    arrays,
+                    date_only=date_only,
+                    period=bar_period,
+                    fixer=daily_inferrer,
                 )
-                if interval_starts is None:
-                    fixed_time_checker.check(sym, arrays[0])
                 feed.add_arrays(
                     *arrays,  # type: ignore[arg-type]
                     interval_starts=interval_starts,
@@ -5004,8 +5290,8 @@ def run_backtest(
                     data,  # type: ignore[arg-type]
                     date_only_rewriter,
                     bar_period,
+                    daily_inferrer,
                 )
-                fixed_time_checker.check_bars(data)
                 data.sort(key=lambda b: b.timestamp)
                 feed.add_bars(data)  # type: ignore[arg-type]
 
@@ -5076,10 +5362,11 @@ def run_backtest(
                     df, symbol=sym, tz=date_only_rewriter.timezone
                 )
                 interval_starts = _arrays_interval_starts(
-                    arrays, date_only=date_only, period=bar_period
+                    arrays,
+                    date_only=date_only,
+                    period=bar_period,
+                    fixer=daily_inferrer,
                 )
-                if interval_starts is None:
-                    fixed_time_checker.check(sym, arrays[0])
                 feed.add_arrays(
                     *arrays,  # type: ignore[arg-type]
                     interval_starts=interval_starts,
@@ -5103,8 +5390,14 @@ def run_backtest(
     calendar_adjustments: Optional[
         Tuple[List[dt_module.date], List[dt_module.date]]
     ] = None
-    if data_map_for_indicators:
-        event_index = _sorted_event_index(data_map_for_indicators)
+    # 没有数据表的输入（自建 DataFeed、含 Tick 的列表）从 feed 里读 K 线索引，
+    # 否则交易日列表为空、schedule_* 与 on_cross_section 都无从登记。
+    event_index = (
+        _sorted_event_index(data_map_for_indicators)
+        if data_map_for_indicators
+        else _feed_event_index(feed)
+    )
+    if data_map_for_indicators or event_index is not None:
         if calendar_days is None and event_index is not None:
             calendar_adjustments = _calendar_adjustments_from_data(
                 event_index[0], session_resolver, timezone
@@ -5133,6 +5426,7 @@ def run_backtest(
     cast(Any, engine).active_start_time_ns = active_start_time_ns
     for current_strategy in all_strategy_instances:
         setattr(current_strategy, "_engine", engine)
+        setattr(current_strategy, "_framework_in_backtest", True)
     _prime_framework_cross_section_timers(all_strategy_instances, engine)
     if analyzer_manager.plugins:
         analyzer_manager.on_start(
@@ -5405,6 +5699,12 @@ def run_backtest(
         cast(Any, engine).set_strategy_risk_cooldown_bars(normalized_cooldown_bars)
     if history_depth > 0:
         engine.set_history_depth(history_depth)
+    zero_volume_orders = cast(
+        Literal["reject", "keep_intraday"],
+        _resolve_zero_volume_orders(zero_volume_orders),
+    )
+    if zero_volume_orders == "keep_intraday":
+        cast(Any, engine).set_keep_orders_on_zero_volume(True)
     if simulate_ticks:
         engine.set_simulate_ticks(True)
         logger.info(
@@ -5577,6 +5877,9 @@ def run_backtest(
         engine.set_stock_fee_rules(
             commission_rate, stamp_tax_rate, transfer_fee_rate, min_commission
         )
+    if resolved_stamp_tax_schedule:
+        # 须在选定市场与下发固定费率之后: 切换市场会重置股票费率配置
+        cast(Any, engine).set_stock_stamp_tax_schedule(resolved_stamp_tax_schedule)
 
     # Configure Execution parameters
     if (
@@ -5697,28 +6000,7 @@ def run_backtest(
                     )
                     break
 
-    if china_stock_config is not None:
-        if hasattr(engine, "set_stock_validation_options"):
-            cast(Any, engine).set_stock_validation_options(
-                bool(china_stock_config.enforce_tick_size),
-            )
-        else:
-            logger.warning(
-                "set_stock_validation_options is not available in current engine binary"
-            )
-        if china_stock_config.enforce_price_limit:
-            if hasattr(engine, "set_stock_price_limit_options"):
-                cast(Any, engine).set_stock_price_limit_options(
-                    True,
-                    china_stock_config.price_limit_mode,
-                    china_stock_config.limit_up_key,
-                    china_stock_config.limit_down_key,
-                )
-            else:
-                logger.warning(
-                    "set_stock_price_limit_options is not available "
-                    "in current engine binary"
-                )
+    _apply_china_stock_config(engine, china_stock_config)
 
     # Apply Risk Config
 
@@ -6344,8 +6626,8 @@ def run_backtest(
         logger.warning(
             "simulate_ticks=True, 但整场回测没有生成任何模拟 tick, on_tick 没有执行。"
             "只有连续竞价时段、成交量大于 0 的 K 线才生成; K 线没有区间起点时按时间戳"
-            "判断时段, 收盘时刻打戳的日线会落在收盘集合竞价。请传 freq=(如 freq='1d',"
-            "周、月线为 '1w'、'1mon')声明 K 线周期"
+            "前 1ns 判断时段, 落在集合竞价等非连续竞价时段的不生成。"
+            "请传 freq=(如 freq='1min'、'1d')声明 K 线周期"
         )
 
     result = BacktestResult(
@@ -6369,6 +6651,9 @@ def run_backtest(
         volume_limit_pct=volume_limit_pct,
         commission_policy=commission_policy,
         stamp_tax_rate=stamp_tax_rate,
+        stamp_tax_schedule=resolved_stamp_tax_schedule,
+        china_stock=china_stock_config,
+        zero_volume_orders=zero_volume_orders,
         transfer_fee_rate=transfer_fee_rate,
         min_commission=min_commission,
         t_plus_one=t_plus_one,
@@ -6650,7 +6935,7 @@ def run_from_checkpoint(
         sessions=session_map, trading_calendar=calendar_days, timezone=timezone_name
     )
     date_only_rewriter = _DateOnlyRewriter(session_resolver, timezone_name, logger)
-    fixed_time_checker = _FixedTimeDailyChecker(
+    daily_inferrer = _StampedDailyInferrer(
         session_resolver, timezone_name, session_asset_type_of, logger
     )
     # 存档里的 self.freq 即 bar 周期(续跑不支持 tick 输入); 解析不了按未声明处理。
@@ -6697,6 +6982,8 @@ def run_from_checkpoint(
 
     if isinstance(data, DataFeed):
         feed = data
+        _ensure_feed_sorted(feed, logger)
+        _fill_feed_interval_starts(feed, daily_inferrer, activate_resume_symbols)
     elif _is_data_feed_adapter(data):
         feed = DataFeed()
         adapter_data_map, leaked_adapter_symbols = _load_data_map_from_adapter(
@@ -6727,10 +7014,11 @@ def run_from_checkpoint(
                     df_prep, symbol=sym, tz=date_only_rewriter.timezone
                 )
                 interval_starts = _arrays_interval_starts(
-                    arrays, date_only=date_only, period=bar_period
+                    arrays,
+                    date_only=date_only,
+                    period=bar_period,
+                    fixer=daily_inferrer,
                 )
-                if interval_starts is None:
-                    fixed_time_checker.check(sym, arrays[0])
                 feed.add_arrays(
                     *arrays,  # type: ignore[arg-type]
                     interval_starts=interval_starts,
@@ -6810,8 +7098,8 @@ def run_from_checkpoint(
                 data,  # type: ignore[arg-type]
                 date_only_rewriter,
                 bar_period,
+                daily_inferrer,
             )
-            fixed_time_checker.check_bars(resume_bars)
             feed.add_bars(resume_bars)
 
             # Construct DataFrame for indicator calculation
@@ -6872,10 +7160,11 @@ def run_from_checkpoint(
                     df, symbol=sym, tz=date_only_rewriter.timezone
                 )
                 interval_starts = _arrays_interval_starts(
-                    arrays, date_only=date_only, period=bar_period
+                    arrays,
+                    date_only=date_only,
+                    period=bar_period,
+                    fixer=daily_inferrer,
                 )
-                if interval_starts is None:
-                    fixed_time_checker.check(sym, arrays[0])
                 feed.add_arrays(
                     *arrays,  # type: ignore[arg-type]
                     interval_starts=interval_starts,
@@ -7328,12 +7617,22 @@ def run_from_checkpoint(
         )
         warnings.warn(warning_message, RuntimeWarning, stacklevel=2)
         logger.warning(warning_message)
-    if data_map_for_indicators:
+    for current_strategy in all_strategy_instances:
+        setattr(current_strategy, "_framework_in_backtest", True)
+    resume_event_index = (
+        _sorted_event_index(data_map_for_indicators)
+        if data_map_for_indicators
+        else (_feed_event_index(feed) if feed is not None else None)
+    )
+    if data_map_for_indicators or resume_event_index is not None:
         (
             all_dates,
             day_cross_section_timestamps,
         ) = _build_session_trading_days(
-            data_map_for_indicators, session_resolver, timezone_name
+            data_map_for_indicators,
+            session_resolver,
+            timezone_name,
+            resume_event_index,
         )
 
         for current_strategy in all_strategy_instances:
@@ -7763,6 +8062,20 @@ def run_from_checkpoint(
         broker_profile_values=broker_profile_values,
         strategy_config=strategy_config,
     )
+    # 印花税时间表优先级：显式入参 > 显式固定税率（不查表）> 存档 > 模板。
+    resume_rate_explicit = (
+        kwargs.get("stamp_tax_rate", kwargs.get("stamp_tax")) is not None
+    )
+    resume_schedule_input = kwargs.get("stamp_tax_schedule")
+    if resume_schedule_input is None and not resume_rate_explicit:
+        resume_schedule_input = restored_backtest_config.get("stamp_tax_schedule")
+    resolved_stamp_tax_schedule = _resolve_stamp_tax_schedule(
+        resume_schedule_input,
+        rate_explicit=resume_rate_explicit,
+        broker_profile_values=broker_profile_values,
+    )
+    if resolved_stamp_tax_schedule:
+        stamp_tax = resolved_stamp_tax_schedule[-1][1]
     # T+1 优先级：显式入参 > 存档已解析配置 > broker_profile 模板 > 按快照推断。
     # 存档没带 config= 时不含已解析配置，若快照中有 T+1 冻结持仓（多头持仓大于
     # 可用持仓）即视为原来开着 T+1；否则续跑会退回 SimpleMarket，次日也不再
@@ -7858,6 +8171,23 @@ def run_from_checkpoint(
         )
         engine.set_stock_fee_rules(commission, stamp_tax, transfer_fee, min_commission)
         logger.info(f"Re-configured market fees: comm={commission}, stamp={stamp_tax}")
+    if resolved_stamp_tax_schedule:
+        cast(Any, engine).set_stock_stamp_tax_schedule(resolved_stamp_tax_schedule)
+    # 零量 bar 的处理同样不在引擎状态里: 本次传入的优先, 否则沿用存档。
+    resume_zero_volume_orders = _resolve_zero_volume_orders(
+        kwargs.get("zero_volume_orders"),
+        restored_backtest_config.get("zero_volume_orders"),
+    )
+    if resume_zero_volume_orders == "keep_intraday":
+        cast(Any, engine).set_keep_orders_on_zero_volume(True)
+    # 股票/基金撮合开关(tick 校验、涨跌停拦截、滑点边界)引擎状态不保留, 续跑须重新
+    # 下发: 本次传入的 config.china_stock 优先, 否则沿用存档。
+    resume_china_stock_config = config.china_stock if config is not None else None
+    if resume_china_stock_config is None:
+        resume_china_stock_config = _restore_china_stock_config(
+            restored_backtest_config.get("china_stock")
+        )
+    _apply_china_stock_config(engine, resume_china_stock_config)
     _apply_fund_fee_rules(
         engine,
         commission_policy=resolved_commission_policy,
@@ -7892,7 +8222,6 @@ def run_from_checkpoint(
         )
     normalized_global_slippage = _normalize_slippage_policy(
         warm_start_slippage,
-        instrument_snapshots=merged_instrument_snapshots,
         logger=logger,
         scope="Global",
     )
@@ -8221,6 +8550,9 @@ def run_from_checkpoint(
         volume_limit_pct=warm_start_volume_limit,
         commission_policy=resolved_commission_policy,
         stamp_tax_rate=stamp_tax,
+        stamp_tax_schedule=resolved_stamp_tax_schedule,
+        china_stock=resume_china_stock_config,
+        zero_volume_orders=resume_zero_volume_orders,
         transfer_fee_rate=transfer_fee,
         min_commission=min_commission,
         t_plus_one=bool(t_plus_one),

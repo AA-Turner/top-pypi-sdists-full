@@ -28,9 +28,15 @@ bool wxTopLevelWindowQt::Create( wxWindow *parent, wxWindowID winId,
     const wxString &title, const wxPoint &pos, const wxSize &size,
     long style, const wxString &name )
 {
+    wxSize sizeReal = size;
+    if ( !sizeReal.IsFullySpecified() )
+    {
+        sizeReal.SetDefaults(GetDefaultSize());
+    }
+
     wxTopLevelWindows.Append( this );
 
-    if (!wxWindow::Create( parent, winId, pos, size, style, name ))
+    if (!wxWindow::Create( parent, winId, pos, sizeReal, style, name ))
     {
         wxFAIL_MSG( wxT("wxTopLevelWindowNative creation failed") );
         return false;
@@ -222,6 +228,10 @@ void wxTopLevelWindowQt::DoSetSizeHints( int minW, int minH,
                                          int maxW, int maxH,
                                          int incW, int incH )
 {
+    // Store the values as they were given, notably keeping -1 for the hints
+    // which are not set, so that GetMinSize() and GetMaxSize() return them.
+    wxTopLevelWindowBase::DoSetSizeHints(minW, minH, maxW, maxH, incW, incH);
+
     // The value -1 is special which means no constraints will be used.
     // In other words, use the Qt defaults if -1 was specified.
 
@@ -239,6 +249,4 @@ void wxTopLevelWindowQt::DoSetSizeHints( int minW, int minH,
     GetHandle()->setMinimumSize(minW, minH);
     GetHandle()->setMaximumSize(maxW, maxH);
     GetHandle()->setSizeIncrement(incW, incH);
-
-    wxTopLevelWindowBase::DoSetSizeHints(minW, minH, maxW, maxH, incW, incH);
 }

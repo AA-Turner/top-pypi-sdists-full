@@ -1,6 +1,5 @@
-
-
 import math
+from collections import Counter, defaultdict
 
 try:
     import numpy
@@ -19,16 +18,6 @@ class TextRankSummarizer(AbstractSummarizer):
     damping = 0.85
     # small number to prevent zero-division error, see https://github.com/miso-belica/sumy/issues/112
     _ZERO_DIVISION_PREVENTION = 1e-7
-    _stop_words = frozenset()
-
-    @property
-    def stop_words(self):
-        return self._stop_words
-
-    @stop_words.setter
-    def stop_words(self, words):
-        self._stop_words = frozenset(map(self.normalize_word, words))
-
     def __call__(self, document, sentences_count):
         self._ensure_dependencies_installed()
         if not document.sentences:
@@ -40,12 +29,12 @@ class TextRankSummarizer(AbstractSummarizer):
     @staticmethod
     def _ensure_dependencies_installed():
         if numpy is None:
-            raise ValueError("LexRank summarizer requires NumPy. Please, install it by command 'pip install numpy'.")
+            raise ValueError("TextRank summarizer requires NumPy. Please, install it by command 'pip install numpy'.")
 
     def rate_sentences(self, document):
         matrix = self._create_matrix(document)
         ranks = self.power_method(matrix, self.epsilon)
-        return {sent: rank for sent, rank in zip(document.sentences, ranks)}
+        return dict(zip(document.sentences, ranks))
 
     def _create_matrix(self, document):
         """Create a stochastic matrix for TextRank.
@@ -59,14 +48,9 @@ class TextRankSummarizer(AbstractSummarizer):
         """
         sentences_as_words = [self._to_words_set(sent) for sent in document.sentences]
         sentences_count = len(sentences_as_words)
-        weights = numpy.zeros((sentences_count, sentences_count))
 
-        for i, words_i in enumerate(sentences_as_words):
-            for j in range(i, sentences_count):
-                rating = self._rate_sentences_edge(words_i, sentences_as_words[j])
-                weights[i, j] = rating
-                weights[j, i] = rating
-
+        weights = self._count_common_words(sentences_as_words)
+        self._divide_by_log_lengths(weights, sentences_as_words)
         weights /= (weights.sum(axis=1)[:, numpy.newaxis] + self._ZERO_DIVISION_PREVENTION)
 
         # In the original paper, the probability of randomly moving to any of the vertices
@@ -74,28 +58,49 @@ class TextRankSummarizer(AbstractSummarizer):
         # method works; without this division, the stationary probability blows up. This
         # should not affect the ranking of the vertices so we can use the resulting stationary
         # probability as is without any postprocessing.
-        return numpy.full((sentences_count, sentences_count), (1.-self.damping) / sentences_count) \
-            + self.damping * weights
+        # in place, so no other |sentences|×|sentences| matrix is allocated
+        weights *= self.damping
+        weights += (1.-self.damping) / sentences_count
+        return weights
+
+    @staticmethod
+    def _count_common_words(sentences_as_words):
+        """Count the words every two sentences share, every repeat included, into a
+        |sentences|×|sentences| matrix."""
+        # the common words of two sentences are the dot product of their word counts,
+        # so every word adds to the pairs of its own sentences only
+        sentences_of_word = defaultdict(Counter)
+        for row, words in enumerate(sentences_as_words):
+            for word in words:
+                sentences_of_word[word][row] += 1
+
+        # in blocks of rows no bigger than one matrix row, so a word in almost every sentence
+        # does not need a second matrix
+        sentences_count = len(sentences_as_words)
+        common_words = numpy.zeros((sentences_count, sentences_count))
+        for word_counts in sentences_of_word.values():
+            rows, counts = numpy.array(list(word_counts.keys())), numpy.array(list(word_counts.values()), dtype=float)
+            block_size = max(1, sentences_count // len(rows))
+            for start in range(0, len(rows), block_size):
+                block = slice(start, start + block_size)
+                common_words[numpy.ix_(rows[block], rows)] += numpy.outer(counts[block], counts)
+
+        return common_words
+
+    @staticmethod
+    def _divide_by_log_lengths(weights, sentences_as_words):
+        """Divide the weight of every two sentences by the sum of the logarithms of their lengths, in place."""
+        # Python's math.log, so the ratings stay bit for bit those of earlier sumy versions
+        log_lengths = numpy.array([math.log(len(words)) if words else 0.0 for words in sentences_as_words])
+        # row by row, so the norms never take a second |sentences|×|sentences| matrix
+        for row, log_length in zip(weights, log_lengths):
+            norms = log_length + log_lengths
+            # two one-word sentences have norm 0 and keep their 1 common word as the rating
+            numpy.divide(row, norms, out=row, where=norms != 0)
 
     def _to_words_set(self, sentence):
         words = map(self.normalize_word, sentence.words)
         return [self.stem_word(w) for w in words if w not in self._stop_words]
-
-    @staticmethod
-    def _rate_sentences_edge(words1, words2):
-        rank = sum(words2.count(w) for w in words1)
-        if rank == 0:
-            return 0.0
-
-        assert len(words1) > 0 and len(words2) > 0
-        norm = math.log(len(words1)) + math.log(len(words2))
-        if numpy.isclose(norm, 0.):
-            # This should only happen when words1 and words2 only have a single word.
-            # Thus, rank can only be 0 or 1.
-            assert rank in (0, 1)
-            return float(rank)
-        else:
-            return rank / norm
 
     @staticmethod
     def power_method(matrix, epsilon):

@@ -170,6 +170,7 @@ _HOMES = {
     "EVENT_IMPORT_QUESTION_SHOWN": "events",
     "EVENT_IMPORT_REVIEW_REFUSED": "events",
     "EVENT_AGENT_INSTALL_GPUS_CHOICE": "events",
+    "EVENT_AGENT_INSTALL_QUEUE_CHOICE": "events",
     "EVENT_AGENT_INSTALL_FEEDBACK_SENT": "events",
     # crash
     "_FRAME_BASE": "crash",

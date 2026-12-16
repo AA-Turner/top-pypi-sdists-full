@@ -208,9 +208,14 @@ impl ExposureSampling {
         };
 
         let extra_info = exposure.get_extra_exposure_info_ref();
-        if self.should_sample_based_on_evaluation(extra_info, ignore_analytical_gate_force_sampling)
-        {
-            return EvtSamplingDecision::ForceSampled;
+        if let Some(decision) = self.sampling_decision_for_evaluation(
+            exposure,
+            extra_info,
+            &expo_sampling_key,
+            &sampling_mode,
+            ignore_analytical_gate_force_sampling,
+        ) {
+            return decision;
         }
 
         if self.should_sample_first_time_exposure(&expo_sampling_key) {
@@ -320,27 +325,33 @@ impl ExposureSampling {
         u64::try_from(self.exposure_dedupe_started_at.elapsed().as_millis()).unwrap_or(u64::MAX)
     }
 
-    fn should_sample_based_on_evaluation(
+    fn sampling_decision_for_evaluation<'a>(
         &self,
-        extra_info: Option<&ExtraExposureInfo>,
+        exposure: &'a impl QueuedExposure<'a>,
+        extra_info: Option<&'a ExtraExposureInfo>,
+        sampling_key: &ExposureSamplingKey,
+        sampling_mode: &EvtSamplingMode,
         ignore_analytical_gate_force_sampling: bool,
-    ) -> bool {
-        let exposure_info = match extra_info {
-            Some(exposure_info) => exposure_info,
-            None => return false,
-        };
-
+    ) -> Option<EvtSamplingDecision> {
+        let exposure_info = extra_info?;
         if exposure_info.forward_all_exposures == Some(true) {
-            return true;
+            return Some(EvtSamplingDecision::ForceSampled);
         }
 
         if !ignore_analytical_gate_force_sampling
             && exposure_info.has_seen_analytical_gates == Some(true)
         {
-            return true;
+            // Always send the analytical child. Mark the primary too when its
+            // rollout has budget so downstream sampling retains it.
+            if matches!(sampling_mode, EvtSamplingMode::On)
+                && self.should_boost_partial_rollout(exposure, extra_info, sampling_key)
+            {
+                return Some(EvtSamplingDecision::BoostedPartialRollout);
+            }
+            return Some(EvtSamplingDecision::ForceSampled);
         }
 
-        false
+        None
     }
 
     fn should_boost_partial_rollout<'a>(

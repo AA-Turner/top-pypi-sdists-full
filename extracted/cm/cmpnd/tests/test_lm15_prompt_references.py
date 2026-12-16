@@ -308,3 +308,33 @@ def test_real_lm15_messages_on_both_sides_still_match():
         "messages": _same_as(fmt, "messages"),
         "system": _same_as(fmt, "system"),
     }
+
+
+@pytest.mark.parametrize("key", ["messages", "system"])
+def test_typed_prompt_references_preserve_json_scalar_types(key):
+    rendered = _prompt(1)
+    rendered[key] = [{"value": True}]
+    changed = {**rendered, key: [{"value": 1}]}
+    wire = _run([(rendered, [_request(changed)])])
+    (lm,) = _traced_run.of_type(wire, "lm_call")
+    assert type(lm["inputs"]["prompt"][key][0]["value"]) is int
+
+
+@pytest.mark.parametrize("append_first", [False, True])
+def test_growing_text_after_shared_messages_fits_the_field_budget(append_first: bool):
+    first = _message("intro" * 80)
+    prompts = [{"messages": [first, _message("x" * n)], "system": "short"} for n in (1400, 2100, 2800, 3500)]
+    if append_first:
+        prompts.insert(0, {"messages": [first], "system": "short"})
+    wire = _run(
+        [(prompt, [_request(prompt)]) for prompt in prompts], max_output_field_size=2200, max_input_field_size=2200
+    )
+    formats = _traced_run.of_type(wire, "adapter_format")
+    lms = _traced_run.of_type(wire, "lm_call")
+    resolver = _resolve_refs.Resolver(wire, memo_chars=0)
+    for prompt, fmt, lm in zip(prompts, formats, lms, strict=True):
+        assert resolver.field(fmt["span_id"], "outputs") == prompt
+        assert resolver.field(lm["span_id"], "inputs") == _request(prompt)
+    messages = formats[-1]["outputs"]["messages"]
+    assert messages["_prefix_items"] == 1
+    assert messages["_items"][0]["parts"][0]["text"]["_prefix_chars"] == 2800

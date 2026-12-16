@@ -262,6 +262,7 @@ export const EN = {
   'approval.timeout': 'timeout {n}s',
   'approval.background': 'in the background',
   'approval.byMode': 'Decided by the permission mode the chat was switched to',
+  'approval.byReviewer': 'The reviewer approved this call',
   'grants.title': 'Allowed in this chat',
   'grants.hint':
     'Scopes you ticked "always allow" for. They apply to this chat only; revoking affects later calls.',
@@ -793,6 +794,8 @@ export const EN = {
   'ext.hint': 'GitHub repo, PyPI name or local path (folder, .zip, .whl)',
   'ext.none': 'No extensions installed',
   'ext.installedHeading': 'Installed',
+  'ext.fromSourceHeading': 'From source',
+  'ext.fromSourceNote': 'Running from source (--dev-extension). Install and remove extensions in your usual lovia web.',
   'ext.officialHeading': 'Official extensions',
   'ext.restartNote': 'Restart lovia web to apply',
   'ext.restartServerNote': 'Restart the server to apply',
@@ -1154,9 +1157,13 @@ export const EN = {
   'cfg.skillsIntro':
     'Skills load from these directories in order; on a duplicate name the '
     + 'earlier one wins, and new skills work right away. A project’s own '
-    + '.agents/skills always loads, and wins over these.',
+    + '.agents/skills always loads, and wins over these. Skills an extension '
+    + 'ships come last.',
   'cfg.skillsDefaultBadge': 'default',
+  'cfg.skillsExtension': 'Extension · {id}',
   'cfg.skillsMissing': 'directory not found',
+  'cfg.skillsRefused':
+    'not used: it is in or holds lovia’s extension directories, which the assistant may not read',
   'cfg.skillsEmpty': 'no skills found (each skill is a subdirectory with a SKILL.md)',
   'cfg.skillsCount': '{n} skills',
   'cfg.skillsProblems': '{n} problems',

@@ -127,9 +127,9 @@ class CompletionHistoryRequest(RuntimeModel):
 class CompletionCatalogueSnapshot(RuntimeModel):
     """What the provider's catalogue said about the Session's model.
 
-    Saved in the Session state so a restored Session reuses it instead of asking
-    again; only a different model or endpoint asks again. All fields `None` means
-    the catalogue had no usable entry.
+    Saved in the Session state so a restored Session keeps the facts it opened with;
+    only its image limit is read again (`resolve_completion_catalogues`). All fields
+    `None` means the catalogue had no usable entry.
     """
 
     endpoint: str
@@ -143,6 +143,8 @@ class CompletionCatalogueSnapshot(RuntimeModel):
     # Written only when the catalogue said, so a snapshot without it reads as before.
     structured_output: bool | None = Field(default=None, exclude_if=_unset)
     name: str | None = Field(default=None, exclude_if=_unset)
+    # A restore replaces the saved value with the card's value now (`_agent_catalogue`).
+    max_images: int | None = Field(default=None, exclude_if=_unset)
 
     @classmethod
     def of(
@@ -167,6 +169,7 @@ class CompletionCatalogueSnapshot(RuntimeModel):
             ),
             structured_output=entry.structured_output,
             name=entry.name,
+            max_images=entry.max_images,
         )
 
     def entry(self) -> CatalogueEntry:
@@ -188,6 +191,7 @@ class CompletionCatalogueSnapshot(RuntimeModel):
             ),
             structured_output=self.structured_output,
             name=self.name,
+            max_images=self.max_images,
         )
 
 

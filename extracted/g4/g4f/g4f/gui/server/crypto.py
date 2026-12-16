@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 import base64
 
-from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives import serialization as serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicKey, RSAPrivateKey
 
@@ -84,7 +84,7 @@ def decrypt_data(private_key_obj: RSAPrivateKey, encrypted_data: str) -> str:
     decrypted = private_key_obj.decrypt(
         base64.b64decode(encrypted_data), padding.PKCS1v15()
     )
-    return decrypted.decode()
+    return str(decrypted.decode())
 
 
 def encrypt_data(public_key: RSAPublicKey, decrypted_data: str) -> str:

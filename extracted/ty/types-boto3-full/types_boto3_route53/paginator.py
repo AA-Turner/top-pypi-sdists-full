@@ -19,6 +19,7 @@ Usage::
         ListHealthChecksBySourcePaginator,
         ListHealthChecksPaginator,
         ListHostedZoneChangeBatchesPaginator,
+        ListHostedZonesByVPCPaginator,
         ListHostedZonesPaginator,
         ListQueryLoggingConfigsPaginator,
         ListResourceRecordSetChangesPaginator,
@@ -37,6 +38,7 @@ Usage::
     list_health_checks_by_source_paginator: ListHealthChecksBySourcePaginator = client.get_paginator("list_health_checks_by_source")
     list_health_checks_paginator: ListHealthChecksPaginator = client.get_paginator("list_health_checks")
     list_hosted_zone_change_batches_paginator: ListHostedZoneChangeBatchesPaginator = client.get_paginator("list_hosted_zone_change_batches")
+    list_hosted_zones_by_vpc_paginator: ListHostedZonesByVPCPaginator = client.get_paginator("list_hosted_zones_by_vpc")
     list_hosted_zones_paginator: ListHostedZonesPaginator = client.get_paginator("list_hosted_zones")
     list_query_logging_configs_paginator: ListQueryLoggingConfigsPaginator = client.get_paginator("list_query_logging_configs")
     list_resource_record_set_changes_paginator: ListResourceRecordSetChangesPaginator = client.get_paginator("list_resource_record_set_changes")
@@ -68,6 +70,8 @@ from .type_defs import (
     ListHealthChecksResponseTypeDef,
     ListHostedZoneChangeBatchesRequestPaginateTypeDef,
     ListHostedZoneChangeBatchesResponseTypeDef,
+    ListHostedZonesByVPCRequestPaginateTypeDef,
+    ListHostedZonesByVPCResponseTypeDef,
     ListHostedZonesRequestPaginateTypeDef,
     ListHostedZonesResponseTypeDef,
     ListQueryLoggingConfigsRequestPaginateTypeDef,
@@ -96,6 +100,7 @@ __all__ = (
     "ListHealthChecksBySourcePaginator",
     "ListHealthChecksPaginator",
     "ListHostedZoneChangeBatchesPaginator",
+    "ListHostedZonesByVPCPaginator",
     "ListHostedZonesPaginator",
     "ListQueryLoggingConfigsPaginator",
     "ListResourceRecordSetChangesPaginator",
@@ -251,6 +256,27 @@ class ListHostedZoneChangeBatchesPaginator(_ListHostedZoneChangeBatchesPaginator
         """
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/route53/paginator/ListHostedZoneChangeBatches.html#Route53.Paginator.ListHostedZoneChangeBatches.paginate)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_route53/paginators/#listhostedzonechangebatchespaginator)
+        """
+
+
+if TYPE_CHECKING:
+    _ListHostedZonesByVPCPaginatorBase = Paginator[ListHostedZonesByVPCResponseTypeDef]
+else:
+    _ListHostedZonesByVPCPaginatorBase = Paginator  # type: ignore[assignment]
+
+
+class ListHostedZonesByVPCPaginator(_ListHostedZonesByVPCPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/route53/paginator/ListHostedZonesByVPC.html#Route53.Paginator.ListHostedZonesByVPC)
+    [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_route53/paginators/#listhostedzonesbyvpcpaginator)
+    """
+
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListHostedZonesByVPCRequestPaginateTypeDef]
+    ) -> PageIterator[ListHostedZonesByVPCResponseTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/route53/paginator/ListHostedZonesByVPC.html#Route53.Paginator.ListHostedZonesByVPC.paginate)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_route53/paginators/#listhostedzonesbyvpcpaginator)
         """
 
 

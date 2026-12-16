@@ -118,7 +118,7 @@ impl EvaluationDetails {
     ) -> Self {
         if *source == SpecsSource::Uninitialized || *source == SpecsSource::NoValues {
             return Self {
-                reason: source.to_string(),
+                reason: source.label().into_owned(),
                 lcut: None,
                 received_at: None,
                 version: eval_result.version,
@@ -128,7 +128,7 @@ impl EvaluationDetails {
 
         if eval_result.unsupported {
             return Self {
-                reason: format!("{source}:Unsupported"),
+                reason: [source.label().as_ref(), ":Unsupported"].concat(),
                 lcut: Some(lcut),
                 received_at,
                 version: eval_result.version,
@@ -137,7 +137,7 @@ impl EvaluationDetails {
         }
 
         Self {
-            reason: format!("{source}:{sub_reason}"),
+            reason: [source.label().as_ref(), ":", sub_reason].concat(),
             lcut: Some(lcut),
             received_at,
             version: eval_result.version,

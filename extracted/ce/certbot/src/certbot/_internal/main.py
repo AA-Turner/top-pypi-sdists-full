@@ -78,9 +78,10 @@ def _suggest_donation_if_appropriate(config: configuration.NamespaceConfig) -> N
         return
     util.atexit_register(
         display_util.notification,
-        "If you like Certbot, please consider supporting our work by:\n"
-        " * Donating to ISRG / Let's Encrypt:   https://letsencrypt.org/donate\n"
-        " * Donating to EFF:                    https://eff.org/donate-le",
+        "\n"
+        "Help support the development of Certbot:\n"
+        "https://eff.org/support-certbot\n"
+        "\n",
         pause=False
     )
 
@@ -1884,12 +1885,6 @@ def main(cli_args: Optional[list[str]] = None) -> Optional[Union[str, int]]:
         # Let plugins_cmd be run as un-privileged user.
         if config.func != plugins_cmd:  # pylint: disable=comparison-with-callable
             raise
-
-    if sys.version_info[:2] == (3, 10):
-        logger.warning(
-            "Python 3.10 support will be dropped in the next release "
-            "of Certbot. Please upgrade your Python version.",
-        )  # pragma: no cover
 
     with make_displayer(config) as displayer:
         display_obj.set_display(displayer)

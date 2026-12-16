@@ -552,39 +552,6 @@ class TestCliFlags:
         with pytest.raises(SystemExit):
             _parse([*DEPLOY, "--entrypoint", "qa", "capital-qa", "extra"])
 
-    def test_an_older_command_still_parses_so_that_it_can_be_refused(self):
-        args = _parse([*DEPLOY, "--program-id", DECLARED])
-        assert (args.source, args.program_name, args.program_id) == ("program.py", None, DECLARED)
-
-    @pytest.mark.parametrize("command", [top.cmd_deploy, top.cmd_optimize])
-    def test_the_id_flag_is_refused_even_with_a_name(self, command):
-        verb = DEPLOY if command is top.cmd_deploy else OPTIMIZE
-        args = _parse([*verb, "capital-qa", "--program-id", DECLARED])
-        with (
-            mock.patch.object(authored, "prepare_file", autospec=True) as stage,
-            mock.patch.object(authored, "prepare_optimize_file", autospec=True) as stage_optimize,
-            pytest.raises(api_client.CliError, match="--program-id is deprecated and no longer accepted"),
-        ):
-            command(_cli_client(), args)
-        stage.assert_not_called()
-        stage_optimize.assert_not_called()
-
-    def test_the_id_flag_is_refused_and_shows_the_name_form(self):
-        args = _parse([*DEPLOY, "--program-id", DECLARED])
-        with (
-            mock.patch.object(authored, "prepare_file", autospec=True) as stage,
-            pytest.raises(api_client.CliError, match="--program-id is deprecated and no longer accepted") as refused,
-        ):
-            top.cmd_deploy(_cli_client(), args)
-        stage.assert_not_called()
-        assert "cmpnd deploy program.py capital-qa" in str(refused.value)
-
-    def test_the_shell_names_its_own_inputs(self, monkeypatch):
-        monkeypatch.setattr(top, "_SHELL_MODE", True)
-        with pytest.raises(api_client.CliError, match="program_id= is deprecated and no longer accepted") as refused:
-            top._program_args(argparse.Namespace(program_name=None, program_id=DECLARED), "deploy")
-        assert 'deploy("program.py", program="capital-qa")' in str(refused.value)
-
     def test_a_deploy_with_no_name_warns(self, capsys):
         args = _parse(DEPLOY)
         with (

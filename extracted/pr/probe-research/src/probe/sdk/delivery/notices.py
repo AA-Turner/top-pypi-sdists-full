@@ -14,7 +14,7 @@ from ...foundation.durable.durable import AppendLockBusy
 from ...foundation.request_identity.surface import Surface
 from ...foundation.safe_warn import safe_warn as _diagnostics
 from .. import errors
-from .journal.journal import Journal
+from .journal.journal import Journal, take_folder_rebuilds
 from ..artifact.kept_coordinates import warn_recorded_kept
 from .ops.ignored_points import warn_recorded_ignored
 from .status_fields import StatusField
@@ -89,6 +89,37 @@ DROP_WORDS = {
     DropCause.UNINSTALLED: "Probe was uninstalled while the run was writing",
     DropCause.OTHER: "the local queue raised an unexpected error",
 }
+
+#: What to do about each cause, after its `DROP_WORDS` in the drop warning (D5); "" when nothing helps.
+DROP_NEXT_STEPS = {
+    DropCause.APPEND_LOCK_BUSY: "if the outbox is on a shared drive such as NFS, point Probe at a local disk "
+                                "(PROBE_OUTBOX_DIR)",
+    DropCause.BACKLOG_FULL: "see `probe outbox status` for why it is not sending",
+    DropCause.OUT_OF_SPACE: "free disk space next to the outbox",
+    DropCause.STATE_DIR_UNWRITABLE: "make the outbox folder writable, or point Probe at one that is (PROBE_OUTBOX_DIR)",
+    DropCause.UNINSTALLED: "",
+    DropCause.OTHER: "see `probe outbox status`, and tell Probe if it keeps happening",
+}
+
+#: Errors the drop warning words apart from their counted cause, as (words, next step): the counted cause stays one
+#: of `DropCause`, the summary's and the Data-loss alert's keys.
+_HUNG_MOUNT_ADVICE = ("the outbox's folder stopped answering (a network mount?)",
+                      "point Probe at a local disk (PROBE_OUTBOX_DIR)")
+_UNREADABLE_FILE_ADVICE = ("the file to upload could not be read", "check it exists and is readable")
+
+
+def get_drop_advice(error: BaseException, cause: DropCause) -> tuple[str, str]:
+    """The drop warning's words and next step for ``error``: a hung mount (counted as a busy lock) and an unreadable
+    upload source (counted as `other`) get their own; any other error, its ``cause``'s."""
+    from .journal.hung_mount import OutboxNotAnswering
+    from ..secret_gate import SourceUnreadable
+
+    if isinstance(error, OutboxNotAnswering):
+        return _HUNG_MOUNT_ADVICE
+    if isinstance(error, SourceUnreadable):
+        return _UNREADABLE_FILE_ADVICE
+    return (DROP_WORDS.get(cause, DROP_WORDS[DropCause.OTHER]),
+            DROP_NEXT_STEPS.get(cause, DROP_NEXT_STEPS[DropCause.OTHER]))
 
 
 def get_drop_words(dropped_by_cause: dict[str, int]) -> str | None:
@@ -186,7 +217,7 @@ class DeliveryNoticesMixin:
         self._notice_polled_at = self._notices.clock()
         self._my_runs: set[str] = set()
         try:
-            status = Journal.read_status(self.journal.dir) or {}
+            status = Journal.read_status(self.journal.dir, should_follow_pause=False) or {}
             recent = self.journal.recent_dead_letters()
         except Exception:  # noqa: BLE001
             status, recent = {}, []
@@ -252,14 +283,16 @@ class DeliveryNoticesMixin:
         except Exception:  # noqa: BLE001
             return None
 
-    def _note_drop(self, detail: str) -> None:
-        """One dropped write, through the rate-limited notices (plan 1.7)."""
+    def _note_drop(self, detail: str, error: BaseException, cause: DropCause) -> None:
+        """One dropped write, through the rate-limited notices (plan 1.7), said with its next step (D5)."""
+        words, next_step = get_drop_advice(error, cause)
         notices = getattr(self, "_notices", None)
         if notices is None:  # a Client built without __init__ (a test double)
-            _diagnostics.warn(f"probe: dropped a write before it reached the outbox: {detail}")
+            said = f"{words}; {next_step}" if next_step else words
+            _diagnostics.warn(f"probe: dropped a write before it reached the outbox: {detail}: {said}")
             return
         notices.note(notices.DROP, "{n} write(s) dropped before they reached the outbox",
-                     detail=detail)
+                     detail=detail, cause=words, next_step=next_step)
 
     @property
     def lost_writes(self) -> int:
@@ -342,7 +375,7 @@ class DeliveryNoticesMixin:
             if not force and now - self._notice_polled_at < self.NOTICE_POLL_SECONDS:
                 return
             self._notice_polled_at = now
-            status = Journal.read_status(self.journal.dir) or {}
+            status = Journal.read_status(self.journal.dir, should_follow_pause=False) or {}
             notices = self._notices
             recent = self.journal.recent_dead_letters()
             new = [e for e in recent if str(e.get("op_id")) not in self._dead_seen]
@@ -467,7 +500,7 @@ class DeliveryNoticesMixin:
                 return root
         if folded is not None and not is_team_slowed(folded):
             return None  # folded in every queue's error: not slowed here either
-        status = Journal.read_status(self.journal.dir, credential_queues=False) or {}
+        status = Journal.read_status(self.journal.dir, credential_queues=False, should_follow_pause=False) or {}
         if is_team_slowed(status):
             return root
         return None
@@ -518,12 +551,15 @@ class DeliveryNoticesMixin:
             )
             if not final and not any(delta.values()):
                 return
+            # Process-wide, taken once: every client of this process reports a rebuild at most once.
+            remade = take_folder_rebuilds()
             props: dict[str, Any] = {
                 **delta,
                 "dead_lettered_by_status": by_status or None,
                 "dead_lettered_by_cause": by_cause,
                 "dropped_by_cause": dict(dropped_by_cause) or None,
                 "cause": get_drop_words(dropped_by_cause),
+                "queue_folder_remade_by_kind": remade or None,
                 # The run that lost the most writes since the last report: the loss alert names it.
                 "run_id": max(lost_now, key=lambda run: (lost_now[run], run)) if lost_now else None,
                 "pending": int(status.get(StatusField.PENDING) or 0),

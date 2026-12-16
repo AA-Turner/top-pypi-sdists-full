@@ -58,7 +58,7 @@ class _CapturedNamespace:
     alias: ast.alias
     provenance: ResourceProvenance
     captures: _Captures
-    guards: list[ast.Call]
+    guards: tuple[ast.Call, ...]
 
 
 def fixes(context: PythonFileContext, diagnostic: Diagnostic) -> list[TextEdit]:
@@ -240,7 +240,7 @@ def _exact_bytes_call(value: ast.expr, captures: _Captures) -> _BytesCheck | Non
 
 
 def _canonical_captures(
-    context: PythonFileContext, owner: ast.FunctionDef, guards: list[ast.Call], captures: _Captures
+    context: PythonFileContext, owner: ast.FunctionDef, guards: Sequence[ast.Call], captures: _Captures
 ) -> bool:
     alias = _canonical_import(context)
     if alias is None or _local_hmac(context):
@@ -252,8 +252,7 @@ def _canonical_captures(
         return False
     if not _same_import_binding(provenance, captures.compare_default, alias):
         return False
-    namespace = _CapturedNamespace(alias, provenance, captures, guards)
-    return _captured_namespace_untouched(context, owner, namespace)
+    return _captured_namespace_untouched(context, owner, _CapturedNamespace(alias, provenance, captures, tuple(guards)))
 
 
 def _captured_namespace_untouched(

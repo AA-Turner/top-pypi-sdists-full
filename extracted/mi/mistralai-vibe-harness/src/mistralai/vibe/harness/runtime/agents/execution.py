@@ -43,6 +43,9 @@ class AgentActionExecutor:
             raise RuntimeError("AgentActionExecutor children are already bound")
         self._children = children
 
+    def unbind_children(self) -> None:
+        self._children = None
+
     async def execute(
         self, pending: PendingAction, live_output: ActionLiveOutputPublisher
     ) -> ActionExecutionResult:

@@ -14,6 +14,12 @@ class MessagesApiMock:
         self.mock_list_inbox_items = MagicMock()
         self.mock_list_message_endpoints = MagicMock()
         self.mock_list_messages_config = MagicMock()
+        self.mock_patch_inbox_item = MagicMock()
+        self.mock_patch_inbox_item_merge = MagicMock()
+        self.mock_patch_inbox_item_json = MagicMock()
+        self.mock_patch_message_endpoint = MagicMock()
+        self.mock_patch_message_endpoint_merge = MagicMock()
+        self.mock_patch_message_endpoint_json = MagicMock()
         self.mock_replace_inbox_item = MagicMock()
         self.mock_replace_message_endpoint = MagicMock()
         self.mock_update_message_endpoint = MagicMock()
@@ -83,6 +89,42 @@ class MessagesApiMock:
         This method mocks the original api MessagesApi.list_messages_config with MagicMock.
         """
         return self.mock_list_messages_config(self, *args, **kwargs)
+
+    def patch_inbox_item(self, *args, **kwargs):
+        """
+        This method mocks the original api MessagesApi.patch_inbox_item with MagicMock.
+        """
+        return self.mock_patch_inbox_item(self, *args, **kwargs)
+
+    def patch_inbox_item_merge(self, *args, **kwargs):
+        """
+        This method mocks the original api MessagesApi.patch_inbox_item_merge with MagicMock.
+        """
+        return self.mock_patch_inbox_item_merge(self, *args, **kwargs)
+
+    def patch_inbox_item_json(self, *args, **kwargs):
+        """
+        This method mocks the original api MessagesApi.patch_inbox_item_json with MagicMock.
+        """
+        return self.mock_patch_inbox_item_json(self, *args, **kwargs)
+
+    def patch_message_endpoint(self, *args, **kwargs):
+        """
+        This method mocks the original api MessagesApi.patch_message_endpoint with MagicMock.
+        """
+        return self.mock_patch_message_endpoint(self, *args, **kwargs)
+
+    def patch_message_endpoint_merge(self, *args, **kwargs):
+        """
+        This method mocks the original api MessagesApi.patch_message_endpoint_merge with MagicMock.
+        """
+        return self.mock_patch_message_endpoint_merge(self, *args, **kwargs)
+
+    def patch_message_endpoint_json(self, *args, **kwargs):
+        """
+        This method mocks the original api MessagesApi.patch_message_endpoint_json with MagicMock.
+        """
+        return self.mock_patch_message_endpoint_json(self, *args, **kwargs)
 
     def replace_inbox_item(self, *args, **kwargs):
         """

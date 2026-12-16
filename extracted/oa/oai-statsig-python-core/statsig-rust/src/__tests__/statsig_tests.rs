@@ -1,7 +1,7 @@
 use crate::StatsigHttpIdListsAdapter;
 use async_trait::async_trait;
 use rusty_fork::rusty_fork_test;
-use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::*;
 use crate::{
@@ -175,7 +175,6 @@ async fn setup_lazy_config_test_with_option(
         capture_events.then(|| Arc::new(CapturingEventLoggingAdapter::default()));
     let options = Arc::new(StatsigOptions {
         sdk_instance_id: Some(uuid::Uuid::new_v4().to_string()),
-        enable_id_lists: Some(true),
         lazy_load_id_lists,
         id_lists_url: Some(LAZY_CONFIG_ID_LIST_MANIFEST_URL.to_string()),
         disable_all_logging: Some(!capture_events),
@@ -773,5 +772,65 @@ rusty_fork_test! {
         }
 
         assert_eq!(InternedStore::get_mmap_spec_materialization_len(), 0);
+    }
+}
+
+#[tokio::test]
+async fn compiled_plan_follows_condition_edits_deletion_and_recreation() {
+    let sdk = Statsig::new(
+        "secret-local-condition-update",
+        Some(Arc::new(StatsigOptions {
+            disable_network: Some(true),
+            disable_all_logging: Some(true),
+            experimental_flags: Some(["compiled_evaluation".to_owned()].into_iter().collect()),
+            ..Default::default()
+        })),
+    );
+    let mut specs = serde_json::json!({
+        "has_updates":true, "dynamic_configs":{}, "layer_configs":{}, "experiment_to_layer":{},
+        "feature_gates":{"root":{"type":"feature_gate","entity":"feature_gate","idType":"userID",
+            "enabled":true, "defaultValue":false, "salt":"root",
+            "rules":[{"name":"r", "id":"r", "idType":"userID", "passPercentage":100,
+                "conditions":["same-id"], "returnValue":true}]}}
+    });
+    let user = StatsigUser::with_user_id("member");
+    let input = StatsigUserInternal::new(&user, Some(&sdk));
+    let mut original = None;
+    for (i, target) in [Some("member"), Some("other"), None, Some("member")]
+        .into_iter()
+        .enumerate()
+    {
+        specs["time"] = serde_json::json!(i + 1);
+        specs["checksum"] = serde_json::json!(format!("version-{i}"));
+        specs["condition_map"] = match target {
+            Some(id) => serde_json::json!({"same-id":{
+                "type":"unit_id","idType":"userID","operator":"eq","targetValue":id
+            }}),
+            None => serde_json::json!({}),
+        };
+        sdk.spec_store
+            .set_values(SpecsUpdate {
+                data: ResponseData::from_bytes(serde_json::to_vec(&specs).unwrap()),
+                source: SpecsSource::Network,
+                received_at: 1,
+                source_api: None,
+                has_updates: None,
+            })
+            .unwrap();
+        let data = sdk.spec_store.load_data();
+        let ctx = sdk.create_standard_eval_context(&input, &data, true, false);
+        let enabled = std::env::var_os("STATSIG_COMPILED_EVALUATION").is_none_or(|v| v == "1");
+        assert_eq!(ctx.compiled.is_some(), enabled);
+        assert_eq!(
+            sdk.check_gate(&user, "root"),
+            target == Some("member"),
+            "revision {i}"
+        );
+
+        // Keep reading the first definition while the current one is changed or missing.
+        let first = original.get_or_insert(data);
+        let mut original_ctx = sdk.create_standard_eval_context(&input, first, true, false);
+        Evaluator::evaluate(&mut original_ctx, "root", &SpecType::Gate).unwrap();
+        assert!(original_ctx.result.bool_value);
     }
 }

@@ -27,6 +27,16 @@ const TEST_ENV_FLAG: &str = "STATSIG_RUNNING_TESTS";
 /// A callback invoked once on each worker thread created by the Statsig-owned Tokio runtime.
 pub type RuntimeThreadStartCallback = Arc<dyn Fn() + Send + Sync>;
 
+/// Limits per specs response. An invalid value restores both defaults.
+#[derive(Clone, Copy, Debug, Default, Serialize)]
+pub struct DynamicValuesOptions {
+    /// Concurrent downloads, from 1 to 16. Defaults to 8.
+    pub download_concurrency: Option<usize>,
+    /// Eager hydration timeout, from 1 to 60_000 ms. Defaults to 30_000 ms.
+    /// An earlier initialization deadline still applies.
+    pub hydration_timeout_ms: Option<u64>,
+}
+
 #[derive(Clone, Default)]
 pub struct StatsigOptions {
     pub data_store: Option<Arc<dyn DataStoreTrait>>, // External DataStore
@@ -48,20 +58,24 @@ pub struct StatsigOptions {
     /// Set true to opt in; otherwise retain the existing transport, including HTTPS ALPN negotiation.
     pub prefer_http2: Option<bool>,
 
-    pub enable_id_lists: Option<bool>,
     /// Makes the built-in HTTP adapter fetch only the ID-list manifest during initialization.
     pub lazy_load_id_lists: Option<bool>,
     /// Maximum simultaneous private ID-list index builds during eager initialization.
     /// Accepts 1 through 32. Unset and out-of-range values use one (sequential).
     pub id_list_init_build_concurrency: Option<i32>,
-    /// Private ID lists and shared ID-list files use Elias–Fano by default.
-    /// Unset builds from raw downloads. Explicit true also requests prebuilt snapshots
-    /// from a compatible `download_id_list_file_api`. False selects hash storage and raw downloads.
-    /// Selecting a format does not enable ID-list downloads.
+    /// ID lists use Elias–Fano by default and request snapshots from a
+    /// compatible `download_id_list_file_api`. Set to false for raw downloads and hash storage.
     pub enable_id_list_elias_fano: Option<bool>,
     /// Opt in to ID-list telemetry when the remote metrics gate is enabled.
     pub enable_id_list_access_metrics: Option<bool>,
     pub enable_dcs_deltas: Option<bool>,
+    /// Opts this instance into per-config lazy loading. Only the exact wire policy
+    /// `loadMode: "lazy"` on a dynamic config is eligible. Unset/false keeps eager
+    /// loading and overrides any remote lazy policy. Read at construction; recreate
+    /// the SDK with false to roll back. No environment variable enables this option.
+    /// Only remote-backed configs explicitly marked lazy are deferred. Hydrated
+    /// inline/mmap artifacts remain ready; verified cached values are reused on demand.
+    pub enable_lazy_load_dc_to_lazy_load: Option<bool>,
     pub environment: Option<String>,
     pub config_compression_mode: Option<ConfigCompressionMode>,
 
@@ -127,6 +141,8 @@ pub struct StatsigOptions {
     /// Trusted origin used to resolve relative blob-backed dynamic config value paths.
     /// Defaults to the URL used to download config specs.
     pub remote_config_value_source_url: Option<String>,
+    /// Limits for eager remote-value hydration. Recreate the SDK to change them.
+    pub dynamic_values: Option<DynamicValuesOptions>,
     /// Keeps session update metadata in parsed specs for callers that build
     /// live overlays from one pinned SDK snapshot.
     #[doc(hidden)]
@@ -158,6 +174,11 @@ pub(crate) struct SnapshotEvaluationSessionInitOptions {
 }
 
 impl StatsigOptions {
+    /// Local disable wins over every remotely supplied dynamic-config policy.
+    pub fn lazy_dynamic_configs_enabled(&self) -> bool {
+        self.enable_lazy_load_dc_to_lazy_load == Some(true)
+    }
+
     pub(crate) fn state_read_429_retry_enabled(&self) -> bool {
         self.experimental_flags
             .as_ref()
@@ -220,8 +241,20 @@ impl StatsigOptionsBuilder {
     // Specs
 
     #[must_use]
+    pub fn enable_lazy_load_dc_to_lazy_load(mut self, enabled: Option<bool>) -> Self {
+        self.inner.enable_lazy_load_dc_to_lazy_load = enabled;
+        self
+    }
+
+    #[must_use]
     pub fn specs_url(mut self, specs_url: Option<String>) -> Self {
         self.inner.specs_url = specs_url;
+        self
+    }
+
+    #[must_use]
+    pub fn dynamic_values(mut self, options: Option<DynamicValuesOptions>) -> Self {
+        self.inner.dynamic_values = options;
         self
     }
 
@@ -328,12 +361,6 @@ impl StatsigOptionsBuilder {
     }
 
     // ID Lists
-
-    #[must_use]
-    pub fn enable_id_lists(mut self, enable_id_lists: Option<bool>) -> Self {
-        self.inner.enable_id_lists = enable_id_lists;
-        self
-    }
 
     #[must_use]
     pub fn lazy_load_id_lists(mut self, lazy_load_id_lists: Option<bool>) -> Self {
@@ -583,6 +610,11 @@ impl Serialize for StatsigOptions {
         S: Serializer,
     {
         let mut state = serializer.serialize_struct("StatsigOptions", 27)?;
+        serialize_if_not_none!(
+            state,
+            "enable_lazy_load_dc_to_lazy_load",
+            &self.enable_lazy_load_dc_to_lazy_load
+        );
         serialize_if_not_none!(state, "spec_url", &self.specs_url);
         serialize_if_not_none!(
             state,
@@ -605,6 +637,7 @@ impl Serialize for StatsigOptions {
             "specs_sync_interval_ms",
             &self.specs_sync_interval_ms
         );
+        serialize_if_not_none!(state, "dynamic_values", &self.dynamic_values);
         serialize_if_not_none!(state, "init_timeout_ms", &self.init_timeout_ms);
         serialize_if_not_none!(
             state,
@@ -630,7 +663,6 @@ impl Serialize for StatsigOptions {
             "download_id_list_file_api",
             &self.download_id_list_file_api
         );
-        serialize_if_not_none!(state, "enable_id_lists", &self.enable_id_lists);
         serialize_if_not_none!(
             state,
             "id_list_init_build_concurrency",

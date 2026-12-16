@@ -31,6 +31,7 @@ __all__ = (
     "DeliveredChangeRequestStateType",
     "DeliveryReasonType",
     "DeliveryStatusType",
+    "DomainVerificationMethodType",
     "EnforcementModeType",
     "EnvironmentStatusType",
     "ExceptionStatusType",
@@ -68,8 +69,18 @@ __all__ = (
     "ListEnvironmentsPaginatorName",
     "ListIntegrationsPaginatorName",
     "ListPackageDecisionsPaginatorName",
+    "ListPentestActorMessagesPaginatorName",
+    "ListPentestDiscoveredEndpointsPaginatorName",
+    "ListPentestFindingsPaginatorName",
+    "ListPentestIntegratedResourcesPaginatorName",
+    "ListPentestJobTasksPaginatorName",
+    "ListPentestJobsPaginatorName",
+    "ListPentestThreatModelRunsPaginatorName",
+    "ListPentestThreatsPaginatorName",
+    "ListPentestsPaginatorName",
     "ListSupplyChainPoliciesPaginatorName",
     "ListSupplyChainPolicyExceptionsPaginatorName",
+    "ListTargetDomainsPaginatorName",
     "NotPursuedReasonType",
     "OAuthCodeChallengeMethodType",
     "OperatorType",
@@ -77,6 +88,33 @@ __all__ = (
     "PaginatorName",
     "PatchCreationPolicyType",
     "PatchFormatType",
+    "PentestAuthenticationProviderTypeType",
+    "PentestCleanUpStrategyType",
+    "PentestCodeRemediationJobStatusType",
+    "PentestCodeRemediationStrategyType",
+    "PentestCodeRemediationTaskStatusType",
+    "PentestConfidenceLevelType",
+    "PentestContextTypeType",
+    "PentestErrorCodeType",
+    "PentestFindingStatusType",
+    "PentestFindingValidationStatusType",
+    "PentestJobStatusType",
+    "PentestJobTypeType",
+    "PentestLogTypeType",
+    "PentestNetworkTrafficRuleEffectType",
+    "PentestNetworkTrafficRuleTypeType",
+    "PentestRepositoryAccessTypeType",
+    "PentestResourceTypeType",
+    "PentestRiskLevelType",
+    "PentestRiskTypeType",
+    "PentestSkillTypeType",
+    "PentestStepNameType",
+    "PentestStepStatusType",
+    "PentestTaskExecutionStatusType",
+    "PentestThreatActorType",
+    "PentestThreatModelingStrategyType",
+    "PentestThreatSeverityType",
+    "PentestThreatStatusType",
     "PolicyEnforcementModeType",
     "ResourceServiceName",
     "ScanFailureStageType",
@@ -92,7 +130,10 @@ __all__ = (
     "SignalStrengthType",
     "SignalTargetValueType",
     "SignalType",
+    "StrideCategoryType",
     "SupplyChainPolicyTypeType",
+    "TargetDomainDnsRecordTypeType",
+    "TargetDomainStatusType",
     "ValidationConfidenceTierType",
     "ValidationProofResultChangeType",
     "ValidationTerminalStatusType",
@@ -207,6 +248,7 @@ DeliveryReasonType = Literal[
     "patch_creation_policy_disabled",
 ]
 DeliveryStatusType = Literal["ABANDONED", "FAILED", "PENDING", "SKIPPED", "SUCCEEDED"]
+DomainVerificationMethodType = Literal["DNS_TXT", "HTTP_ROUTE", "PRIVATE_VPC"]
 EnforcementModeType = Literal["AUDIT", "ENFORCE", "NONE"]
 EnvironmentStatusType = Literal["ACTIVE"]
 ExceptionStatusType = Literal["ACTIVE", "EXPIRED"]
@@ -276,14 +318,86 @@ ListDecisionEvidencePaginatorName = Literal["list_decision_evidence"]
 ListEnvironmentsPaginatorName = Literal["list_environments"]
 ListIntegrationsPaginatorName = Literal["list_integrations"]
 ListPackageDecisionsPaginatorName = Literal["list_package_decisions"]
+ListPentestActorMessagesPaginatorName = Literal["list_pentest_actor_messages"]
+ListPentestDiscoveredEndpointsPaginatorName = Literal["list_pentest_discovered_endpoints"]
+ListPentestFindingsPaginatorName = Literal["list_pentest_findings"]
+ListPentestIntegratedResourcesPaginatorName = Literal["list_pentest_integrated_resources"]
+ListPentestJobTasksPaginatorName = Literal["list_pentest_job_tasks"]
+ListPentestJobsPaginatorName = Literal["list_pentest_jobs"]
+ListPentestThreatModelRunsPaginatorName = Literal["list_pentest_threat_model_runs"]
+ListPentestThreatsPaginatorName = Literal["list_pentest_threats"]
+ListPentestsPaginatorName = Literal["list_pentests"]
 ListSupplyChainPoliciesPaginatorName = Literal["list_supply_chain_policies"]
 ListSupplyChainPolicyExceptionsPaginatorName = Literal["list_supply_chain_policy_exceptions"]
+ListTargetDomainsPaginatorName = Literal["list_target_domains"]
 NotPursuedReasonType = Literal["FOCUS_MODE", "ISSUE_BUDGET"]
 OAuthCodeChallengeMethodType = Literal["S256"]
 OperatorType = Literal["AT_LEAST", "EQUALS", "IN", "MATCHES", "NOT_EQUALS", "PRESENT"]
 PackageActionType = Literal["ALLOW", "DENY"]
 PatchCreationPolicyType = Literal["DISABLED", "ENABLED"]
 PatchFormatType = Literal["GIT_BINARY_DIFF", "GIT_DIFF", "GIT_MAILBOX_PATCH"]
+PentestAuthenticationProviderTypeType = Literal["AWS_IAM_ROLE", "AWS_LAMBDA", "SECRETS_MANAGER"]
+PentestCleanUpStrategyType = Literal["BEST_EFFORT_DELETE", "RETAIN_ALL"]
+PentestCodeRemediationJobStatusType = Literal[
+    "COMPLETED", "FAILED", "IN_PROGRESS", "NO_CHANGE_REQUIRED", "UNKNOWN"
+]
+PentestCodeRemediationStrategyType = Literal["AUTOMATIC", "DISABLED"]
+PentestCodeRemediationTaskStatusType = Literal["COMPLETED", "FAILED", "IN_PROGRESS"]
+PentestConfidenceLevelType = Literal["FALSE_POSITIVE", "HIGH", "LOW", "MEDIUM", "UNCONFIRMED"]
+PentestContextTypeType = Literal["CLIENT_ERROR", "ERROR", "INFO", "WARNING"]
+PentestErrorCodeType = Literal["CLIENT_ERROR", "INTERNAL_ERROR", "STOPPED_BY_USER"]
+PentestFindingStatusType = Literal["ACCEPTED", "ACTIVE", "FALSE_POSITIVE", "RESOLVED"]
+PentestFindingValidationStatusType = Literal[
+    "CONFIRMED", "NOT_REPRODUCED", "NOT_VALIDATED", "VALIDATING", "VALIDATION_FAILED"
+]
+PentestJobStatusType = Literal["COMPLETED", "FAILED", "IN_PROGRESS", "STOPPED", "STOPPING"]
+PentestJobTypeType = Literal["FULL", "REVALIDATION"]
+PentestLogTypeType = Literal["CLOUDWATCH"]
+PentestNetworkTrafficRuleEffectType = Literal["ALLOW", "DENY"]
+PentestNetworkTrafficRuleTypeType = Literal["URL"]
+PentestRepositoryAccessTypeType = Literal["PRIVATE", "PUBLIC"]
+PentestResourceTypeType = Literal["CODE_REPOSITORY"]
+PentestRiskLevelType = Literal["CRITICAL", "HIGH", "INFORMATIONAL", "LOW", "MEDIUM", "UNKNOWN"]
+PentestRiskTypeType = Literal[
+    "ARBITRARY_FILE_UPLOAD",
+    "BUSINESS_LOGIC_VULNERABILITIES",
+    "CODE_INJECTION",
+    "COMMAND_INJECTION",
+    "CROSS_SITE_SCRIPTING",
+    "CRYPTOGRAPHIC_VULNERABILITIES",
+    "DATABASE_ACCESS",
+    "DATABASE_MODIFICATION",
+    "DEFAULT_CREDENTIALS",
+    "DENIAL_OF_SERVICE",
+    "FILE_ACCESS",
+    "FILE_CREATION",
+    "FILE_DELETION",
+    "GRAPHQL_VULNERABILITIES",
+    "INFORMATION_DISCLOSURE",
+    "INSECURE_DESERIALIZATION",
+    "INSECURE_DIRECT_OBJECT_REFERENCE",
+    "JSON_WEB_TOKEN_VULNERABILITIES",
+    "LOCAL_FILE_INCLUSION",
+    "OTHER",
+    "OUTBOUND_SERVICE_REQUEST",
+    "PATH_TRAVERSAL",
+    "PRIVILEGE_ESCALATION",
+    "SERVER_SIDE_REQUEST_FORGERY",
+    "SERVER_SIDE_TEMPLATE_INJECTION",
+    "SQL_INJECTION",
+    "UNKNOWN",
+    "XML_EXTERNAL_ENTITY",
+]
+PentestSkillTypeType = Literal["FINDING_PERSONALIZATION", "LOGIN_OPTIMIZATION"]
+PentestStepNameType = Literal["FINALIZING", "PENTEST", "PREFLIGHT", "STATIC_ANALYSIS"]
+PentestStepStatusType = Literal["COMPLETED", "FAILED", "IN_PROGRESS", "NOT_STARTED", "STOPPED"]
+PentestTaskExecutionStatusType = Literal[
+    "ABORTED", "COMPLETED", "FAILED", "INTERNAL_ERROR", "IN_PROGRESS"
+]
+PentestThreatActorType = Literal["AGENT", "CUSTOMER"]
+PentestThreatModelingStrategyType = Literal["DISABLED", "EVERY_RUN", "ONCE"]
+PentestThreatSeverityType = Literal["CRITICAL", "HIGH", "INFO", "LOW", "MEDIUM"]
+PentestThreatStatusType = Literal["DISMISSED", "OPEN", "RESOLVED"]
 PolicyEnforcementModeType = Literal["AUDIT", "ENFORCE"]
 ScanFailureStageType = Literal[
     "BUILDING", "SCANNING", "SUBMITTED", "WAITING_FOR_BUILD", "WAITING_FOR_SCAN"
@@ -317,7 +431,17 @@ SignalDimensionType = Literal[
 SignalStrengthType = Literal["MODERATE", "NONE", "STRONG", "WEAK"]
 SignalTargetValueType = Literal["HIGH", "LOW", "MEDIUM"]
 SignalType = Literal["INSPECTOR_SEVERITY", "KEV", "MALICIOUS", "PACKAGE_IDENTITY"]
+StrideCategoryType = Literal[
+    "DENIAL_OF_SERVICE",
+    "ELEVATION_OF_PRIVILEGE",
+    "INFORMATION_DISCLOSURE",
+    "REPUDIATION",
+    "SPOOFING",
+    "TAMPERING",
+]
 SupplyChainPolicyTypeType = Literal["CUSTOMER_MANAGED", "SERVICE_MANAGED"]
+TargetDomainDnsRecordTypeType = Literal["TXT"]
+TargetDomainStatusType = Literal["FAILED", "PENDING", "UNREACHABLE", "VERIFIED"]
 ValidationConfidenceTierType = Literal[
     "BUILD_PROVEN", "RUNTIME_PROVEN", "SOURCE_READ", "STATIC_PROVEN"
 ]
@@ -805,7 +929,17 @@ PaginatorName = Literal[
     "list_environments",
     "list_integrations",
     "list_package_decisions",
+    "list_pentest_actor_messages",
+    "list_pentest_discovered_endpoints",
+    "list_pentest_findings",
+    "list_pentest_integrated_resources",
+    "list_pentest_job_tasks",
+    "list_pentest_jobs",
+    "list_pentest_threat_model_runs",
+    "list_pentest_threats",
+    "list_pentests",
     "list_supply_chain_policies",
     "list_supply_chain_policy_exceptions",
+    "list_target_domains",
 ]
 WaiterName = Literal["code_scan_succeeded"]

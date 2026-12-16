@@ -339,7 +339,8 @@ class FixWxPrefix(object):
             'String': 'str',
             'Char': 'str',
             'char': 'str',
-            'FileName': 'str', # TODO: check conversion
+            'FileName': 'str',
+            'PyPathString': 'str',
             'wchar_t': 'str',
             'ArtID': 'str',
             'ArtClient': 'str',
@@ -397,9 +398,8 @@ class FixWxPrefix(object):
         }
         input_type_map = {
             'MemoryBuffer': 'Buffer',
-            # The ART_* constants are bytes, but str works too
-            'ArtID': 'Union[str, bytes]',
-            'ArtClient': 'Union[str, bytes]',
+            'FileName': 'Union[str, os.PathLike[str]]',
+            'PyPathString': 'Union[str, os.PathLike[str]]',
         }
         # The template brackets would be lost in cleanName, so deal with these first
         m = re.match(r'^(?:const\s+)?(?:std::vector|wxVector)\s*<\s*(.+?)\s*>[\s&*]*$', type_name.strip())
@@ -751,14 +751,41 @@ def fixTextClipboardMethods(klass):
     Adds virtual behavior to Copy/Cut/Paste/Undo/Redo methods, and their Can*
     counterparts, of the given class.
 
+    Methods that the class inherits from wxTextEntry are declared in it too.
+    When a virtual method is called on an instance created from Python, SIP
+    calls the implementation of the class that declares it, so without the
+    declaration overrides such as the one that handles multi-line
+    wxTextCtrls would be skipped.
+
     :param ClassDef klass: The class to modify.
     """
+    missing = []
     for name in ('Cut', 'Copy', 'Paste', 'Undo', 'Redo'):
-        for method in (name, "Can{}".format(name)):
+        for method, decl in ((name, 'virtual void {}();'),
+                             ('Can' + name, 'virtual bool {}() const;')):
             try:
                 klass.find(method).isVirtual = True
             except extractors.ExtractorError:
-                pass
+                missing.append(decl.format(method))
+    if missing:
+        klass.addItem(extractors.WigCode('\n'.join(missing)))
+
+
+def addContextManagerMethods(klass, exitBody='return False'):
+    """
+    Adds __enter__ and __exit__ methods to the class, so it can be used in a
+    with statement. __enter__ returns self and __exit__ runs exitBody, which
+    must not suppress exceptions. The type hints are only used in the stubs.
+
+    :param ClassDef klass: The class to modify.
+    :param str exitBody: The body of the __exit__ method.
+    """
+    klass.addPyMethod('__enter__', '(self)', 'return self',
+                      piArgsString='(self) -> Self')
+    klass.addPyMethod('__exit__', '(self, exc_type, exc_val, exc_tb)', exitBody,
+                      piArgsString='(self, exc_type: Optional[type[BaseException]], '
+                                   'exc_val: Optional[BaseException], '
+                                   'exc_tb: Optional[TracebackType]) -> None')
 
 
 def fixDialogProperty(klass):
@@ -781,6 +808,86 @@ def removeVirtuals(klass):
     for item in klass.allItems():
         if isinstance(item, extractors.MethodDef):
             item.isVirtual = item.isPureVirtual = False
+
+
+def _sipBuildResultArg(param):
+    """
+    Return the sipBuildResult format and arguments that pass a %MethodCode
+    parameter on to Python.
+    """
+    if param.type == 'int':
+        return 'i', param.name
+    typeName = param.type.replace('const ', '').strip(' &*')
+    if param.type.endswith('*'):
+        return 'D', f'{param.name}, sipType_{typeName}, NULL'
+    if param.type.startswith('const ') and param.type.endswith('&'):
+        return 'D', f'const_cast<{typeName}*>({param.name}), sipType_{typeName}, NULL'
+    raise extractors.ExtractorError(
+        f'No sipBuildResult format for {param.type} {param.name}')
+
+
+def cppOwnedItemCode(method, itemType, ctorArgs, call, userData=False, init=''):
+    """
+    Return %MethodCode for a method that would otherwise have wx create an
+    itemType object internally, which leaves a Python wrapper that SIP never
+    invalidates when wx deletes the object (see src/cppowned_ex.cpp.) Here
+    the object is created through its Python class with ctorArgs, and then
+    call, a C++ expression using it as newItem, hands it over to wx.
+
+    ctorArgs items are either names of the method's parameters or (format,
+    arguments) pairs for sipBuildResult. If userData is True the method's
+    userData parameter is given to the new object afterwards with
+    SetUserData(), or userData can be a (parameter, setter) pair. init is C++
+    code run on newItem before call.
+    """
+    if userData is True:
+        userData = ('userData', 'SetUserData')
+    params = {p.name: p for p in method.items}
+    fmt, args = '', ''
+    for arg in ctorArgs:
+        f, a = _sipBuildResultArg(params[arg]) if isinstance(arg, str) else arg
+        fmt += f
+        args += ', ' + a
+    lines = [
+        f'{itemType}* newItem = reinterpret_cast<{itemType}*>(wxPyCreateCppOwned(',
+        f'    sipType_{itemType}, sipBuildResult(NULL, "({fmt})"{args})));',
+        'if (newItem) {',
+    ]
+    if userData:
+        lines.append(f'    newItem->{userData[1]}({userData[0]});')
+    lines += ['    ' + line for line in init.splitlines()]
+    lines += [
+        '    Py_BEGIN_ALLOW_THREADS',
+        f'    sipRes = {call};',
+        '    Py_END_ALLOW_THREADS',
+        '    if (!sipRes)',
+        '        delete newItem;',
+        '}',
+    ]
+    if userData:
+        lines.append(f'else delete {userData[0]};')
+    lines.append('if (PyErr_Occurred()) sipIsErr = 1;')
+    return '\n'.join(lines) + '\n'
+
+
+def cppOwnedArgCode(method, argName, call):
+    """
+    Return %MethodCode for a method that takes ownership of its argName
+    parameter, an object that wx may delete later. Use it instead of a
+    /Transfer/ annotation so that the wrapper of an object created from Python
+    stays valid until wx deletes it (see src/cppowned_ex.cpp.)
+    """
+    param = [p for p in method.items if p.name == argName][0]
+    param.transfer = False
+    typeName = param.type.strip(' *')
+    return textwrap.dedent(f"""\
+        PyObject* wrapper = sipConvertFromType({argName}, sipType_{typeName}, NULL);
+        Py_BEGIN_ALLOW_THREADS
+        sipRes = {call};
+        Py_END_ALLOW_THREADS
+        wxPyTransferToCppOwner(wrapper, sipSelf, sipRes);
+        if (PyErr_Occurred()) sipIsErr = 1;
+        """)
 
 
 def addWindowVirtuals(klass):
@@ -818,7 +925,7 @@ def addWindowVirtuals(klass):
     ]
     if isWindows:
         # does not compile on GTK and macOS.
-        publicWindowVirtuals.append( ('CreateAccessible', 'wxAccessible* CreateAccessible()') )
+        publicWindowVirtuals.append( ('CreateAccessible', 'wxAccessible* CreateAccessible() /Factory/') )
 
     protectedWindowVirtuals = [
         ('ProcessEvent',              'bool ProcessEvent(wxEvent & event)'),
@@ -893,18 +1000,7 @@ def addSipConvertToSubClassCode(klass):
     """
     klass.addItem(extractors.WigCode("""\
     %ConvertToSubClassCode
-        const wxClassInfo* info   = sipCpp->GetClassInfo();
-        wxString           name   = info->GetClassName();
-        bool               exists = sipFindType(name.c_str()) != NULL;
-        while (info && !exists) {
-            info = info->GetBaseClass1();
-            name = info->GetClassName();
-            exists = sipFindType(name.c_str()) != NULL;
-        }
-        if (info)
-            sipType = sipFindType(name.c_str());
-        else
-            sipType = NULL;
+        sipType = wxPyFindSubClassType(sipCpp->GetClassInfo());
     %End
     """))
 
@@ -946,6 +1042,57 @@ def doCommonTweaks(module):
     ignoreAssignmentOperators(module)
     removeWxPrefixes(module)
     addAutoProperties(module)
+    fixPathParams(module)
+
+
+# wxString parameters with these names are file system paths.  Names like
+# 'name' or 'location' are too ambiguous, so use acceptPathLike() for them.
+PATH_PARAM_NAMES = {
+    'basepath', 'bookfile', 'defaultDir', 'defaultDirectory', 'defaultFile',
+    'defaultFilename', 'defaultPath', 'default_filename', 'default_name',
+    'default_path', 'dir', 'directory', 'dirname', 'file', 'fileName',
+    'filePath', 'filemask', 'filename', 'fullpathname', 'globalFilename',
+    'helpFile', 'htmlfile', 'iconFile', 'localFilename', 'path',
+    'richTextFile', 'setfilename', 'shortcutPath', 'tempDir',
+}
+
+# Methods whose 'path' parameters are wxConfig paths, not file system paths
+NON_PATH_METHODS = {'ReadCustomization', 'WriteCustomization'}
+
+
+def _isStringParam(param):
+    return param.type.replace(' ', '') in ('constwxString&', 'wxString')
+
+
+def acceptPathLike(func, *names):
+    """
+    Let the named wxString parameters of func and its overloads also accept
+    os.PathLike objects, like pathlib.Path.
+    """
+    found = set()
+    for f in func.all():
+        for param in f.items:
+            if param.name in names and _isStringParam(param):
+                param.type = 'const wxPyPathString &'
+                found.add(param.name)
+    missing = set(names) - found
+    if missing:
+        raise extractors.ExtractorError('No wxString parameter named {} in {}'.format(
+            ', '.join(sorted(missing)), func.name))
+
+
+def fixPathParams(module):
+    """
+    Let the wxString parameters named in PATH_PARAM_NAMES also accept
+    os.PathLike objects.
+    """
+    for item in module.allItems():
+        if (isinstance(item, extractors.FunctionDef) and
+                not isinstance(item, extractors.CppMethodDef) and
+                item.name not in NON_PATH_METHODS):
+            for param in item.items:
+                if param.name in PATH_PARAM_NAMES and _isStringParam(param):
+                    param.type = 'const wxPyPathString &'
 
 
 def changeTypeNames(module, oldName, newName, skipTypedef=False):
@@ -1014,7 +1161,7 @@ def getDocsGenerator():
 def runGenerators(module):
     module.updateModuleInfo()
     if '--typeinfo' in sys.argv:
-        # The first pass of build.py's etg command only needs this
+        # The first pass of build_wxpy.py's etg command only needs this
         typeinfo.writeScriptInfo(module, currentEtgScriptId())
         return
     checkForUnitTestModule(module)
@@ -1262,6 +1409,35 @@ def convertFourDoublesTemplate(CLASS):
 #---------------------------------------------------------------------------
 # Templates for creating wrappers for type-specific wxList and wxArray classes
 
+# A __getitem__ overload for slices, used in all of the templates below. It
+# gets each item with the class's integer __getitem__, so they're wrapped the
+# same way as when they're indexed one at a time.
+GETSLICE_METHOD = """\
+    SIP_PYLIST __getitem__(SIP_PYSLICE slice);
+    %MethodCode
+        Py_ssize_t start, stop, step;
+        Py_ssize_t size = PyObject_Size(sipSelf);
+        if (size < 0 || PySlice_Unpack(slice, &start, &stop, &step) < 0) {
+            sipError = sipErrorFail;
+        }
+        else {
+            Py_ssize_t count = PySlice_AdjustIndices(size, &start, &stop, step);
+            sipRes = PyList_New(count);
+            for (Py_ssize_t i = 0; sipRes && i < count; ++i) {
+                PyObject* index = PyLong_FromSsize_t(start + i * step);
+                PyObject* item = index ? PyObject_GetItem(sipSelf, index) : NULL;
+                Py_XDECREF(index);
+                if (!item)
+                    Py_CLEAR(sipRes);
+                else
+                    PyList_SET_ITEM(sipRes, i, item);
+            }
+            if (!sipRes)
+                sipError = sipErrorFail;
+        }
+    %End
+"""
+
 
 def wxListWrapperTemplate(ListClass, ItemClass, module, RealItemClass=None,
                           includeConvertToType=False, fakeListClassName=None,
@@ -1275,6 +1451,7 @@ def wxListWrapperTemplate(ListClass, ItemClass, module, RealItemClass=None,
     else:
         TypeDef = ""
 
+    getsliceMeth = GETSLICE_METHOD
     moduleName = module.module
     ListClass_pyName = removeWxPrefix(ListClass)
 
@@ -1351,6 +1528,7 @@ public:
         }}
     %End
 
+{getsliceMeth}
     int __contains__(const {ItemClass}* obj);
     %MethodCode
         sipRes = sipCpp->Member(({RealItemClass}*)obj);
@@ -1456,6 +1634,7 @@ del _{ListClass_pyName}___repr__
 
 
 def wxArrayWrapperTemplate(ArrayClass, ItemClass, module, itemIsPtr=False, getItemCopy=False):
+    getsliceMeth = GETSLICE_METHOD
     moduleName = module.module
     ArrayClass_pyName = removeWxPrefix(ArrayClass)
     itemRef = '*' if itemIsPtr else '&'
@@ -1510,6 +1689,7 @@ public:
 
     {getitemMeth}
 
+{getsliceMeth}
     int __contains__({ItemClass}{itemRef} obj);
     %MethodCode
         int idx = sipCpp->Index({itemDeref}obj, false);
@@ -1547,6 +1727,7 @@ del _{ArrayClass_pyName}___repr__
 
 
 def stdVectorWrapperTemplate(VectorClass, ItemClass, module, itemIsPtr=False, getItemCopy=False, typeHeaderHelper=""):
+    getsliceMeth = GETSLICE_METHOD
     moduleName = module.module
     VectorClass_pyName = removeWxPrefix(VectorClass)
     itemRef = '*' if itemIsPtr else '&'
@@ -1608,6 +1789,7 @@ public:
 
     {getitemMeth}
 
+{getsliceMeth}
     int __contains__({ItemClass}{itemRef} obj);
     %MethodCode
         auto it = std::find(sipCpp->begin(), sipCpp->end(), {itemDeref}obj);
@@ -1648,6 +1830,7 @@ del _{VectorClass_pyName}___repr__
 
 # Same as the above, but for use with  WX_DEFINE_ARRAY_PTR
 def wxArrayPtrWrapperTemplate(ArrayClass, ItemClass, module):
+    getsliceMeth = GETSLICE_METHOD
     moduleName = module.module
     ArrayClass_pyName = removeWxPrefix(ArrayClass)
 
@@ -1678,6 +1861,7 @@ public:
         }}
     %End
 
+{getsliceMeth}
     int __contains__({ItemClass}* obj);
     %MethodCode
         int idx = sipCpp->Index(obj, false);

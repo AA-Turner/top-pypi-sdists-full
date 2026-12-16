@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: tox-uv-bare
-Version: 1.39.2
+Version: 1.39.3
 Import-Name: tox_uv
 Summary: Integration of uv with tox (bare package, bring your own uv).
 Project-URL: Changelog, https://github.com/tox-dev/tox-uv/blob/main/CHANGELOG.md
@@ -78,6 +78,10 @@ tox --version # validate you are using the installed tox
 tox r -e py312 # will use uv
 tox --runner virtualenv r -e py312 # will use virtualenv+pip
 ```
+
+If your `install_command` calls `pip`, remove the override to use the default `uv pip install`. By default, `uv` creates
+environments without `pip`, so `python -m pip` can fail with `No module named pip`. If you need to keep the command, set
+[`uv_seed = true`](#uv_seed) in that tox environment.
 
 ### Require it from the project
 

@@ -928,7 +928,7 @@ def _registered_server(url: str, timeout_s: float) -> McpServer | None | object:
 
     headers = {"X-API-Key": config.api_key}
     with _http.new_client(timeout=timeout_s) as client:
-        listing = client.get(f"{config.endpoint}/api/v1/org/tool-servers", headers=headers)
+        listing = client.get(config.endpoints.url("GET", "/api/v1/org/tool-servers"), headers=headers)
         if listing.status_code == 404:
             return _NO_PLATFORM_REGISTRY
         listing.raise_for_status()
@@ -939,7 +939,7 @@ def _registered_server(url: str, timeout_s: float) -> McpServer | None | object:
         )
         if server is None:
             return None
-        detail = client.get(f"{config.endpoint}/api/v1/org/tool-servers/{server['id']}", headers=headers)
+        detail = client.get(config.endpoints.url("GET", f"/api/v1/org/tool-servers/{server['id']}"), headers=headers)
         detail.raise_for_status()
     answer = detail.json() or {}
     stated = answer.get("server") or server

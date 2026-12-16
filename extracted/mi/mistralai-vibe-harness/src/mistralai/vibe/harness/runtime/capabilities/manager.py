@@ -16,6 +16,7 @@ from ..errors import (
     UnboundCapabilityRouteError,
 )
 from ..logging import get_logger
+from ..model import has_unknown_fields, without_unknown_fields
 from .binding import RuntimeCapabilityBinder
 from .callbacks import namespace_kind
 from .handlers import LiveCapabilityBindings
@@ -211,9 +212,14 @@ class CapabilityManager:
         )
         route_tools = [*configuration.provided_tools, *prepared_mcp.tools]
 
-        # Check that tool namespaces are stable.
+        # Check that tool namespaces stay off `sessions` while enabled and remain stable.
+        sessions_reserved = base_config.settings.tools.sessions.mode == "enabled"
         namespace_owners = dict(previous.namespace_owners) if previous is not None else {}
         for tool in route_tools:
+            if sessions_reserved and tool.key.namespace == "sessions":
+                raise ToolNameCollisionError(
+                    "tool namespace 'sessions' is reserved for built-in tools"
+                )
             owner = namespace_owners.setdefault(tool.key.namespace, tool.namespace_owner)
             if owner != tool.namespace_owner:
                 raise ToolNameCollisionError(
@@ -229,7 +235,12 @@ class CapabilityManager:
             previous=previous.skill_snapshot if previous is not None else None,
         )
         skill_snapshot = prepared_skills.snapshot
-        core_skills = [*base_config.capabilities.skills, *skill_definitions(skill_snapshot)]
+        base_capabilities = (
+            without_unknown_fields(base_config.capabilities.model_copy(deep=True))
+            if has_unknown_fields(base_config.capabilities)
+            else base_config.capabilities
+        )
+        core_skills = [*base_capabilities.skills, *skill_definitions(skill_snapshot)]
         model_visible_tools = [*configuration.provided_tools, *prepared_mcp.model_visible_tools]
         all_core_tools = keeping_stored_tools_taking_objects(
             _build_core_tool_groups(
@@ -250,9 +261,9 @@ class CapabilityManager:
         skill_fingerprint = (
             core_protocol.skill_catalog_fingerprint(catalog_skills) if catalog_skills else None
         )
-        capabilities_without_hooks = base_config.capabilities.model_copy(
+        capabilities_without_hooks = base_capabilities.model_copy(
             update={
-                "tool_groups": [*base_config.capabilities.tool_groups, *core_tools],
+                "tool_groups": [*base_capabilities.tool_groups, *core_tools],
                 # A Session without a callback port cannot ask the user, so a signed-in
                 # connector offers no sign-in again; one still signed out needs the port.
                 "sign_in": prepared_connectors.sign_in
@@ -280,7 +291,7 @@ class CapabilityManager:
         core_capabilities = capabilities_without_hooks.model_copy(
             update={
                 "skills": core_skills,
-                "hook_bindings": [*base_config.capabilities.hook_bindings, *hook_bindings],
+                "hook_bindings": [*base_capabilities.hook_bindings, *hook_bindings],
             }
         )
         routes = {
@@ -390,16 +401,21 @@ class CapabilityManager:
         *,
         restore_skills: bool,
         tolerate_unbound: bool = False,
+        pending_action_ids: frozenset[str] = frozenset(),
     ) -> PreparedCapabilities:
         """Rebind one pinned snapshot and rehydrate its skill files when required.
 
         A route with no handler in this build is refused with ``UnboundCapabilityRouteError``,
-        or, with ``tolerate_unbound``, bound to a stand-in (see
-        ``RuntimeCapabilityBinder.build_live_bindings``).
+        or, with ``tolerate_unbound``, bound to a stand-in that refuses the pre-tool-call
+        Hook calls in ``pending_action_ids`` (see ``RuntimeCapabilityBinder.build_live_bindings``).
         """
 
         try:
-            prepared = self._bind(materialization, tolerate_unbound=tolerate_unbound)
+            prepared = self._bind(
+                materialization,
+                tolerate_unbound=tolerate_unbound,
+                pending_action_ids=pending_action_ids,
+            )
         except UnboundCapabilityRouteError as error:
             raise UnboundCapabilityRouteError(error.binding_id, saved=True) from None
         try:
@@ -414,7 +430,11 @@ class CapabilityManager:
         return prepared
 
     def _bind(
-        self, materialization: SessionMaterialization, *, tolerate_unbound: bool = False
+        self,
+        materialization: SessionMaterialization,
+        *,
+        tolerate_unbound: bool = False,
+        pending_action_ids: frozenset[str] = frozenset(),
     ) -> PreparedCapabilities:
         connector_snapshots = [
             snapshot
@@ -436,6 +456,7 @@ class CapabilityManager:
             materialization,
             prepared_callable_adapters=callable_adapters,
             tolerate_unbound=tolerate_unbound,
+            pending_action_ids=pending_action_ids,
         )
         sign_in_handler = (
             build_sign_in_handler(
@@ -779,7 +800,7 @@ def _build_core_hook_bindings(
             selected: list[core_protocol.HarnessHookToolKey] = []
             for name in hook.matcher.tool_names:
                 matches = by_name.get(name, [])
-                if not matches and name in core_protocol.RUNTIME_BUILTIN_TOOL_NAMES:
+                if not matches and name in core_protocol.ALWAYS_RESERVED_RUNTIME_BUILTIN_TOOL_NAMES:
                     # The Session does not expose this built-in, so the hook cannot see it.
                     continue
                 if not matches:

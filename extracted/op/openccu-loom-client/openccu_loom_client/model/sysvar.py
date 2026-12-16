@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 from openccu_loom_client.wire.rest import SysvarSummary
@@ -70,6 +71,30 @@ class Sysvar:
     def is_observed(self) -> bool:
         """Return whether the daemon streams updates for this sysvar."""
         return self._summary.observed
+
+    @property
+    def last_changed_at(self) -> datetime | None:
+        """
+        Return when the value last changed (UTC).
+
+        The daemon persists it across restarts. A change made while the
+        daemon was not observing carries the CCU's last write of the
+        variable when the CCU reports one (api 21.3.1), else the daemon's
+        first observation after its restart; either is no earlier than the
+        change. ``None`` before the first observation, and always on a
+        daemon older than api 21.3.0.
+        """
+        return self._summary.last_changed_at
+
+    @property
+    def last_seen_at(self) -> datetime | None:
+        """
+        Return when the daemon last observed the value, a repeat included (UTC).
+
+        ``None`` before the first observation, and always on a daemon older
+        than api 21.3.0.
+        """
+        return self._summary.last_seen_at
 
     # ---- device attachment ----
 

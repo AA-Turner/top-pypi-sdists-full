@@ -52,19 +52,41 @@ const PHASE_COUNT: usize = PHASES.len() + STORE_PHASES.len();
 pub(crate) const LIST_PHASE_METRIC: &str = "lazy_id_list_load.list_phase_ms";
 pub(crate) const STORE_PHASE_METRIC: &str = "lazy_id_list_load.store_phase_ms";
 
+#[derive(Clone, Copy, Default)]
+struct LoadTimings {
+    phases: [Option<Duration>; PHASE_COUNT],
+    response_format: Option<&'static str>,
+}
+
 tokio::task_local! {
     // One context per actual singleflight owner, shared only with its workers.
-    // The mutex protects duration additions, never SDK work or observer delivery.
-    static TIMINGS_CONTEXT: Arc<Mutex<[Option<Duration>; PHASE_COUNT]>>;
+    // The mutex protects measurements, never SDK work or observer delivery.
+    static TIMINGS_CONTEXT: Arc<Mutex<LoadTimings>>;
 }
+
+/// Label the received representation, not the requested format or local storage.
+/// Timings accumulate across retries, so an EF-to-raw fallback is a mixed load.
+pub(crate) fn record_response_format(prebuilt_ef: bool) {
+    let format = if prebuilt_ef { "prebuilt_ef" } else { "raw" };
+    let _ = TIMINGS_CONTEXT.try_with(|timings| {
+        let mut timings = timings.lock();
+        timings.response_format = Some(match timings.response_format {
+            None => format,
+            Some(previous) if previous == format => format,
+            Some(_) => "mixed",
+        });
+    });
+}
+
 pub(crate) fn start_phase() -> Option<Instant> {
     TIMINGS_CONTEXT.try_with(|_| Instant::now()).ok()
 }
 pub(crate) fn end_phase(phase: Phase, started: Option<Instant>) {
     if let Some(started) = started {
         let elapsed = started.elapsed();
-        let _ = TIMINGS_CONTEXT
-            .try_with(|t| *t.lock()[phase as usize].get_or_insert(Duration::ZERO) += elapsed);
+        let _ = TIMINGS_CONTEXT.try_with(|t| {
+            *t.lock().phases[phase as usize].get_or_insert(Duration::ZERO) += elapsed
+        });
     }
 }
 pub(crate) fn measure<T>(phase: Phase, operation: impl FnOnce() -> T) -> T {
@@ -96,6 +118,7 @@ pub(crate) fn with_current_timings<T>(
 pub struct IdListLoadSummary {
     name: String,
     outcome: &'static str,
+    response_format: &'static str,
     total: Duration,
     phases: [Option<Duration>; PHASE_COUNT],
 }
@@ -110,6 +133,7 @@ impl IdListLoadSummary {
             ("list_name".into(), self.name.clone()),
             ("mode".into(), "lazy".into()),
             ("outcome".into(), self.outcome.into()),
+            ("response_format".into(), self.response_format.into()),
         ]);
         let mut phase_metric = |metric: &'static str, phase: &str, elapsed: Duration| {
             tags.insert("phase".into(), phase.into());
@@ -152,17 +176,19 @@ pub(crate) async fn time_list_load(
         return load.await.map(|_| ());
     }
     let started = Instant::now();
-    let timings = Arc::new(Mutex::new([None; PHASE_COUNT]));
+    let timings = Arc::new(Mutex::new(LoadTimings::default()));
     let result = TIMINGS_CONTEXT.scope(Arc::clone(&timings), load).await;
     let total = started.elapsed();
     if !matches!(result, Ok(false)) {
+        let timings = *timings.lock();
         // One compact message, no per-phase allocation/queueing on the load path.
         // try_log never invokes a scoped observer or synchronous log provider.
         ops.try_log(OpsStatsEvent::IdListLoad(Arc::new(IdListLoadSummary {
             name: name.to_owned(),
             outcome: if result.is_ok() { "success" } else { "error" },
+            response_format: timings.response_format.unwrap_or("unknown"),
             total,
-            phases: *timings.lock(),
+            phases: timings.phases,
         })));
     }
     result.map(|_| ())

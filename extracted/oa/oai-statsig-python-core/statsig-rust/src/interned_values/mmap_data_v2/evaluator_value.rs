@@ -102,3 +102,16 @@ impl From<EvaluatorValueType> for MmapEvaluatorValueType {
         }
     }
 }
+
+impl ArchivedMmapEvaluatorValueType {
+    pub(crate) fn to_native(&self) -> EvaluatorValueType {
+        match self {
+            Self::Null => EvaluatorValueType::Null,
+            Self::Bool => EvaluatorValueType::Bool,
+            Self::Number => EvaluatorValueType::Number,
+            Self::String => EvaluatorValueType::String,
+            Self::Array => EvaluatorValueType::Array,
+            Self::Object => EvaluatorValueType::Object,
+        }
+    }
+}

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
-from typing import Any, AsyncIterator, Literal, Optional
+from typing import Any, AsyncIterator, Literal, Optional, Union
 
 from g4f import debug
 from g4f.providers.response import JsonConversation, Reasoning
@@ -43,7 +43,7 @@ DEEPSEEK_METADATA_FRAGMENT_TYPES = {
 }
 
 
-async def iter_deepseek_sse(response) -> AsyncIterator[tuple[str, Any]]:
+async def iter_deepseek_sse(response: Any) -> AsyncIterator[tuple[str, Any]]:
     """Parse DeepSeek SSE frames without losing their ``event`` field."""
     event_type = "message"
     data_lines: list[str] = []
@@ -131,7 +131,7 @@ class _DeepSeekStreamState:
         return content
 
 
-def _fragment_kind(fragment: dict) -> Optional[str]:
+def _fragment_kind(fragment: dict[str, Any]) -> Optional[str]:
     fragment_type = str(fragment.get("type", "")).upper()
     if not fragment_type:
         return "response"
@@ -142,7 +142,7 @@ def _fragment_kind(fragment: dict) -> Optional[str]:
     return None
 
 
-def _stream_output(kind: str, content: str):
+def _stream_output(kind: str, content: str) -> Union[str, Reasoning, None]:
     if not content:
         return None
     return Reasoning(content) if kind == "reasoning" else content
@@ -201,7 +201,7 @@ def _record_response_message_id(
 ) -> None:
     if message_id is not None:
         state.message_id = message_id
-        conversation.parent_message_id = message_id
+        setattr(conversation, "parent_message_id", message_id)
 
 
 def _record_stream_status(
@@ -249,11 +249,11 @@ def _stream_log_value(value: Any) -> str:
 
 
 def _process_fragments(
-        fragments: list,
+        fragments: list[Any],
         state: _DeepSeekStreamState,
         *,
         snapshot: bool,
-) -> list:
+) -> list[Any]:
     chunks = []
     content_by_kind = {"reasoning": "", "response": ""}
     kind_order = []
@@ -297,7 +297,7 @@ def _process_stream_payload(
         payload: Any,
         state: _DeepSeekStreamState,
         conversation: JsonConversation,
-) -> list:
+) -> list[Any]:
     """Apply one DeepSeek message event and return newly visible output chunks."""
     if not isinstance(payload, dict):
         return []
@@ -351,6 +351,7 @@ def _process_stream_payload(
     )
     if (
             fragment_index is not None
+            and isinstance(path, str)
             and path.count("/") == 2
             and operation in {"SET", "APPEND"}
             and isinstance(value, dict)
@@ -426,7 +427,7 @@ def _process_full_message(
         biz_data: Any,
         state: _DeepSeekStreamState,
         conversation: JsonConversation,
-) -> list:
+) -> list[Any]:
     """Convert a non-SSE full-message response into normal provider chunks."""
     if not isinstance(biz_data, dict):
         raise RuntimeError("DeepSeek resume returned an invalid full message")

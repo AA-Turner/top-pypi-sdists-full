@@ -15,7 +15,7 @@ import torch
 import torch.nn.functional as torch_f
 from numpy.typing import NDArray
 
-from albucore._float_cast import _cast_float_numpy, _half_is_finite
+from albucore._float_cast import _cast_float_numpy
 from albucore._types import ArrayT, TensorImageLayout
 from albucore.affine3d import warp_affine3d
 from albucore.filter3d import gaussian_blur3d
@@ -38,6 +38,8 @@ from albucore.utils import (
 )
 
 # Interpolations that require chunking for >4ch (CI: _src.channels() <= 4)
+# upstream: opencv/opencv#26962 (open; PR #30652 open): drop CUBIC/LANCZOS4 once a release ships #30652;
+# INTER_LINEAR_EXACT stays (opencv/opencv#26961 closed, warps documented as unsupported).
 _INTERP_NEEDS_CHUNK = {cv2.INTER_CUBIC, cv2.INTER_LANCZOS4, cv2.INTER_LINEAR_EXACT}
 # Single-channel nearest H/W shrink with a depth change: the per-slice OpenCV route is faster for smaller volumes.
 _RESIZE3D_NEAREST_TAKE_SINGLE_CHANNEL_MIN_ELEMENTS = 1_048_576
@@ -49,6 +51,7 @@ _RESIZE3D_DEPTH_ONE_MIN_ELEMENTS = 4_096
 # cv2.remap accepts destination sides below SHRT_MAX only.
 _MAX_REMAP_DST_SIDE = 32_766
 # remap does not support INTER_LINEAR_EXACT; only CUBIC/LANCZOS4 need chunking
+# upstream: opencv/opencv#26962 (open; PR #30652 open): remove when a release ships #30652 (remap above 4 channels).
 _REMAP_INTERP_NEEDS_CHUNK = {cv2.INTER_CUBIC, cv2.INTER_LANCZOS4}
 _RESIZE_TENSOR_FLOAT16_LINEAR_MIN_ELEMENTS = 16_384
 _RESIZE_TENSOR_FLOAT16_NEAREST_MIN_ELEMENTS = 61_440
@@ -107,6 +110,7 @@ def flip_volume(
         return np.flip(volume, axis=axes)
     if volume.dtype == torch.float16 and volume.is_contiguous():
         dims = (axes,) if isinstance(axes, int) else axes
+        # upstream: pytorch/pytorch#209551 (open): remove when native float16 flip ties int16.
         return torch.flip(volume.view(torch.int16), dims=dims).view(torch.float16)
     return torch.flip(volume, dims=(axes,) if isinstance(axes, int) else axes)
 
@@ -179,10 +183,13 @@ def rot90_volume(
     if isinstance(volume, np.ndarray):
         return np.rot90(volume, k, axes=axes)
     if volume.dtype == torch.float16 and volume.is_contiguous():
+        # upstream: pytorch/pytorch#209551 (open): remove when native float16 flip, which rot90 reduces to, ties int16.
         return torch.rot90(volume.view(torch.int16), k, dims=axes).view(torch.float16)
     return torch.rot90(volume, k, dims=axes)
 
 
+# upstream: opencv/opencv#22283 (open; PR #30658 open): when #30658 ships, remove only the `None` return for per-channel
+# values above 4; keep the normalization.
 def _border_value_for_cv2(
     value: object,
 ) -> float | tuple[float, ...] | None:
@@ -217,6 +224,8 @@ def _border_value_for_cv2(
     return None
 
 
+# upstream: opencv/opencv#22283 (PR #30658 open): only its `None` result goes away with #30658; keep the
+# transparent-border short-circuit.
 def _border_value_for_chunks(value: object, border_mode: int) -> float | tuple[float, ...] | None:
     """Like ``_border_value_for_cv2``, but transparent borders never read the value, so they never split channels."""
     if value is None or border_mode == cv2.BORDER_TRANSPARENT:
@@ -224,6 +233,8 @@ def _border_value_for_chunks(value: object, border_mode: int) -> float | tuple[f
     return _border_value_for_cv2(value)
 
 
+# upstream: opencv/opencv#22283 (open; PR #30658 open): remove the per-channel borderValue chunking when #30658 ships;
+# keep chunking above _MAX_OPENCV_CHANNELS.
 def _apply_in_chunks(
     img: NDArray[np.uint8] | NDArray[np.float16] | NDArray[np.float32],
     channel_values: np.ndarray,
@@ -270,6 +281,8 @@ def _apply_in_chunks(
     return cast("np.ndarray", result)
 
 
+# upstream: opencv/opencv#22283 (open; PR #30658 open): remove the per-channel borderValue chunking when #30658 ships;
+# keep chunking above _MAX_OPENCV_CHANNELS.
 def _warp_affine_chunked(
     img: NDArray[np.uint8] | NDArray[np.float16] | NDArray[np.float32],
     m: np.ndarray,
@@ -308,6 +321,8 @@ def _convert_border_values(values: object, dtype: np.dtype) -> np.ndarray:
         return channel_values.astype(np.float32).astype(dtype)
 
 
+# upstream: opencv/opencv#30459 (open; PR #30470 open; perspective half: PR #31527 merged 2026-12-11, unreleased on
+# main): remove when a release ships both.
 def _warp_nearest_view_dtype(dtype: np.dtype, channels: int) -> np.dtype | None:
     """Return the dtype whose 1, 3 or 4 channel view holds one whole pixel, if any.
 
@@ -324,6 +339,8 @@ def _warp_nearest_view_dtype(dtype: np.dtype, channels: int) -> np.dtype | None:
     return None
 
 
+# upstream: opencv/opencv#30459 (open; PR #30470 open; perspective half: PR #31527 merged 2026-12-11, unreleased on
+# main): remove when a release ships both.
 def _warp_nearest_kernel(
     perspective: bool,
     src: np.ndarray,
@@ -343,7 +360,8 @@ def _warp_nearest_kernel(
         warp(src.astype(np.uint16), matrix, dsize, dst=wide, **options)
         np.copyto(dst, wide, casting="unsafe")
         return
-    # OpenCV #30966: IPP rounds FP32 single-channel nearest perspective ties differently.
+    # upstream: opencv/opencv#30967 (merged 2026-11-20, unreleased on main after 5.1.0): remove the IPP toggle in the
+    # first release after 5.1.0 that contains #30967 (fixes #30966).
     if (
         perspective
         and src.dtype == np.float32
@@ -450,7 +468,12 @@ def _warp_nearest(
     # Pixel views need adjacent channels, and OpenCV also needs adjacent pixels in its output.
     source = img if img.strides[-1] == img.itemsize else np.ascontiguousarray(img)
     dense = result.strides[1:] == (channels * result.itemsize, result.itemsize)
-    target = result if dense else np.ascontiguousarray(result)
+    if dense:
+        target = result
+    elif border_mode == cv2.BORDER_TRANSPARENT:
+        target = np.ascontiguousarray(result)
+    else:
+        target = np.empty_like(result, order="C")
     if img.dtype == np.float16:
         _warp_nearest_into(
             perspective,
@@ -471,7 +494,7 @@ def _warp_nearest(
 
 def _float16_nearest_integer_source(img: NDArray[np.float16]) -> np.ndarray | None:
     channels = img.shape[-1]
-    if channels == 9 and channels * 2 <= _MAX_OPENCV_CHANNELS:
+    if channels == 2 or (channels == 9 and channels * 2 <= _MAX_OPENCV_CHANNELS):
         return img.view(np.uint8).reshape(*img.shape[:2], channels * 2)
     if channels in (1, 3) and channels <= _MAX_OPENCV_CHANNELS:
         return img.view(np.uint16)
@@ -488,11 +511,7 @@ def _warp_affine_float16(
     dst: NDArray[np.uint8] | NDArray[np.float16] | NDArray[np.float32] | None,
 ) -> NDArray[np.uint8] | NDArray[np.float16] | NDArray[np.float32]:
     wide_result = warp_affine(_cast_float_numpy(img, np.float32), m, dsize, flags, border_mode, border_value)
-    result = _cast_float_numpy(wide_result, np.float16)
-    if dst is None:
-        return result
-    np.copyto(dst, result)
-    return dst
+    return _cast_float_numpy(wide_result, np.float16, out=cast("NDArray[np.float16] | None", dst))
 
 
 @overload
@@ -750,11 +769,7 @@ def warp_perspective(
             border_mode,
             border_value,
         )
-        restored = _cast_float_numpy(wide_result, np.float16)
-        if dst is None:
-            return restored
-        np.copyto(dst, restored)
-        return dst
+        return _cast_float_numpy(wide_result, np.float16, out=cast("NDArray[np.float16] | None", dst))
 
     if img.shape[-1] == 1 and dst is None and dsize[0] > 0 and dsize[1] > 0:
         dst = np.empty((dsize[1], dsize[0], 1), dtype=img.dtype)
@@ -1040,6 +1055,21 @@ def _remap_chunked(
     )
 
 
+def _is_positive_zero_border_value(
+    border_value: float | tuple[float, ...] | np.ndarray | None,
+) -> bool:
+    if border_value is None:
+        return True
+    if isinstance(border_value, (int, float, np.integer, np.floating)) and not isinstance(border_value, bool):
+        return border_value == 0 and not bool(np.signbit(np.float64(border_value)))
+    values = np.asarray(border_value)
+    return (
+        values.size > 0
+        and bool(np.all(values == 0))
+        and not bool(np.any(np.signbit(values.astype(np.float64, copy=False))))
+    )
+
+
 def _remap_float16_nearest(
     img: NDArray[np.float16],
     map_x: np.ndarray,
@@ -1055,8 +1085,15 @@ def _remap_float16_nearest(
         or not map_y.flags.c_contiguous
         or interpolation != cv2.INTER_NEAREST
         or border_mode != cv2.BORDER_CONSTANT
-        or border_value is not None
-        or dst is not None
+        or not _is_positive_zero_border_value(border_value)
+    ):
+        return None
+    if dst is not None and (
+        not dst.flags.c_contiguous
+        or dst is img
+        or np.shares_memory(dst, img)
+        or dst.shape[:2] != map_x.shape[:2]
+        or dst.shape[-1] != img.shape[-1]
     ):
         return None
 
@@ -1064,7 +1101,10 @@ def _remap_float16_nearest(
     if source is None:
         return None
 
-    destination = np.empty((*map_x.shape[:2], source.shape[-1]), dtype=source.dtype)
+    if dst is not None:
+        destination = dst.view(source.dtype).reshape(*map_x.shape[:2], source.shape[-1])
+    else:
+        destination = np.empty((*map_x.shape[:2], source.shape[-1]), dtype=source.dtype)
     remap_map_x, _ = cv2.convertMaps(map_x, map_y, cv2.CV_16SC2, nninterpolation=True)
     result = cv2.remap(
         source,
@@ -1075,7 +1115,12 @@ def _remap_float16_nearest(
         borderValue=0,
         dst=destination,
     )
-    return cast("NDArray[np.uint8] | NDArray[np.float16] | NDArray[np.float32]", result.view(np.float16))
+    if dst is not None:
+        return dst
+    return cast(
+        "NDArray[np.uint8] | NDArray[np.float16] | NDArray[np.float32]",
+        result.view(np.float16).reshape(*map_x.shape[:2], img.shape[-1]),
+    )
 
 
 # For these borders OpenCV's 1-2 channel uint8 kernels round float nearest maps half up; 3+ channels round half to even.
@@ -1120,18 +1165,14 @@ def _remap_float16(
     if nearest_result is not None:
         return nearest_result
     wide_result = remap(
-        _cast_float_numpy(img, np.float32),
+        _cast_float_numpy(img, np.float32, vector_field=True),
         map_x,
         map_y,
         interpolation,
         border_mode,
         border_value,
     )
-    restored = _cast_float_numpy(wide_result, np.float16)
-    if dst is None:
-        return restored
-    np.copyto(dst, restored)
-    return dst
+    return _cast_float_numpy(wide_result, np.float16, out=cast("NDArray[np.float16] | None", dst), vector_field=True)
 
 
 @overload
@@ -1398,6 +1439,32 @@ def _resize_tensor_float16(
     return None
 
 
+_UINT8_LINEAR_HALF_STRIP_ROWS = 32
+
+
+def _resize_uint8_linear_half_strips(
+    img: NDArray[np.uint8],
+    dsize: tuple[int, int],
+) -> NDArray[np.uint8] | None:
+    """Pack high-channel uint8 planes in 32-row strips for exact 2x linear downsampling."""
+    if img.ndim != 3:
+        return None
+    height, width, channels = img.shape
+    if height <= 0 or width <= 0 or height % 2 != 0 or width % 2 != 0:
+        return None
+    out_width, out_height = width // 2, height // 2
+    if dsize != (out_width, out_height):
+        return None
+    output = np.empty((out_height, out_width, channels), dtype=np.uint8)
+    for y in range(0, height, _UINT8_LINEAR_HALF_STRIP_ROWS):
+        y_end = min(y + _UINT8_LINEAR_HALF_STRIP_ROWS, height)
+        rows = y_end - y
+        packed = np.ascontiguousarray(img[y:y_end].transpose(2, 0, 1)).reshape(channels * rows, width)
+        resized = cv2.resize(packed, (out_width, channels * (rows // 2)), interpolation=cv2.INTER_LINEAR)
+        output[y // 2 : y_end // 2] = resized.reshape(channels, rows // 2, out_width).transpose(1, 2, 0)
+    return output
+
+
 @overload
 def resize(
     img: ArrayT,
@@ -1463,26 +1530,36 @@ def resize(
 
     if img.shape[-1] > _MAX_OPENCV_CHANNELS:
         if img.dtype == np.uint8 and interpolation == cv2.INTER_LINEAR:
+            resolved_dsize = _resolve_resize_dsize(img.shape, dsize, fx, fy)
+            strip_result = _resize_uint8_linear_half_strips(cast("NDArray[np.uint8]", img), resolved_dsize)
+            if strip_result is not None:
+                return strip_result
+            # upstream: opencv/opencv#31627 (open; fix is PR #31547, open): serial uint8 linear accuracy at 1 and 4
+            # channels; then re-measure routes.
             # OpenCV's multi-channel uint8 linear kernels round differently from the single-channel one.
             return np.dstack(
                 [
-                    cv2.resize(img[..., channel], dsize, fx=fx, fy=fy, interpolation=interpolation)
+                    cv2.resize(img[..., channel], resolved_dsize, interpolation=interpolation)
                     for channel in range(img.shape[-1])
                 ],
             )
         return maybe_process_in_chunks(resize, dsize=dsize, fx=fx, fy=fy, interpolation=interpolation)(img)
 
+    dsize = _resolve_resize_dsize(img.shape, dsize, fx, fy)
+
     if img.dtype == np.float16:
         nearest_result = _resize_float16_nearest(img, dsize, fx, fy, interpolation)
         if nearest_result is not None:
             return nearest_result
+        # upstream: opencv/opencv#30216 (open; PR #30397 open): remove the float32 widening when the minimum OpenCV in
+        # pyproject.toml ships CV_16F resize.
         result = resize(_cast_float_numpy(img, np.float32), dsize, fx, fy, interpolation)
         return _cast_float_numpy(result, np.float16)
 
-    dsize = _resolve_resize_dsize(img.shape, dsize, fx, fy)
-
     num_channels = get_num_channels(img)
     is_downscale = dsize[0] < img.shape[1] or dsize[1] < img.shape[0]
+    # upstream: opencv/opencv#31026 (PR merged 2026-11-27, unreleased after 5.1.0): triggers on any downscale; confirm
+    # integer factors work, then remove.
     if num_channels > MAX_OPENCV_WORKING_CHANNELS and interpolation == cv2.INTER_AREA and is_downscale:
         return maybe_process_in_chunks(cv2.resize, dsize=dsize, fx=fx, fy=fy, interpolation=interpolation)(img)
 
@@ -1565,6 +1642,10 @@ def _can_resize3d_numpy_nearest_take(volume: np.ndarray, size: tuple[int, int, i
     if (new_height, new_width) == (height, width):
         return True
     if new_depth == depth:
+        if (new_height < height and new_width > width) or (new_height > height and new_width < width):
+            return bool(channels > 1)
+        if new_height > height and new_width > width:
+            return bool(channels > MAX_OPENCV_WORKING_CHANNELS)
         return False
     if new_height < height and new_width < width:
         return channels > 1 or volume.size >= _RESIZE3D_NEAREST_TAKE_SINGLE_CHANNEL_MIN_ELEMENTS
@@ -1616,7 +1697,10 @@ def _resize3d_numpy_linear_axis(volume: np.ndarray, axis: int, output_size: int)
     right_weight = (source_coordinates - source_floor.astype(np.float32)).reshape(weight_shape)
     left_values = np.take(volume, left, axis=axis)
     right_values = np.take(volume, right, axis=axis)
-    return cast("np.ndarray", left_values * (np.float32(1.0) - right_weight) + right_values * right_weight)
+    np.multiply(left_values, np.float32(1.0) - right_weight, out=left_values)
+    np.multiply(right_values, right_weight, out=right_values)
+    np.add(left_values, right_values, out=left_values)
+    return cast("np.ndarray", left_values)
 
 
 def _resize3d_numpy_linear_three_pass(volume: np.ndarray, size: tuple[int, int, int]) -> np.ndarray:
@@ -1642,10 +1726,7 @@ def _resize3d_numpy_linear_depth_one(volume: np.ndarray, size: tuple[int, int, i
     upper = min(lower + 1, depth - 1)
     right_weight = source_z - np.float32(lower)
 
-    source = volume
-    if volume.dtype == np.float16 and np.geterr()["invalid"] != "ignore" and not _half_is_finite(volume):
-        source = _cast_float_numpy(volume, np.float32)
-    working = _cast_float_numpy(source[lower : upper + 1], np.float32)
+    working = _cast_float_numpy(volume[lower : upper + 1], np.float32)
     result = np.multiply(working[:1], np.float32(1.0) - right_weight, order="C")
     result += working[-1:] * right_weight
     for axis in (1, 2):
@@ -1697,6 +1778,7 @@ def _resize3d_numpy_per_slice(
     return result
 
 
+# upstream: pytorch/pytorch#191896 (open): remove the antialias exclusion when 5D trilinear supports antialias.
 def _can_resize3d_numpy_torch(volume: np.ndarray, interpolation: int, antialias: bool) -> bool:
     """Check that a NumPy volume can share CPU storage with Torch without an input repair copy."""
     return (
@@ -1937,6 +2019,8 @@ def _resize3d_torch_cpu(
             result = torch_f.interpolate(volume.unsqueeze(0), size=size, mode="nearest")
             return result.squeeze(0)
 
+        # upstream: pytorch/pytorch#191907 (open; PR #193017 closed unmerged): remove the uint8 widening when CPU
+        # trilinear accepts uint8.
         working_volume = volume if volume.dtype in (torch.float16, torch.float32) else volume.to(torch.float32)
         result = torch_f.interpolate(working_volume.unsqueeze(0), size=size, mode="trilinear", align_corners=False)
         if volume.dtype == torch.uint8:
@@ -2015,6 +2099,8 @@ def resize3d(
         ):
             return _resize3d_numpy_linear_depth_one(volume, size)
         if volume.dtype == np.float16:
+            if interpolation == cv2.INTER_NEAREST and not antialias:
+                return _resize3d_numpy(volume.view(np.uint16), size, interpolation, antialias).view(np.float16)
             float32_volume = _cast_float_numpy(volume, np.float32)
             result = _resize3d_numpy(float32_volume, size, interpolation, antialias)
             return _cast_float_numpy(result, np.float16)

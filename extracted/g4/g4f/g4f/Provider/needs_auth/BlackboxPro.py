@@ -6,7 +6,7 @@ import json
 import random
 import string
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 from datetime import datetime
 
 from ...typing import AsyncResult, Messages, MediaListType
@@ -14,7 +14,7 @@ from ...requests.raise_for_status import raise_for_status
 from ..base_provider import AsyncGeneratorProvider, ProviderModelMixin
 from ..openai.har_file import get_har_files
 from ...image import to_data_uri
-from ...cookies import get_cookies_dir
+from ...cookies import get_cache_path
 from ..helper import format_media_prompt, render_messages
 from ...providers.response import JsonConversation, ImageResponse
 from ...tools.media import merge_media
@@ -24,11 +24,11 @@ from ... import debug
 
 
 class Conversation(JsonConversation):
-    validated_value: str = None
-    chat_id: str = None
+    validated_value: Optional[str] = None
+    chat_id: Optional[str] = None
     message_history: Messages = []
 
-    def __init__(self, model: str):
+    def __init__(self, model: str) -> None:
         self.model = model
 
 
@@ -2357,12 +2357,12 @@ class BlackboxPro(AsyncGeneratorProvider, ProviderModelMixin):
         "DeepSeek-V3",
     ]
     fallback_models = [default_model]
-    models = fallback_models + [model.get("value") for model in models]
+    models = fallback_models + [str(model.get("value")) for model in models]
 
     session_data = None  # Class variable to store session data
 
     @classmethod
-    async def get_models_async(cls) -> list:
+    async def get_models_async(cls) -> list[Any]:
         """
         Asynchronous version of get_models that checks subscription status.
         Returns a list of available models based on subscription status.
@@ -2384,9 +2384,9 @@ class BlackboxPro(AsyncGeneratorProvider, ProviderModelMixin):
             subscription = await cls.check_subscription(session_data["user"]["email"])
             if subscription["status"] == "PREMIUM":
                 debug.log(
-                    f"BlackboxPro: Returning premium model list with {len(cls._all_models)} models"
+                    f"BlackboxPro: Returning premium model list with {len(cls.models)} models"
                 )
-                return cls._all_models
+                return cls.models
 
         # For free accounts - return free models
         debug.log(
@@ -2395,7 +2395,7 @@ class BlackboxPro(AsyncGeneratorProvider, ProviderModelMixin):
         return cls.fallback_models
 
     @classmethod
-    def get_models(cls, **kwargs) -> list:
+    def get_models(cls, **kwargs: Any) -> list[Any]:
         """
         Returns a list of available models based on authorization status.
         Authorized users get the full list of models.
@@ -2421,9 +2421,9 @@ class BlackboxPro(AsyncGeneratorProvider, ProviderModelMixin):
         if has_premium_access:
             # For premium users - all models
             debug.log(
-                f"BlackboxPro: Returning premium model list with {len(cls._all_models)} models"
+                f"BlackboxPro: Returning premium model list with {len(cls.models)} models"
             )
-            return cls._all_models
+            return cls.models
 
         # For free accounts - return free models
         debug.log(
@@ -2432,7 +2432,7 @@ class BlackboxPro(AsyncGeneratorProvider, ProviderModelMixin):
         return cls.fallback_models
 
     @classmethod
-    async def check_subscription(cls, email: str) -> dict:
+    async def check_subscription(cls, email: str) -> dict[str, Any]:
         """
         Check subscription status for a given email using the Blackbox API.
 
@@ -2519,7 +2519,7 @@ class BlackboxPro(AsyncGeneratorProvider, ProviderModelMixin):
             return False
 
     @classmethod
-    def _find_session_in_har_files(cls) -> Optional[dict]:
+    def _find_session_in_har_files(cls) -> Optional[dict[str, Any]]:
         """
         Search for valid session data in HAR files.
 
@@ -2581,20 +2581,20 @@ class BlackboxPro(AsyncGeneratorProvider, ProviderModelMixin):
             pass
         except Exception as e:
             debug.log(f"BlackboxPro: Error searching HAR files: {e}")
-            return None
+        return None
 
     @classmethod
     async def fetch_validated(
         cls, url: str = "https://www.blackbox.ai", force_refresh: bool = False
     ) -> Optional[str]:
-        cache_file = Path(get_cookies_dir()) / "blackbox.json"
+        cache_file = Path(get_cache_path("blackbox.json"))
 
         if not force_refresh and cache_file.exists():
             try:
                 with open(cache_file, "r") as f:
                     data = json.load(f)
                     if data.get("validated_value"):
-                        return data["validated_value"]
+                        return str(data["validated_value"])
             except Exception as e:
                 debug.log(f"BlackboxPro: Error reading cache: {e}")
 
@@ -2654,15 +2654,15 @@ class BlackboxPro(AsyncGeneratorProvider, ProviderModelMixin):
         cls,
         model: str,
         messages: Messages,
-        prompt: str = None,
-        proxy: str = None,
-        media: MediaListType = None,
-        top_p: float = None,
-        temperature: float = None,
+        prompt: Optional[str] = None,
+        proxy: Optional[str] = None,
+        media: Optional[MediaListType] = None,
+        top_p: Optional[float] = None,
+        temperature: Optional[float] = None,
         max_tokens: int = 1024,
-        conversation: Conversation = None,
+        conversation: Optional[Conversation] = None,
         return_conversation: bool = True,
-        **kwargs,
+        **kwargs: Any,
     ) -> AsyncResult:
         model = cls.get_model(model)
         headers = {
@@ -2694,7 +2694,7 @@ class BlackboxPro(AsyncGeneratorProvider, ProviderModelMixin):
                 }
                 current_messages.append(current_msg)
 
-            media = list(merge_media(media, messages))
+            media = list(merge_media(media or [], messages))
             if media:
                 current_messages[-1]["data"] = {
                     "imagesData": [

@@ -154,6 +154,11 @@ impl HarnessEngine {
     }
 
     #[cfg(feature = "python-binding")]
+    pub(crate) fn offers_tool_discovery(&self, handle: SessionHandle) -> Result<bool, String> {
+        self.with_session(handle, |session| session.offers_tool_discovery())
+    }
+
+    #[cfg(feature = "python-binding")]
     pub(crate) fn direct_tool_keys(
         &self,
         handle: SessionHandle,
@@ -268,6 +273,7 @@ mod tests {
                     model_facts: crate::core::testing::test_model_facts(),
                     compaction_model_input_modalities: None,
                     compaction_model_window: None,
+                    compaction_model_max_images: None,
                     instructions: Default::default(),
                     catalogs: Default::default(),
                 },
@@ -281,6 +287,7 @@ mod tests {
                         max_operations: 1024,
                         max_elapsed_ms: 60_000,
                         max_sleep_ms: 30_000,
+                        max_round_ms: None,
                     },
                     large_output: crate::core::LargeOutputPolicy::Disabled,
                     subagents: SubagentMode::enabled(),
@@ -290,6 +297,7 @@ mod tests {
                     command_environment: CommandEnvironment::Unix,
                     bash_timeout: None,
                     bash: Default::default(),
+                    sessions: Default::default(),
                     permissions: None,
                 },
                 prompts: Default::default(),

@@ -18,7 +18,7 @@ fn ef_canonical_count_limit() {
 fn ef_sparse_canonical_partition_avoids_full_rank_reservation() {
     let mut keys: Vec<_> = (0..1024u64).map(u64::to_le_bytes).collect();
     keys.push(*b"AAAAAAAA");
-    let (_, ranks) = elias_fano::Ef::prepare(&mut keys).unwrap().unwrap();
+    let (_, ranks) = split_canonical_keys(&mut keys).unwrap().unwrap();
     assert_eq!(ranks, [0u64.to_ne_bytes()]);
     assert!(ranks.capacity() < 1024);
 }
@@ -50,7 +50,7 @@ fn ef_base_handles_skew_bounds_arbitrary_strings_and_borrowed_iteration() {
         "a4de7ec4d8e0e967cf6658a50b0fdd9c1d7f1769d1facd5d6a2223d75bce5d74"
     );
     let m = IdListImage::open(f.path(), &[7; 32], "mixed").unwrap();
-    let heap = IdListImage::build_heap(&[7; 32], "mixed", &ids).unwrap();
+    let heap = IdListImage::build_heap(&[7; 32], "mixed", ids.collect_image_keys()).unwrap();
     assert!(!heap.is_mapped() && m.is_mapped());
     assert_eq!(&*heap.map, &*m.map);
     assert!(heap.is_compact() && heap.map.len() < 8 * orig.len());
@@ -254,7 +254,8 @@ fn direct_adds_match_the_existing_heap_image_including_density_fallback() {
             .map(|key| format!("+{key}\n"))
             .collect();
         let ids: IdListIds = keys.into_iter().collect();
-        let expected = IdListImage::build_heap(&[7; 32], "direct", &ids).unwrap();
+        let expected =
+            IdListImage::build_heap(&[7; 32], "direct", ids.collect_image_keys()).unwrap();
         let actual = IdListImage::try_heap_from_adds(&[7; 32], "direct", body.into()).unwrap();
 
         assert_eq!(actual.is_compact(), compact);
@@ -281,4 +282,39 @@ fn direct_adds_preserve_ineligible_changesets_for_ordered_replay() {
             Err(Cow::Borrowed(original)) if original == body
         ));
     }
+}
+
+#[test]
+fn borrowed_partitioned_build_requires_a_complete_log_and_preserves_the_header() {
+    let mut period = String::new();
+    for i in 0..1024u64 {
+        period.push('+');
+        period.push_str(&spelling(
+            i.wrapping_mul(0x9e37_79b9_7f4b) & ((1 << 48) - 1),
+        ));
+        period.push('\n');
+    }
+    let expected =
+        IdListImage::try_heap_from_adds(&[7; 32], "ids", period.as_str().into()).unwrap();
+    let mut raw = period.repeat(2049);
+    let actual = IdListImage::try_heap_from_adds(&[7; 32], "ids", raw.as_str().into()).unwrap();
+    assert_eq!(&*actual.map, &*expected.map);
+
+    raw.push_str("-AAAAAAAA\n");
+    assert!(matches!(
+        IdListImage::try_heap_from_adds(&[7;32], "ids", raw.as_str().into()),
+        Err(Cow::Borrowed(original)) if original == raw
+    ));
+}
+
+#[test]
+fn complete_membership_keeps_additions_beyond_the_snapshot_cap() {
+    const MAX_PREFIX_RECORDS: usize = crate::id_list_snapshot::SnapshotLimits::PORTABLE.max_records;
+    // The ordered sample selects four-byte storage. The only new key
+    // is beyond the last record a portable snapshot would cover.
+    let mut raw = "+AAAAAAAA\n".repeat(MAX_PREFIX_RECORDS);
+    raw.push_str("+////////\n");
+    let image = IdListImage::try_heap_from_adds(&[7; 32], "ids", raw.as_str().into()).unwrap();
+    assert_eq!(image.len(), 2);
+    assert!(image.contains("////////"));
 }

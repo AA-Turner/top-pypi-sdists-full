@@ -263,12 +263,14 @@ class TakeoverMixin:
         if status in self._LIVE_RUN_STATUSES:
             return data
         run_id = data["id"]
+        from .....run.resume.commands import get_fresh_token_command, get_hint_ref
+
         chosen = errors.ConflictError(
             f"run {data.get('slug') or run_id} is {status!r} and will not be "
             f"reopened by attach (ended {data.get('ended_at')!r}). Something "
             "chose that ending. If PROBE_RUN_ID is left over from an earlier "
             "job, clear it; to deliberately continue this run, "
-            f"`probe run resume {data.get('slug') or run_id} --checkpoint none --print` "
+            f"`{get_fresh_token_command(get_hint_ref(data.get('slug'), run_id))}` "
             "reopens it and prints the job's PROBE_RUN_ID and PROBE_RUN_EPOCH "
             "(`--checkpoint latest` restarts it from a checkpoint)."
         )

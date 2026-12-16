@@ -30,6 +30,7 @@ from typing import TYPE_CHECKING, Annotated, Literal, Protocol
 
 from pydantic import Field, ValidationError
 
+from ..app_server.session.models.callbacks import CallbackKind
 from ..app_server.session.models.configuration import SkillInlineContentMigrationError
 from ..core import protocol as core_protocol
 from .completion.extensions import UnsupportedCompletionProviderError
@@ -151,6 +152,9 @@ CALL_REFUSAL_CODES: frozenset[str] = frozenset(
         "encryption_mismatch",
         # The Session API refuses a plain Session that the operator or its agent requires encrypted.
         "encryption_required",
+        # The Session refuses an app's tool call, which runs in no Turn. The call's history entry
+        # carries this code when its `pre_tool_call` Hooks left arguments the policy denies.
+        "app_tool_call_refused",
     }
 )
 """Codes that refuse a call before it reaches a Turn. Only the literal codes that the
@@ -477,8 +481,28 @@ class SessionCommandFinished(RuntimeModel):
     code: str | None = None
 
 
+class TurnTimeSplit(RuntimeModel):
+    """A Turn's duration split by who spent it.
+
+    Each part is the union of its intervals, so parallel calls count once. Parts can
+    overlap. The overhead is the time no part covers, so it is never negative.
+    """
+
+    model_seconds: float = Field(ge=0)
+    tool_seconds: float = Field(ge=0)
+    callback_wait_seconds: float = Field(ge=0)
+    self_wait_seconds: float = Field(ge=0)
+    platform_overhead_seconds: float = Field(ge=0)
+
+
 class TurnFinished(RuntimeModel):
-    """One Turn ended, timed from its durable admission to its committed end."""
+    """One Turn ended, timed from its durable admission to its committed end.
+
+    `time_split` splits `duration_seconds` for a Turn that succeeded in this Host's run.
+    A Turn that failed or was cancelled has none: it ends before its tool calls and
+    callback waits settle, so their time would show as overhead. Nor has a Turn admitted
+    before the run started, such as one a Workflow carried over Continue-As-New.
+    """
 
     type: Literal["turn.finished"] = "turn.finished"
     turn_id: str
@@ -488,6 +512,22 @@ class TurnFinished(RuntimeModel):
     duration_seconds: float = Field(ge=0)
     # The failure code; the metric labels only the codes the Harness lists.
     code: str | None = None
+    time_split: TurnTimeSplit | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
+class CallbackWaitFinished(RuntimeModel):
+    """One wait of a Turn on a callback ended: answered, timed out or closed.
+
+    `kind` is the kind of the public callback. `call_id` is the tool call the callback is
+    about, None for a Hook that is not about one.
+    """
+
+    type: Literal["callback_wait.finished"] = "callback_wait.finished"
+    turn_id: str
+    callback_id: str
+    kind: CallbackKind
+    call_id: str | None = None
+    duration_seconds: float = Field(ge=0)
 
 
 class ContextCompactionFinished(RuntimeModel):
@@ -529,6 +569,7 @@ type ObservabilityEvent = Annotated[
     | HookOperationFinished
     | SessionCommandFinished
     | TurnFinished
+    | CallbackWaitFinished
     | ContextCompactionFinished,
     Field(discriminator="type"),
 ]
@@ -952,6 +993,7 @@ __all__ = [
     "TOOL_CALL_ONLY_CODES",
     "TURN_FAILURE_CLASSIFICATION",
     "AgentOperationCompleted",
+    "CallbackWaitFinished",
     "AgentOperationFailed",
     "AgentOperationFinished",
     "AgentOperationInterrupted",
@@ -993,6 +1035,7 @@ __all__ = [
     "ToolOperationStarted",
     "ToolRunCancelled",
     "TurnFinished",
+    "TurnTimeSplit",
     "classify_command_result",
     "classify_turn_failure",
     "classify_turn_result",

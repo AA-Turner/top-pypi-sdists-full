@@ -15,6 +15,9 @@ from pathlib import Path
 #: `getsockopt(SOL_LOCAL, LOCAL_PEERPID)` on macOS (sys/un.h): Python names neither.
 _SOL_LOCAL = 0
 _LOCAL_PEERPID = 2
+#: Linux's `struct ucred`: a signed `pid_t`, then the unsigned `uid_t` and `gid_t`. A uid past 2^31 (GCP OS Login
+#: gives such ones) read as signed comes out negative and never matches the service's own.
+_UCRED = "iII"
 #: The hosted Probe API (`probe.sdk.settings.settings.DEFAULT_BASE_URL`), which every
 #: install may reach whatever its config says.
 DEFAULT_BASE_URL = "https://api.prbe.ai"
@@ -26,8 +29,8 @@ def get_peer_pid(sock: socket.socket) -> int | None:
     """The connecting process's pid, where the kernel says; else None."""
     try:
         if hasattr(socket, "SO_PEERCRED"):
-            raw = sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
-            pid = struct.unpack("3i", raw)[0]
+            raw = sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize(_UCRED))
+            pid = struct.unpack(_UCRED, raw)[0]
             return pid if pid > 0 else None
         if sys.platform == "darwin":
             raw = sock.getsockopt(_SOL_LOCAL, _LOCAL_PEERPID, struct.calcsize("i"))
@@ -48,8 +51,8 @@ def get_peer_uid(sock: socket.socket) -> int | None:
     """
     try:
         if hasattr(socket, "SO_PEERCRED"):
-            raw = sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
-            return struct.unpack("3i", raw)[1]
+            raw = sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize(_UCRED))
+            return struct.unpack(_UCRED, raw)[1]
         if sys.platform == "darwin":
             raw = sock.getsockopt(0, 1, 76)
             return struct.unpack("II", raw[:8])[1]

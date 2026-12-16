@@ -1,7 +1,8 @@
 """Where a run opens when its caller names no project: ONE order for the SDK, the CLI and
 offline runs (session-project D3). Network-free: the create path checks what it names
-(twin: app/runs). With nothing named, a run in a daemon session waits for the daemon's pick,
-a person at a terminal is asked, and anything else is refused saying what fits (plan T2, T3)."""
+(twin: app/runs). A run naming no project reads the defaults (`FROM_ENV`, daemon-files-runs B1);
+with none set, a daemon session waits for the daemon's pick, a person at a terminal is asked, and
+anything else is refused saying what fits (plan T2, T3)."""
 
 from __future__ import annotations
 
@@ -21,10 +22,13 @@ from ....settings.hosted import is_same_service
 
 #: The run metadata key that says which unnamed home a run opened in (D4).
 HOME_SOURCE_KEY = "home_source"
-#: The run metadata key set (true) when the caller passed `project=FROM_ENV` (D76).
+#: The run metadata key set (true) when the caller named no project, or passed `FROM_ENV` (D76, B1).
 HOME_FROM_ENV_KEY = "home_from_env"
 #: The run metadata key for how long the run waited for the daemon's pick, in seconds.
 HOME_WAIT_KEY = "home_wait_s"
+#: The marks that say where a run's project came from and how long it waited for it: what a chat's project bound into
+#: a waiting run's create carries, and what an explicit project (`probe sync --project`) drops.
+HOME_MARK_KEYS = (HOME_SOURCE_KEY, HOME_WAIT_KEY)
 #: How long a run waits for the daemon to pick its session's project, in seconds. A writer
 #: request queued behind a bite already running waits for it (~70 s seen), then ~20 s to pick.
 HOME_WAIT_S = 90.0
@@ -45,8 +49,8 @@ class ProjectFromEnv(enum.Enum):
 
 
 #: `project=probe.FROM_ENV`: take the run's project from `PROBE_PROJECT`, else this session's
-#: project, else `probe project use` (CLI: `--project-from-env`). Nothing named and no
-#: `FROM_ENV` reads none of them (R22).
+#: project, else `probe project use`. Naming no project means the same (B1, replacing R22);
+#: kept for existing scripts and launchers (D5; CLI alias: `--project-from-env`).
 FROM_ENV = ProjectFromEnv.FROM_ENV
 
 
@@ -55,20 +59,27 @@ class HomeSource(StrEnum):
 
     EXPLICIT = "explicit"  # project= / experiment= (--project / --experiment), or resolve(project=)
     ENV = "env"  # PROBE_PROJECT
-    SESSION = "session"  # this session's project (`probe session home set`, the daemon's)
+    SESSION = "session"  # this session's project (`probe session home set`: the daemon's, or an inline chat's agent's)
     CONTEXT = "context"  # this computer's active project (`probe project use`)
     PICKED = "picked"  # typed by the person at this terminal when nothing named one (`ProjectPicker`)
 
 
-#: Homes nobody typed for this run: kept in its metadata (D76: `env` too, to measure T4 = A).
+#: Homes nobody typed for this run: kept in its metadata (D76: `env` too).
 RECORDED_SOURCES = frozenset({HomeSource.ENV, HomeSource.SESSION, HomeSource.CONTEXT, HomeSource.PICKED})
 #: The ones also said aloud on stderr (`make_notice`): a job's own PROBE_PROJECT is not news.
 NOTICED_SOURCES = frozenset({HomeSource.SESSION, HomeSource.CONTEXT, HomeSource.PICKED})
 
 _NOTICE_REASONS = {
-    HomeSource.SESSION: "this session's project, set by the Probe daemon",
+    HomeSource.SESSION: "this session's project",
     HomeSource.CONTEXT: "this computer's active project from `probe project use`",
     HomeSource.PICKED: "picked just now",
+}
+#: Who set this session's project (the record's `set_by`), as the notice names it; a record an older CLI wrote names
+#: no one, so the notice claims no one.
+_SESSION_SETTERS = {
+    session_marker.HOME_SET_BY_DAEMON: "set by the Probe daemon",
+    session_marker.HOME_SET_BY_CHAT: "set in this chat with `probe session home set`",
+    session_marker.HOME_SET_BY_EXAMPLE: "set by `probe example start`",
 }
 
 
@@ -81,20 +92,21 @@ class MissingHome(StrEnum):
     DAEMON_SLOW = "daemon_slow"  # the daemon did not pick one within HOME_WAIT_S
     DAEMON_ITSELF = "daemon_itself"  # the daemon's own `probe` command (`PROBE_DAEMON_SESSION`)
     ELSEWHERE = "elsewhere"  # the session's project is set, but on another server or team
-    NOT_ASKED = "not_asked"  # nothing named, and no `project=FROM_ENV` to read the defaults
 
 
 #: Every way to name a project, for the agent cases.
-_NAME_ONE = ("Pass project= (CLI: --project), set PROBE_PROJECT, or run `probe project use <slug>`; "
+_NAME_ONE = ("Set PROBE_PROJECT=<slug>, or pass project= (CLI: --project), or run `probe project use <slug>`; "
              "if none fits, `probe project create <slug> --kind <kind> --name \"...\"`.")
 MISSING_HOME_FIXES = {
     MissingHome.HAND_RUN: (
-        'probe: this run needs a project. Pass one: probe.init(project="<slug or id>"), or set one for '
-        "this computer: probe project use <slug>. Your projects: probe project list. "
+        "probe: this run needs a project. Set PROBE_PROJECT=<slug>, or pass project= "
+        '(probe.init(project="<slug or id>"); CLI: --project), or set one for this computer: '
+        "probe project use <slug>. Your projects: probe project list. "
         "None fits: probe project create <slug> --kind <kind> --name \"...\""),
     MissingHome.NOT_DAEMON: (
         "probe: this run needs a project. The Probe daemon does not record this session, so nothing "
-        "will set this session's project (`probe session home show`). " + _NAME_ONE),
+        "will set this session's project (`probe session home show`). Type `/probe on` for the Probe daemon to "
+        "file this chat's runs, or name one: " + _NAME_ONE),
     MissingHome.DAEMON_DOWN: (
         "probe: this run needs a project. This session's Probe daemon is not running, so nothing will "
         "set this session's project; `probe doctor` says why. " + _NAME_ONE),
@@ -107,10 +119,6 @@ MISSING_HOME_FIXES = {
     MissingHome.DAEMON_SLOW: (
         f"probe: this run needs a project. The Probe daemon did not set this session's project within "
         f"{int(HOME_WAIT_S)} s (`probe session home show` prints it once set). " + _NAME_ONE),
-    MissingHome.NOT_ASKED: (
-        'probe: this run needs a project. Name the project: probe.init(project="<slug>"), or '
-        "probe.init(project=probe.FROM_ENV) to use PROBE_PROJECT, this chat's project or probe "
-        "project use (CLI: --project <slug> or --project-from-env)."),
 }
 
 
@@ -118,7 +126,8 @@ class RunHome(NamedTuple):
     """`(project, experiment, source)` as refs the create path takes; `source` is None when
     nothing names a home. `name`: the session home's slugs, for the notice and its errors.
     `waited_s`: how long the run waited for the daemon to pick it (`wait_for_session_home`).
-    `is_from_env`: the caller passed `project=FROM_ENV`, so the defaults may be read."""
+    `is_from_env`: the caller named no project (or passed `FROM_ENV`), so the defaults are read (P13).
+    `set_by`: who set the session home (`session_marker.HOME_SET_BY_*`), None when its record does not say."""
 
     project: str | None
     experiment: str | None
@@ -126,6 +135,7 @@ class RunHome(NamedTuple):
     name: str | None = None
     waited_s: float | None = None
     is_from_env: bool = False
+    set_by: str | None = None
 
 
 def get_session_id(env: Mapping[str, str] | None = None) -> str | None:
@@ -184,23 +194,27 @@ def resolve_run_home(
     experiment: str | None,
     settings: Settings,
     env: Mapping[str, str] | None = None,
+    *,
+    question: str | None = None,
 ) -> RunHome:
-    """The run's home: what the caller named; under `project=FROM_ENV`, `PROBE_PROJECT`, else
-    this session's project, else `probe project use` (beside a named experiment, only their
-    project); else none. `resolve(project=)` in code is named too. An ambient project never
-    scopes a named experiment's tenant-wide lookup without `FROM_ENV` (DESIGN.md)."""
+    """The run's home: what the caller named; naming no project (or `FROM_ENV`), `PROBE_PROJECT`,
+    else this session's project, else `probe project use` (B1). `resolve(project=)` in code is
+    named too. A named experiment with no project and no `question=` opens an existing one by its
+    tenant-wide lookup, never scoped to an ambient project (D2b); with `question=` it is created
+    in the default's project (D1)."""
     if project is FROM_ENV:
         return _load_default_home(settings, env, experiment)
-    if project or experiment:
+    if project or (experiment and question is None):
         return RunHome(project, experiment, HomeSource.EXPLICIT)
     if settings.project and settings.project_source in (ProjectSource.EXPLICIT, None):
         # Named in code (`resolve(project=)`, `Settings(project=)`), not found in the environment.
-        return RunHome(settings.project, None, HomeSource.EXPLICIT)
-    return RunHome(None, None, None)
+        return RunHome(settings.project, experiment, HomeSource.EXPLICIT)
+    return _load_default_home(settings, env, experiment)
 
 
 def _load_default_home(settings: Settings, env: Mapping[str, str] | None, experiment: str | None) -> RunHome:
-    """`FROM_ENV`'s home: the first default set, in the one order (D3); `source` None when none is."""
+    """The home of a run naming no project: the first default set, in the one order (D2, D3);
+    `source` None when none is."""
     source = settings.project_source
     if settings.project and source is not ProjectSource.CONTEXT:
         found = HomeSource.ENV if source is ProjectSource.ENV else HomeSource.EXPLICIT
@@ -219,11 +233,22 @@ def _home_from_record(record: dict, waited_s: float | None = None, *, experiment
     experiment (an older CLI wrote one): a run joins an experiment only by naming it, since only
     the run knows whether it answers that experiment's question."""
     project = ID_PREFIX + record["project_id"]
-    return RunHome(project, experiment or None, HomeSource.SESSION, record["project"], waited_s, is_from_env=True)
+    return RunHome(project, experiment or None, HomeSource.SESSION, record["project"], waited_s, is_from_env=True,
+                   set_by=_get_known_setter(record.get("set_by")))
+
+
+def _get_known_setter(set_by: object) -> "str | None":
+    """The record's `set_by` when it names a known setter, else None: the notice then claims no one. One that is not
+    a string (a hand-edited or corrupt record) is said and ignored, never a crash: a label never stops a run."""
+    if set_by is None or (isinstance(set_by, str) and set_by in _SESSION_SETTERS):
+        return set_by
+    if not isinstance(set_by, str):
+        _say(f"probe: this chat's project record names who set it as {type(set_by).__name__}, not a name; ignored")
+    return None
 
 
 def get_missing_home_case(env: Mapping[str, str] | None = None) -> MissingHome | None:
-    """Why nothing will name this run's home, or None when this session's daemon is running
+    """Why nothing will name this run's home, or None when this session's daemon is running or starting
     and may still pick it (`wait_for_session_home`). Local files only."""
     session_id = get_session_id(env)
     if not session_id:
@@ -234,29 +259,15 @@ def get_missing_home_case(env: Mapping[str, str] | None = None) -> MissingHome |
     state = session_marker.session_state(session_id)
     if state != session_marker.STATE_DAEMON:
         return MissingHome.NOT_DAEMON
-    # The worker renews its lease every poll: a live lease is a running worker (240 s TTL). A
-    # fresh hand-over (a resumed session's next worker taking over) is not a stopped daemon.
-    status = session_marker.daemon_status(session_id, state)
-    if status is None or (status[0] != session_marker.DAEMON_LIVE and status[1] != session_marker.DAEMON_HANDOVER):
-        return MissingHome.DAEMON_DOWN
-    return None
+    # The one owner says whether the Probe daemon is down (D24): a live lease, a fresh hand-over, or a worker still
+    # starting (no lease yet) is not, so a hand-off waits for its pick (D21).
+    return MissingHome.DAEMON_DOWN if session_marker.get_daemon_outage(session_id, state) else None
 
 
-def build_missing_home_error(
-    env: Mapping[str, str] | None = None, *, is_from_env: bool = False
-) -> errors.ProjectRequired:
-    """`ProjectRequired` with the fix that fits why nothing named a home: without `FROM_ENV`,
-    the line to add (T4 = A); with it, why no default was set."""
-    case = _get_unasked_case(env) if not is_from_env else get_missing_home_case(env)
+def build_missing_home_error(env: Mapping[str, str] | None = None) -> errors.ProjectRequired:
+    """`ProjectRequired` with the fix that fits why no default named a home (`get_missing_home_case`)."""
+    case = get_missing_home_case(env)
     return errors.ProjectRequired(MISSING_HOME_FIXES[case] if case is not None else "")
-
-
-def _get_unasked_case(env: Mapping[str, str] | None) -> MissingHome:
-    """A run naming nothing and not asking for the defaults: refused with the line to add, except
-    the daemon's own command, which has its own fix."""
-    if get_missing_home_case(env) is MissingHome.DAEMON_ITSELF:
-        return MissingHome.DAEMON_ITSELF
-    return MissingHome.NOT_ASKED
 
 
 def wait_for_session_home(
@@ -302,16 +313,95 @@ def _is_home_elsewhere(settings: Settings, env: Mapping[str, str] | None) -> boo
     return load_session_home(settings, env) is None
 
 
+#: A run in a chat with a filer that cannot wait in the outbox (an `on_conflict` only Probe can settle).
+HOME_NOT_SET_YET = ("probe: this run needs a project, and this chat's project is not set yet (`probe session home "
+                    "show` prints it once set). " + _NAME_ONE)
+
+
+class HomeWaitsForFiler(errors.WaitsInOutbox, errors.TransportError):
+    """No project yet, in a chat with a filer (B4): the run opens at once and its create waits in the outbox for the
+    chat's project (`create_waiting_run`, `open_past_held_home`). Met by a caller that cannot defer as Probe not
+    answering, like `HeldHomeWaits`; ``refusal`` is the `ProjectRequired` it raises when the run cannot wait."""
+
+    def __init__(self, session_id: str, refusal: str):
+        super().__init__(f"the run waits in the outbox for the project of chat {session_id}")
+        setattr(self, "unreachable", True)
+        self.session_id = session_id
+        self.refusal = refusal
+
+
+def get_filer_session(settings: Settings, env: Mapping[str, str] | None = None) -> str | None:
+    """The chat whose filer sets this run's project, when the run may wait for it in the outbox (B4, D22): state
+    `daemon`, or inline (the agent sets it), and not the Probe daemon's own command. None for any other chat, or one
+    whose project is set on another server or team (waiting cannot help it)."""
+    session_id = get_session_id(env)
+    if not session_id or (env if env is not None else os.environ).get(agent_session.DAEMON_SESSION_ENV):
+        return None
+    state = session_marker.session_state(session_id)
+    if state != session_marker.STATE_DAEMON and not session_marker.is_inline(session_id, state):
+        return None
+    return None if _is_home_elsewhere(settings, env) else session_id
+
+
+def ask_filer_for_home(session_id: str) -> None:
+    """A run in this chat waits for its project (B4): a Probe daemon that runs or is starting (the one owner says,
+    D24) picks it from its requests when it reads. An inline chat's agent is told by the run's own line. Never
+    raises."""
+    if (session_marker.session_state(session_id) == session_marker.STATE_DAEMON
+            and session_marker.get_daemon_outage(session_id) is None):
+        try:  # best effort, as `wait_for_session_home`
+            writer_requests.write_writer_request(session_id, HOME_REQUEST_TEXT)
+        except (OSError, RuntimeError):
+            pass
+
+
+#: A hand-off launch (`probe exec` handing its job to a scheduler) can't wait in the outbox: its job joins with a
+#: token only Probe mints (D21). Refused before it launches, so nothing is lost.
+HAND_OFF_NOT_LAUNCHED = "Nothing was launched: a hand-off's job needs its run created on Probe first."
+HAND_OFF_DAEMON_DOWN = (
+    "probe: this run needs a project, and the Probe daemon is {reason}, so it can't set this chat's project. "
+    + HAND_OFF_NOT_LAUNCHED + " Fix: {fix}. Or type `/probe inline` and set the chat's project "
+    "(`probe session home set <project>`), or set PROBE_PROJECT=<slug> or pass --project.")
+HAND_OFF_SLOW_TAIL = " " + HAND_OFF_NOT_LAUNCHED + " Or type `/probe inline` and set the chat's project yourself."
+HAND_OFF_INLINE = (
+    "probe: this run needs a project. " + HAND_OFF_NOT_LAUNCHED + " Set this chat's project first "
+    "(`probe session home set <project>`), or set PROBE_PROJECT=<slug> or pass --project.")
+
+
+def _wait_for_hand_off_home(client: Any, env: Mapping[str, str] | None, session_id: str, home: RunHome) -> RunHome:
+    """D21: a hand-off waits for the Probe daemon's pick as before (<= HOME_WAIT_S), then is refused before it
+    launches, with the Probe daemon's fix and `/probe inline`. An inline chat's agent sets it: refused at once."""
+    if session_marker.session_state(session_id) != session_marker.STATE_DAEMON:
+        raise errors.ProjectRequired(HAND_OFF_INLINE)
+    if get_missing_home_case(env) is None:
+        try:
+            return wait_for_session_home(client.settings, env, experiment=home.experiment)
+        except errors.ProjectRequired as why:
+            if get_missing_home_case(env) is not MissingHome.DAEMON_DOWN:
+                raise errors.ProjectRequired(str(why) + HAND_OFF_SLOW_TAIL) from None
+    reason = session_marker.get_daemon_outage(session_id) or session_marker.DAEMON_NOT_STARTED
+    raise errors.ProjectRequired(HAND_OFF_DAEMON_DOWN.format(
+        reason=session_marker.get_daemon_words(reason), fix=session_marker.get_daemon_down_fix(reason)))
+
+
 def find_missing_home(
-    client: Any, env: Mapping[str, str] | None = None, *, home: RunHome | None = None
+    client: Any, env: Mapping[str, str] | None = None, *, home: RunHome | None = None, is_hand_off: bool = False
 ) -> RunHome:
-    """Nothing named the run's home (`home`, from `resolve_run_home`): ask the person at this
-    terminal (no agent session), or, under `FROM_ENV`, wait for this session's daemon to pick
-    it; otherwise raise `ProjectRequired` with the fix that fits the case."""
+    """Nothing named the run's home and no default is set (`home`, from `resolve_run_home`): in a chat with a filer,
+    raise `HomeWaitsForFiler` (the run opens at once and waits in the outbox, B4), or for a hand-off wait for the
+    Probe daemon's pick (D21); with no agent chat, ask the person at this terminal; otherwise raise
+    `ProjectRequired` with the fix that fits the case."""
     home = home or RunHome(None, None, None)
     case = get_missing_home_case(env)
-    if case is None and home.is_from_env:
-        return wait_for_session_home(client.settings, env, experiment=home.experiment)
+    session_id = get_filer_session(client.settings, env) if home.is_from_env else None
+    if session_id is not None and is_hand_off:
+        return _wait_for_hand_off_home(client, env, session_id, home)
+    if session_id is not None:
+        ask_filer_for_home(session_id)
+        down = case is MissingHome.DAEMON_DOWN
+        raise HomeWaitsForFiler(session_id, MISSING_HOME_FIXES[MissingHome.DAEMON_DOWN] if down else HOME_NOT_SET_YET)
+    if _is_home_elsewhere(client.settings, env):
+        raise errors.ProjectRequired(MISSING_HOME_FIXES[MissingHome.ELSEWHERE])
     if case is MissingHome.HAND_RUN:
         from ..projects.picker import ProjectPicker
 
@@ -322,12 +412,12 @@ def find_missing_home(
             if picked is not None:
                 return RunHome(ID_PREFIX + picked["id"], home.experiment, HomeSource.PICKED,
                                picked.get("slug"), is_from_env=home.is_from_env)
-    raise build_missing_home_error(env, is_from_env=home.is_from_env)
+    raise build_missing_home_error(env)
 
 
 def mark_home_source(home: RunHome, run_kw: dict) -> None:
     """Record an unnamed home's source in the run's `metadata` (D4, D76), how long it waited,
-    and whether the caller asked for the defaults (`FROM_ENV`)."""
+    and whether the caller named no project (`home_from_env`, D3)."""
     marks: dict[str, Any] = {}
     if home.source in RECORDED_SOURCES:
         marks[HOME_SOURCE_KEY] = home.source.value
@@ -340,14 +430,25 @@ def mark_home_source(home: RunHome, run_kw: dict) -> None:
 
 
 def make_notice(home: RunHome, filed_in: str | None) -> str | None:
-    """The one line saying where a run went and why, for a home nobody typed (D4)."""
+    """The one line saying where a run went and why, for a home nobody typed (D4). A session home names who set it
+    only when its record says (`set_by`)."""
     reason = _NOTICE_REASONS.get(home.source) if home.source is not None else None
     where = home.name or filed_in or home.project or home.experiment
     if reason is None or not where:
         return None
-    if home.waited_s is not None:
+    if home.source is HomeSource.SESSION and home.set_by in _SESSION_SETTERS:
+        reason = f"{reason}, {_SESSION_SETTERS[home.set_by]}"
+    if home.waited_s is None:
+        return f"probe: run filed in {where} ({reason}; pass project= or --project to choose another)"
+    if home.set_by == session_marker.HOME_SET_BY_DAEMON:
         return f"probe: run filed in {where} (picked by the daemon after {home.waited_s:g} s)"
-    return f"probe: run filed in {where} ({reason}; pass project= or --project to choose another)"
+    return f"probe: run filed in {where} ({reason}, after {home.waited_s:g} s)"
+
+
+def make_session_notice(record: dict) -> str | None:
+    """`make_notice` for a run filed in a chat's project (``record``, `session_marker.read_run_home`), after it waited
+    for it: the same line an in-process run says, naming the project and who set it. None when it names none."""
+    return make_notice(_home_from_record(record), None)
 
 
 def print_notice(home: RunHome, filed_in: str | None) -> None:

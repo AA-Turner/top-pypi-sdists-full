@@ -24,7 +24,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import re
 import secrets
 import socket
 import stat
@@ -51,12 +50,6 @@ _WITNESS_HEX_LEN = 32
 #: Read bound for a device file: a shared `$HOME` is writable by others, and the id is
 #: 32 chars in tiny JSON, so a huge file is an attack or corruption.
 _MAX_DEVICE_FILE_BYTES = 64 * 1024
-
-#: A machine id must look like one: systemd writes `uninitialized` on first boot and
-#: `gethostuuid` can return all zeros on some VMs; both are STABLE and SHARED across
-#: hosts in that state, a fleet-wide merge disguised as a valid witness.
-_MACHINE_ID_RE = re.compile(r"^[0-9a-f]{32}$")
-_DEGENERATE_MACHINE_IDS = frozenset({"0" * 32})
 
 #: Cached only when non-empty; see `_machine_id`.
 _MACHINE_ID_CACHE = ""
@@ -176,28 +169,21 @@ def _machine_id() -> str:
 
 def _usable_machine_id(value: str) -> bool:
     """Whether `value` identifies ONE machine, rather than a class of them."""
-    return bool(_MACHINE_ID_RE.fullmatch(value)) and value not in _DEGENERATE_MACHINE_IDS
+    from probe.foundation.identity import is_usable_machine_id
+
+    return is_usable_machine_id(value)
 
 
 def _in_container() -> bool:
-    """Whether this process is running inside a container image.
+    """Whether this process runs inside a container image (`foundation.identity`).
 
-    `/etc/machine-id` is a FILE IN THE IMAGE: replicas of one image share it, so it names
-    an image and replicas sharing a persistent `$HOME` (k8s PVC) would claim one
-    identity. Measured on 3 replicas with one home: machine-id yields ONE id, hostname
-    correctly three. So in a container the witness is withheld and the hostname governs
-    (unique and stable per container). Laptops are untouched.
-
-    Conservative: only real container-runtime signals. A false positive costs a host the
-    fix; a false negative changes nothing from before.
+    `/etc/machine-id` is a FILE IN THE IMAGE: replicas of one image share it, so replicas
+    sharing a persistent `$HOME` (k8s PVC) would claim one identity. In a container the
+    witness is withheld and the hostname governs. Laptops are untouched.
     """
-    if Path("/.dockerenv").exists():
-        return True
-    try:
-        cgroup = Path("/proc/self/cgroup").read_text(encoding="utf-8")
-    except (OSError, ValueError):
-        return False
-    return any(marker in cgroup for marker in ("docker", "kubepods", "containerd", "lxc"))
+    from probe.foundation.identity import get_environment
+
+    return get_environment().is_container
 
 
 def _machine_witness() -> str | None:

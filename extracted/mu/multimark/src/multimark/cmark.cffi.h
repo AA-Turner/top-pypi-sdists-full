@@ -37,10 +37,16 @@ void free(void *ptr);
 
 /* multimark batch helpers (defined in _build_cmark.py set_source body).
    Parse+render a whole batch in one C loop so the GIL is released once per
-   call instead of once per document. Each outputs[i] is a malloc'd C string
-   the caller must free(). Returns the number rendered, or -1 on failure. */
+   call instead of once per document. Each document is parsed with the n_exts
+   extensions in exts. Each outputs[i] is a malloc'd C string the caller must
+   free(). Returns the number rendered, or -1 on failure. */
 int mm_render_html_batch(const char **inputs, size_t *lens, size_t n,
-                         int options, char **outputs);
+                         int options, cmark_syntax_extension **exts,
+                         size_t n_exts, char **outputs);
+
+/* Whether a block's last line was blank, as cmark recorded it while parsing (it's how
+   cmark decides whether a list is tight). Also defined in the set_source body. */
+int mm_node_last_line_blank(cmark_node *node);
 
 /* Tree traversal */
 cmark_node *cmark_node_next(cmark_node *node);
@@ -108,6 +114,7 @@ cmark_delim_type cmark_node_get_list_delim(cmark_node *node);
 int cmark_node_get_list_start(cmark_node *node);
 int cmark_node_get_list_tight(cmark_node *node);
 const char *cmark_node_get_fence_info(cmark_node *node);
+int cmark_node_get_fenced(cmark_node *node, int *length, int *offset, char *character);
 const char *cmark_node_get_url(cmark_node *node);
 const char *cmark_node_get_title(cmark_node *node);
 int cmark_node_get_start_line(cmark_node *node);
@@ -116,6 +123,12 @@ int cmark_node_get_end_line(cmark_node *node);
 int cmark_node_get_end_column(cmark_node *node);
 _Bool cmark_gfm_extensions_get_math_display(cmark_node *node);
 cmark_node_type cmark_gfm_extensions_get_math_node_type(void);
+uint16_t cmark_gfm_extensions_get_table_columns(cmark_node *node);
+uint8_t *cmark_gfm_extensions_get_table_alignments(cmark_node *node);
+int cmark_gfm_extensions_get_table_row_is_header(cmark_node *node);
+_Bool cmark_gfm_extensions_get_tasklist_item_checked(cmark_node *node);
+cmark_node *cmark_node_parent_footnote_def(cmark_node *node);
+cmark_syntax_extension *cmark_node_get_syntax_extension(cmark_node *node);
 
 /* Node creation and mutation */
 cmark_node *cmark_node_new(cmark_node_type type);

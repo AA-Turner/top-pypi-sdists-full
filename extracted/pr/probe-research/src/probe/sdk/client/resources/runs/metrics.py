@@ -156,10 +156,15 @@ class RunMetricsMixin:
             params=_build_catalog_query(limit=limit, cursor=cursor, search=search, kind=kind),
         )
 
-    def get_series_digests(self, run_id: str, keys: list[str], *, kind: str = "model") -> dict:
+    def get_series_digests(self, run_id: str, keys: list[str], *, kind: str = "model",
+                           by_dimensions: bool = False) -> dict:
         """Each named series' point count, stats and order-free digest, as Probe stores them: what a copy's parity
-        check compares (`connectors/wandb/backfill/history.py` has the rule). `{run_id, kind, series: [...]}`."""
-        return self.transport.get(f"/v1/runs/{run_id}/series/digest", params={"keys": list(keys), "kind": kind})
+        check compares (`connectors/backfill/history.py` has the rule). `{run_id, kind, series: [...]}`.
+        `by_dimensions`: one entry per (key, dimensions), each with its `dimensions` (tracker backfill E1)."""
+        params: dict = {"keys": list(keys), "kind": kind}
+        if by_dimensions:
+            params["by_dimensions"] = "true"
+        return self.transport.get(f"/v1/runs/{run_id}/series/digest", params=params)
 
     # -- coordinate reads (below-run coordinates, research-os 0059-0062) -----
     def get_metrics_grouped(

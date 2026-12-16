@@ -49,7 +49,7 @@ class TestTracesList:
         result = traces.handle_list(mock_client, args)
         # page_size, not per_page — see test_traces_search_wire.py for the
         # field-name contract this pins the near end of.
-        mock_client.post.assert_called_once_with("/api/v1/traces/search", json={"page": 1, "page_size": 50})
+        mock_client.post.assert_called_once_with("/api/v1/traces/search", json={"page_size": 50})
         assert result["total"] == 0
 
     def test_with_filters(self, mock_client):
@@ -527,15 +527,15 @@ class TestTraceIdPrefix:
 
 class TestTracesLimit:
     def test_limit_is_most_recent_n(self, mock_client):
-        # --limit N is "the most recent N": offset 0 → page 1, page_size N.
+        # --limit N is "the most recent N": the first page, of size N.
         mock_client.post.return_value = {"traces": []}
         args = _build_parser().parse_args(["traces", "list", "--limit", "3"])
         traces.handle_list(mock_client, args)
         body = mock_client.post.call_args[1]["json"]
-        assert body["page"] == 1
+        assert "page" not in body
         assert body["page_size"] == 3
 
-    def test_offset_advances_page(self, mock_client):
+    def test_deprecated_offset_advances_page(self, mock_client):
         mock_client.post.return_value = {"traces": []}
         args = _build_parser().parse_args(["traces", "list", "--limit", "10", "--offset", "20"])
         traces.handle_list(mock_client, args)
@@ -709,7 +709,7 @@ class TestTracesDeprecatedPaging:
         mock_client.post.return_value = {"traces": []}
         args = _build_parser().parse_args(["traces", "list", "--per-page", "5"])
         traces.handle_list(mock_client, args)
-        assert mock_client.post.call_args[1]["json"] == {"page": 1, "page_size": 5}
+        assert mock_client.post.call_args[1]["json"] == {"page_size": 5}
         assert "deprecated" in capsys.readouterr().err
 
     def test_page_and_per_page_still_work_and_warn(self, mock_client, capsys):

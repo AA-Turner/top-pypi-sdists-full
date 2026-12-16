@@ -16,7 +16,7 @@ import tarfile
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Annotated, Protocol
 
 from pydantic import Field, JsonValue, TypeAdapter, field_validator
@@ -178,7 +178,7 @@ The file tools reach only the workspace and ``/tmp``, so it is a folder of ``/tm
 # the move) can still run. Its lifetime limit, counted from its first run, ends it: within 7 days
 # on a managed worker, a year on a self-hosted one. A worker still on such a build must drain its
 # Sessions before it upgrades past the release that removes this; that release's changelog says so.
-_PREVIOUS_SANDBOX_FILES_ROOT = "/tmp/vibe-harness-files"  # noqa: S108
+PREVIOUS_SANDBOX_FILES_ROOT = "/tmp/vibe-harness-files"  # noqa: S108
 MAX_INLINE_FILE_BYTES = 1024 * 1024
 """Inline files enter an activity input, which must stay under Temporal's payload limit.
 
@@ -270,6 +270,16 @@ def normalized_sandbox_root(root: str) -> str:
     return normalized
 
 
+def is_normalized_absolute_posix_path(path: str) -> bool:
+    """Whether ``path`` is an absolute, normalized POSIX path other than ``/``."""
+    return (
+        path.startswith("/")
+        and not path.startswith("//")
+        and posixpath.normpath(path) == path
+        and path != "/"
+    )
+
+
 def sandbox_paths_overlap(first: str, second: str) -> bool:
     return first == second or first.startswith(f"{second}/") or second.startswith(f"{first}/")
 
@@ -283,7 +293,7 @@ def previous_sandbox_files_path(path: str) -> str:
 
     if not path.startswith(f"{SANDBOX_FILES_ROOT}/"):
         return path
-    return _PREVIOUS_SANDBOX_FILES_ROOT + path.removeprefix(SANDBOX_FILES_ROOT)
+    return PREVIOUS_SANDBOX_FILES_ROOT + path.removeprefix(SANDBOX_FILES_ROOT)
 
 
 # TODO(previous-files-root): remove once no Session from before the files root moved can run.
@@ -293,12 +303,12 @@ def previous_sandbox_files_folder(path: str) -> str | None:
     A skill catalog saved before the move names such a folder. None for any other path.
     """
 
-    if not path.startswith(f"{_PREVIOUS_SANDBOX_FILES_ROOT}/"):
+    if not path.startswith(f"{PREVIOUS_SANDBOX_FILES_ROOT}/"):
         return None
-    name = path.removeprefix(f"{_PREVIOUS_SANDBOX_FILES_ROOT}/").split("/", 1)[0]
+    name = path.removeprefix(f"{PREVIOUS_SANDBOX_FILES_ROOT}/").split("/", 1)[0]
     if name in {"", ".", ".."}:
         return None
-    return f"{_PREVIOUS_SANDBOX_FILES_ROOT}/{name}"
+    return f"{PREVIOUS_SANDBOX_FILES_ROOT}/{name}"
 
 
 def write_files_to_folder(folder: Path, files: Sequence[ResolvedFile]) -> None:
@@ -399,16 +409,34 @@ def remove_file_root(path: Path) -> None:
         )
 
 
-def files_to_tar(files: Sequence[ResolvedFile]) -> bytes:
-    """Archive ``files`` for a driver to extract, dated now: an undated entry reads as 1970."""
+def files_to_tar(files: Sequence[ResolvedFile], *, owner: tuple[int, int] | None = None) -> bytes:
+    """Archive ``files`` for a driver to extract, dated now: an undated entry reads as 1970.
+
+    With ``owner``, a ``(uid, gid)``, every file and every folder above it belongs to those ids.
+    The folders are then written too: an extractor makes a folder the archive leaves out root's.
+    """
     buffer = io.BytesIO()
     written_at = int(time.time())
     with tarfile.open(fileobj=buffer, mode="w") as archive:
+        if owner is not None:
+            folders = {
+                parent
+                for file in files
+                for parent in PurePosixPath(file.path).parents
+                if parent != PurePosixPath(".")
+            }
+            for folder in sorted(folders, key=lambda path: len(path.parts)):
+                info = tarfile.TarInfo(str(folder))
+                info.type, info.mode, info.mtime = tarfile.DIRTYPE, 0o755, written_at
+                info.uid, info.gid = owner
+                archive.addfile(info)
         for file in files:
             info = tarfile.TarInfo(file.path)
             info.size = len(file.content)
             info.mode = file.mode
             info.mtime = written_at
+            if owner is not None:
+                info.uid, info.gid = owner
             archive.addfile(info, io.BytesIO(file.content))
     return buffer.getvalue()
 
@@ -430,6 +458,7 @@ __all__ = [
     "SandboxWriteFilesResult",
     "files_to_tar",
     "inline_file_source",
+    "is_normalized_absolute_posix_path",
     "normalized_relative_path",
     "normalized_sandbox_root",
     "previous_sandbox_files_folder",

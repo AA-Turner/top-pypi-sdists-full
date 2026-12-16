@@ -2,7 +2,21 @@ from __future__ import annotations
 
 from tree_sitter import Language, Parser, Query, QueryCursor
 import tree_sitter_java as tsj
+from skylos.deadcode.java_methods import field_named_in_text, named_in_text
 from skylos.visitors.base import Definition
+from skylos.visitors.languages.java.annotations import (
+    INERT_ANNOTATIONS,
+    INERT_CLASS_ANNOTATIONS,
+    INERT_FOR_OWNER,
+)
+from skylos.visitors.languages.java.calls import (
+    JavaCalls,
+    anonymous_base,
+    parameter_count,
+)
+from skylos.visitors.languages.java.public_methods import public_method_reach
+from skylos.visitors.languages.java.tree_nodes import tree_nodes
+from skylos.visitors.languages.java.unused_names import UnusedNames
 
 try:
     JAVA_LANG: Language | None = Language(tsj.language())
@@ -52,6 +66,10 @@ _LIFECYCLE_METHODS: set[str] = {
     "onViewCreated",
 }
 
+# ``getDeclaredField("x")``, ``findVarHandle(A.class, "x", int.class)`` and
+# ``AtomicIntegerFieldUpdater.newUpdater(A.class, "x")``.
+_FIELD_LOOKUPS = ("Field", "VarHandle", "Updater")
+
 _SERIALIZATION_HOOKS_WITHOUT_ARGS: set[str] = {
     "readObjectNoData",
     "readResolve",
@@ -63,91 +81,17 @@ _SERIALIZATION_HOOKS_WITH_STREAM: dict[str, str] = {
     "writeObject": "ObjectOutputStream",
 }
 
-_CLASS_ENTRYPOINT_ANNOTATIONS: set[str] = {
-    "ApplicationPath",
-    "ApplicationScoped",
-    "Component",
-    "Configuration",
-    "ConfigurationProperties",
-    "Controller",
-    "ControllerAdvice",
-    "DataJpaTest",
-    "Dependent",
-    "Document",
-    "Embeddable",
-    "Entity",
-    "ExtendWith",
-    "Factory",
-    "HiltAndroidApp",
-    "MappedSuperclass",
-    "MessageDriven",
-    "MicronautTest",
-    "Named",
-    "Path",
-    "QuarkusTest",
-    "Repository",
-    "RequestScoped",
-    "RestController",
-    "RestControllerAdvice",
-    "RunWith",
-    "Service",
-    "SessionScoped",
-    "SpringBootApplication",
-    "SpringBootTest",
-    "Stateful",
-    "Stateless",
-    "Testcontainers",
-    "WebFilter",
-    "WebListener",
-    "WebMvcTest",
-    "WebServlet",
-}
 
-_METHOD_ENTRYPOINT_ANNOTATIONS: set[str] = {
-    "After",
-    "AfterAll",
-    "AfterClass",
-    "AfterEach",
-    "Bean",
-    "Before",
-    "BeforeAll",
-    "BeforeClass",
-    "BeforeEach",
-    "DeleteMapping",
-    "DgsData",
-    "DgsMutation",
-    "DgsQuery",
-    "EventListener",
-    "ExceptionHandler",
-    "GET",
-    "GetMapping",
-    "GraphQLMutation",
-    "GraphQLQuery",
-    "JmsListener",
-    "KafkaListener",
-    "MessageMapping",
-    "MutationMapping",
-    "PATCH",
-    "POST",
-    "PUT",
-    "ParameterizedTest",
-    "PatchMapping",
-    "Path",
-    "PostConstruct",
-    "PostMapping",
-    "PreDestroy",
-    "PutMapping",
-    "QueryMapping",
-    "RabbitListener",
-    "RepeatedTest",
-    "RequestMapping",
-    "Scheduled",
-    "SchemaMapping",
-    "SubscribeMapping",
-    "Test",
-    "TestFactory",
-    "TestTemplate",
-}
+
+class JavaMethodDefinition(Definition):
+    __slots__ = (
+        "java_anonymous_base",
+        "java_parameters",
+        "java_private",
+        "java_public_reach",
+        "java_variadic",
+    )
+
 
 _DEFS_PATTERN = """
 (class_declaration name: (identifier) @class_def)
@@ -162,12 +106,12 @@ _DEFS_PATTERN = """
 """
 
 _REFS_PATTERN = """
-(method_invocation name: (identifier) @ref)
-(method_reference (identifier) @ref)
 (object_creation_expression type: (type_identifier) @ref)
 (type_identifier) @type_ref
 (field_access field: (identifier) @ref)
 (identifier) @ident_ref
+(string_literal) @string
+[(block_comment) (line_comment)] @comment
 """
 
 
@@ -195,16 +139,12 @@ class JavaCore:
         self.defs: list[Definition] = []
         self.refs: list[tuple[str, str]] = []
         self.imports: list[dict[str, str | int]] = []
-        self._receiver_type_cache: dict[int, dict[str, set[str]]] = {}
         self._class_has_main_cache: dict[int, bool] = {}
         self.lang: Language | None = JAVA_LANG
 
         if self.lang:
-            self.parser = _get_parser(self.lang)
-            self.tree = self.parser.parse(source_bytes)
-            self.root_node = self.tree.root_node
+            self.root_node = _get_parser(self.lang).parse(source_bytes).root_node
         else:
-            self.tree = None
             self.root_node = None
 
     def _get_text(self, node) -> str:
@@ -217,10 +157,14 @@ class JavaCore:
         if query is None:
             return {}
         try:
-            cursor = QueryCursor(query)
-            return cursor.captures(self.root_node)
+            captures = QueryCursor(query).captures(self.root_node)
         except Exception:
             return {}
+        # They come in no fixed order.
+        return {
+            name: sorted(nodes, key=lambda node: node.start_byte)
+            for name, nodes in captures.items()
+        }
 
     _SELF_REF_CONTAINERS: set[str] = {
         "class_declaration",
@@ -234,6 +178,8 @@ class JavaCore:
     }
 
     def _is_self_ref(self, node, name: str) -> bool:
+        if name not in self._container_names:
+            return False
         current = node.parent
         while current:
             if current.type in self._SELF_REF_CONTAINERS:
@@ -354,12 +300,8 @@ class JavaCore:
             return False
         return "[]" in normalized or "..." in normalized
 
-    def _walk_nodes(self, node):
-        stack = [node]
-        while stack:
-            current = stack.pop()
-            yield current
-            stack.extend(reversed(current.children))
+    def _walk_nodes(self, node) -> list:
+        return self._nodes.below(node)
 
     def _find_child_by_type(self, node, type_name: str):
         for child in node.children:
@@ -409,52 +351,44 @@ class JavaCore:
     def _has_annotation(self, node, annotation_name: str) -> bool:
         return annotation_name in self._annotation_names(node)
 
-    def _has_any_annotation(self, node, annotation_names: set[str]) -> bool:
-        return bool(self._annotation_names(node) & annotation_names)
-
-    def _class_contains_annotated_method(
-        self, class_node, annotation_names: set[str]
-    ) -> bool:
-        for child in self._walk_nodes(class_node):
-            if child is class_node:
-                continue
-            if child.type == "class_declaration":
-                continue
-            if child.type == "method_declaration" and self._has_any_annotation(
-                child, annotation_names
-            ):
-                return True
-        return False
+    def _is_run_by_annotation(self, node, inert: frozenset[str]) -> bool:
+        return any(
+            name.rpartition(".")[2] not in inert for name in self._annotation_names(node)
+        )
 
     def _is_java_class_entrypoint(self, name_node) -> bool:
         class_node = self._declaration_for_node(name_node)
         if class_node is None:
             return False
-        if self._has_any_annotation(class_node, _CLASS_ENTRYPOINT_ANNOTATIONS):
+        if self._is_run_by_annotation(class_node, INERT_CLASS_ANNOTATIONS):
             return True
-        return self._class_contains_annotated_method(
-            class_node, _METHOD_ENTRYPOINT_ANNOTATIONS
+        return any(
+            child.type == "method_declaration"
+            and self._is_run_by_annotation(child, INERT_FOR_OWNER)
+            for child in self._walk_nodes(class_node)
         )
 
-    def _method_parameter_texts(self, method_node) -> list[str]:
+    def _method_parameters(self, method_node) -> list:
         parameters = method_node.child_by_field_name(
             "parameters"
         ) or self._find_child_by_type(method_node, "formal_parameters")
         if parameters is None:
             return []
 
-        result: list[str] = []
-        for child in parameters.children:
-            if child.type in {"formal_parameter", "spread_parameter"}:
-                result.append(self._get_text(child))
-        return result
+        return [
+            child
+            for child in parameters.children
+            if child.type in {"formal_parameter", "spread_parameter"}
+        ]
 
     def _is_java_serialization_hook(self, name: str, name_node) -> bool:
         method_node = name_node.parent
         if method_node is None or method_node.type != "method_declaration":
             return False
 
-        parameters = self._method_parameter_texts(method_node)
+        parameters = [
+            self._get_text(child) for child in self._method_parameters(method_node)
+        ]
         if name in _SERIALIZATION_HOOKS_WITHOUT_ARGS:
             return len(parameters) == 0
 
@@ -487,6 +421,18 @@ class JavaCore:
         self._defs_captures = self._run_batch("defs", _DEFS_PATTERN)
         self._refs_captures = self._run_batch("refs", _REFS_PATTERN)
 
+        self._nodes = tree_nodes(self.root_node)
+        self._container_names = {
+            self._get_text(name)
+            for node in self._nodes.all
+            if node.type in self._SELF_REF_CONTAINERS
+            and (name := node.child_by_field_name("name"))
+        }
+        self._unused = UnusedNames(self.root_node, self.source, self._refs_captures)
+        self._unused.find(
+            self._defs_captures.get("import_name", []),
+            self._defs_captures.get("field_def", []),
+        )
         self._scan_defs()
         self._scan_refs()
         self._scan_reflection_refs()
@@ -527,71 +473,58 @@ class JavaCore:
 
         if type_name == "class" and self._is_java_class_entrypoint(node):
             return
-
-        if type_name == "method" and name in _LIFECYCLE_METHODS:
-            return
-
-        if type_name == "method" and self._is_java_serialization_hook(name, node):
-            return
-
-        if type_name == "method" and self._is_abstract_method(node):
-            return
-
         if type_name == "method":
-            if self._has_annotation(node, "Override"):
+            if self._is_run_without_a_call(name, node):
                 return
-            if self._has_any_annotation(node, _METHOD_ENTRYPOINT_ANNOTATIONS):
-                return
-
-        if type_name == "method":
             class_name = self._find_containing_class(node)
             if class_name:
                 name = f"{class_name}.{name}"
 
+        is_unused_field = type_name == "variable" and node.start_byte in self._unused.offsets
+        if is_unused_field:
+            name = f"{self._find_containing_class(node)}.{name}"
+
         line = node.start_point[0] + 1
         is_exported = self._is_exported(node)
 
-        d = Definition(name, type_name, self.file_path, line)
+        if type_name == "method":
+            d = JavaMethodDefinition(name, type_name, self.file_path, line)
+            d.java_parameters, d.java_variadic = parameter_count(node.parent)
+            d.java_anonymous_base = anonymous_base(node.parent, self.source)
+            modifiers = self._find_child_by_type(node.parent, "modifiers")
+            d.java_private = modifiers is not None and any(
+                child.type == "private" for child in modifiers.children
+            )
+            d.java_public_reach = public_method_reach(node.parent, self._get_text)
+        else:
+            d = Definition(name, type_name, self.file_path, line)
+            d.is_private_member = is_unused_field
         d.is_exported = is_exported
         self.defs.append(d)
+
+    def _is_run_without_a_call(self, name: str, node) -> bool:
+        return (
+            name in _LIFECYCLE_METHODS
+            or self._is_java_serialization_hook(name, node)
+            or self._is_abstract_method(node)
+            or self._has_annotation(node, "Override")
+            or self._is_run_by_annotation(node, INERT_ANNOTATIONS)
+        )
 
     def _scan_refs(self) -> None:
         c = self._refs_captures
         seen = set()
 
+        calls = JavaCalls(self.root_node, self.source)
+        self.refs.extend((call, self.file_path) for call in calls.references)
+        not_a_use = calls.method_names | self._unused.offsets
+
         for node in c.get("ref", []):
             name = self._get_text(node)
-            if not self._is_self_ref(node, name):
-                if node.parent and node.parent.type == "method_invocation":
-                    object_node = node.parent.child_by_field_name("object")
-                    if object_node is not None:
-                        object_name = self._get_text(object_node)
-                        if (
-                            object_name not in {"this", "super"}
-                            and self._is_class_like_receiver(object_name)
-                        ):
-                            qualified_ref = f"{object_name}.{name}"
-                            key = (qualified_ref, node.start_byte)
-                            if key not in seen:
-                                seen.add(key)
-                                self.refs.append((qualified_ref, self.file_path))
-                            continue
-                        declared_type = self._declared_receiver_type(object_node)
-                        if declared_type:
-                            self.refs.append(
-                                (f"{declared_type}.{name}", self.file_path)
-                            )
-
-                key = (name, node.start_byte)
-                if key not in seen:
-                    seen.add(key)
-                    self.refs.append((name, self.file_path))
-                    if node.parent and node.parent.type == "method_invocation":
-                        class_name = self._find_containing_class(node)
-                        method_name = self._find_containing_method(node)
-                        if class_name and method_name != name:
-                            qualified_name = f"{class_name}.{name}"
-                            self.refs.append((qualified_name, self.file_path))
+            key = (name, node.start_byte)
+            if key not in seen and not self._is_self_ref(node, name):
+                seen.add(key)
+                self.refs.append((name, self.file_path))
 
         for node in c.get("type_ref", []):
             parent = node.parent
@@ -612,102 +545,20 @@ class JavaCore:
 
         for node in c.get("ident_ref", []):
             name = self._get_text(node)
-            if self._is_self_ref(node, name):
+            if node.start_byte in not_a_use or self._is_self_ref(node, name):
                 continue
             key = (name, node.start_byte)
             if key not in seen:
                 seen.add(key)
                 self.refs.append((name, self.file_path))
 
-    _RECEIVER_SCOPES = frozenset(
-        {
-            "method_declaration",
-            "constructor_declaration",
-            "lambda_expression",
-            "class_declaration",
-            "enum_declaration",
-            "record_declaration",
-            "interface_declaration",
-        }
-    )
-    _RECEIVER_DECLARATIONS = frozenset(
-        {
-            "local_variable_declaration",
-            "field_declaration",
-            "formal_parameter",
-            "enhanced_for_statement",
-            "resource",
-        }
-    )
-
-    def _declared_receiver_type(self, object_node) -> str | None:
-        if object_node.type != "identifier":
-            return None
-        name = self._get_text(object_node)
-        scope = object_node.parent
-        while scope is not None:
-            if scope.type in self._RECEIVER_SCOPES:
-                types = self._declared_types_in_scope(scope).get(name)
-                if types:
-                    if len(types) == 1:
-                        return next(iter(types))
-                    return None
-            scope = scope.parent
-        return None
-
-    def _declared_types_in_scope(self, scope) -> dict[str, set[str]]:
-        cache = self._receiver_type_cache
-        if scope.id in cache:
-            return cache[scope.id]
-        declared: dict[str, set[str]] = {}
-        stack = list(scope.children)
-        while stack:
-            node = stack.pop()
-            if node.type in self._RECEIVER_SCOPES:
-                continue
-            if node.type in self._RECEIVER_DECLARATIONS:
-                type_name = self._simple_type_name(node.child_by_field_name("type"))
-                for variable in self._declared_variable_names(node):
-                    declared.setdefault(variable, set()).add(type_name or "")
-            stack.extend(node.children)
-        resolved = {
-            variable: types for variable, types in declared.items() if "" not in types
-        }
-        cache[scope.id] = resolved
-        return resolved
-
-    def _declared_variable_names(self, node) -> list[str]:
-        name_node = node.child_by_field_name("name")
-        if name_node is not None and name_node.type == "identifier":
-            return [self._get_text(name_node)]
-        names = []
-        for child in node.children:
-            if child.type != "variable_declarator":
-                continue
-            declarator_name = child.child_by_field_name("name")
-            if declarator_name is not None and declarator_name.type == "identifier":
-                names.append(self._get_text(declarator_name))
-        return names
-
-    def _simple_type_name(self, type_node) -> str | None:
-        if type_node is None:
-            return None
-        if type_node.type == "generic_type":
-            type_node = type_node.children[0]
-        if type_node.type == "scoped_type_identifier":
-            type_node = type_node.children[-1]
-        if type_node.type != "type_identifier":
-            return None
-        text = self._get_text(type_node)
-        if text == "var":
-            return None
-        return text
-
     def _scan_reflection_refs(self) -> None:
         if self.root_node is None:
             return
 
-        for node in self._walk_nodes(self.root_node):
+        for node in self._nodes.all:
+            if node.type in {"annotation", "method_invocation"}:
+                self._scan_names_in_text(node)
             if node.type != "method_invocation":
                 continue
 
@@ -723,6 +574,25 @@ class JavaCore:
             class_name = self._first_string_argument(node)
             if class_name:
                 self.refs.append((class_name, self.file_path))
+
+    def _scan_names_in_text(self, node) -> None:
+        """``@MethodSource("cases")`` and ``type.getDeclaredMethod("load")``."""
+        named = named_in_text
+        if node.type == "method_invocation":
+            called = self._get_text(node.child_by_field_name("name"))
+            if any(part in called for part in _FIELD_LOOKUPS):
+                named = field_named_in_text
+            elif "Method" not in called:
+                return
+        arguments = node.child_by_field_name("arguments")
+        if arguments is None:
+            return
+        for child in self._walk_nodes(arguments):
+            if child.type != "string_literal":
+                continue
+            name = self._get_text(child).strip('"').rpartition("#")[2].partition("(")[0]
+            if name.isidentifier():
+                self.refs.append((named(name), self.file_path))
 
     def _first_string_argument(self, invocation_node) -> str | None:
         arguments = invocation_node.child_by_field_name(
@@ -771,18 +641,22 @@ class JavaCore:
                 if body:
                     self._collect_calls_in_body(caller_name, body)
 
-        name_to_def: dict[str, Definition] = {}
-        for d in self.defs:
-            name_to_def[d.name] = d
-            if d.simple_name not in name_to_def:
-                name_to_def[d.simple_name] = d
-
+        only = self._definitions_with_own_name()
         for caller, callee in self.call_pairs:
-            caller_def = name_to_def.get(caller)
-            callee_def = name_to_def.get(callee)
+            caller_def = only.get(caller)
+            callee_def = only.get(callee)
             if caller_def and callee_def and caller_def is not callee_def:
                 caller_def.calls.add(callee_def.name)
                 callee_def.called_by.add(caller_def.name)
+
+    def _definitions_with_own_name(self) -> dict[str, Definition]:
+        """Of several methods called ``run``, the name alone does not tell which
+        one is meant. ``JavaCalls`` finds it by the type and the arguments."""
+        named: dict[str, list[Definition]] = {}
+        for d in self.defs:
+            for name in {d.name, d.simple_name}:
+                named.setdefault(name, []).append(d)
+        return {name: found[0] for name, found in named.items() if len(found) == 1}
 
     def _collect_calls_in_body(self, caller: str, body_node) -> None:
         stack = [body_node]

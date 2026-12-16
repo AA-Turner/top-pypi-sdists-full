@@ -114,6 +114,7 @@ def build_pending_action(
                 )
                 else None
             ),
+            tool_call_revision=_post_hook_tool_call_revision(state, action),
         )
     revision = state.capability_materializations.get(state.active_capability_revision)
     connectors = mounted_connectors(revision) if revision is not None else {}
@@ -171,6 +172,41 @@ def _genai_tool_span_id(
     return derive_span_id(
         "tool", session_id, action.turn_id, str(operation.iteration), action.call_id
     )
+
+
+def tool_call_revisions(pending_actions: list[PendingAction]) -> dict[str, int]:
+    """Return the capability revision each Action holding one tool call was created under.
+
+    Core can settle such a call without dispatching it, when it consumes the Action (an
+    approval is denied, a pre-tool Hook skips the call) or cancels it. The call keeps the
+    owner of the revision it was reviewed under, not the one active when it settles. A
+    post-tool-call Hook reads the tool's hints there too.
+    """
+    revisions: dict[str, int] = {}
+    for pending in pending_actions:
+        if not isinstance(pending, PendingHostAction):
+            continue
+        action = pending.action
+        if isinstance(action, core_protocol.ApprovalAction | core_protocol.ProvidedToolCallAction):
+            revisions[action.call_id] = pending.capability_revision
+        elif isinstance(action, core_protocol.PreToolCallHookAction):
+            revisions[action.input.tool_call.call_id] = pending.capability_revision
+    return revisions
+
+
+def _post_hook_tool_call_revision(
+    state: RuntimeSessionState, action: core_protocol.Action
+) -> int | None:
+    """The revision a post-tool-call Hook's provided tool call ran under: the Hook reads the
+    tool's hints there. A built-in declares none.
+
+    Core dispatches the Hook with the call's result, while the call is still pending."""
+
+    if not isinstance(action, core_protocol.PostToolCallHookAction) or not isinstance(
+        action.input.tool_call.call, core_protocol.ProvidedToolCall
+    ):
+        return None
+    return tool_call_revisions(state.pending_actions).get(action.input.tool_call.call_id)
 
 
 def _genai_tool_parent(
@@ -389,4 +425,5 @@ __all__ = [
     "build_pending_actions",
     "completion_outcome_to_action_result",
     "publish_completion_failure",
+    "tool_call_revisions",
 ]

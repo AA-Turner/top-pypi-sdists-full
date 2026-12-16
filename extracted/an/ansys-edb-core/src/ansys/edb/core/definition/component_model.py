@@ -1,4 +1,27 @@
+# Copyright (C) 2022 - 2026 Synopsys, Inc. and ANSYS, Inc. All rights reserved.
+# SPDX-License-Identifier: MIT
+#
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
 """Component model definition."""
+
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
@@ -9,15 +32,15 @@ if TYPE_CHECKING:
 from enum import Enum
 
 from ansys.api.edb.v1.component_model_pb2 import ComponentModelType as pb_comp_model_Type
-from ansys.api.edb.v1.component_model_pb2_grpc import (
-    ComponentModelServiceStub,
-    DynamicLinkComponentModelServiceStub,
-    NPortComponentModelServiceStub,
-)
+from ansys.api.edb.v1.component_model_pb2_grpc import ComponentModelServiceStub
+from ansys.api.edb.v1.component_model_pb2_grpc import DynamicLinkComponentModelServiceStub
+from ansys.api.edb.v1.component_model_pb2_grpc import NPortComponentModelServiceStub
 import google.protobuf.wrappers_pb2 as proto_wrappers
 
-from ansys.edb.core.inner import ObjBase, messages
-from ansys.edb.core.session import StubAccessor, StubType
+from ansys.edb.core.inner import ObjBase
+from ansys.edb.core.inner import messages
+from ansys.edb.core.session import StubAccessor
+from ansys.edb.core.session import StubType
 
 
 class ComponentModelType(Enum):
@@ -57,9 +80,7 @@ class ComponentModel(ObjBase):
         -------
         .ComponentModel
         """
-        return ComponentModel(
-            cls.__stub.FindByName(messages.string_property_message(comp_def, value))
-        ).cast()
+        return ComponentModel(cls.__stub.FindByName(messages.string_property_message(comp_def, value))).cast()
 
     @classmethod
     def find_by_id(cls, comp_def: ComponentDef, value: int) -> ComponentModel:
@@ -78,9 +99,7 @@ class ComponentModel(ObjBase):
             Component model found. \
             If a component model isn't found, the returned component model is :meth:`null <.is_null>`.
         """
-        return ComponentModel(
-            cls.__stub.FindById(messages.int_property_message(comp_def, value))
-        ).cast()
+        return ComponentModel(cls.__stub.FindById(messages.int_property_message(comp_def, value))).cast()
 
     @property
     def name(self) -> str:
@@ -113,11 +132,7 @@ class ComponentModel(ObjBase):
         -------
         .ComponentModel
         """
-        comp_model_type = (
-            ComponentModelType.UNKNOWN_COMPONENT_MODEL_TYPE
-            if self.is_null
-            else self.component_model_type
-        )
+        comp_model_type = ComponentModelType.UNKNOWN_COMPONENT_MODEL_TYPE if self.is_null else self.component_model_type
         if comp_model_type == ComponentModelType.N_PORT:
             return NPortComponentModel(self.msg)
         elif comp_model_type == ComponentModelType.DYNAMIC_LINK:

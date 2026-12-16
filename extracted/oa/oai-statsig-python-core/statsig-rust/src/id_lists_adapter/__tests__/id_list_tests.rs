@@ -238,3 +238,65 @@ fn ordinary_file_updates_match_sdk_edits_and_byte_cursor() {
     assert_eq!(result.err().unwrap().kind(), io::ErrorKind::InvalidData);
     assert!(resident.unwrap().contains("AAAAAAAD"));
 }
+
+#[test]
+fn replay_matches_line_splitting_and_ordered_set_edits() {
+    let body = concat!(
+        "+abcdefgh\n-abcdefgh\n+short\n+abcdefgh\n",
+        "+aébcdef\n+🍋🍋\n+ padded \n+abcdefg\r\n",
+        "+ab\n+abcd\n+        \n?invalid!\n",
+        "-abcdefgh\n-short\n+short\n+final\r",
+    );
+    let expected: Vec<_> = body.lines().filter_map(parse_edit).collect();
+    assert_eq!(edits(body).collect::<Vec<_>>(), expected);
+    let mut replayed = Arc::new(IdListIds::new());
+    replayed.apply_edits(body, CompactionPolicy::Immediate);
+    let expected = [
+        "aébcdef", "🍋🍋", " padded ", "abcdefg", "ab", "abcd", "short", "final\r",
+    ];
+    assert_eq!(replayed.len(), expected.len());
+    for id in expected {
+        assert!(replayed.contains(id), "missing {id:?}");
+    }
+}
+
+#[test]
+fn initial_mixed_replay_owns_the_image_and_preserves_empty_snapshots() {
+    let empty = Arc::new(IdListIds::new());
+    let mut ids = Arc::clone(&empty);
+    ids.apply_private_elias_fano_changes("members", "-missing\n+removed\n-removed\n".into());
+    assert!(Arc::ptr_eq(&ids, &empty));
+
+    Arc::make_mut(&mut ids).insert_str("removed");
+    Arc::make_mut(&mut ids).remove("removed");
+    ids.apply_private_elias_fano_changes("members", "-missing\n".into());
+    assert_eq!(ids.owned_capacities_for_test(), Some((0, 0)));
+
+    let body =
+        String::from("+abcdefgh\n+variable-key\n-abcdefgh\n+🍋🍋\n-variable-key\n+variable-key");
+    ids.apply_private_elias_fano_changes("members", body.into());
+    assert!(empty.is_empty());
+    assert!(ids.owned_capacities_for_test().is_none());
+    assert_eq!(ids.partition_counts(), (1, 1));
+    assert!(ids.contains("🍋🍋"));
+    assert!(ids.contains("variable-key"));
+}
+
+#[test]
+fn repeated_image_edits_change_counts_once_and_reversals_clear_the_delta() {
+    let mut ids = Arc::new(IdListIds::new());
+    ids.apply_private_elias_fano_changes("members", "+abcdefgh\n+variable-key\n".into());
+    let base = Arc::clone(&ids);
+    ids.apply_private_elias_fano_changes("members", "+abcdefgh\n-missing\n".into());
+    assert!(Arc::ptr_eq(&ids, &base));
+
+    ids.apply_private_elias_fano_changes("members", "-abcdefgh\n-abcdefgh\n+new\n+new\n".into());
+    assert_eq!(ids.partition_counts(), (0, 2));
+    assert_eq!(ids.delta_len_for_test(), 2);
+    assert!(!ids.contains("abcdefgh"));
+    assert!(ids.contains("new"));
+
+    ids.apply_private_elias_fano_changes("members", "+abcdefgh\n+abcdefgh\n-new\n-new\n".into());
+    assert!(ids.pending().is_none());
+    assert_eq!(ids, base);
+}

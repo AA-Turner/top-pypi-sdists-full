@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from ...locals.models import get_models
+from typing import Any
 
 try:
     from ...locals.provider import LocalProvider
@@ -23,7 +24,7 @@ class Local(AbstractProvider, ProviderModelMixin):
     supports_stream = True
 
     @classmethod
-    def get_models(cls):
+    def get_models(cls, **kwargs: Any) -> list[str]:
         if not cls.models:
             cls.models = list(get_models())
             cls.default_model = cls.models[0]
@@ -31,7 +32,7 @@ class Local(AbstractProvider, ProviderModelMixin):
 
     @classmethod
     def create_completion(
-        cls, model: str, messages: Messages, stream: bool, **kwargs
+        cls, model: str, messages: Messages, stream: bool, **kwargs: Any
     ) -> CreateResult:
         if not has_requirements:
             raise MissingRequirementsError(

@@ -23,10 +23,15 @@ from ...completion.models import CompletionFailure
 from ...completion.profile.stream_guard import StreamStalledError
 from ...model import RuntimeModel
 from ...sandbox import (
+    WorkflowSandboxLostError,
     WorkflowSandboxUnavailableError,
     build_sandbox_lost_failure,
 )
-from ...sandbox_loss import SANDBOX_LOST_ERROR_TYPE, SANDBOX_LOST_MESSAGE
+from ...sandbox_loss import (
+    SANDBOX_CANNOT_START_COMMANDS_DETAIL,
+    SANDBOX_LOST_ERROR_TYPE,
+    SANDBOX_LOST_MESSAGE,
+)
 from ...session.actions.interrupted import interrupted_tool_call_error
 from ...tools.models import ToolExecutionFailed, build_tool_execution_failure
 from ...tools.sandbox import FilesystemToolName, SandboxToolRetryMode
@@ -44,6 +49,50 @@ type ActivityFailureCause = Literal[
     "application_error",
     "unknown",
 ]
+
+
+def sandbox_loss_activity_failure(
+    error: WorkflowSandboxLostError, *, non_retryable: bool
+) -> ApplicationError:
+    """The failure an activity raises for a Sandbox loss.
+
+    Its type stays ``WorkflowSandboxLostError``, which every build reads as a loss, also one that
+    runs the Workflow during a rolling deploy. A Sandbox that cannot start commands says so in the
+    failure's details, which only a build that reads them answers by deleting the Sandbox.
+    """
+
+    details = (SANDBOX_CANNOT_START_COMMANDS_DETAIL,) if error.cannot_start_commands else ()
+    return ApplicationError(
+        str(error), *details, type=SANDBOX_LOST_ERROR_TYPE, non_retryable=non_retryable
+    )
+
+
+def with_sandbox_loss_details(error: BaseException) -> BaseException:
+    """``error``, as an activity should raise it, so a Sandbox that cannot start commands says so.
+
+    Temporal names a failure after its exception's class and drops the exception's attributes, so a
+    loss raised as it is loses ``cannot_start_commands``. A loss that cannot start commands, raised
+    itself or a cause of the error raised, becomes ``sandbox_loss_activity_failure``'s failure, and
+    the error that wraps it keeps its own type. Any other error comes back unchanged.
+    """
+
+    if isinstance(error, WorkflowSandboxLostError):
+        if not error.cannot_start_commands:
+            return error
+        failure = sandbox_loss_activity_failure(error, non_retryable=False)
+        failure.__cause__ = error.__cause__
+        return failure
+    current = error
+    seen = {id(current)}
+    while (cause := current.__cause__) is not None and id(cause) not in seen:
+        seen.add(id(cause))
+        if isinstance(cause, WorkflowSandboxLostError) and cause.cannot_start_commands:
+            failure = sandbox_loss_activity_failure(cause, non_retryable=False)
+            failure.__cause__ = cause.__cause__
+            current.__cause__ = failure
+            break
+        current = cause
+    return error
 
 
 def build_sandbox_tool_failure(
@@ -201,7 +250,9 @@ __all__ = [
     "build_sandbox_tool_failure",
     "is_cancelled_by_workflow",
     "is_completion_history_unavailable",
+    "sandbox_loss_activity_failure",
     "unclassified_completion_failure",
+    "with_sandbox_loss_details",
 ]
 
 

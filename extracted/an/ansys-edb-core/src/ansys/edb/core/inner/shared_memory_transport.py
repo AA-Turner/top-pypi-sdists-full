@@ -1,3 +1,25 @@
+# Copyright (C) 2022 - 2026 Synopsys, Inc. and ANSYS, Inc. All rights reserved.
+# SPDX-License-Identifier: MIT
+#
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
 """Shared-memory IPC transport for pyedb-core.
 
 Provides :class:`SharedMemoryTransport`, a low-level wrapper around a
@@ -11,7 +33,7 @@ from __future__ import annotations
 from multiprocessing import shared_memory
 import os
 import struct
-import subprocess
+import subprocess  # nosec B404
 import sys
 import time
 
@@ -104,9 +126,7 @@ class SharedMemoryTransport:
 
     def connect(self):
         """Attach to the shared memory block."""
-        self._shm = shared_memory.SharedMemory(
-            name=self._shm_name, create=False, size=self._shm_size
-        )
+        self._shm = shared_memory.SharedMemory(name=self._shm_name, create=False, size=self._shm_size)
         # The server owns the shared memory lifecycle (creation and unlinking).
         # On POSIX, unregister from Python's resource tracker so it doesn't
         # warn about a "leaked" object or attempt to unlink on shutdown.
@@ -132,9 +152,7 @@ class SharedMemoryTransport:
     # RPC execution
     # ------------------------------------------------------------------
 
-    def execute_rpc(
-        self, service_name: str, rpc_name: str, serialized_request: bytes
-    ) -> tuple[bool, bytes, str]:
+    def execute_rpc(self, service_name: str, rpc_name: str, serialized_request: bytes) -> tuple[bool, bytes, str]:
         """Send a serialized RPC request and wait for the response.
 
         Returns
@@ -143,7 +161,8 @@ class SharedMemoryTransport:
             (success, serialized_response, error_message)
         """
         buf = self._buf
-        assert buf is not None, "SharedMemoryTransport not connected"
+        if buf is None:
+            raise RuntimeError("SharedMemoryTransport not connected")
 
         max_data_size = self._shm_size - SHM_DATA_OFFSET
 
@@ -186,9 +205,7 @@ class SharedMemoryTransport:
             serialized_response = bytes(buf[SHM_DATA_OFFSET : SHM_DATA_OFFSET + resp_size])
             return (True, serialized_response, "")
         else:
-            error_message = bytes(buf[SHM_DATA_OFFSET : SHM_DATA_OFFSET + err_size]).decode(
-                "utf-8", errors="replace"
-            )
+            error_message = bytes(buf[SHM_DATA_OFFSET : SHM_DATA_OFFSET + err_size]).decode("utf-8", errors="replace")
             return (False, b"", error_message)
 
     # ------------------------------------------------------------------
@@ -202,7 +219,8 @@ class SharedMemoryTransport:
         a server crash surfaces as a clear exception instead of an infinite hang.
         """
         buf = self._buf
-        assert buf is not None
+        if buf is None:
+            raise RuntimeError("SharedMemoryTransport not connected")
         last_alive_check = time.monotonic()
         while True:
             # Phase 1: tight spin
@@ -232,16 +250,17 @@ class SharedMemoryTransport:
         if proc.poll() is not None:
             rc = proc.returncode
             raise RuntimeError(
-                f"EDB_RPC_Server process exited unexpectedly "
-                f"(exit code {rc}) while waiting for an RPC response"
+                f"EDB_RPC_Server process exited unexpectedly (exit code {rc}) while waiting for an RPC response"
             )
 
     def _read_u32(self, offset: int) -> int:
-        assert self._buf is not None
+        if self._buf is None:
+            raise RuntimeError("SharedMemoryTransport not connected")
         return struct.unpack_from("<I", self._buf, offset)[0]
 
     def _write_u32(self, offset: int, value: int):
-        assert self._buf is not None
+        if self._buf is None:
+            raise RuntimeError("SharedMemoryTransport not connected")
         struct.pack_into("<I", self._buf, offset, value)
 
     def _write_state(self, state: int):
@@ -252,5 +271,6 @@ class SharedMemoryTransport:
         this is guaranteed by the strong memory model (stores are not
         reordered w.r.t. other stores), so a plain write suffices.
         """
-        assert self._buf is not None
+        if self._buf is None:
+            raise RuntimeError("SharedMemoryTransport not connected")
         struct.pack_into("<I", self._buf, OFFSET_STATE, state)
